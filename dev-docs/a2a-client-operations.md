@@ -287,13 +287,37 @@ resumed, so for that path:
   in the SAME conversation, since every chat turn is its own run, or, #600, a
   run of that agent dispatched by the inbox for the SAME work item, since a
   run wound down by the iteration backstop releases its item before its own
-  end is written); another agent, another user, or another conversation's or
+  end is written, or, #6768, a run of that agent dispatched for the durable
+  ask the task was handed to, or, #6786, any run of that agent once the turn
+  that sent it has ended, both below); another agent, another user, or another conversation's or
   work item's run still going stays refused `continuation_not_owned`
   (FR-046). The refusal never says to resend: when a still-running run of the
   same agent and user holds the task, it names that run and says to collect
   again once it ends or from the `a2a.delegation.completed` run; otherwise it
   says no task the caller may continue has that id and to pass the full task
   id;
+- a **turn with no conversation** (a consult, a background task, a scheduled
+  one-off, an external agent's task, an agent account's reply) records its OWN
+  run when it has one: a run of its agent the assignment engine does not
+  execute. It never records its caller's (#6786, `TurnPartnerTasks`). Its row
+  holds two more dates. `turn_ended_at` is set when the turn ends by itself
+  (`settle_turn`, in the `finally` of `run_agent_chat`): from then on the answer
+  raises the event and a later run may collect it. `answer_read_at` is set when
+  the turn reads the answer itself, so nothing is raised for it. While the turn
+  is live its run is never resumed (`_resume_caller` resumes only a run with an
+  assignment) and nothing is raised: an answer that arrived then and was not
+  read is raised at the turn's end. A turn that failed or was stopped has its
+  partner tasks cancelled and raises nothing. A turn cut by a rollout or a lost
+  lease settles nothing, since its next attempt keeps the same run. An
+  evaluation never settles or raises;
+- a **consulted turn that is cut** is not run again. When a
+  rollout or the caller's budget cuts the consult (#6768,
+  `services/consult_partner_tasks.py`), each task it had started gets its row
+  if the interrupted call had not written one, the row's `work_item_ref` is set
+  to the durable ask, the ask names the task, and the turn's teardown leaves it
+  running at the partner. The answer then raises `a2a.delegation.completed`
+  with `work_item_id`. When no ask could be written, `turn_ended_at` is set
+  instead, so a later run of the consulted agent can still collect;
 - a `continue_task_id` of 8 characters or more that matches no task exactly
   is resolved as a prefix when it names exactly ONE task the caller may
   continue, under the same `_scoped_to_caller` scoping (#978,

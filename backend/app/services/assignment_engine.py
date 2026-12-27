@@ -7810,6 +7810,7 @@ async def execute_assignment_run(
                                         # answers at once. This handler makes
                                         # no child run: nothing is left
                                         # "running" when it is cancelled.
+                                        from app.services.consult_partner_tasks import ConsultPartnerTasks
                                         from app.services.consult_watchdog import (
                                             ConsultBudgetCutError,
                                             ConsultCutError,
@@ -7822,6 +7823,9 @@ async def execute_assignment_run(
                                         )
 
                                         _watchdog = ConsultWatchdog()
+                                        # What the peer sends to external
+                                        # partners (#6768).
+                                        _partner_tasks = ConsultPartnerTasks()
 
                                         async def _watch_consult(
                                             inner_event: dict,
@@ -7871,6 +7875,7 @@ async def execute_assignment_run(
                                                     # agent's loop too.
                                                     cancel_event=cancel_event,
                                                     on_event=_watch_consult,
+                                                    consult_partner_tasks=_partner_tasks,
                                                 ),
                                                 _watchdog,
                                                 child_run_id=None,
@@ -7878,6 +7883,7 @@ async def execute_assignment_run(
                                                 # Stopped before the caller's tool
                                                 # call times out (#4784).
                                                 budget_check=consult_budget_cut_reason,
+                                                partner_tasks=_partner_tasks,
                                             )
                                             _elapsed = int((datetime.now(UTC) - _start_ts).total_seconds() * 1000)
                                             try:
@@ -7982,6 +7988,7 @@ async def execute_assignment_run(
                                                     ),
                                                     parent_run_id=str(run.id),
                                                     cause=(e.cause if isinstance(e, ConsultBudgetCutError) else None),
+                                                    partner_tasks=_partner_tasks,
                                                 )
                                                 if _durable:
                                                     return _durable

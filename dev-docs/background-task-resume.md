@@ -914,6 +914,15 @@ process: the durable path starts at the FIRST cut
   has no work-item inbox, ask again now or go on without the answer), so no
   orphan item sits in a queue nobody drains. A failed inbox read writes the
   ask as before.
+- **Partner work already started (#6768).** Both handlers keep a
+  `ConsultPartnerTasks` list per consult, which the consulted turn's A2A tools
+  write into (a nested consult writes into its parents' too). At the cut, the
+  ask (new, reused by its key, or the reworded twin) names each partner task and
+  says how to collect it, never to send it again; a send still in flight with no
+  task id is named as possibly landed. The rows carry the ask's id, so the run
+  dispatched for it may collect them. With no ask (no inbox, a failed write),
+  the text answered to the caller names the tasks. See
+  `a2a-client-operations.md`.
 
 ## 8quater. A recording relaunched after its worker went (#9885)
 

@@ -17,7 +17,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cve_software as cve_software
-from app.services import ctem_fixed_version as fixed_versions
+from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_settled_devices import _at_or_above_fix
 
 NOW = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
@@ -74,8 +74,14 @@ def _states(fixed: Any, *builds: str, product: str = "Windows 11") -> list[str]:
     return [found[f"host-{i}"]["seen"]["status"] for i in range(len(builds))]
 
 
-def _table(fixes: dict[str, Any], build: str | None, *findings: dict[str, Any]) -> dict[str, Any]:
-    """The asset table of a case on *fixes* with one device the inventory reads on *build*."""
+def _table(
+    fixes: dict[str, Any],
+    build: str | None,
+    *findings: dict[str, Any],
+    read: dict[str, Any] | None = None,
+    **case: Any,
+) -> dict[str, Any]:
+    """The asset table of a case on *fixes* with one device the inventory reads on *build*, dated by *read*."""
     held = _case(fixed_versions=fixes)
     products = versions.patch_products(held)
     placed, unplaced = versions.os_assets_by_product(
@@ -87,7 +93,7 @@ def _table(fixes: dict[str, Any], build: str | None, *findings: dict[str, Any]) 
         if assets := placed.get(product):
             seen = versions.patch_product_states(product, fixed, versions.os_rows(assets, product_label=product))
             entry = {"status": seen["host-1"]["seen"]["status"], "versions": [f"{product} {build}"]}
-    entry["version_reading"] = {"synced_at": "2027-01-11T00:00:00+00:00"}
+    entry |= {"version_reading": {"synced_at": "2027-01-11T00:00:00+00:00"}} if read is None else read
     return table.fold(
         affected={"assets": [{"name": "host-1", "asset_id": "a1", "in_inventory": True, **entry}]},
         findings=list(findings),
@@ -95,6 +101,7 @@ def _table(fixes: dict[str, Any], build: str | None, *findings: dict[str, Any]) 
         case_fixed_version=table.known_fix(held),
         remediation_kind="patch",
         now=NOW,
+        **case,
     )
 
 
@@ -131,14 +138,14 @@ def _row(result: dict[str, Any]) -> dict[str, Any]:
         ("22H2", None),
         ("10.0.4", None),
         ("6.0.36", None),
-        ("110.0.26300.1", None),
-        ("3.10.0.26300", None),
-        ("10.0.263001.1", None),
+        # #6750: a build is a number from 1000 on, of any product; no shape of one product is known.
+        ("110.0.26300.1", (110, 0, 26300)),
+        ("26.7.2", None),
         (None, None),
     ],
 )
-def test_a_windows_build_is_read_by_its_shape(value: str | None, line: tuple[int, ...] | None) -> None:
-    assert fixed_versions.windows_build_line(value) == line
+def test_a_build_is_read_from_the_numbers(value: str | None, line: tuple[int, ...] | None) -> None:
+    assert verdicts.build_line(value) == line
 
 
 def test_one_fix_never_applies_to_another_build_line() -> None:
@@ -181,9 +188,11 @@ def test_servers_and_windows_10_follow_the_same_rule(product: str, fix: str, bel
 
 
 def test_other_products_keep_their_rule() -> None:
-    assert fixed_versions.release_lines(["22.23.4", "24.22.1"]) == {"22.23.4": (0, 22), "24.22.1": (0, 24)}
-    assert fixed_versions.release_lines(["3.0.15", "3.1.7"]) == {"3.0.15": (0, 3, 0), "3.1.7": (0, 3, 1)}
-    assert fixed_versions.fix_for_line("9.9", ["1.2"]) == "1.2"
+    assert verdicts.release_lines(["22.23.4", "24.22.1"]) == {"22.23.4": (22,), "24.22.1": (24,)}
+    assert verdicts.release_lines(["3.0.15", "3.1.7"]) == {"3.0.15": (3, 0), "3.1.7": (3, 1)}
+    # #6750: one fix says nothing of a version on another first number above it.
+    assert verdicts.fix_for_line("9.9", ["1.2"]) is None
+    assert verdicts.fix_for_line("1.1", ["1.2"]) == "1.2"
 
 
 def test_a_version_stated_beside_the_fix_of_another_line_proves_nothing() -> None:
@@ -336,7 +345,7 @@ def test_the_closing_line_counts_the_devices_the_named_fix_does_not_settle() -> 
     mixed = table.closing([unknown("10.0.26300"), unknown(), unknown("10.0.26100", "10.0.26300")])
     assert mixed["missing_fix_lines"] == ["10.0.26100", "10.0.26300"]
     assert mixed["fix_unknown_without_line"] == 1
-    assert "build lines 10.0.26100, 10.0.26300; 1 other device not covered)" in mixed["text"]
+    assert "build lines 10.0.26100, 10.0.26300; 1 device not settled by it)" in mixed["text"]
     # No line to name: the generic decision covers every device, so none is counted apart.
     assert table.closing([unknown(), unknown()])["fix_unknown_without_line"] == 0
 
@@ -405,7 +414,129 @@ def test_a_retest_is_compared_with_the_fix_of_its_line(
     assert (found["status"], found["status_reason"]) == (status, reason)
 
 
+# ---- a retest older than the inventory's reading
+
+
+OLD, READ, NEW = (f"2027-01-{day}T00:00:00+00:00" for day in ("01", "11", "12"))
+B25, B26 = "10.0.26200.9911", "10.0.26300.9974"
+EVERY = {**FIXES, W26: F26}
+
+
+def _retest(version: str = B25, at: str = OLD, product: str = "Windows") -> list[dict[str, Any]]:
+    read = [{"asset": "host-1", "product": product, "version": version}]
+    entry = {"provider": "defender", "ref": "r1", "evidence_type": "exposure", "result": "failed", "at": at}
+    return [{**entry, "conclusive": True, "running_versions": read}]
+
+
+@pytest.mark.parametrize(
+    ("runs", "fixes", "closed_on", "state"),
+    [
+        (F26, FIXES, None, "fix_unknown"),
+        (F26, EVERY, None, "fixed"),
+        (F25, FIXES, None, "fixed"),
+        (F25, FIXES, B25, "fixed"),
+        (B25, FIXES, None, "exposed"),
+        (B26, EVERY, None, "exposed"),
+    ],
+)
+def test_a_newer_reading_replaces_a_retest_below_the_fix(
+    runs: str, fixes: dict[str, Any], closed_on: str | None, state: str
+) -> None:
+    findings = [_finding(closed_on)] if closed_on else []
+    result = _table(fixes, runs, *findings, validations=_retest())
+    row = _row(result)
+    assert (row["state"], row["state_at"], row["validated"]) == (state, READ, None)
+    # The page explains the state from the row: the retest the reading replaced is not on it.
+    assert B25 not in row["state_reason"]
+    assert result["closing"]["counts"][state] == 1
+
+
+@pytest.mark.parametrize(
+    ("runs", "read", "case"),
+    [
+        pytest.param(F25, None, {"validations": _retest(at=NEW)}, id="retest newer than the reading"),
+        pytest.param("22H2", None, {"validations": _retest()}, id="no readable build"),
+        # The date is the one of the sync: the device sent nothing since before the retest.
+        pytest.param(
+            F25,
+            None,
+            {"validations": _retest(at="2027-01-05T00:00:00+00:00"), "contacts": {"a1": "2027-01-04T00:00:00+00:00"}},
+            id="device silent since before the retest",
+        ),
+    ],
+)
+def test_a_retest_below_the_fix_holds_when_in_doubt(runs: str, read: dict[str, Any] | None, case: Any) -> None:
+    row = _row(_table(FIXES, runs, read=read, **case))
+    assert row["state"] == "exposed"
+    assert row["state_reason"] == f"defender read {B25}, below the fix"
+
+
+def test_a_device_seen_since_the_retest_is_judged_on_its_reading() -> None:
+    assert _row(_table(FIXES, F25, validations=_retest(), contacts={"a1": READ}))["state"] == "fixed"
+
+
+@pytest.mark.parametrize("product", ["windows_11", "visual_studio_2022"])
+def test_a_finding_still_open_keeps_the_device_exposed_after_a_replaced_retest(product: str) -> None:
+    row = _row(_table(FIXES, F25, _finding(B25, "open", product), validations=_retest()))
+    assert row["state"] == "exposed"
+    assert B25 not in row["state_reason"]
+
+
+TWO_PRODUCTS = {"Google Chrome": "149.0.2", "Microsoft Edge": "148.0.9"}
+
+
+@pytest.mark.parametrize(
+    ("running", "oldest", "product", "state"),
+    [
+        (["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"], READ, "Google Chrome", "fixed"),
+        # The newest date is Edge's: Chrome was read before the retest, or at a time not known (#6749: neither way).
+        (
+            ["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"],
+            "2026-12-30T00:00:00+00:00",
+            "Google Chrome",
+            "not_proven",
+        ),
+        (["Google Chrome 149.0.2", "Microsoft Edge 148.0.9"], None, "Google Chrome", "not_proven"),
+        # The product the retest read is not in the reading.
+        (["Microsoft Edge 148.0.9"], READ, "Google Chrome", "exposed"),
+    ],
+)
+def test_only_a_reading_of_the_same_product_replaces_the_retest(
+    running: list[str], oldest: str | None, product: str, state: str
+) -> None:
+    asset = {"name": "host-1", "asset_id": "a1", "in_inventory": True, "versions": running, "status": "fixed"}
+    dated = {"version_reading": {"synced_at": READ}, "products_read_at": oldest}
+    row = _row(
+        table.fold(
+            affected={"assets": [{**asset, **dated}]},
+            findings=[],
+            products=list(TWO_PRODUCTS.items()),
+            validations=_retest("140.0.1", product=product),
+            remediation_kind="patch",
+            now=NOW,
+        )
+    )
+    assert row["state"] == state
+
+
+# #6749: a lower build proves nothing by its number, and no date says which came last (it kept ``exposed`` before).
+@pytest.mark.parametrize(("runs", "state"), [(F26, "fix_unknown"), ("10.0.26100.1", "not_proven")])
+def test_a_higher_windows_build_replaces_the_retest_beside_a_product_with_no_date(runs: str, state: str) -> None:
+    """A device never goes back to a lower build, so the build says which reading came last."""
+    read = {"version_reading": {"synced_at": READ}, "products_read_at": None}
+    assert _row(_table({W25: F25}, runs, read=read, validations=_retest()))["state"] == state
+
+
 # ---- the close pass
+
+
+@pytest.mark.parametrize(
+    ("contact", "read_at"), [(None, READ), (NEW, READ), ("2027-01-04T00:00:00+00:00", "2027-01-04T00:00:00+00:00")]
+)
+def test_a_reading_is_never_dated_after_the_last_contact_of_the_device(contact: str | None, read_at: str) -> None:
+    row = {"name": "host-1", "asset_id": "a1", "in_inventory": True, "status": "fixed", "products_read_at": READ}
+    verdict = close.member_verdict({**row, "contact_at": contact}, now=NOW, stale_days=30)
+    assert (verdict.on_fix, verdict.read_at) == (True, datetime.fromisoformat(read_at))
 
 
 def _verdict(**row: Any) -> str:

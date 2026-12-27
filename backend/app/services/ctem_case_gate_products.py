@@ -15,6 +15,11 @@ scope gate had opened the case on that very row. This module reads the members u
   only when it is known which one applies (:func:`fix_of`). A distribution's own build
   (:func:`is_distribution_build`) never is: distributions backport fixes under their own numbering, so its
   number says neither below nor on the upstream fix. It is ``not_comparable``.
+- A product with no fix of the case that applies to it says nothing against the products that have one (#6757): it
+  is listed on the member and decides only when nothing else does (``defers``). Unless a hop proved its installed
+  version affected (:data:`_AFFECTED_VERSION`): the member is then never on the fix, and the row names the product.
+- A hop whose reference is an operating system proved that system, whatever installed product it cites: a device's
+  OS build is no version of an application whose name holds the word (:func:`_proved`).
 - A member a kept hop cites, on which nothing is found, is a disagreement between the two reads: it is
   ``not_comparable`` too, unless a software reading of the asset newer than the decision no longer lists the
   product. It is then gone.
@@ -33,6 +38,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.organization_asset import OrganizationAsset
 from app.services import ctem_case_plan_reads as plan_reads
 
 #: Why a distribution's own build is not compared with an upstream fix.
@@ -43,6 +49,9 @@ FIX_NOT_KNOWN_FOR_PRODUCT = "fix not known for this product"
 GATE_DISAGREES = "verified by the scope gate, not found by the inventory read"
 #: ``version_basis`` of a hop verified against the CVE's own fix.
 _BELOW_FIX = "below_fix"
+#: The bases that compared the installed version with the CVE's fix, affected version or affected range. A label that
+#: names the release (``release_named``) or a version nobody read (``unread``) compared nothing.
+_AFFECTED_VERSION = frozenset({_BELOW_FIX, "exact", "range"})
 
 _DISTRIBUTION_VENDORS = re.compile(
     r"^(red ?hat|canonical|ubuntu|debian|(open)?suse|fedora|centos|rocky|alma ?linux|alpine|arch ?linux"
@@ -64,6 +73,8 @@ class GateProducts:
     labels: Mapping[str, bool] = field(default_factory=dict)
     #: Asset key -> the labels kept hops verified on it, each with the time of its newest decision.
     cited: Mapping[str, Mapping[str, datetime | None]] = field(default_factory=dict)
+    #: The labels a hop proved at an affected version (#6757).
+    affected: frozenset[str] = frozenset()
 
 
 def _key(value: Any) -> str:
@@ -94,8 +105,21 @@ def _hops(decision: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [hop for hop in kept if isinstance(hop, Mapping)]
 
 
+def _proved(hop: Mapping[str, Any]) -> str:
+    """The product *hop* verified: its ``software``, or the operating system its reference names when it cites another."""
+    from app.services.ctem_case_versions import os_family_of
+    from app.services.ctem_primary_assets import software_family
+
+    label = str(hop.get("software") or "").strip()
+    system = software_family(str(hop.get("reference") or ""))
+    if label and os_family_of(system) and not os_family_of(software_family(label)):
+        return system
+    return label
+
+
 def verified_products(decisions: Iterable[Any]) -> GateProducts:
     """The products and assets the version-verified hops of *decisions* name (pure)."""
+    affected: set[str] = set()
     labels: dict[str, bool] = {}
     cited: dict[str, dict[str, datetime | None]] = {}
     for decision in decisions:
@@ -103,15 +127,16 @@ def verified_products(decisions: Iterable[Any]) -> GateProducts:
             continue
         at = _aware(decision.get("decided_at"))
         for hop in _hops(decision):
-            label = str(hop.get("software") or "").strip()
-            if hop.get("version_verified") is not True or not label:
+            if hop.get("version_verified") is not True or not (label := _proved(hop)):
                 continue
+            if hop.get("version_basis") in _AFFECTED_VERSION:
+                affected.add(label)
             labels[label] = labels.get(label, False) or hop.get("version_basis") == _BELOW_FIX
             if asset := _key(hop.get("asset")):
                 held = cited.setdefault(asset, {})
                 known = held.get(label)
                 held[label] = max(known, at) if known and at else at or known
-    return GateProducts(labels, cited)
+    return GateProducts(labels, cited, frozenset(affected))
 
 
 async def of_case(db: AsyncSession, case: Any) -> GateProducts:
@@ -148,23 +173,35 @@ def fix_of(label: str, below_fix: bool, products: Iterable[tuple[str, str | list
     return pairs[0][1] if below_fix and len(pairs) == 1 else None
 
 
-def member_states(label: str, fixed: str | list[str] | None, rows: Iterable[Mapping[str, Any]]) -> dict[str, State]:
-    """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure)."""
+def member_states(
+    label: str,
+    fixed: str | list[str] | None,
+    rows: Iterable[Mapping[str, Any]],
+    flaw: Any = None,
+    *,
+    affected: bool = False,
+) -> dict[str, State]:
+    """Per asset name key, the state of the product the gate names *label*, as ``patch_product_states`` (pure).
+
+    #6757: with no fix known, the state ``defers`` to the member's other products, unless the gate proved the product
+    at an *affected* version: it then carries ``affected_no_fix``.
+    """
     from app.services import ctem_case_versions as versions
 
-    matching = [r for r in rows if versions.matches_case(label, r.get("vendor"), r.get("product"))]
+    matching = [r for r in rows if versions.row_matches(label, r)]
     packaged = {
         _key(r.get("name"))
         for r in versions.newest_readings(matching)
         if is_distribution_build(r.get("vendor"), r.get("version"))
     }
-    states = versions.patch_product_states(label, fixed, matching)
+    states = versions.patch_product_states(label, fixed, matching, flaw or versions.NO_FLAW)
     for name, state in states.items():
         seen = state["seen"]
         if name in packaged:
             seen["status"], seen["status_reason"] = "not_comparable", DISTRIBUTION_BUILD
         elif not seen.get("status"):
             seen["status"], seen["status_reason"] = "not_comparable", FIX_NOT_KNOWN_FOR_PRODUCT
+            seen["affected_no_fix" if affected else "defers"] = True
     return states
 
 
@@ -195,6 +232,26 @@ async def software_read_at(db: AsyncSession, organization_id: Any, asset_ids: It
     return {str(asset_id): at for asset_id, seen in rows.all() if (at := _aware(seen)) is not None}
 
 
+async def with_software_listed(db: AsyncSession, organization_id: Any, asset_ids: Iterable[str]) -> set[str]:
+    """The *asset_ids* the inventory lists any software on, dated or not (#6772).
+
+    :func:`software_read_at` answers when, and leaves out an asset whose software has no date: its software was
+    read all the same.
+    """
+    from app.models.organization_asset import OrganizationAssetSoftware as Soft
+
+    ids = [uuid.UUID(str(a)) for a in dict.fromkeys(asset_ids)]
+    if not ids:
+        return set()
+    listed = select(Soft.asset_id).where(Soft.organization_id == organization_id, Soft.asset_id == OrganizationAsset.id)
+    rows = await db.execute(
+        select(OrganizationAsset.id).where(
+            OrganizationAsset.organization_id == organization_id, OrganizationAsset.id.in_(ids), listed.exists()
+        )
+    )
+    return {str(asset_id) for (asset_id,) in rows.all()}
+
+
 async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: Iterable[str]) -> dict[str, set[str]]:
     """Per asset id, the product keys its source records list, the other place the gate reads a label from."""
     from app.models.organization_asset_record import OrganizationAssetRecord as Record
@@ -212,6 +269,15 @@ async def _listed_on_records(db: AsyncSession, organization_id: Any, asset_ids: 
     return out
 
 
+async def _asset_names(db: AsyncSession, organization_id: uuid.UUID, asset_ids: Iterable[str]) -> dict[str, str]:
+    asset = OrganizationAsset
+    wanted = [uuid.UUID(a) for a in asset_ids]
+    found = await db.execute(
+        select(asset.id, asset.name).where(asset.organization_id == organization_id, asset.id.in_(wanted))
+    )
+    return {str(asset_id): str(name or "") for asset_id, name in found.all()}
+
+
 async def read_on_members(
     db: AsyncSession,
     case: Any,
@@ -221,11 +287,15 @@ async def read_on_members(
     products: Iterable[tuple[str, str | list[str]]],
     plan: Iterable[str],
     seen: Iterable[str],
+    pinned: Mapping[str, str] | None = None,
+    flaw: Any = None,
 ) -> list[tuple[str, str | list[str] | None, dict[str, State]]]:
     """``(label, fix, states)`` of each product of *gate* on the members *names* of *case*.
 
     *products* is the case's fix map, *plan* the labels it was read under and *seen* the ids of the member assets
-    that read found a product on. Raises when the inventory cannot be read.
+    that read found a product on. *pinned* are the members a device id decided, by name, each with its asset (#6688).
+    *flaw* is what the sources state on the case (``ctem_case_versions.CaseFlaw``).
+    Raises when the inventory cannot be read.
     """
     from app.services import ctem_case_versions as versions
     from app.services.ctem_case_assets import lookup_names
@@ -238,7 +308,12 @@ async def read_on_members(
     if found is None:
         raise RuntimeError("the inventory names of the case's members could not be read")
     # A member is read under the name its asset has today; the answer keeps the name the case knows it by.
-    held = {name: hit for name in members if (hit := found[0].get(name[:300])) is not None}
+    held: dict[str, Mapping[str, Any]] = {
+        name: hit for name in members if (hit := found[0].get(name[:300])) is not None
+    }
+    if pinned:
+        named = await _asset_names(db, case.organization_id, pinned.values())
+        held.update({n: {"asset_id": a, "name": named[a]} for n, a in pinned.items() if n in members and a in named})
     if not held:
         return []
     # Two names of the case may be one asset: both get what is read on it.
@@ -257,20 +332,20 @@ async def read_on_members(
     for label in installed:
         rows = read[label]
         for row in rows:
-            if versions.matches_case(label, row.get("vendor"), row.get("product")):
+            if versions.row_matches(label, row):
                 found_on.setdefault(str(row.get("asset_id")), set()).add(label)
         kept = [
             {**row, "name": name}
             for row in rows
-            if not (
-                str(row.get("asset_id")) in already
-                and any(versions.matches_case(known, row.get("vendor"), row.get("product")) for known in covered)
-            )
+            if not (str(row.get("asset_id")) in already and any(versions.row_matches(known, row) for known in covered))
             for name in member_of.get(str(row.get("asset_id")), ())
         ]
         fixed = fix_of(label, gate.labels[label], pairs)
-        if states := await asyncio.to_thread(member_states, label, fixed, kept):
+        affected = label in gate.affected
+        if states := await asyncio.to_thread(member_states, label, fixed, kept, flaw, affected=affected):
             out.append((label, fixed, states))
+    # #6757: the products that have a fix first, so one that only defers never dates nor decides before them.
+    out.sort(key=lambda read_one: read_one[1] is None)
     already |= {str(state["seen"]["asset_id"]) for _label, _fixed, states in out for state in states.values()}
     lost: dict[str, dict[str, datetime | None]] = {}
     for name, hit in held.items():
@@ -312,7 +387,7 @@ def as_answer(states: Mapping[str, State]) -> dict[str, Any]:
     for state in states.values():
         seen = state["seen"]
         asset = str(seen["asset_id"])
-        devices[asset] = {k: seen.get(k) for k in ("versions", "status", "sources", "also_reported")}
+        devices[asset] = {k: seen.get(k) for k in ("versions", "status", "sources", "also_reported", "defers")}
         for version in seen["versions"]:
             row = rows.setdefault(
                 (version, seen.get("platform"), seen["status"]),

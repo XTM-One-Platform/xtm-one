@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -158,6 +159,9 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
     async def live(*_a: Any, **_kw: Any) -> set[str]:
         return set()
 
+    async def software_known(_db: Any, _case: Any, asset_ids: Any) -> set[str]:
+        return set(asset_ids)
+
     class _Rows:
         def __init__(self, rows: list[Any]) -> None:
             self._rows = rows
@@ -179,13 +183,22 @@ async def test_the_close_pass_keeps_open_a_case_with_three_findings_open_at_defe
         # The findings behind the signals, then the replaced EDR records among them (#6688): none.
         return _Rows([_open(n) for n in OPEN] if "FROM exposure_findings" in str(query) else [])
 
+    @asynccontextmanager
+    async def nested() -> Any:
+        yield
+
+    async def no_other_name(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(case_assets, "matches_of_names", no_other_name)
     monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda s: [str(s.subject_ref).lower()])
     monkeypatch.setattr(versions, "assets_for_case", assets_for_case)
     monkeypatch.setattr(case_assets, "resolve_named_rows", nothing)
     monkeypatch.setattr(case_assets, "mark_inventory_rows", lambda rows: rows)
     monkeypatch.setattr(close, "_last_seen", last_seen)
     monkeypatch.setattr(close, "_live_assets", live)
-    db: Any = SimpleNamespace(execute=execute)
+    monkeypatch.setattr(versions, "assets_with_known_software", software_known)
+    db: Any = SimpleNamespace(execute=execute, begin_nested=nested)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
     verdicts = await close.decide_case(db, case, signals, now=NOW, stale_days=30)
     by_name = {v.name: v.verdict for v in verdicts}

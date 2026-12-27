@@ -18,7 +18,8 @@ name was found to be (``same``, ``apart``). Its ``to_value`` is empty while a co
 also takes the members a sighting had changed before this rule.
 
 Only a decision about a flaw or its fix is read (``compares_devices``), and only when the flaw or the software is the
-subject of the signal: one whose subject is the device itself never changes device. The caller commits.
+subject of the signal: one whose subject is the device itself never changes device. The member of an open case follows
+:mod:`app.services.ctem_open_devices` (#6739). The caller commits.
 """
 
 from __future__ import annotations
@@ -67,14 +68,16 @@ _REMEMBERED = 2000
 
 @dataclass(frozen=True)
 class Placement:
-    """Where a sighting of a member of a closed case goes.
+    """Where a sighting of a member of a case goes.
 
     *own*: the sighting to record instead, under its own key. Else the member is updated, its devices kept;
-    *waiting* are the names it takes beside them until the inventory can be read.
+    *waiting* are the names it takes beside them until the inventory can be read. *some*: the sighting speaks for
+    some of the devices the member names, so the running version it states is not the one of the others (#6739).
     """
 
     own: SignalInput | None = None
     waiting: frozenset[str] = frozenset()
+    some: bool = False
 
 
 def own_key(row: Any) -> str:
@@ -185,20 +188,29 @@ def _remembered(event: Any) -> tuple[list[str], list[str]]:
 
 
 async def place(
-    db: AsyncSession, signal_id: uuid.UUID, case_id: uuid.UUID, held: Any, clean: SignalInput, *, at: datetime
+    db: AsyncSession,
+    signal_id: uuid.UUID,
+    case_id: uuid.UUID,
+    held: Any,
+    clean: SignalInput,
+    *,
+    at: datetime,
+    claims: bool = False,
 ) -> Placement | None:
     """Where the sighting *clean* of the signal *signal_id*, a member of *case_id*, goes; ``None``: as any other.
 
-    *held* is the evidence of the signal. The caller holds the row lock. Reads nothing when both name the same.
+    *held* is the evidence of the signal; *claims*: the sighting is a changed claim, which takes the member out of a
+    closed case (#6416). The caller holds the row lock. Reads nothing when both name the same.
     """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.ctem_accepted_device import signal_sides
+    from app.services.ctem_open_devices import place_open
 
     if clean.subject_kind not in _SUBJECTS or _named(clean.evidence) == _named(held or {}):
         return None
     state = await db.scalar(select(CtemCase.state).where(CtemCase.id == case_id))
-    if state is None or state in OPEN_STATES:
+    if state is None or (claims and state not in OPEN_STATES):
         return None
     case = await db.get(CtemCase, case_id)
     row = await db.get(CtemSignal, signal_id, populate_existing=True)
@@ -207,6 +219,8 @@ async def place(
     fix = loop.fix_of(row)
     if not compares_devices(row, fix.key):
         return None
+    if state in OPEN_STATES:
+        return await place_open(db, row, clean, at=at)
     seen = named_devices(clean.subject_kind, clean.subject_ref, clean.evidence)
     known = named_devices(row.subject_kind, row.subject_ref, row.evidence, row.decision)
     event = await _record_of(db, case, row)

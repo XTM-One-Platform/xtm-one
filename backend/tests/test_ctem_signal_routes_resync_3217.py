@@ -25,7 +25,7 @@ class _Source:
 
     async def __call__(self, *, progress: Any, on_counts: Any, skip: Any = (), **_kw: Any) -> dict[str, Any]:
         routes: dict[str, Any] = {}
-        for key in resync.ROUTE_KEYS:
+        for key in resync.route_keys():
             if key in set(skip or ()):
                 continue
             counts = {"read": 3, "recorded": 3, "errors": []}
@@ -39,7 +39,7 @@ class _Source:
 def test_the_plan_skips_every_route_but_the_chosen_ones() -> None:
     planned = purge.routes_plan(["openaev_findings"])
     assert planned["routes"] == ["openaev_findings"]
-    assert set(planned["skip"]) == set(resync.ROUTE_KEYS) - {"openaev_findings"}
+    assert set(planned["skip"]) == set(resync.route_keys()) - {"openaev_findings"}
     assert "openaev_findings" in planned["spans"]
 
 

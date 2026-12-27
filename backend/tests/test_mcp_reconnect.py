@@ -160,7 +160,7 @@ class _Server:
 
     async def start(self) -> None:
         self.faults = _Faults(self._app())
-        config = uvicorn.Config(self.faults, host="127.0.0.1", port=self.port, log_level="critical", lifespan="on")
+        config = uvicorn.Config(self.faults, host="127.0.0.1", port=self.port, log_config=None, lifespan="on")
         self._uvicorn = uvicorn.Server(config)
         self._task = asyncio.create_task(self._uvicorn.serve())
         async with asyncio.timeout(10):
@@ -531,7 +531,7 @@ async def test_a_stdio_server_whose_process_ends_is_started_again(tmp_path, monk
         second = await _pid()
         assert second != first
     for pid in (first, second):
-        with contextlib.suppress(FileNotFoundError):
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
             state = await anyio.Path(f"/proc/{pid}/stat").read_text()
             assert state.rsplit(")", 1)[1].split()[0] == "Z"
 

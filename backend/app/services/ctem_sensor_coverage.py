@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Blind spots of the EDR fleet: inventory devices no sensor reports (#3927 slice 4b).
 
-The EDR sources of the inventory (Defender for Endpoint, CrowdStrike Falcon, SentinelOne,
-Tanium) write one record per device their sensor reports, with its ``last_seen_at``. A host
+The EDR sources of the inventory (every source the integration catalog types ``edr``, :func:`edr_sources`)
+write one record per device their sensor reports, with its ``last_seen_at``. A host
 of the inventory that none of them reports is a device the estate cannot see from the
 inside: its vulnerabilities, its alerts and its containment all depend on a sensor that is
 not there. This evaluation records one ``blind_spot`` signal per such device:
@@ -43,14 +43,14 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import source_types
+
 logger = logging.getLogger(__name__)
 
 #: The source of this evaluation in ``ctem_signal_sources.PATH_SOURCES``.
 PROVIDER = "xtm_one"
 KIND = "pass"
 PATH = "blind_spot"
-#: The inventory sources whose records are a sensor reporting the device.
-EDR_SOURCES: tuple[str, ...] = ("defender", "crowdstrike", "sentinelone", "tanium")
 #: The asset category of a device that carries a sensor (OpenAEV's taxonomy).
 DEVICE_CATEGORY = "host"
 #: Device records one evaluation reads at most; the rest is counted as ``truncated``.
@@ -66,6 +66,11 @@ _NAME_BOUND_KINDS: frozenset[str] = frozenset({"ip", "name"})
 #: #6616: how long an EDR's old record of a device may still check in once its new one is in the inventory (a
 #: sync's delay); longer than that, the two records are two machines sharing an id (a clone), not one replaced.
 REPLACED_WITHIN = timedelta(days=1)
+
+
+def edr_sources() -> tuple[str, ...]:
+    """The inventory sources whose records are a sensor reporting the device: every source declared an EDR."""
+    return source_types.sources_typed(source_types.EDR)
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -197,6 +202,7 @@ def findings(
     for a :func:`replacing_match` (#6616), else ``sensor_silent``.
     """
     limit = now - timedelta(days=stale_days)
+    sensors = edr_sources()
     evidence: dict[str, Any]
     judged = done if done is not None else set()
     out: list[tuple[Any, str, dict[str, Any]]] = []
@@ -205,7 +211,7 @@ def findings(
         if key in judged:
             continue
         judged.add(key)
-        if str(record.source or "").lower() in EDR_SOURCES:
+        if str(record.source or "").lower() in sensors:
             # The device's freshest EDR activity (another sensor of the device may report), else the record's own.
             own, own_silent = sensor_activity(getattr(record, "fields", None), record.last_seen_at)
             value = sensor_seen.get(key, SILENT if own_silent and own is None else own)
@@ -221,7 +227,7 @@ def findings(
                 # #6395: the device's sensor reports under another asset the identity engine kept apart.
                 out.append((record, MERGE_CANDIDATE, merge_evidence(record, match)))
                 continue
-            out.append((record, "no_sensor", {"sensors": list(EDR_SOURCES)}))
+            out.append((record, "no_sensor", {"sensors": list(sensors)}))
             continue
         if (quiet or (seen is not None and seen < limit)) and record.asset_id:
             match = replacing_match((matches or {}).get(key), limit)
@@ -278,7 +284,7 @@ async def _edr_present(db: AsyncSession, organization_id: uuid.UUID) -> bool:
             select(OrganizationAssetRecord.id)
             .where(
                 OrganizationAssetRecord.organization_id == organization_id,
-                func.lower(OrganizationAssetRecord.source).in_(EDR_SOURCES),
+                func.lower(OrganizationAssetRecord.source).in_(edr_sources()),
             )
             .limit(1)
         )
@@ -316,7 +322,7 @@ async def _sensor_seen(db: AsyncSession, organization_id: uuid.UUID, records: li
             ).where(
                 OrganizationAssetRecord.organization_id == organization_id,
                 OrganizationAssetRecord.asset_id.in_(asset_ids),
-                func.lower(OrganizationAssetRecord.source).in_(EDR_SOURCES),
+                func.lower(OrganizationAssetRecord.source).in_(edr_sources()),
             )
         )
     ).all()
@@ -377,6 +383,7 @@ async def _settled(
     from app.models.organization_profile import OrganizationContextSync
     from app.services.inventory.rows import name_key
 
+    sensors = edr_sources()
     names = sorted({name_key(r.name) for r, _d, _e in found if r.name})
     try:
         latest: dict[str, tuple[datetime, bool]] = {}
@@ -404,7 +411,7 @@ async def _settled(
                 source = str(facts.get("source") or "").lower()
                 # The record's own source id (``external_id``) is what a person excludes from a sync: a
                 # signal written before it was kept in the evidence cannot prove an exclusion.
-                if source in EDR_SOURCES and facts.get("record_id") and facts.get("external_id"):
+                if source in sensors and facts.get("record_id") and facts.get("external_id"):
                     edr_refs.setdefault(subject, set()).add(
                         (source, str(facts["record_id"]), str(facts["external_id"]))
                     )
@@ -502,12 +509,13 @@ async def replacing_sensors(
     }
     if not found:
         return {}
+    sensors = edr_sources()
     ids = {key.removeprefix("asset:") for key in found} | {m["asset_id"] for kept in found.values() for m in kept}
     rows = await db.execute(
         select(Rec.asset_id, func.lower(Rec.source), Rec.last_seen_at, Rec.created_at).where(
             Rec.organization_id == organization_id,
             Rec.asset_id.in_([uuid.UUID(i) for i in sorted(ids)]),
-            func.lower(Rec.source).in_(EDR_SOURCES),
+            func.lower(Rec.source).in_(sensors),
         )
     )
     check_in: dict[tuple[str, str], datetime | None] = {}
@@ -522,7 +530,7 @@ async def replacing_sensors(
         for match in kept:
             match["shared"] = [
                 (check_in[(own, source)], since[(match["asset_id"], source)])
-                for source in EDR_SOURCES
+                for source in sensors
                 if (own, source) in check_in and (match["asset_id"], source) in since
             ]
     return found
@@ -583,7 +591,7 @@ async def match_sensors(
             ).where(
                 OrganizationAssetRecord.organization_id == organization_id,
                 OrganizationAssetRecord.asset_id.in_([other_id for other_id, _n in by_key.values()]),
-                func.lower(OrganizationAssetRecord.source).in_(EDR_SOURCES),
+                func.lower(OrganizationAssetRecord.source).in_(edr_sources()),
             )
         )
     ).all()
@@ -616,11 +624,12 @@ async def match_sensors(
 
 def _unsensored(records: list[Any], sensor_seen: dict[str, datetime | None]) -> list[uuid.UUID]:
     """#6395: the canonical assets of the non-EDR *records* no EDR record of their own reports."""
+    sensors = edr_sources()
     return list(
         {
             r.asset_id
             for r in records
-            if r.asset_id and str(r.source or "").lower() not in EDR_SOURCES and device_key(r) not in sensor_seen
+            if r.asset_id and str(r.source or "").lower() not in sensors and device_key(r) not in sensor_seen
         }
     )
 

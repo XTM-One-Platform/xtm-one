@@ -10,8 +10,12 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import ticketing as gh_tk
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.jira._common import markdown_to_adf
+from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
@@ -79,7 +83,7 @@ def test_a_bracketed_case_title_keeps_its_link_on_every_tracker() -> None:
     # Jira: one link mark whose text is the title as written.
     assert (BRACKETED, url) in _link_texts(markdown_to_adf(text))
     # ServiceNow: the title then the URL, no escape left.
-    plain = tk.markdown_to_plain(text)
+    plain = contract.markdown_to_plain(text)
     assert f"{BRACKETED}: {url}" in plain and "\\[" not in plain
 
 
@@ -105,7 +109,7 @@ def test_the_text_around_and_between_links_survives_in_adf() -> None:
 
 
 def test_the_cut_sentence_is_its_own_paragraph(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(tk.DESCRIPTION_LIMITS, "jira", 1500)
+    monkeypatch.setattr(contract.ticketing_provider("jira"), "description_limit", 1500)
     case = _case()
     draft = tk.draft_of(
         case,
@@ -250,6 +254,6 @@ async def test_an_adapter_without_rewrite_is_left_as_it_is() -> None:
 
 
 def test_every_tracker_adapter_can_rewrite_the_body() -> None:
-    assert callable(getattr(tk.JiraAdapter, "rewrite_body", None))
-    assert callable(getattr(tk.ServiceNowAdapter, "rewrite_body", None))
-    assert callable(getattr(tt.GitHubIssuesAdapter, "rewrite_body", None))
+    assert callable(getattr(jira_tk.JiraAdapter, "rewrite_body", None))
+    assert callable(getattr(sn_tk.ServiceNowAdapter, "rewrite_body", None))
+    assert callable(getattr(gh_tk.GitHubIssuesAdapter, "rewrite_body", None))

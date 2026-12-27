@@ -76,7 +76,6 @@ describe("organization profile form", () => {
         internet_exposure_required: true,
         min_primary_asset_criticality: "",
         exclusions: [],
-        accepted_risks: [{ subject: "CVE-2024-1", scope: "", owner: "CISO", expires_on: "2027-01-31", reason: "" }],
       },
       enterprise_knowledge: [{ knowledge_base_id: "kb-1", label: "SOPs", kind: "sop" }],
     };

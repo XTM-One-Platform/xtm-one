@@ -167,7 +167,7 @@ def test_the_built_spa_boots_under_the_prefix_with_every_request_under_it(base_p
     monkeypatch.setattr(settings, "frontend_url", base_url)
 
     server = uvicorn.Server(
-        uvicorn.Config(_build_app(base_path, base_url), host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.Config(_build_app(base_path, base_url), host="127.0.0.1", port=port, log_config=None)
     )
     threading.Thread(target=server.run, daemon=True).start()
     try:

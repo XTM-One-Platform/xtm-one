@@ -10,6 +10,8 @@ from typing import Any
 import pytest
 
 from app.core.config import settings
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_signal_resync import NOW, _one_source, _Session
 
@@ -148,13 +150,13 @@ async def test_the_sources_are_read_at_the_same_time_and_each_reports_once(monke
 
     async def _world(sessions: Any, *, windows: Any, on_route: Any = None, **_kw: Any) -> dict[str, Any]:
         await asyncio.wait_for(pir_done.wait(), 2)
-        counts = {**resync._route("vulnerability", windows), "read": 3, "recorded": 3}
+        counts = {**resync.route_counts("vulnerability", windows), "read": 3, "recorded": 3}
         await on_route("vulnerability", counts)
         return {"vulnerability": counts}
 
     async def _pir(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         pir_done.set()
-        return {**resync._route("pir", windows), "read": 2, "recorded": 2}
+        return {**resync.route_counts("pir", windows), "read": 2, "recorded": 2}
 
     async def _nothing(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         return {"read": 0, "recorded": 0, "errors": []}
@@ -164,8 +166,10 @@ async def test_the_sources_are_read_at_the_same_time_and_each_reports_once(monke
 
     monkeypatch.setattr(resync, "resync_world", _world)
     monkeypatch.setattr(resync, "resync_pir", _pir)
-    for name in ("resync_third_party", "resync_aikido", "resync_github", "resync_openaev_findings"):
+    for name in ("resync_third_party", "resync_openaev_findings"):
         monkeypatch.setattr(resync, name, _nothing)
+    for source in (aikido_resync, github_resync):
+        monkeypatch.setattr(source, "resync_signals", _nothing)
     monkeypatch.setattr(resync, "resync_passes", _empty)
     monkeypatch.setattr(resync, "by_trigger_path", _empty)
     reports: list[tuple[str, int]] = []

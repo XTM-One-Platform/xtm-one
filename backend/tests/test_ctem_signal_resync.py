@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 
@@ -106,7 +108,7 @@ def test_a_bad_window_is_refused(raw: dict[str, Any]) -> None:
 def test_a_route_the_resync_does_not_read_offers_no_window() -> None:
     # UX round 1 of #2590 (B3): an unlisted route is drawn read-only with its reason, never as a field.
     described = {r["key"]: r for r in resync.describe_windows()}
-    for key in resync.UNLISTED:
+    for key in resync.unlisted():
         assert described[key]["windowed"] is False and described[key]["note"]
         assert key not in resync.default_windows()
     assert all(r["note"] is None for r in described.values() if r["windowed"])
@@ -282,10 +284,10 @@ async def test_no_selected_pir_skips_the_route_with_its_reason(monkeypatch: pyte
 
 def test_an_inside_item_outside_the_window_is_left_and_an_undated_one_kept() -> None:
     since = datetime(2026, 11, 1, tzinfo=UTC)
-    assert resync._in_window({"created_at": "2026-11-20T00:00:00Z"}, since, ("created_at",))
-    assert not resync._in_window({"created_at": "2026-10-20T00:00:00Z"}, since, ("created_at",))
-    assert resync._in_window({}, since, ("created_at",))
-    assert resync._in_window({"created_at": "2020-01-01T00:00:00Z"}, None, ("created_at",))
+    assert resync.in_window({"created_at": "2026-11-20T00:00:00Z"}, since, ("created_at",))
+    assert not resync.in_window({"created_at": "2026-10-20T00:00:00Z"}, since, ("created_at",))
+    assert resync.in_window({}, since, ("created_at",))
+    assert resync.in_window({"created_at": "2020-01-01T00:00:00Z"}, None, ("created_at",))
 
 
 async def test_github_organizations_pair_each_login_with_its_own_type(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,8 +302,8 @@ async def test_github_organizations_pair_each_login_with_its_own_type(monkeypatc
         return {"installations": installs}
 
     monkeypatch.setattr("app.services.vault.reveal_json_field", _reveal)
-    assert await resync.github_organizations(SimpleNamespace(extra_config_enc="x")) == ["zeta-org"]
-    assert await resync.github_organizations(SimpleNamespace(extra_config_enc=None)) == []
+    assert await github_resync.organizations(SimpleNamespace(extra_config_enc="x")) == ["zeta-org"]
+    assert await github_resync.organizations(SimpleNamespace(extra_config_enc=None)) == []
 
 
 def test_a_pass_says_why_it_raised_nothing() -> None:
@@ -356,12 +358,12 @@ async def test_the_step_reports_every_route_and_survives_a_failed_one(monkeypatc
     def _route(key: str, recorded: int) -> Any:
         async def _run(sessions: Any, *, windows: Any, **kw: Any) -> dict[str, Any]:
             actors[key] = kw.get("actor_id")
-            return {**resync._route(key, windows), "read": recorded, "recorded": recorded}
+            return {**resync.route_counts(key, windows), "read": recorded, "recorded": recorded}
 
         return _run
 
     async def _world(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
-        return {"vulnerability": {**resync._route("vulnerability", windows), "recorded": 4}}
+        return {"vulnerability": {**resync.route_counts("vulnerability", windows), "recorded": 4}}
 
     async def _boom(sessions: Any, *, windows: Any, **kw: Any) -> dict[str, Any]:
         raise RuntimeError("Aikido 503")
@@ -375,8 +377,8 @@ async def test_the_step_reports_every_route_and_survives_a_failed_one(monkeypatc
     monkeypatch.setattr(resync, "resync_world", _world)
     monkeypatch.setattr(resync, "resync_pir", _route("pir", 1))
     monkeypatch.setattr(resync, "resync_third_party", _route("third_party", 0))
-    monkeypatch.setattr(resync, "resync_aikido", _boom)
-    monkeypatch.setattr(resync, "resync_github", _route("github", 5))
+    monkeypatch.setattr(aikido_resync, "resync_signals", _boom)
+    monkeypatch.setattr(github_resync, "resync_signals", _route("github", 5))
     monkeypatch.setattr(resync, "resync_openaev_findings", _route("openaev_findings", 3))
     monkeypatch.setattr(resync, "resync_passes", _passes)
     monkeypatch.setattr(resync, "by_trigger_path", _by_path)

@@ -9,14 +9,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from types import SimpleNamespace
 
+import pytest
+
+from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.sandbox_workspace import commands, jobs
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
 from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
+from app.services.turn_checkpoint import ResumedWork, in_flight_calls, resume_note
+from app.tools.agent_loop import run_agent_loop
+from app.tools.base import ToolCall, ToolDefinition, ToolResult
 from tests import test_sandbox_run_command as run_command_tests
+from tests.test_turn_resume_in_flight_repeat import _round
 
 _resolve = run_command_tests._resolve
 #: The fake OpenSandbox API of the run-command tests: a real detached process per command.
@@ -146,8 +154,6 @@ async def test_the_result_is_saved_before_the_held_run_is_cleared(api, monkeypat
 
 async def test_a_saved_result_older_than_an_edit_of_the_checkout_lets_the_repeat_run(api, monkeypatch):
     """A resumed attempt edited the tree after the run ended: the repeat runs on the new tree, never the stale result (#11764)."""
-    import time
-
     scope, store = _scope(), MemoryWorkspaceStore()
     workspace = _worker(scope, store)
     await workspace.put_tree([("co/.xtm-one/checks.toml", b'[check.quick]\nargv = ["python", "-c", "print(1)"]\n')])
@@ -164,6 +170,239 @@ async def test_a_saved_result_older_than_an_edit_of_the_checkout_lets_the_repeat
     # An edit of the checkout after the run ended: the repeat runs.
     await resumed.put_bytes("co/app.py", b"print(2)\n", mtime=time.time() + 60)
     assert await jobs.landed(_worker(scope, store), arguments) is False
+
+
+QUICK = {"checkout": "co", "check": "quick"}
+FREE = {"checkout": "co", "argv": ["python", "-c", "print(1)"]}
+#: A check that rewrites a file of the checkout and adds one, as a formatter or a generator does.
+_REWRITES = "open('a.py', 'w').write('formatted'); open('made.txt', 'w').write('x'); print('rewrote')"
+
+
+def _checks(script: str, name: str = "quick") -> tuple[str, bytes]:
+    return "co/.xtm-one/checks.toml", f'[check.{name}]\nargv = ["python", "-c", {json.dumps(script)}]\n'.encode()
+
+
+def _launched(api) -> int:
+    return sum(len(container.launched) for container in api.containers.values())
+
+
+async def _ended(api, monkeypatch, script: str = "print(1)", arguments: dict = QUICK) -> WorkspaceSession:
+    """A resumed worker's session after a check of an unchanged checkout ended: its saved result answers a repeat."""
+    scope, store = _scope(), MemoryWorkspaceStore()
+    workspace = _worker(scope, store)
+    old = time.time() - 3600
+    await workspace.put_tree([_checks(script)])
+    await workspace.put_bytes("co/a.py", b"a\n", mtime=old)
+    await workspace.put_bytes("co/b.py", b"b\n", mtime=old)
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    if arguments.get("argv"):
+        command = await _resolve(workspace, argv=arguments["argv"], allow_argv=True)
+        with jobs.bound(arguments):
+            done = await commands.run_with_fallback(command, workspace=workspace, sandbox_api=api)
+    else:
+        done = await _call(workspace, arguments, api)
+    assert done.exit_code == 0, done.text
+    resumed = _worker(scope, store)
+    assert isinstance(await jobs.landed(resumed, arguments), str), "unchanged files: the saved result answers"
+    return resumed
+
+
+async def test_a_deleted_or_moved_file_lets_the_repeat_run(api, monkeypatch):
+    """Neither leaves a newer date behind: the content of the checkout is compared, not its dates (#6767)."""
+    workspace = await _ended(api, monkeypatch)
+    entry, data = await workspace.get_bytes("co/a.py")
+    await workspace.remove(["co/a.py"])
+    assert await jobs.landed(workspace, QUICK) is False, "deleted"
+    await workspace.put_bytes("co/moved.py", data, mtime=entry.mtime)
+    assert await jobs.landed(workspace, QUICK) is False, "moved with its date"
+    # The files are those of the run again, whatever their dates: its result answers.
+    await workspace.remove(["co/moved.py"])
+    await workspace.put_bytes("co/a.py", data, mtime=time.time() + 60)
+    assert isinstance(await jobs.landed(workspace, QUICK), str)
+
+
+async def test_an_edit_made_while_the_check_ran_lets_the_repeat_run(api, monkeypatch):
+    """The run is collected by a poll after the edit: its end is newer than the edit, its tree is not."""
+    scope, store = _scope(), MemoryWorkspaceStore()
+    workspace = _worker(scope, store)
+    await workspace.put_tree([_checks("import time; time.sleep(1.5); print('done')")])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    cut = await _call(workspace, QUICK, api)
+    assert cut.running
+    resumed = _worker(scope, store)
+    await resumed.put_bytes("co/a.py", b"edited\n", mtime=time.time())
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    polled = await commands.poll_run(cut.run_id, workspace=resumed, sandbox_api=api)
+    assert polled.exit_code == 0, polled.text
+    assert await jobs.landed(resumed, QUICK) is False
+
+
+async def test_a_check_that_rewrites_files_is_not_run_twice_after_a_resume(api, monkeypatch):
+    """Its own outputs are part of the tree its result is for; an edit after them is not."""
+    workspace = await _ended(api, monkeypatch, _REWRITES)
+    assert (await workspace.get_bytes("co/a.py"))[1] == b"formatted"
+    assert _launched(api) == 1
+    await workspace.put_bytes("co/made.txt", b"edited", mtime=0.0)
+    assert await jobs.landed(workspace, QUICK) is False
+
+
+async def test_a_worker_lost_after_saving_the_files_of_a_check_still_gets_one_execution(api, monkeypatch):
+    """The files were saved, the result was not: the held run's own outputs are not an edit, the repeat collects it."""
+    scope, store = _scope(), MemoryWorkspaceStore()
+    workspace = _worker(scope, store)
+    await workspace.put_tree([_checks(_REWRITES), ("co/a.py", b"a\n")])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+
+    async def worker_lost(*_a, **_k):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as cut:
+        cut.setattr(commands, "_save_run", worker_lost)
+        with pytest.raises(asyncio.CancelledError):
+            await _call(workspace, QUICK, api)
+    resumed = _worker(scope, store)
+    assert (await resumed.get_bytes("co/a.py"))[1] == b"formatted"
+    repeat = await _call(resumed, QUICK, api)
+    assert repeat.exit_code == 0 and "rewrote" in repeat.text, repeat.text
+    assert _launched(api) == 1
+
+
+async def test_a_file_deleted_while_the_run_is_held_starts_the_check_again(api, monkeypatch):
+    scope, store = _scope(), MemoryWorkspaceStore()
+    workspace = _worker(scope, store)
+    script = "import os, time; time.sleep(1); print('a is there' if os.path.exists('a.py') else 'a is gone')"
+    await workspace.put_tree([_checks(script), ("co/a.py", b"a\n")])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    cut = await _call(workspace, QUICK, api)
+    assert cut.running
+    resumed = _worker(scope, store)
+    await resumed.remove(["co/a.py"])
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 30.0)
+    repeat = await _call(resumed, QUICK, api)
+    assert repeat.run_id != cut.run_id and "a is gone" in repeat.text, repeat.text
+    assert _launched(api) == 2
+
+
+async def _drop_saved_tree(workspace: WorkspaceSession, arguments: dict) -> None:
+    """Rewrite the run's record as one saved before trees were recorded."""
+    job = jobs.job_of(await workspace.latest_kernel_state(), jobs.job_key(arguments))
+    path = f".xtm/runs/{job['run_id']}/run.json"
+    meta = json.loads((await workspace.get_bytes(path))[1])
+    meta.pop("tree")
+    await workspace.put_bytes(path, json.dumps(meta).encode(), mtime=time.time())
+
+
+async def test_a_result_whose_files_cannot_be_compared_is_never_given_as_this_trees(api, monkeypatch):
+    """A check runs again; a free command may have effects, so its repeat is held back once, not run unseen."""
+    for arguments, verdict in ((QUICK, False), (FREE, None)):
+        workspace = await _ended(api, monkeypatch, arguments=arguments)
+        entries = workspace.entries
+
+        async def unreadable(**_kwargs):
+            raise RuntimeError("storage")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(workspace, "entries", unreadable)
+            assert await jobs.landed(workspace, arguments) is verdict
+        assert workspace.entries == entries
+        await _drop_saved_tree(workspace, arguments)
+        assert await jobs.landed(workspace, arguments) is verdict
+
+
+async def test_a_held_run_whose_files_cannot_be_compared(api, monkeypatch):
+    """Held by its container with no tree recorded: a check starts anew, a free command is waited for and says so."""
+    monkeypatch.setattr(commands, "wait_budget", lambda *_a: 0.2)
+    script = "import time; time.sleep(1); print('done')"
+    for free in (False, True):
+        workspace = _worker(_scope(), MemoryWorkspaceStore())
+        await workspace.put_tree([_checks(script)])
+        asked = {"argv": ["python", "-c", script], "allow_argv": True} if free else {"check": "quick"}
+        command = await _resolve(workspace, **asked)
+        before = _launched(api)
+        cut = await commands.run_command(command, workspace=workspace, sandbox_api=api)
+        assert cut.running, cut.text
+
+        def drop(state: dict) -> dict:
+            for held in state["commands"].values():
+                held["run"].pop("tree")
+            return state
+
+        await workspace.update_kernel_state(drop)
+        with monkeypatch.context() as longer:
+            longer.setattr(commands, "wait_budget", lambda *_a: 30.0)
+            repeat = await commands.run_command(command, workspace=workspace, sandbox_api=api)
+        assert repeat.exit_code == 0, repeat.text
+        assert (repeat.run_id == cut.run_id) is free
+        assert _launched(api) - before == (1 if free else 2)
+        assert ("could not be compared" in repeat.text) is free
+
+
+def test_the_digest_covers_the_checkout_alone():
+    def tree(**changed: str) -> dict:
+        files = {"co/.xtm-checkout": "r", "co/a.py": "1", "co/sub/.xtm-checkout": "r", "co/sub/b.py": "1", "x.py": "1"}
+        files |= {".xtm/runs/r/run.json": "1"}
+        return {path: SimpleNamespace(sha256=sha) for path, sha in {**files, **changed}.items()}
+
+    digest = jobs.tree_digest(tree(), "co")
+    assert jobs.tree_digest(tree(**{"co/a.py": "2"}), "co") != digest
+    # Another checkout, nested or not, and the run records are not the checkout's files.
+    for other in ("co/sub/b.py", "x.py", ".xtm/runs/r/run.json"):
+        assert jobs.tree_digest(tree(**{other: "2"}), "co") == digest, other
+    whole = jobs.tree_digest(tree(), "")
+    assert jobs.tree_digest(tree(**{"x.py": "2"}), "") != whole
+    assert jobs.tree_digest(tree(**{".xtm/runs/r/run.json": "2"}), "") == whole
+
+
+@pytest.mark.parametrize("edits", [False, True])
+async def test_the_loop_runs_a_check_again_when_the_turn_changed_the_files_after_the_resume(api, monkeypatch, edits):
+    """Through the loop with the real probe: unchanged files are answered from the saved result, edited ones run."""
+    workspace = await _ended(api, monkeypatch)
+    ran: list[str] = []
+    steps = [("edit", {}), ("run_check", QUICK)] if edits else [("run_check", QUICK)]
+
+    class _Executor:
+        async def execute_tool(self, call):
+            ran.append(call.name)
+            if call.name == "edit":
+                await workspace.put_bytes("co/a.py", b"edited\n", mtime=time.time())
+            return ToolResult(tool_call_id=call.id, content="ok")
+
+    class _Model(BaseLLMProvider):
+        """Takes *steps* (the edit first, then the interrupted check again), then ends."""
+
+        provider_name = "scripted"
+        calls = 0
+
+        async def chat(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls > len(steps):
+                return ChatResponse(content="done", model="m")
+            name, arguments = steps[self.calls - 1]
+            call = ToolCall(id=f"c{self.calls}", name=name, arguments=dict(arguments))
+            return ChatResponse(content="", model="m", tool_calls=[call])
+
+        async def embed(self, texts, **kwargs):
+            raise NotImplementedError
+
+        async def list_models(self):
+            return ["m"]
+
+    async def probe(arguments):
+        return await jobs.landed(workspace, arguments)
+
+    tools = [
+        ToolDefinition(name="edit", description="e"),
+        ToolDefinition(name="run_check", description="c", landed_probe=probe, recheck_after_write=True),
+    ]
+    note = resume_note(ResumedWork(found=True, in_flight=in_flight_calls(_round("b", "run_check", None, **QUICK))))
+    assert note is not None
+    messages = [ChatMessage(role="system", content="s"), ChatMessage(role="user", content="go"), note]
+    await run_agent_loop(llm=_Model(), messages=messages, tools=tools, executor=_Executor(), max_iterations=6)
+    assert "holds for the files as they were at this resume" in note.content
+    assert "do not create it again" not in note.content
+    answer = next(m for m in messages if m.role == "tool" and m.name == "run_check")
+    assert ran == (["edit", "run_check"] if edits else [])
+    assert answer.not_run == (None if edits else "in_flight_landed")
 
 
 async def test_no_job_or_a_lost_run_lets_the_repeat_run(api, monkeypatch):

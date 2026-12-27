@@ -16,9 +16,12 @@ from typing import Any, cast
 
 import pytest
 
+from app.integrations.providers.github import ticketing as gh_tk
+from app.integrations.providers.jira import ticketing as jira_tk
+from app.integrations.providers.servicenow import ticketing as sn_tk
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
-from app.services import ctem_ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticket_leave_shared_6692 import (  # noqa: F401 (world is a fixture)
     BASE,
@@ -318,7 +321,7 @@ async def test_a_long_title_is_cut_to_the_tracker_and_written_once(world: World,
     assert len(world.issue.title) <= 160 and world.issue.title.endswith("(and 2 more CTEM cases)")
     await _quiet(world, its, a, b, c)
     assert (
-        tk.ServiceNowAdapter("https://sn.example", {})
+        sn_tk.ServiceNowAdapter("https://sn.example", {})
         ._body(tk.shared_draft([a, b, c], SYNC, correlation="xtm-ctem-1", provider="servicenow", now=NOW))[
             "short_description"
         ]
@@ -328,7 +331,8 @@ async def test_a_long_title_is_cut_to_the_tracker_and_written_once(world: World,
 
 def test_a_title_is_cut_to_the_limit_of_its_tracker() -> None:
     long = "word " * 100
-    assert tk.title_limit("servicenow") == 160 and tk.title_limit("jira") == tk.title_limit("github") == 250
+    limits = {key: system.title_limit for key, system in contract.ticketing_providers().items()}
+    assert limits == {"github": 250, "jira": 250, "servicenow": 160}
     assert len(tk.ticket_title(long)) <= 250 and tk.ticket_title(long, 160) == tk.ticket_title(long, 160).strip()
 
 
@@ -339,14 +343,14 @@ async def test_each_adapter_writes_the_title_alone_and_reads_it_with_the_status(
     row = {"sys_id": "1", "number": "INC1", "state": "1", "short_description": "Held"}
     adapters: dict[str, tuple[Any, str, Any, dict[str, Any]]] = {
         "jira": (
-            tk.JiraAdapter("https://jira.example", {}, "ITS"),
+            jira_tk.JiraAdapter("https://jira.example", {}, "ITS"),
             "ITS-1",
             {"key": "ITS-1", "fields": {"summary": "Held", "status": {"name": "To Do"}}},
             {"fields": {"summary": NEW}},
         ),
-        "servicenow": (tk.ServiceNowAdapter("https://sn.example", {}), "INC1", [row], {"short_description": NEW}),
+        "servicenow": (sn_tk.ServiceNowAdapter("https://sn.example", {}), "INC1", [row], {"short_description": NEW}),
         "github": (
-            tt.GitHubIssuesAdapter("token", "acme/app"),
+            gh_tk.GitHubIssuesAdapter("token", "acme/app"),
             "acme/app#1",
             {"number": 1, "state": "open", "title": "Held"},
             {"title": NEW},

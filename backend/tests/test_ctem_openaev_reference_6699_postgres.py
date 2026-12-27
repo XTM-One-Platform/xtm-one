@@ -206,7 +206,7 @@ async def test_the_case_of_one_openaev_asset_has_one_row_everywhere(matched: boo
     assert "no check proves" not in shut["asset_table"]["closing"]["text"]
     # The page is corrected, the case is not moved: an open case stays open, its key as it was.
     assert page["state"] == "analyzing" and stored is not None
-    assert stored.keys == [f"close_exposure:asset/openaev asset {asset_id}"] and stored.owner_routed.startswith("v10")
+    assert stored.keys == [f"close_exposure:asset/openaev asset {asset_id}"] and stored.owner_routed.startswith("v11")
     assert devices.open_count() == 1
     assert by_case == {str(case_id): [HOST]}
     if matched:

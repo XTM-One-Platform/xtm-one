@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_resync as resync
 
 NOW = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
@@ -108,8 +110,8 @@ def test_the_dialog_offers_every_route_the_resync_reports() -> None:
     """#3113: the selectable routes are the progress routes, so a new pass cannot drift out of the dialog."""
     selectable = [r["key"] for r in resync.describe_windows() if r["selectable"]]
     assert len(selectable) == len(set(selectable))
-    assert set(selectable) == set(resync.ROUTE_KEYS)
-    assert len(selectable) == resync.ROUTE_COUNT
+    assert set(selectable) == set(resync.route_keys())
+    assert len(selectable) == len(resync.route_keys())
 
 
 def test_the_inventory_pass_can_be_unticked() -> None:
@@ -121,8 +123,8 @@ def test_the_inventory_pass_can_be_unticked() -> None:
 
 
 def test_the_route_reports_its_window_in_days_or_hours() -> None:
-    assert resync._route("vulnerability", {"vulnerability": 168})["window_days"] == 7
-    one_hour = resync._route("vulnerability", {"vulnerability": 1})
+    assert resync.route_counts("vulnerability", {"vulnerability": 168})["window_days"] == 7
+    one_hour = resync.route_counts("vulnerability", {"vulnerability": 1})
     assert one_hour["window_days"] is None and one_hour["window_hours"] == 1
 
 
@@ -198,14 +200,14 @@ def _stub_steps(monkeypatch: pytest.MonkeyPatch, called: list[str], seen: dict[s
         async def _run(sessions: Any, *, windows: Any, **kw: Any) -> dict[str, Any]:
             called.append(key)
             seen[key] = windows
-            return {**resync._route(key, windows), "read": 1, "recorded": 1}
+            return {**resync.route_counts(key, windows), "read": 1, "recorded": 1}
 
         return _run
 
     async def _world(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         called.append("world")
         seen["world"] = windows
-        return {"vulnerability": {**resync._route("vulnerability", windows), "recorded": 1}}
+        return {"vulnerability": {**resync.route_counts("vulnerability", windows), "recorded": 1}}
 
     async def _passes(sessions: Any, *, skip: Any = ()) -> dict[str, Any]:
         seen["passes_skip"] = set(skip)
@@ -215,8 +217,10 @@ def _stub_steps(monkeypatch: pytest.MonkeyPatch, called: list[str], seen: dict[s
         return {}
 
     monkeypatch.setattr(resync, "resync_world", _world)
-    for key in ("pir", "third_party", "aikido", "github", "openaev_findings"):
+    for key in ("pir", "third_party", "openaev_findings"):
         monkeypatch.setattr(resync, f"resync_{key}", _step(key))
+    monkeypatch.setattr(aikido_resync, "resync_signals", _step("aikido"))
+    monkeypatch.setattr(github_resync, "resync_signals", _step("github"))
     monkeypatch.setattr(resync, "resync_passes", _passes)
     monkeypatch.setattr(resync, "by_trigger_path", _by_path)
 
@@ -270,7 +274,7 @@ async def test_every_world_route_unticked_skips_the_opencti_reads(monkeypatch: p
     called: list[str] = []
     seen: dict[str, Any] = {}
     _stub_steps(monkeypatch, called, seen)
-    world = {w.key: {"enabled": False} for w in resync.WINDOWS if w.entity_type}
+    world = {w.key: {"enabled": False} for w in resync.ENTITY_WINDOWS}
     planned = resync.plan(None, world)
     out = await resync.resync(
         sessions=None,

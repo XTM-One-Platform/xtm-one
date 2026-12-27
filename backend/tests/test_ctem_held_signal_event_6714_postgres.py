@@ -18,7 +18,6 @@ from sqlalchemy import select
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.models.organization import Organization
-from app.services import ctem_accepted_device as accepted
 from app.services import ctem_cases as rules
 from app.services import ctem_decided_hold as decided
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -36,8 +35,12 @@ HELD = {
     "settled below the relevance bar, no new fact: case kept resolved (#5902)": rules.SIGNAL_HELD_CLOSED,
     "closed as not relevant on the same devices, no new fact: case kept resolved (#5902)": rules.SIGNAL_HELD_CLOSED,
     decided.SIGHTING_NOTE: rules.SIGNAL_HELD_CLOSED,
-    accepted.SIGHTING_NOTE: rules.SIGNAL_HELD_ACCEPTED,
-    accepted.MEMBER_SIGHTING_NOTE: rules.SIGNAL_HELD_ACCEPTED,
+    "device accepted as a risk until its end date: case kept accepted, no other case opened (#5935)": (
+        rules.SIGNAL_HELD_ACCEPTED
+    ),
+    "member of a case accepted as a risk, no new fact: case kept accepted, no case opened (#5971)": (
+        rules.SIGNAL_HELD_ACCEPTED
+    ),
 }
 
 

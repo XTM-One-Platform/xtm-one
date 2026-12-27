@@ -178,7 +178,7 @@ def rows_of(profile: OrganizationProfile, category: Category) -> list[Any]:
 
 
 def policy_rows(profile: OrganizationProfile) -> list[dict[str, Any]]:
-    """The prioritization policy as rows: each rule set away from its default, each exclusion, each accepted risk.
+    """The prioritization policy as rows: each rule set away from its default, each exclusion.
 
     A policy left at its defaults has no row (the category is not filled, and
     the funnel ranks as before); the count matches ``exposure_counts``.
@@ -189,11 +189,10 @@ def policy_rows(profile: OrganizationProfile) -> list[dict[str, Any]]:
     defaults = PrioritizationPolicy()
     rows: list[dict[str, Any]] = [
         {"rule": name, "value": value}
-        for name, value in policy.model_dump(mode="json", exclude={"exclusions", "accepted_risks"}).items()
+        for name, value in policy.model_dump(mode="json", exclude={"exclusions"}).items()
         if getattr(policy, name) != getattr(defaults, name)
     ]
     rows += [{"rule": "exclusion", **item.model_dump(mode="json")} for item in policy.exclusions]
-    rows += [{"rule": "accepted_risk", **item.model_dump(mode="json")} for item in policy.accepted_risks]
     return rows
 
 

@@ -52,6 +52,7 @@ _EVIDENCE_KEYS: tuple[str, ...] = (
     "assets",
     "source_entry",
     "unresolved_source_ids",
+    "device_id",
 )
 #: The product members that name no asset: an OpenCTI issue is a vulnerability of a software.
 _NAMES_NO_ASSET = frozenset({"opencti"})
@@ -107,6 +108,8 @@ class CaseDevices:
     candidates: Mapping[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: The assets the signals were raised on that the inventory still holds.
     held: frozenset[str] = frozenset()
+    #: Device id to the inventory asset it belongs to, for the signals that carry one (#6688).
+    devices: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     def open_signals(self) -> list[tuple[Any, CaseSignal]]:
         """``(member, signal)`` of each open signal member, as the rows stand now."""
@@ -147,7 +150,7 @@ class CaseDevices:
         """The one inventory asset a signal is about, ``None`` when that is not certain.
 
         The asset it was raised on while the inventory holds it, whatever its name matches now; else (that asset
-        was merged away) the only asset its name matches. A signal raised on a source record that had no asset
+        was merged away) the asset of the device id it carries (#6688), else the only asset its name matches. A signal raised on a source record that had no asset
         is about no asset for certain.
         """
         signal = self.signals.get(signal_id)
@@ -158,6 +161,9 @@ class CaseDevices:
             return None
         if raised is not None and raised[2] in self.held:
             return raised[2]
+        issue = self.issues.get(signal_id)
+        if issue is not None and issue.device_id in self.devices:
+            return self.devices[issue.device_id][0]
         hits = self.candidates.get(str(signal.subject_ref or "").strip(), [])
         return hits[0][0] if len(hits) == 1 else None
 
@@ -181,6 +187,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
     """
     from app.models.ctem_case import CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_signal_devices import device_id_of
     from app.services.ctem_object_references import reference_evidence
     from app.services.ctem_primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
 
@@ -192,6 +199,7 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
                 CtemSignal.id,
                 CtemSignal.trigger_path,
                 CtemSignal.source_provider,
+                CtemSignal.source_external_id,
                 CtemSignal.subject_kind,
                 CtemSignal.subject_ref,
                 CtemSignal.dedupe_key,
@@ -227,15 +235,23 @@ async def case_devices(db: AsyncSession, case: Any, *, index: Any = None) -> Cas
             assets=listed_assets(row.subject_kind, row.subject_ref, row.decision, row.evidence),
             assets_not_in_inventory=tuple(decision_unmatched_assets(row.decision or {}, signal)),
             assets_not_in_inventory_more=decision_unmatched_assets_more(row.decision or {}, signal),
+            device_id=device_id_of(row.source_provider, row.source_external_id, signal.evidence),
         )
     members_read = await _product_members(db, case, members, issues)
     answer = await _inventory(db, case.organization_id, signals, issues, index)
     if answer is None:
         return CaseDevices(tuple(members), signals, issues, read=False, members_read=members_read)
-    candidates, held = answer
-    ctem_case_assets.fold_found(issues, candidates)
+    candidates, held, devices = answer
+    ctem_case_assets.fold_found(issues, candidates, devices=devices)
     return CaseDevices(
-        tuple(members), signals, issues, read=True, members_read=members_read, candidates=candidates, held=held
+        tuple(members),
+        signals,
+        issues,
+        read=True,
+        members_read=members_read,
+        candidates=candidates,
+        held=held,
+        devices=devices,
     )
 
 
@@ -293,14 +309,15 @@ async def _inventory(
     signals: Mapping[str, CaseSignal],
     issues: Mapping[str, rules.SourceIssue],
     index: Any = None,
-) -> tuple[dict[str, list[tuple[str, str]]], frozenset[str]] | None:
-    """What each name matches and which raised assets are still held; ``None`` when the inventory cannot be read.
+) -> tuple[dict[str, list[tuple[str, str]]], frozenset[str], Mapping[str, tuple[str, str]]] | None:
+    """What each name matches, which raised assets are still held and the asset of each device id; ``None`` unread.
 
     The lookup of the case page (``ctem_case_assets.name_candidates``) in its strict form: a read that fails
     is told apart from a name that matches nothing. The raised assets are read from the table, never from the
     held index, which may be minutes old: they decide whether a member closes.
     """
     from app.models.organization_asset import OrganizationAsset
+    from app.services.ctem_case_signal_devices import assets_by_device
 
     names = [name for issue in issues.values() for name in issue.assets]
     recorded = [name for issue in issues.values() for name in issue.assets_not_in_inventory]
@@ -308,7 +325,7 @@ async def _inventory(
         uuid.UUID(on[2]) for s in signals.values() if (on := _RAISED_ON.search(s.dedupe_key)) and on[1] == "asset"
     }
     if not names and not recorded:
-        return {}, frozenset()
+        return {}, frozenset(), {}
     index = index if index is not None else await inventory_index(db, organization_id)
     if index is None:
         return None
@@ -322,7 +339,8 @@ async def _inventory(
                     OrganizationAsset.organization_id == organization_id, OrganizationAsset.id.in_(raised)
                 )
             )
-            return candidates, frozenset(str(asset_id) for asset_id in held.scalars())
+            devices = await assets_by_device(db, organization_id, {i.device_id for i in issues.values()})
+            return candidates, frozenset(str(asset_id) for asset_id in held.scalars()), devices
     except Exception:  # the inventory never breaks a join or a pass
         logger.warning("CTEM case devices: the inventory could not be read", exc_info=True)
         return None

@@ -1204,7 +1204,7 @@ class SignalRoutesResync(BaseModel):
     """Resync chosen routes with no purge (#3217): the routes, their windows, the typed confirmation word."""
 
     confirm: str = Field(max_length=40)
-    #: ``ROUTE_KEYS`` entries (``resync_routes`` of ``GET /purge``); every other route and pass is left out.
+    #: ``route_keys`` entries (``resync_routes`` of ``GET /purge``); every other route and pass is left out.
     routes: list[str] = Field(min_length=1, max_length=32)
     #: Per chosen route: ``{window, unit}`` as the purge dialog's ``resync_sources``; a route left out takes its default.
     sources: dict[str, dict[str, Any]] | None = None

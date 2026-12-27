@@ -287,7 +287,7 @@ async def test_the_sweep_retitles_and_reroutes_a_case_routed_by_version_8(swept:
     stale = "asset group: All endpoints (1 of 9 affected assets)"
     db = SweepSession([swept], SIGNALS, [(stale, None)])
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
-    assert swept.title == f"Patch {CVE} on 10 devices" and swept.owner_routed == "v10"
+    assert swept.title == f"Patch {CVE} on 10 devices" and swept.owner_routed == "v11"
     (event,) = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "owner"]
     assert event.reason == "asset group: All endpoints (2 of 10 affected assets)"
     basis = owner_of.owner_details([event])["owner_basis"]

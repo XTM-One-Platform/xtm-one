@@ -680,6 +680,14 @@ async def _build_a2a_delegation_tool(
         # just yields no tool.
         return []
 
+    turn = calling.turn
+    if turn is not None:
+        from app.services.consult_partner_tasks import own_run_of
+
+        # The turn's own run, never its caller's (#6786). Not read from the
+        # context's ``run_id``, which also stamps files and binds branches.
+        calling = dataclasses.replace(calling, run_ref=turn.runs_as(await own_run_of(db, turn, calling.agent_id)))
+
     # Tasks a partner reported ``input-required`` for, awaiting this run's
     # answer: task id -> (integration, target). Kept on the executor — built
     # per run — so teardown can cancel whatever is still open (FR-025). A
@@ -688,6 +696,9 @@ async def _build_a2a_delegation_tool(
     if outstanding is None:
         outstanding = {}
         executor.a2a_outstanding = outstanding
+    # A consulted turn's list of what it sent (#6768), read by its teardown too.
+    partner_tasks = calling.partner_tasks
+    executor.a2a_partner_tasks = partner_tasks  # type: ignore[attr-defined]
 
     # ONE TOOL PER AGENT the partner exposes. A card describes exactly one
     # agent, so a registration reaching three of them contributes three tools
@@ -754,6 +765,17 @@ async def _build_a2a_delegation_tool(
                 # so a partner still working hands back in seconds instead of
                 # holding the tool call for the whole delegation ceiling.
                 collecting = bool(continue_task_id) and not (message or "").strip()
+                track = (
+                    partner_tasks.begin(
+                        calling=calling,
+                        integration=integration,
+                        target=_target,
+                        partner=_partner_name,
+                        submits=not collecting,
+                    )
+                    if partner_tasks is not None
+                    else None
+                )
                 result = await _delegate_in_own_session(
                     delegate,
                     integration,
@@ -762,7 +784,12 @@ async def _build_a2a_delegation_tool(
                     continue_task_id=continue_task_id,
                     calling=calling,
                     **({"ceiling_seconds": app_settings.a2a_client_grace_seconds} if collecting else {}),
+                    **({"track": track} if track is not None else {}),
                 )
+                if track is not None:
+                    track.settle(result)
+                    if turn is not None:
+                        await turn.answer_read(track)
                 # A task the partner left awaiting input is OUTSTANDING: if this
                 # run ends without continuing it, teardown cancels it at the
                 # partner (FR-025, ``cancel_outstanding_delegations``). A terminal
@@ -785,7 +812,8 @@ async def _build_a2a_delegation_tool(
                     cancel_tool=_cancel_tool_name,
                     # A run with no conversation: it ends when its work does,
                     # and is not resumed after (#12079).
-                    run_may_end=calling.run_ref is not None and calling.conversation_ref is None,
+                    run_may_end=(calling.run_ref is not None or turn is not None) and calling.conversation_ref is None,
+                    delivered_here=turn is None,
                 )
 
             return _handler
@@ -896,14 +924,20 @@ async def cancel_outstanding_delegations(executor: object) -> None:
     Reaches only what the executor holds, which is the tasks parked on a
     question. A task handed back as still running is scoped to the run or the
     conversation instead, and cancelled from the delegation rows.
+
+    One of them answered since, and still running when its consult was cut,
+    waits for nobody here: it is handed to the consult's durable ask (#6768).
     """
     outstanding = getattr(executor, "a2a_outstanding", None)
     if not outstanding:
         return
+    partner_tasks = getattr(executor, "a2a_partner_tasks", None)
     from app.a2a.client.delegation import cancel
 
     for task_id, (integration, target) in list(outstanding.items()):
         outstanding.pop(task_id, None)
+        if partner_tasks is not None and partner_tasks.hands_over(task_id):
+            continue
         try:
             await cancel(integration, target, task_id)
         except Exception:
@@ -946,6 +980,7 @@ def _a2a_calling_run(context: dict[str, Any]):
     feature can be operated at all.
     """
     from app.a2a.client.delegation import CallingRun
+    from app.services.consult_partner_tasks import CONSULT_PARTNER_TASKS_KEY
 
     agent_id, user_id = context.get("agent_id"), context.get("user_id")
     if not agent_id or not user_id:
@@ -959,6 +994,8 @@ def _a2a_calling_run(context: dict[str, Any]):
             # The dispatcher's own record of the item this run works (#600),
             # set by the engine only for an inbox-dispatched run.
             work_item_ref=_optional_uuid(context.get("work_item_id")),
+            agent_name=context.get("agent"),
+            partner_tasks=context.get(CONSULT_PARTNER_TASKS_KEY),
         )
     except ValueError:
         return None

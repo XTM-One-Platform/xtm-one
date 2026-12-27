@@ -10,6 +10,7 @@ import ja from "@/i18n/lang/ja.json";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseAssetCheck, CtemCaseAssetClosingChecks, CtemCaseAssetRow, CtemCaseAssetRowState, CtemCaseAssetSource, CtemCaseAssetTable } from "@/hooks/api/useCtemCasesApi";
 import { CaseAssetsCard } from "./CaseAssetsCard";
+import drawerSource from "./CaseAssetFindingDrawer.tsx?raw";
 import cardSource from "./CaseAssetsCard.tsx?raw";
 import rowsSource from "./case-asset-rows.ts?raw";
 import { assetLine, assetRowsView, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, sourceStateLabel, stateReason } from "./case-asset-rows";
@@ -145,6 +146,29 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort(row("d", "exposed"))).toBeNull();
   });
 
+  it("says several inventory assets carry the name, never that one computer runs what is read (#6705)", () => {
+    const several = { ambiguous: true, inventory_matches: 3, in_inventory: false, asset_id: null, sources: [] };
+    const noData = row("e", "no_data", several);
+    const exposed = row("f", "exposed", { ...several, version_status: "below_fixed" });
+    for (const r of [noData, exposed]) {
+      expect(shortReason(r)).toBe("Several matches (short reason)");
+      expect(stateReason(r, (p) => p).values).toEqual({ count: 3 });
+    }
+    // Each state names its own cause: "none is picked" says why nothing is read, never why the row is exposed.
+    expect(stateReason(noData, (p) => p).key).toContain("# inventory assets carry this name: none is picked");
+    expect(stateReason(exposed, (p) => p).key).toContain("# inventory assets carry this name: at least one runs a version below the fix");
+    expect(shortReason(row("g", "fixed", { ...several, version_status: "fixed" }))).toBeNull();
+  });
+
+  it("says the inventory lists no software on a device, never that no source reports the product (#6772)", () => {
+    const never = row("e", "no_data", { in_inventory: true, state_at: null, unread_reason: "no_software_listed" });
+    expect(shortReason(never)).toBe("No software listed (no data reason)");
+    expect(stateReason(never, (p) => p).key).toBe("The inventory lists no software on this device, so it cannot say whether the product is on it");
+    // The date a device went silent says more, and a device outside the inventory is said so first.
+    expect(noDataShort({ ...never, state_at: "2026-11-01T00:00:00Z" })).toBe("silent");
+    expect(noDataShort({ ...never, in_inventory: false })).toBe("not_in_inventory");
+  });
+
   it("explains each state from the row's own data", () => {
     expect(stateReason(row("a", "exposed"), provider)).toEqual({ key: "{source} reports it open", values: { source: "Microsoft Defender XDR" } });
     const otherOpen = row("b", "exposed", {
@@ -206,6 +230,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     // The last listing is not a sighting of a silent device (UX round 1 B2), on any finding of that source.
     expect(within(panel).getByText("Last listed")).toBeTruthy();
     expect(within(panel).queryByText("Last seen")).toBeNull();
+  });
+
+  it.each([
+    ["below_fixed", "below the fix"],
+    ["fixed", "at or above the fix"],
+  ] as const)("gives both readings when no date orders a retest %s and the inventory (#6749)", (status, where) => {
+    const validated = { provider: DEFENDER, version: "24.16.0", at: "2026-12-11T00:00:00Z", status, unsettled_by: ["Node.js 24.22.1"] };
+    const undated = row("pc-01", "not_proven", { validated });
+    const on = () => "11 Dec 2026";
+    const facts = { version: "24.16.0", date: "11 Dec 2026", running: "Node.js 24.22.1" };
+    const tail = `read {version} on {date}, ${where}. The inventory reads {running}, and no date says which is newer: not proven fixed`;
+    expect(stateReason(undated, provider, on)).toEqual({ key: `{source} ${tail}`, values: { source: "Microsoft Defender XDR", ...facts } });
+    expect(stateReason({ ...undated, validated: { ...validated, provider: null } }, provider, on)).toEqual({ key: `A retest ${tail}`, values: facts });
+    // An open finding speaks first: the retest that settles nothing is not its reason.
+    const open = row("pc-02", "exposed", { validated });
+    expect(stateReason(open, provider, on).key).toBe("{source} reports it open");
+    draw(table([undated]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
   });
 
   it("says the source has not assessed the new record of a device it enrolled again", () => {
@@ -273,6 +316,14 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).getByTestId("ctem-case-asset-drawer-device").getAttribute("href")).toMatch(/assets\/id-lapt-fili-0022$/);
     fireEvent.click(within(panel).getByTestId("ctem-case-asset-drawer-close"));
     expect(screen.queryByTestId("ctem-case-asset-drawer")).toBeNull();
+  });
+
+  it("wraps a reason that names a long install path inside the panel, never past its edge (#6720)", () => {
+    const at = drawerSource.indexOf('data-testid="ctem-case-asset-drawer-reason"');
+    const tag = drawerSource.slice(drawerSource.lastIndexOf("<span", at), at);
+    expect(tag).toMatch(/\bmin-w-0\b/);
+    expect(tag).toMatch(/\bbreak-words\b/);
+    expect(tag).not.toMatch(/\btruncate\b/);
   });
 
   it("never follows an unsafe source link", () => {
@@ -381,6 +432,20 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toMatch(/Set the fixed version of the product/);
   });
 
+  it("names the older copy that keeps a device open beside a fixed one, and where it is (#6720)", () => {
+    const copy = { name: "Node.js 18.15.0", where: "Visual Studio Build Tools" };
+    const versions = ["Node.js 18.15.0", "Node.js 24.22.1"];
+    const placed = { copy: copy.name, place: copy.where };
+    const exposed = row("lapt-1", "exposed", { running_versions: versions, second_copy: copy });
+    expect(stateReason(exposed, String)).toEqual({ key: "Also has {copy} (in {place}), below the fix", values: placed });
+    expect(stateReason({ ...exposed, second_copy: { ...copy, where: null } }, String)).toEqual({ key: "Also has {copy}, below the fix", values: { copy: copy.name } });
+    const unknown = row("lapt-2", "fix_unknown", { running_versions: versions, second_copy: copy });
+    expect(stateReason(unknown, String)).toEqual({ key: "Also has {copy} (in {place}), no fix known for its release line", values: placed });
+    expect(stateReason({ ...unknown, second_copy: { ...copy, where: null } }, String).key).toBe("Also has {copy}, no fix known for its release line");
+    // Another product still open on the device, or a retest, stays the first reason.
+    expect(stateReason({ ...exposed, second_copy: null }, String).key).toBe("{source} reports it open");
+  });
+
   it("names the Windows build line the case holds no fix for, on the row and in the closing line (#6721)", () => {
     const counts = { exposed: 0, fix_unknown: 2, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
     const win = row("win-01", "fix_unknown", { running_versions: ["Windows 10.0.26300.9974"], fixed_version: null, missing_fix_lines: ["10.0.26300"] });
@@ -401,9 +466,25 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     );
   });
 
+  it("names the product a row rests on when the device runs several (#6757)", () => {
+    const below = row("a", "exposed", { sources: [], version_status: "below_fixed", below_fix: ["Editor 1.4"] });
+    expect(stateReason(below, String)).toEqual({ key: "Runs {versions}, below the fix", values: { versions: "Editor 1.4" } });
+    expect(stateReason({ ...below, below_fix: [] }, String)).toEqual({ key: "Runs a version below the fix" });
+    const unknown = row("b", "fix_unknown", { affected_no_fix: ["Acme Agent 1.0"], missing_fix_lines: [] });
+    expect(stateReason(unknown, String)).toEqual({
+      key: "{count, plural, one {Runs {versions}, an affected version: no fix recorded on the case} other {Runs {versions}, affected versions: no fix recorded on the case}}",
+      values: { count: 1, versions: "Acme Agent 1.0" },
+    });
+    // Both missing fixes are named: recording one of them does not settle the device.
+    expect(stateReason({ ...unknown, missing_fix_lines: ["10.0.28000"] }, String)).toEqual({
+      key: "{count, plural, one {No fix recorded for Windows build line {lines}, nor for {versions}, also affected} other {No fix recorded for Windows build lines {lines}, nor for {versions}, also affected}}",
+      values: { count: 1, lines: "10.0.28000", versions: "Acme Agent 1.0" },
+    });
+  });
+
   it.each([
-    [1, "1 other device stays without a known fix."],
-    [2, "2 other devices stay without a known fix."],
+    [1, "Once recorded, 1 device still has no known fix."],
+    [2, "Once recorded, 2 devices still have no known fix."],
   ])("says when the fix it names leaves %i Fix unknown device out (#6721)", (left, said) => {
     const counts = { exposed: 0, fix_unknown: 3, no_data: 0, accepted: 0, fixed: 0, not_affected: 0 };
     const win = row("win-01", "fix_unknown", { fixed_version: null, missing_fix_lines: ["10.0.26300"] });
@@ -413,7 +494,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(decision()).toBe(`Decision needed: Record the fix of Windows build line 10.0.26300, or accept the risk on those devices. ${said}`);
     unmount();
     draw(table([win], { closing: { ...closing, fix_unknown_without_line: 0 } }));
-    expect(decision()).not.toContain("without a known fix");
+    expect(decision()).not.toContain("no known fix");
   });
 
   it("writes a fix and its record with one Japanese term each on the card (#6721)", () => {

@@ -16,6 +16,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.github import ticketing as gh_tk
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
@@ -281,13 +283,13 @@ def _entry(field: str) -> dict[str, Any]:
         # An answer that does not say it is whole, or a history too long to read, proves nothing.
         ([{}], False),
         ([{"values": [_entry("status")]}, {"values": []}], False),
-        ([{"values": [_entry("status")], "total": 99}] * tk.MAX_HISTORY_PAGES, False),
+        ([{"values": [_entry("status")], "total": 99}] * jira_tk.MAX_HISTORY_PAGES, False),
     ],
 )
 async def test_jira_reads_the_whole_history(
     monkeypatch: pytest.MonkeyPatch, pages: list[dict[str, Any]], untouched: bool
 ) -> None:
-    adapter, starts = tk.JiraAdapter("https://jira.example", {}, "ITS"), []
+    adapter, starts = jira_tk.JiraAdapter("https://jira.example", {}, "ITS"), []
     left = list(pages)
 
     async def _call(_method: str, path: str, _action: str, **kw: Any) -> Any:
@@ -313,7 +315,7 @@ async def test_jira_reads_the_whole_history(
 async def test_github_says_whether_the_body_was_edited(
     monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], untouched: bool
 ) -> None:
-    adapter = tt.GitHubIssuesAdapter("token", "acme/app")
+    adapter = gh_tk.GitHubIssuesAdapter("token", "acme/app")
 
     async def _call(method: str, path: str, _action: str, **kw: Any) -> Any:
         assert (method, path) == ("post", "graphql")

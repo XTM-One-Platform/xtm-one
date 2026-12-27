@@ -36,7 +36,10 @@ class ManifestEntry:
     path: str
     size: int
     sha256: str
+    #: The file's own date in the sandbox: a rename, or a copy that keeps dates, leaves it as it was.
     mtime: float
+    #: When the store last wrote this path (``time.time()``), set by the store; 0.0 on an entry it did not read.
+    written_at: float = field(default=0.0, compare=False)
 
 
 @dataclass(frozen=True)

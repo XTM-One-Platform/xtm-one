@@ -73,9 +73,6 @@ def _failed(sync: Any) -> bool:
     return bool(sync.paused_reason or result.get("error"))
 
 
-#: The sources whose rows store the sync's observation as ``last_seen`` since #4210.
-CODE_REPOSITORY_SOURCES: tuple[str, ...] = ("github", "gitlab")
-
 #: The inventory tags that state a lifecycle end (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
 LIFECYCLE_TAGS: frozenset[str] = frozenset({"archived", "decommissioned", "retired"})
 
@@ -658,7 +655,7 @@ async def close_observed_code_repositories(
 ) -> int:
     """Close the open ``stale_asset`` cases of code repositories their sync observed again (#4210).
 
-    Before #4210 a GitHub or GitLab row stored its last push as ``last_seen``, so a quiet but
+    Before #4210 a row of the code connector stored its last push as ``last_seen``, so a quiet but
     live repository opened a decommission case. The sync now stores its own observation;
     once a complete pass ran, the #4181 re-scope closes the cases whose every member is such a
     repository seen within the threshold. Records of any other source are left to an explicit
@@ -667,6 +664,7 @@ async def close_observed_code_repositories(
     import time
 
     from app.services import ctem_case_loop, ctem_case_rescope
+    from app.services.inventory.connectors import code
 
     closed = 0
     cursor: str | None = None
@@ -681,7 +679,7 @@ async def close_observed_code_repositories(
                 cursor=cursor,
                 seconds=seconds,
                 reason="code repository observed by its sync (#4210)",
-                record_sources=CODE_REPOSITORY_SOURCES,
+                record_sources=code.SOURCES,
             )
             await db.commit()
             pending = out.pop("pending", None)

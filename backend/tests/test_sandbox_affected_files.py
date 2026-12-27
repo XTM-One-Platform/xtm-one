@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import shutil
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -11,12 +15,11 @@ import pytest
 from app.services.sandbox_workspace import affected
 from app.services.sandbox_workspace import checkout as checkout_mod
 from app.services.sandbox_workspace.checkout import CheckoutRecord, advance, build_record, changes_since
-from app.services.sandbox_workspace.checks import ChecksError, describe_checks, load_checks
+from app.services.sandbox_workspace.checks import ChecksError, CheckSpec, command_argv, describe_checks, load_checks
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.rebase import rebased_record
 from app.services.sandbox_workspace.session import WorkspaceSession
 from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
-from scripts import format_changed
 
 UNFORMATTED = b"x = {  'a':1 }\n\n\ndef f( a ):\n    return a\n\n\ny=[1,2]\n"
 EDITED = b"x = {  'a':1 }\n\n\ndef f( a ):\n    return a\n\n\ndef added(b):\n    return b\n\n\ny=[1,2]\n"
@@ -125,7 +128,7 @@ async def test_an_unreadable_base_passes_the_file_whole_and_a_pure_removal_check
 
 
 async def test_bare_paths_named_to_a_fixer_are_narrowed_to_the_changed_lines():
-    """The acceptance of #11073: naming a drifted file to backend-format-fix hands ruff its changed range only."""
+    """The acceptance of #11073: naming a modified file to a "lines" check hands it the changed range only."""
     workspace = _workspace()
     tree = [("backend/app/old.py", UNFORMATTED), ("backend/app/same.py", b"q=1\n"), ("backend/app/cut.py", b"a\nb\n")]
     record = build_record(
@@ -157,7 +160,7 @@ async def test_bare_paths_named_to_a_fixer_are_narrowed_to_the_changed_lines():
     args, notes = affected.narrow_args(["app/cut.py"], files)
     assert args == [] and any("Only lines removed" in n for n in notes)
     assert affected.narrow_args(["."], files)[0] == ["app/new.py", "app/old.py:8-11"]
-    # backend-format args ["--write"]: an option alone runs on the whole change, as no args would.
+    # An option alone runs on the whole change, as no args would.
     assert affected.narrow_args(["--write"], files) == (["--write", "app/new.py", "app/old.py:8-11"], [])
     assert affected.narrow_args(["--write", "app/old.py"], files)[0] == ["--write", "app/old.py:8-11"]
     # The value of a declared option is not a path (#6442): the change still follows it, in both forms.
@@ -366,19 +369,15 @@ def test_the_repository_frontend_unit_check_runs_the_affected_tests_without_args
     assert "--shard=K/3" in spec.description
 
 
-def test_the_repository_backend_format_check_runs_on_the_changed_lines():
-    from pathlib import Path
-
-    text = (Path(__file__).resolve().parents[2] / ".xtm-one" / "checks.toml").read_text(encoding="utf-8")
-    spec = load_checks(text)["backend-format"]
-    assert spec.affected == "lines" and "*.py" in spec.affected_globs
-    assert spec.argv == ("python", "-m", "scripts.format_changed")
-    # A checkout has no .git: without args the check runs on the change, never the ~3,500 drifted files.
+@pytest.mark.parametrize("name", ["backend-format", "backend-format-fix"])
+def test_the_repository_format_checks_run_on_the_changed_files(name: str) -> None:
+    spec = _repository_check(name)
+    # Whole files, never line ranges: writing part of a statement ruff lays out again changes the code (#6759).
+    assert spec.affected == "files" and "*.py" in spec.affected_globs
+    # A checkout has no .git: without args the check runs on the change, never the whole backend.
     assert spec.affected_by_default
-    # A file named as an arg is narrowed to the change's lines of it, as backend-format-fix does, so main's
-    # drift in that file is never the answer; --write is the one-call write path the description names.
+    # A directory named as an arg is narrowed to its changed files; --whole takes it as given.
     assert spec.affected_narrows_args
-    assert "--write" in spec.description and "narrowed to its changed lines" in spec.description
 
 
 def test_affected_by_default_is_a_files_or_lines_switch_shown_in_the_listing():
@@ -444,192 +443,118 @@ def test_the_repository_lint_checks_take_a_path_and_cover_the_lab():
     assert command_argv(lab, ["lab/lab_asgi.py"])[-1] == "lab/lab_asgi.py"
 
 
-def test_format_changed_runs_ruff_on_whole_files_and_never_with_a_widening_range():
-    """A ranged file is formatted through stdin and split by line; ``ruff --range`` widened to the enclosing statement."""
-    assert format_changed.parse("app/x.py:3-9,20-20") == ("app/x.py", ["3-9", "20-20"])
-    assert format_changed.parse("app/x.py") == ("app/x.py", [])
-    assert format_changed.commands(["new.py", "old.py:8-10,30-31"]) == [
-        ["ruff", "format", "--check", "--diff", "new.py"]
-    ]
-    assert format_changed.commands(["new.py", "old.py:8-10"], fix=True) == [["ruff", "format", "new.py"]]
-    assert format_changed.commands([]) == []
-    assert format_changed.lines_of(["3-4", "9-9"]) == {3, 4, 9}
+REPOSITORY = Path(__file__).resolve().parents[2]
 
 
-def test_split_sorts_each_edit_by_the_changed_lines_it_touches():
-    source = [b"a\n", b"B\n", b"C\n", b"d\n", b"e\n", b"f\n", b"g\n"]
-    formatted = [b"a\n", b"b\n", b"c\n", b"d\n", b"ef\n", b"g\n"]
-    parts = format_changed.split(source, formatted, {2, 5})
-    assert parts.yours == [(1, 2, 1, 2)]  # line 2, changed
-    assert parts.preexisting == [(2, 3, 2, 3)]  # line 3, drift next to the change, split from line 2
-    assert parts.enclosing == [(4, 6, 4, 5)]  # lines 5-6 joined: one changed, one not
-    assert format_changed.apply(source, formatted, parts.yours) == [b"a\n", b"b\n", *source[2:]]
-    assert format_changed.label(parts.enclosing) == "5-6"
+def _repository_check(name: str) -> CheckSpec:
+    return load_checks((REPOSITORY / ".xtm-one" / "checks.toml").read_text(encoding="utf-8"))[name]
 
 
-def test_the_pre_existing_drift_names_its_first_ranges_and_counts_the_rest() -> None:
-    """Gap format-changed-preexisting-list: a drifted module printed its 456 ranges, about 19,800 characters."""
-    edits = [(i * 3, i * 3 + 1, i * 3, i * 3 + 1) for i in range(20)]
-    shown = format_changed.label(edits, format_changed.PREEXISTING_SHOWN)
-    assert shown == "1, 4, 7, 10, 13, 16, 19, 22, and 12 more"
-    assert format_changed.label(edits[:3], format_changed.PREEXISTING_SHOWN) == "1, 4, 7"
-    assert format_changed.label(edits).count(",") == 19
+def _run_formatter(name: str, args: list[str], backend: Path) -> subprocess.CompletedProcess[str]:
+    """The declared check *name* on *args*, its own argv run in *backend* with the ruff of this environment."""
+    ruff = shutil.which("ruff") or shutil.which("ruff", path=str(Path(sys.executable).parent))
+    if ruff is None:
+        pytest.skip("ruff is not installed")
+    argv = command_argv(_repository_check(name), args)
+    assert argv[0] == "ruff"
+    return subprocess.run([ruff, *argv[1:]], cwd=backend, capture_output=True, text=True, check=False)  # noqa: S603
 
 
-def test_format_changed_fix_rewrites_only_the_changed_lines_of_a_drifted_file(tmp_path, monkeypatch):
-    """The acceptance of the changed-lines fix: the pre-existing drift (lines 1-7 and 12) is left as it is."""
-    import shutil
-
-    if shutil.which("ruff") is None:
-        pytest.skip("ruff is not on PATH")
-    drifted = EDITED.replace(b"def added(b):", b"def added( b ):").replace(b"return b", b"return  b")
-    target = tmp_path / "old.py"
-    target.write_bytes(drifted)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["--fix", "old.py:8-11"]) == 0
-    assert target.read_bytes() == EDITED
-    before, after = drifted.splitlines(), target.read_bytes().splitlines()
-    assert before[:7] == after[:7] and before[-1] == after[-1] == b"y=[1,2]"
+@pytest.fixture
+def backend(tmp_path: Path) -> Path:
+    """A backend/ directory with the repository's own formatter configuration."""
+    shutil.copy(REPOSITORY / "backend" / "pyproject.toml", tmp_path / "pyproject.toml")
+    (tmp_path / "app").mkdir()
+    return tmp_path
 
 
-def _ruff_or_skip() -> None:
-    import shutil
-
-    if shutil.which("ruff") is None:
-        pytest.skip("ruff is not on PATH")
+#: The statement of #6759: ruff lays its three lines out another way, still on three lines.
+RELAID = '''"""A module."""
 
 
-DRIFTED_DICT = b"x = {  'a':1 }\n\n\nX = {\n    'a':1,\n    \"b\": 2,\n}\n"
+def decide(version, known, product):
+    status, reason = FixResolver(
+        None, None, (), platform_neutral=True, lines=known, product=product
+    ).status(version, None)
+    return status, reason
+'''
+RELAID_FORMATTED = '''"""A module."""
 
 
-def test_a_range_never_expands_to_the_enclosing_drift(tmp_path, monkeypatch, capsys):
-    """Folded gap format-changed-range-expands-to-enclosing-drift: line 6 is formatted, line 5 of the same dict drifts."""
-    _ruff_or_skip()
-    target = tmp_path / "old.py"
-    target.write_bytes(DRIFTED_DICT)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["old.py:6-6"]) == 0
-    out = capsys.readouterr().out
-    assert "pre-existing, not yours: 2 edit(s) on lines 1, 5" in out and "---" not in out
-    assert format_changed.main(["--fix", "old.py:6-6"]) == 0
-    assert target.read_bytes() == DRIFTED_DICT
-
-
-JOINED = b"y=[1,2]\n\n\nz = foo(\n    1,\n    2\n)\n"
-
-
-def test_a_statement_reformatted_whole_is_named_not_written(tmp_path, monkeypatch, capsys):
-    """Folded gap format-changed-reformats-enclosing-statement: ruff joins lines 4-7 into one, only line 6 changed."""
-    _ruff_or_skip()
-    target = tmp_path / "old.py"
-    target.write_bytes(JOINED)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["old.py:6-6"]) == 0
-    out = capsys.readouterr().out
-    assert "lines 4-7 reformat as one statement" in out and "old.py:4-7" in out
-    assert format_changed.main(["--fix", "old.py:6-6"]) == 0
-    assert target.read_bytes() == JOINED
-    assert format_changed.main(["--fix", "old.py:4-7"]) == 0
-    assert target.read_bytes() == b"y=[1,2]\n\n\nz = foo(1, 2)\n"
-
-
-def test_a_one_line_change_in_a_drifted_file_is_a_one_line_diff(tmp_path, monkeypatch, capsys):
-    """Folded gap format-check-preexisting-findings: the findings outside the change are reported apart, never in the diff."""
-    _ruff_or_skip()
-    target = tmp_path / "old.py"
-    target.write_bytes(PROBED)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["old.py:5-5"]) == 1
-    out = capsys.readouterr().out
-    diff = [line for line in out.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
-    assert diff == ["-_PROBE   =   {  'a':1,'b' :2 }", '+_PROBE = {"a": 1, "b": 2}']
-    assert "pre-existing, not yours: 3 edit(s) on lines 1, 4, 6" in out
-    assert target.read_bytes() == PROBED
-
-
-PROBED = b"x = {  'a':1 }\n\n\ny=[1,2]\n_PROBE   =   {  'a':1,'b' :2 }\n_PROBE_2   =   [ 1,2 ,3 ]\n"
-
-
-def test_a_one_line_range_is_flagged_by_the_check_and_formatted_by_the_fix(tmp_path, monkeypatch):
-    """The retest of the changed-lines fix: a single-line edit and the last line of a hunk are checked and formatted, the drift above is not."""
-    import shutil
-
-    if shutil.which("ruff") is None:
-        pytest.skip("ruff is not on PATH")
-    target = tmp_path / "old.py"
-    target.write_bytes(PROBED)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["old.py:5-5"]) == 1
-    assert format_changed.main(["old.py:6-6"]) == 1
-    assert target.read_bytes() == PROBED
-    assert format_changed.main(["--fix", "old.py:5-6"]) == 0
-    lines = target.read_bytes().splitlines()
-    assert lines[:4] == PROBED.splitlines()[:4]
-    assert lines[4:] == [b'_PROBE = {"a": 1, "b": 2}', b"_PROBE_2 = [1, 2, 3]"]
-    assert format_changed.main(["old.py:5-6"]) == 0
-
-
-#: Lines 1, 3 and 5 drift on main; lines 2, 4 and 6 are the change's three hunks, badly formatted.
-THREE_HUNKS = b"x = {  'a':1 }\na1   =  1\ny=[1,2]\nb1   =  2\nz=( 3 )\nc1   =  3\n"
-
-
-def test_three_hunks_in_a_drifted_file_report_only_those_hunks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Gap backend-format-check (a): the diff holds the change's three hunks, main's drift is counted apart."""
-    _ruff_or_skip()
-    target = tmp_path / "old.py"
-    target.write_bytes(THREE_HUNKS)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["old.py:2-2,4-4,6-6"]) == 1
-    out = capsys.readouterr().out
-    diff = [line for line in out.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
-    assert diff == ["-a1   =  1", "+a1 = 1", "-b1   =  2", "+b1 = 2", "-c1   =  3", "+c1 = 3"]
-    assert "pre-existing, not yours: 3 edit(s) on lines 1, 3, 5" in out
-    assert target.read_bytes() == THREE_HUNKS
-
-
-def test_a_clean_change_reports_nothing_while_main_drifts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Gap backend-format-check (b): formatted hunks in a drifted file exit 0 with no diff."""
-    _ruff_or_skip()
-    clean = (
-        THREE_HUNKS.replace(b"a1   =  1", b"a1 = 1").replace(b"b1   =  2", b"b1 = 2").replace(b"c1   =  3", b"c1 = 3")
+def decide(version, known, product):
+    status, reason = FixResolver(None, None, (), platform_neutral=True, lines=known, product=product).status(
+        version, None
     )
-    (tmp_path / "old.py").write_bytes(clean)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["old.py:2-2,4-4,6-6"]) == 0
-    out = capsys.readouterr().out
-    assert "---" not in out and "+++" not in out and ": formatted; apart, not written: 3 pre-existing" in out
+    return status, reason
+'''
 
 
-def test_write_formats_the_changed_lines_in_place_in_one_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Gap backend-format-check (c): backend-format args ["--write"] is the write path, the drift stays as it is."""
-    _ruff_or_skip()
-    target = tmp_path / "old.py"
-    target.write_bytes(THREE_HUNKS)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["--write", "old.py:2-2,4-4,6-6"]) == 0
-    assert target.read_bytes().splitlines() == [
-        b"x = {  'a':1 }",
-        b"a1 = 1",
-        b"y=[1,2]",
-        b"b1 = 2",
-        b"z=( 3 )",
-        b"c1 = 3",
-    ]
-    assert format_changed.main(["old.py:2-2,4-4,6-6"]) == 0
+def test_a_statement_laid_out_again_keeps_its_arguments(backend: Path) -> None:
+    """#6759: the fixer wrote the middle line of the new layout between the outer lines of the old one."""
+    target = backend / "app" / "x.py"
+    target.write_text(RELAID, encoding="utf-8")
+    checked = _run_formatter("backend-format", ["app/x.py"], backend)
+    assert checked.returncode == 1 and "+        version, None" in checked.stdout
+    assert target.read_text(encoding="utf-8") == RELAID
+    assert _run_formatter("backend-format-fix", ["app/x.py"], backend).returncode == 0
+    assert target.read_text(encoding="utf-8") == RELAID_FORMATTED
+    assert ast.dump(ast.parse(RELAID_FORMATTED)) == ast.dump(ast.parse(RELAID))
+    assert _run_formatter("backend-format", ["app/x.py"], backend).returncode == 0
 
 
-def test_an_unknown_option_is_refused_with_the_write_path_named(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """An option is never handed to ruff as a path: it is refused, and the message names --write and backend-format-fix."""
-    target = tmp_path / "old.py"
-    target.write_bytes(THREE_HUNKS)
-    monkeypatch.chdir(tmp_path)
-    assert format_changed.main(["--in-place", "old.py:2-2"]) == 2
-    err = capsys.readouterr().err
-    assert "unknown option(s) --in-place" in err and "['--write']" in err and "backend-format-fix" in err
-    assert target.read_bytes() == THREE_HUNKS
+async def test_the_fixer_formats_the_changed_files_whole_and_no_other(backend: Path) -> None:
+    """Without args: a new file is formatted whole, a formatted file only moves where the change drifted."""
+    formatted = 'first = {"a": 1}\n\n\ndef f(a):\n    return a\n\n\nlast = [1, 2]\n'
+    drifted = formatted.replace("    return a\n", "    return  g( a,'b' )\n")
+    before = {"backend/app/old.py": formatted, "backend/app/same.py": "q=1\n"}
+    after = {**before, "backend/app/old.py": drifted, "backend/app/new.py": "y=[1,2]\ndef h( ):\n    pass\n"}
+    workspace = _workspace()
+    tree = [(path, text.encode()) for path, text in before.items()]
+    record = build_record(
+        provider="github", repository="o/r", ref="main", commit="c" * 40, path="co", sub_paths=[], files=tree
+    )
+    await workspace.put_tree([(f"co/{p}", d) for p, d in tree] + [(record.record_path, record.to_json())])
+    await workspace.put_tree([(f"co/{path}", text.encode()) for path, text in after.items()])
+    changes = changes_since(record, await workspace.entries(refresh=True))
+
+    async def read_base(repo_path: str) -> bytes | str:
+        return before[repo_path].encode()
+
+    spec = _repository_check("backend-format-fix")
+    files = await affected.changed_files(
+        workspace,
+        record,
+        changes,
+        cwd="co/backend",
+        read_base=read_base,
+        globs=spec.affected_globs,
+        lines=spec.affected == "lines",
+    )
+    assert files.args == ["app/new.py", "app/old.py"]
+    # A directory named as an arg is the same change, never the file it did not touch.
+    assert affected.narrow_args(["."], files) == (["app/new.py", "app/old.py"], [])
+    for path, text in after.items():
+        (backend / path.removeprefix("backend/")).write_text(text, encoding="utf-8")
+    assert _run_formatter("backend-format-fix", files.args, backend).returncode == 0
+    old = (backend / "app" / "old.py").read_text(encoding="utf-8")
+    assert old == formatted.replace("    return a\n", '    return g(a, "b")\n')
+    assert (backend / "app" / "new.py").read_text(encoding="utf-8") == "y = [1, 2]\n\n\ndef h():\n    pass\n"
+    assert (backend / "app" / "same.py").read_text(encoding="utf-8") == "q=1\n"
+
+
+@pytest.mark.parametrize("check", ["backend-format", "backend-format-fix"])
+def test_a_line_range_is_refused_and_nothing_is_written(check: str, backend: Path) -> None:
+    target = backend / "app" / "x.py"
+    target.write_text(RELAID, encoding="utf-8")
+    done = _run_formatter(check, ["app/x.py:6-6"], backend)
+    assert done.returncode == 2 and "app/x.py:6-6" in done.stderr
+    assert target.read_text(encoding="utf-8") == RELAID
+
+
+def test_a_file_the_configuration_excludes_stays_as_it_is_when_named(backend: Path) -> None:
+    (backend / "pyproject.toml").write_text('[tool.ruff]\nextend-exclude = ["app/vendored.py"]\n', encoding="utf-8")
+    target = backend / "app" / "vendored.py"
+    target.write_text("q=1\n", encoding="utf-8")
+    assert _run_formatter("backend-format-fix", ["app/vendored.py"], backend).returncode == 0
+    assert target.read_text(encoding="utf-8") == "q=1\n"
+    assert _run_formatter("backend-format", ["app/vendored.py"], backend).returncode == 0

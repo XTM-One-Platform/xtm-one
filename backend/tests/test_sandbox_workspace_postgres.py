@@ -67,8 +67,12 @@ async def test_the_store_keeps_one_workspace_per_conversation_and_holds_it_to_it
         a, b = _entry("a.txt", b"aaa"), _entry("b.txt", b"bbbb")
         for entry, data in ((a, b"aaa"), (b, b"bbbb")):
             await store.upload_blob(first.id, entry.sha256, data)
+        before = datetime.now(UTC).timestamp()
         plan = await store.commit(first.id, [a, b], [], Limits(quota_bytes=100, max_files=10), bytes_written=7)
-        assert plan.size_bytes == 7 and sorted(await store.entries(first.id)) == ["a.txt", "b.txt"]
+        held = await store.entries(first.id)
+        assert plan.size_bytes == 7 and sorted(held) == ["a.txt", "b.txt"]
+        # The store's own date, not the file's (1.0 here): what a lab's sync picks files by (#6755).
+        assert held["a.txt"].mtime == 1.0 and before <= held["a.txt"].written_at <= datetime.now(UTC).timestamp()
 
         with pytest.raises(QuotaExceededError):
             await store.commit(first.id, [_entry("c.txt", b"c" * 200)], [], Limits(quota_bytes=100, max_files=10))

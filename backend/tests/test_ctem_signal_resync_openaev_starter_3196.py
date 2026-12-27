@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_resync as resync
 
 IID = "33333333-3333-3333-3333-333333333333"
@@ -63,7 +65,7 @@ async def test_the_connection_is_minted_for_the_purge_starter_never_the_owner(
         return integ, "https://aev.example/||tok-for-starter"
 
     monkeypatch.setattr("app.api.v1.helpers.integration_visible_filter", _visible)
-    monkeypatch.setattr(resync, "_credential", _credential)
+    monkeypatch.setattr(resync, "starter_credential", _credential)
     found = await resync.openaev_connection(lambda: _Session(integration), IID, STARTER)
     assert found is not None
     base_url, headers = found
@@ -77,7 +79,7 @@ async def test_no_starter_or_no_visible_integration_is_no_credential(monkeypatch
         raise AssertionError("no token is resolved without a starter and a visible integration")
 
     monkeypatch.setattr("app.api.v1.helpers.integration_visible_filter", _visible)
-    monkeypatch.setattr(resync, "_credential", _never)
+    monkeypatch.setattr(resync, "starter_credential", _never)
     assert await resync.openaev_connection(lambda: _Session(_integration("platform_managed")), IID, None) is None
     assert await resync.openaev_connection(lambda: _Session(None), IID, STARTER) is None
     assert await resync.openaev_connection(lambda: _Session(None), "not-a-uuid", STARTER) is None
@@ -137,8 +139,13 @@ async def test_the_resync_hands_the_starter_to_the_findings_route(monkeypatch: p
     async def _by_path(sessions: Any) -> dict[str, Any]:
         return {}
 
-    for name in ("resync_pir", "resync_third_party", "resync_aikido", "resync_github"):
+    for name in (
+        "resync_pir",
+        "resync_third_party",
+    ):
         monkeypatch.setattr(resync, name, _ok)
+    for source in (aikido_resync, github_resync):
+        monkeypatch.setattr(source, "resync_signals", _ok)
     monkeypatch.setattr(resync, "resync_world", _world)
     monkeypatch.setattr(resync, "resync_openaev_findings", _findings)
     monkeypatch.setattr(resync, "resync_passes", _passes)

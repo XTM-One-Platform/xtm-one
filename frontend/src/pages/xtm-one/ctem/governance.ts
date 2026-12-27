@@ -40,7 +40,6 @@ export function gapSeries(scores: readonly (number | null)[], target: number | n
 
 export interface AcceptedRiskLike {
   subject: string;
-  scope: string;
   owner: string;
   expires_on: string;
 }

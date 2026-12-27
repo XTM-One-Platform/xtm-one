@@ -143,15 +143,18 @@ def read_version(
     *,
     os_row: Mapping[str, Any] | None,
     software: Sequence[Mapping[str, Any]],
+    flaw: Any = None,
 ) -> Reading:
     """What the asset runs of the finding's product, against the case's fixes (pure).
 
     *os_row* is ``{os_family, os_version, last_seen}`` of the asset, *software* its rows (vendor, product, version,
-    last_seen). Only the products the finding is about are compared, all of them when it names none.
+    last_seen). Only the products the finding is about are compared, all of them when it names none. #6750: *flaw* is
+    what the sources state on the case (``ctem_case_versions.CaseFlaw``).
     """
     from app.services import ctem_case_versions as versions
     from app.services.ctem_case_asset_table import is_case_product
 
+    flaw = flaw or versions.NO_FLAW
     named = {"software_vendor": finding.software_vendor, "software_product": finding.software_product}
     family = _family(finding)
     asset_family = str((os_row or {}).get("os_family") or "")
@@ -173,7 +176,7 @@ def read_version(
         states += ["not_comparable"] * len(unplaced)
         for product, fixed in ((p, f) for p, f in about if placed.get(p)):
             rows = versions.os_rows(placed[product], product_label=product)
-            found = versions.patch_product_states(product, fixed, rows)
+            found = versions.patch_product_states(product, fixed, rows, flaw)
             states += [str(s["seen"].get("status") or "") for s in found.values()]
     if os_version and (os_products or (family is not None and family == asset_family)):
         shown.append(os_version)
@@ -182,10 +185,10 @@ def read_version(
         label = " ".join(part for part in (finding.software_vendor, finding.software_product) if part)
         rows = [{**r, "asset_id": "asset", "name": "asset"} for r in software]
         for product, fixed in ((p, f) for p, f in about if versions.os_family_of(p) is None):
-            found = versions.patch_product_states(product, fixed, rows)
+            found = versions.patch_product_states(product, fixed, rows, flaw)
             states += [str(s["seen"].get("status") or "") for s in found.values()]
         wanted = [label] if finding.software_product else [p for p, _f in about if versions.os_family_of(p) is None]
-        mine = [r for r in rows if any(versions.matches_case(w, r.get("vendor"), r.get("product")) for w in wanted)]
+        mine = [r for r in rows if any(versions.row_matches(w, r) for w in wanted)]
         for row in versions.newest_readings(mine):
             if (version := str(row.get("version") or "")) and version != versions.UNKNOWN:
                 shown.append(version)
@@ -284,6 +287,7 @@ async def _inventory(
     from app.models.organization_asset import OrganizationAsset as A
     from app.models.organization_asset import OrganizationAssetSoftware as Soft
     from app.models.organization_asset import OrganizationAssetSource as Src
+    from app.services.ctem_case_versions import carried_by_package
 
     systems: dict[uuid.UUID, dict[str, Any]] = {}
     installed: dict[uuid.UUID, list[dict[str, Any]]] = {}
@@ -314,15 +318,21 @@ async def _inventory(
         if not software:
             continue
         rows = await db.execute(
-            select(Soft.asset_id, Soft.vendor, Soft.product, Soft.version, Soft.raw_product, Soft.last_seen_at).where(
-                Soft.organization_id == organization_id, Soft.asset_id.in_(batch)
-            )
+            select(
+                Soft.asset_id,
+                Soft.vendor,
+                Soft.product,
+                Soft.version,
+                Soft.raw_product,
+                Soft.last_seen_at,
+                carried_by_package(Soft),
+            ).where(Soft.organization_id == organization_id, Soft.asset_id.in_(batch))
         )
-        for asset_id, vendor, product, version, raw_product, at in rows.all():
+        for asset_id, vendor, product, version, raw_product, at, package in rows.all():
             installed.setdefault(asset_id, []).append(
                 {
                     **{"vendor": vendor, "product": product, "version": version},
-                    **{"raw_product": raw_product, "last_seen": at},
+                    **{"raw_product": raw_product, "last_seen": at, "package": package},
                 }
             )
     return systems, installed
@@ -335,6 +345,7 @@ async def _judge_all(
     records: _Records,
     *,
     products_of: Callable[[OldFinding], Iterable[Products]],
+    flaw_of: Callable[[OldFinding], Any],
     listed: Mapping[str, Collection[str]] | None = None,
     activity: Mapping[str, DeviceActivity] | None = None,
     show_versions: bool = False,
@@ -389,7 +400,11 @@ async def _judge_all(
         record = (finding.ref.provider, finding.ref.asset_key)
         asset_id = records.replaced[record]
         reading = read_version(
-            finding, products[finding], os_row=systems.get(asset_id), software=installed.get(asset_id, ())
+            finding,
+            products[finding],
+            os_row=systems.get(asset_id),
+            software=installed.get(asset_id, ()),
+            flaw=flaw_of(finding),
         )
         since = records.last_contact.get(record)
         if reading.read_at is None or (since is not None and reading.read_at < since):
@@ -433,14 +448,16 @@ class SettledRead:
 
 async def _case_products(
     db: AsyncSession, organization_id: uuid.UUID, provider: str, external_ids: Iterable[str]
-) -> dict[str, list[Products]]:
-    """Per signal key, the products and fixes of the patch cases it is on."""
+) -> tuple[dict[str, list[Products]], dict[str, Any]]:
+    """Per signal key, the products and fixes of the patch cases it is on, and what the sources state on them."""
     from app.models.ctem_case import CtemCase
     from app.models.ctem_signal import CtemSignal as S
-    from app.services.ctem_case_versions import patch_products
+    from app.services.ctem_case_versions import flaws_of_cases, patch_products, same_flaw
 
     cases: dict[uuid.UUID, Products] = {}
+    flaws: dict[uuid.UUID, Any] = {}
     out: dict[str, list[Products]] = {}
+    stated: dict[str, list[Any]] = {}
     for batch in _batches(e for e in external_ids if e):
         found = (
             await db.execute(
@@ -454,11 +471,14 @@ async def _case_products(
         ).all()
         for ids in _batches(c for _e, c in found if c not in cases):
             rows = await db.execute(select(CtemCase).where(CtemCase.id.in_(ids)))
-            cases.update({c.id: patch_products(c) for c in rows.scalars().all()})
+            read = list(rows.scalars().all())
+            cases.update({c.id: patch_products(c) for c in read})
+            flaws.update(await flaws_of_cases(db, read))
         for external_id, case_id in found:
             if products := cases.get(case_id):
                 out.setdefault(str(external_id), []).append(products)
-    return out
+                stated.setdefault(str(external_id), []).append(flaws[case_id])
+    return out, {key: same_flaw(found) for key, found in stated.items()}
 
 
 async def settled_of_read(
@@ -511,13 +531,14 @@ async def settled_of_read(
             read.setdefault(ref, []).append(old)
         asked.update(read)
     every = [f for listed in asked.values() for f in listed]
-    products = await _case_products(db, organization_id, provider, (f.external_id for f in every))
+    products, flaws = await _case_products(db, organization_id, provider, (f.external_id for f in every))
     judged = await _judge_all(
         db,
         organization_id,
         every,
         records,
         products_of=lambda f: products.get(f.external_id, ()),
+        flaw_of=lambda f: flaws.get(f.external_id),
         listed={d: {r.finding_key for r in now_listed[d]} for d in current_ids & set(now_listed)},
         activity=activity,
     )
@@ -548,10 +569,11 @@ class CurrentFinding:
 
 
 async def current_findings(
-    db: AsyncSession, organization_id: uuid.UUID, rows: Sequence[Any], products: Products
+    db: AsyncSession, organization_id: uuid.UUID, rows: Sequence[Any], products: Products, flaw: Any = None
 ) -> list[CurrentFinding]:
     """Stored findings (``ExposureFinding`` *rows*, one answer each, in order), judged on their current record.
 
+    *products* and *flaw* are those of the case (``patch_products``, ``flaw_of_case``).
     A finding of a replaced record that the current one holds too is answered by the current record's own.
     """
     from app.models.exposure_finding import ExposureFinding as F
@@ -568,7 +590,13 @@ async def current_findings(
         for r in rows
     ]
     judged = await _judge_all(
-        db, organization_id, asked, records, products_of=lambda _f: (products,), show_versions=True
+        db,
+        organization_id,
+        asked,
+        records,
+        products_of=lambda _f: (products,),
+        flaw_of=lambda _f: flaw,
+        show_versions=True,
     )
     held = {(j.held_by, f.ref.finding_key): f.ref.provider for f, j in judged.items() if j.held_by}
     twins: dict[tuple[str, str], Any] = {}

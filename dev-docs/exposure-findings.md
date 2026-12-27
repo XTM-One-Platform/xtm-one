@@ -138,8 +138,9 @@ state, source, first_seen, last_seen) and `order`, `state` (open, fixed), `q`,
 the `total` of the filter and `counts` by state; the group read joins
 `organization_asset_store.assets_in_groups` on the indexed link. The asset and
 asset group pages draw them, with the open cases of the asset or group from
-`GET /ctem-cases?asset=` / `?asset_group=` (`open_only`, `sort`, `order`, `q`,
-`total`).
+`GET /ctem-cases?asset_id=` / `?asset_group=` (`open_only`, `sort`, `order`, `q`,
+`total`): a case is on an asset its issue holds by id (`asset_ids`), else on one
+it names (`about_assets`, #6688).
 
 ## Read API
 

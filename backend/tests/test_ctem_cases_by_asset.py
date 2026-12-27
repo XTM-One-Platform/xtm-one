@@ -1,12 +1,14 @@
-"""The cases on one asset (#1178, CTEM > Inventory asset page): ``GET /ctem-cases?asset=``.
+"""The cases on one asset (#1178, CTEM > Inventory asset page): ``GET /ctem-cases?asset=`` and ``?asset_id=``.
 
-A case is listed for an asset when an issue the viewer sees names that asset,
-case and spaces folded; an issue the viewer cannot see never reveals a case.
+A case is listed for a name when an issue the viewer sees names that asset, case and spaces folded, and for an
+inventory asset when such an issue holds it by id, else names it (#6688); an issue the viewer cannot see never
+reveals a case.
 """
 
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
@@ -64,11 +66,22 @@ def test_an_asset_group_lists_each_case_on_any_of_its_assets_once_and_open_only_
     done.state = "resolved"
     cases = [(both, _rows(both, WEB, DB)), (db, _rows(db, DB)), (done, _rows(done, WEB))]
     view = _view(WEB, DB)
-    rows, counts = view_of.list_for_viewer(cases, view, asset_names=["WEB-01", "db-01"], open_only=True)
+    rows, counts = view_of.list_for_viewer(cases, view, assets=[("a-1", "WEB-01"), ("a-2", "db-01")], open_only=True)
     assert sorted(r["id"] for r in rows) == sorted([str(both.id), str(db.id)])
     assert counts == {"new": 2, "resolved": 1}
-    nobody, _ = view_of.list_for_viewer(cases, view, asset_names=[])
+    nobody, _ = view_of.list_for_viewer(cases, view, assets=[])
     assert nobody == []
+
+
+def test_an_asset_an_issue_holds_by_id_is_never_matched_by_name() -> None:
+    """#6688: two devices of one name, one of them on the case under the name that tells it apart."""
+    case = _case("macos")
+    label = "macbook-pro (aaaa1111)"
+    issue = replace(WEB, assets=(label, "db-01"), asset_ids=((label, "aaaa1111-1"),))
+    held, namesake, named = ("aaaa1111-1", "macbook-pro"), ("bbbb2222-2", "macbook-pro"), ("cccc3333-3", "DB-01")
+    for asset, count in ((held, 1), (namesake, 0), (named, 1)):
+        rows, _ = view_of.list_for_viewer([(case, _rows(case, issue))], _view(issue), assets=[asset])
+        assert len(rows) == count, asset
 
 
 def test_no_asset_filters_nothing() -> None:

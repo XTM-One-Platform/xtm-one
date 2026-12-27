@@ -27,6 +27,7 @@ from app.services import ctem_scope_gate_store as store
 from app.services import ctem_settled_devices as devices
 from app.services import ctem_settled_recheck as recheck
 from app.services import ctem_signals as signals
+from app.services.ctem_accepted_risk_fill import fill_cases
 from app.services.ctem_decision_devices import COMPARED, COVERED_KIND
 from tests import test_ctem_decision_devices_6703_postgres as decisions
 from tests import test_ctem_settled_devices_6685_postgres as base
@@ -194,6 +195,8 @@ async def test_the_own_signal_of_a_case_closed_later_keeps_its_devices_too(world
         assert first is not None
         opened.owner_user_id, opened.accepted_reason = first.owner_user_id, first.accepted_reason
         opened.state, opened.state_since, opened.accepted_until = "accepted_risk", NOW, decisions.UNTIL
+        await session.flush()
+        await fill_cases(session, now=NOW)
         await session.commit()
     third = await _sight(world, "lap-c")
     assert third.id not in (signal, own.id)
@@ -256,10 +259,10 @@ async def test_the_inventory_not_read_waits_for_the_pass(
     await _sight(world, "srv-a")
     assert await _waiting(world) == 1
     seen = await _seen(world, signal)
-    assert await world.recheck(after=600) == {"still_held": 1}
+    assert await world.recheck(after=600) == {"confirmed": 1}
     assert await _waiting(world) == 0 and await _seen(world, signal) == seen
-    # The older sighting adds its device to the open case and takes none from it.
-    assert await _state(world, signal, case) == _expected("lap-b", opened=(("srv-a", "lap-c"),))
+    # The older sighting adds its device to the open case and takes none from it (#6739: under its own signal).
+    assert await _state(world, signal, case) == _expected("lap-b", opened=(("lap-c",), ("srv-a",)))
     assert await world.recheck(after=1200) == {}
 
 
@@ -309,11 +312,11 @@ async def test_a_threat_or_a_blind_spot_is_updated_in_place(world: Any, trigger:
     assert (await _state(world, signal, case))["member"] == (True, "case_opened", ["lap-c"])
 
 
-async def test_a_member_of_an_open_case_is_updated_in_place(world: Any) -> None:
-    """Unchanged here: the open case loses ``srv-a`` (#6739)."""
+async def test_a_member_of_an_open_case_keeps_its_device(world: Any) -> None:
+    """#6739: the new device has a signal of its own, on the same case."""
     row = await _sight(world, "srv-a")
     again = await _sight(world, "lap-b")
-    assert again.id == row.id and again.case_id == row.case_id and again.evidence["assets"] == ["lap-b"]
+    assert again.id != row.id and again.case_id == row.case_id and again.evidence["assets"] == ["lap-b"]
 
 
 def test_a_renamed_repository_or_device_is_the_same_object() -> None:

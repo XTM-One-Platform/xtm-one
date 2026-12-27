@@ -151,6 +151,7 @@ from app.tools.base import (
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
+    from app.services.consult_partner_tasks import ConsultPartnerTasks
     from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
@@ -597,6 +598,7 @@ def strip_file_content_from_history(
                 thinking=msg.thinking,
                 _provider_extra=msg._provider_extra,
                 tool_reveal=msg.tool_reveal,
+                attachment_sentence=msg.attachment_sentence,
             )
         )
     return cleaned
@@ -2098,6 +2100,9 @@ async def run_agent_chat(
     max_session_chars_override: int | None = None,
     restrict_openaev_writes: bool = False,
     advisory_consult_specialists: bool = False,
+    # Set on a consulted turn by the consult that runs it: where its A2A tools
+    # record what they sent, for the durable ask of a consult that is cut (#6768).
+    consult_partner_tasks: "ConsultPartnerTasks | None" = None,
     persona_override: str | None = None,
     session_output_schema: dict[str, Any] | None = None,
     # True when ``session_output_schema`` is a caller's per-call schema
@@ -3200,6 +3205,11 @@ async def run_agent_chat(
     _trace_ctx_token = None
     mcp_manager = None
     integ_exec = None
+    # What this turn sends to external partners, when it has no conversation
+    # to answer into, and how it ends: settled in the ``finally`` (#6786).
+    _turn_partner_tasks = None
+    _turn_error: BaseException | None = None
+    _turn_failed = False
     _trace_closed = False
     # The turn's conversation log, bound before the setup window so every exit
     # (an exception, a cancellation, a timeout cut by the caller) can hand what
@@ -5855,6 +5865,7 @@ async def run_agent_chat(
             # Integration tool building can refresh expiring OAuth tokens
             # (network round-trips) — surface the phase (P2.1).
             await _emit_preparing("integrations")
+            from app.services.consult_partner_tasks import CONSULT_PARTNER_TASKS_KEY, TurnPartnerTasks
             from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
             from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
             from app.services.integration_read_only import (
@@ -5863,6 +5874,9 @@ async def run_agent_chat(
             )
             from app.services.integration_tools import ATTACK_SOURCES_CONTEXT_KEY, PLATFORM_NAMES_CONTEXT_KEY
 
+            if conversation_id is None and not _evaluation_chain:
+                _turn_partner_tasks = TurnPartnerTasks(consult_partner_tasks, run_id=parent_run_id)
+            _partner_tasks = _turn_partner_tasks or consult_partner_tasks
             _integration_build_context: dict = {
                 "source": "agent_chat",
                 "agent": agent.name,
@@ -5884,6 +5898,8 @@ async def run_agent_chat(
                 PLATFORM_NAMES_CONTEXT_KEY: _platform_names,
                 ATTACK_SOURCES_CONTEXT_KEY: _attack_sources,
             }
+            if _partner_tasks is not None:
+                _integration_build_context[CONSULT_PARTNER_TASKS_KEY] = _partner_tasks
             from app.services.integration_tools import BindingBasis, ToolBindings
 
             integ_defs, integ_exec = await build_integration_tools(
@@ -6157,6 +6173,7 @@ async def run_agent_chat(
                 _consult_sem = asyncio.Semaphore(max(1, _app_settings.max_concurrent_sub_agent_tasks_per_run))
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
+                from app.services.consult_partner_tasks import ConsultPartnerTasks
                 from app.services.consult_watchdog import (
                     ConsultBudgetCutError,
                     ConsultCutError,
@@ -6367,6 +6384,9 @@ async def run_agent_chat(
                         # orchestration execution: its events are the only
                         # sign it is alive.
                         _watchdog = ConsultWatchdog()
+                        # What it sends to external partners, and what the
+                        # consults it makes send (#6768).
+                        _partner_tasks = ConsultPartnerTasks(consult_partner_tasks)
 
                         async def _consult_on_event(
                             inner_event: dict,
@@ -6479,6 +6499,7 @@ async def run_agent_chat(
                                     # orchestrator is the single author of the path.
                                     restrict_openaev_writes=_consult_restricts_openaev,
                                     unavailable_integrations_out=unavailable_integrations_out,
+                                    consult_partner_tasks=_partner_tasks,
                                 ),
                                 _watchdog,
                                 child_run_id=_consult_run_id,
@@ -6488,6 +6509,7 @@ async def run_agent_chat(
                                 # Stopped before the caller's tool call times
                                 # out, and asked durably (#4784).
                                 budget_check=consult_budget_cut_reason,
+                                partner_tasks=_partner_tasks,
                             )
                             _consult_retries.succeeded(str(target.id))
                             elapsed = int((datetime.now(UTC) - start_ts).total_seconds() * 1000)
@@ -6705,6 +6727,7 @@ async def run_agent_chat(
                                     cuts=1,
                                     parent_run_id=parent_run_id,
                                     cause=e.cause if isinstance(e, ConsultBudgetCutError) else None,
+                                    partner_tasks=_partner_tasks,
                                 )
                                 if _durable:
                                     return _durable
@@ -8623,6 +8646,7 @@ async def run_agent_chat(
                 )
             except TimeoutError:
                 _loop_timed_out = True
+                _turn_failed = True
                 logger.error("Agent chat loop timed out after %ds", chat_loop_timeout)
                 from app.llm.base import ChatResponse as _ChatTimeoutResp
 
@@ -9199,6 +9223,9 @@ async def run_agent_chat(
                         evaluation_tool_approval=evaluation_tool_approval,
                         approvals_out=approvals_out if _evaluation_chain else None,
                         unavailable_integrations_out=unavailable_integrations_out,
+                        # Still the same consult: what the target sends to a
+                        # partner is lost with it too (#6768).
+                        consult_partner_tasks=consult_partner_tasks,
                         # The same message, so the same references
                         # and the same agents answering after it.
                         reference_brief=reference_brief,
@@ -9567,6 +9594,8 @@ async def run_agent_chat(
                 from app.tools.agent_loop import deadline_stop_without_output
 
                 loop_outcome_out["deadline_stop_without_output"] = deadline_stop_without_output(response)
+                # That caller fails the turn, so its partner work ends with it.
+                _turn_failed = _turn_failed or loop_outcome_out["deadline_stop_without_output"]
                 loop_outcome_out["pending_task_ids"] = list(getattr(response, "pending_task_ids", None) or [])
 
             return result, None
@@ -9587,6 +9616,7 @@ async def run_agent_chat(
                 await on_token(overflow_friendly_message(coe))
             if on_event:
                 await on_event({"status": "error", "error_type": overflow_error_type(coe)})
+            _turn_failed = True
             await _fail_chat_parent_run(str(coe))
             _fill_messages_out()
             # Pool-funded on purpose: the provider answered, the request
@@ -9625,6 +9655,7 @@ async def run_agent_chat(
                     await on_token(REQUEST_TOO_LARGE_STREAMING_MESSAGE)
                 if on_event:
                     await on_event({"status": "error", "error_type": "request_too_large"})
+                _turn_failed = True
                 await _fail_chat_parent_run(str(exc))
                 _fill_messages_out()
                 await _refund_failed_turn("request too large")
@@ -9661,6 +9692,7 @@ async def run_agent_chat(
         # NOT refunded — awaiting inside a cancelled task raises again, which
         # would swallow the original exception, and a cancelled turn is not a
         # failure of the agent.
+        _turn_error = exc
         if isinstance(exc, Exception):
             # The setup window, by construction: the handlers above only start
             # once the prompt is assembled, so nothing here has called a model
@@ -9721,6 +9753,20 @@ async def run_agent_chat(
 
             with contextlib.suppress(Exception):
                 await cancel_outstanding_delegations(integ_exec)
+
+        if _turn_partner_tasks is not None:
+            from app.services.consult_partner_tasks import settle_turn
+
+            try:
+                await settle_turn(
+                    _turn_partner_tasks,
+                    error=_turn_error,
+                    failed=_turn_failed,
+                    cancel_event=cancel_event,
+                    run_id=parent_run_id,
+                )
+            except Exception as exc:
+                logger.warning("Could not settle the turn's partner tasks: %s", format_exception_message(exc))
 
         await cleanup_mcp_manager(mcp_manager)
         structlog.contextvars.unbind_contextvars(

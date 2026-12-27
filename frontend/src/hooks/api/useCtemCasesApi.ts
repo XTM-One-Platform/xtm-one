@@ -692,6 +692,8 @@ export interface CtemCaseAffectedAsset {
   affected?: boolean;
   /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
   apart_reason?: "product_not_seen";
+  /** Patch cases (#6772): why a member no product is read on stays affected: the inventory lists no software on it. */
+  unread_reason?: "no_software_listed";
   /** Patch cases (#4331): the older readings the newest one won over, newest first. */
   older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
   /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
@@ -887,6 +889,8 @@ interface CtemCaseAssetValidated {
   version: string;
   at?: string | null;
   status: "fixed" | "below_fixed" | null;
+  /** #6749: what the inventory reads instead, when no date says which of the two is newer: the retest settles nothing. */
+  unsettled_by?: string[];
 }
 
 /** #6338: what closes the case, from its rows. */
@@ -910,6 +914,9 @@ export interface CtemCaseAssetRow {
   name: string;
   asset_id: string | null;
   in_inventory: boolean;
+  /** #6386: several inventory assets carry the name, `inventory_matches` of them, and none is picked. */
+  ambiguous?: boolean;
+  inventory_matches?: number | null;
   running_versions: string[];
   fixed_version: string | null;
   version_status: "below_fixed" | "fixed" | "not_comparable" | "not_read" | null;
@@ -926,6 +933,8 @@ export interface CtemCaseAssetRow {
   /** false: no affected product runs on it. What the table shows follows `state` (#6693). */
   affected: boolean;
   apart_reason: string | null;
+  /** #6772: why no product is read on an asset the inventory holds: it lists no software on it at all. Absent on an older API. */
+  unread_reason?: "no_software_listed" | null;
   /** The caller cannot see the issue behind this row: its name only. */
   restricted: boolean;
   /** #6338: the row's one state, and the date of the reading it rests on. */
@@ -940,6 +949,12 @@ export interface CtemCaseAssetRow {
   by_check?: boolean;
   /** #6721: the Windows build lines of a Fix unknown row the case holds no fix for (`10.0.26300`). */
   missing_fix_lines?: string[];
+  /** #6757: the products of a Fix unknown row proven affected with no fix on the case (`Acme Agent 1.2`); absent on an older API. */
+  affected_no_fix?: string[];
+  /** #6757: the products of an Exposed row below their own fix, when it runs several; absent on an older API. */
+  below_fix?: string[];
+  /** #6720: the older copy that keeps the device open beside one on the fix, and where it is; set only when it decides. */
+  second_copy?: { name: string; where: string | null } | null;
 }
 
 export interface CtemCaseAssetTable {
@@ -1346,9 +1361,9 @@ export function useCtemCases(options?: {
   });
 }
 
-/** The open cases of one asset (by name) or of one asset group (by id), as the server pages and sorts them (#5204). */
+/** The open cases of one asset or of one asset group, by id, as the server pages and sorts them (#5204, #6688). */
 export interface CtemCasesScope {
-  asset?: string;
+  assetId?: string;
   assetGroup?: string;
 }
 
@@ -1364,7 +1379,7 @@ export interface CtemCasesTableQuery {
 
 function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): string {
   const params = new URLSearchParams({ open_only: "true" });
-  if (scope.asset?.trim()) params.set("asset", scope.asset.trim());
+  if (scope.assetId) params.set("asset_id", scope.assetId);
   if (scope.assetGroup) params.set("asset_group", scope.assetGroup);
   if (page.q?.trim()) params.set("q", page.q.trim());
   if (page.sort) {
@@ -1374,10 +1389,10 @@ function scopedCasesQuery(scope: CtemCasesScope, page: CtemCasesTableQuery): str
   return params.toString();
 }
 
-const scopeReady = (scope: CtemCasesScope) => Boolean(scope.asset?.trim() || scope.assetGroup);
+const scopeReady = (scope: CtemCasesScope) => Boolean(scope.assetId || scope.assetGroup);
 
 /**
- * One page of the open cases on one asset (an issue the caller sees names it, #1178) or on any asset of an asset
+ * One page of the open cases on one asset (an issue the caller sees is about it, #1178) or on any asset of an asset
  * group, each case once (#5204): paged and sorted on the server, `total` the whole filtered set.
  */
 export function useCtemCasesForAsset(scope: CtemCasesScope, page: CtemCasesTableQuery & { offset: number; limit: number }) {

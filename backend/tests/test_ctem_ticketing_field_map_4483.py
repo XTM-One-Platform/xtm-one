@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
@@ -63,9 +64,9 @@ class FakeSession:
 
 def _jira(
     *, refuse: set[str] | None = None, metadata: bool = True, assignable: bool = True
-) -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
+) -> tuple[jira_tk.JiraAdapter, list[tuple[str, str, dict[str, Any]]]]:
     """A Jira adapter on a fake REST: a JSM project whose Task screen carries an option Severity field."""
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
     calls: list[tuple[str, str, dict]] = []
     refused = set(refuse or ())
 
@@ -118,7 +119,7 @@ def _bodies(calls: list[tuple[str, str, dict]], method: str) -> list[dict[str, A
 async def test_a_ticket_carries_the_mapped_severity_field_and_the_assignee(severity, level):
     adapter, calls = _jira()
     sync = TicketingSync(field_map=FIELD_MAP, assignee=ACCOUNT)
-    remote = await adapter.create(tk.draft_of(_case(severity=severity), sync))
+    remote = await adapter.create(tk.draft_of(_case(severity=severity), sync, provider="jira"))
     sent = _bodies(calls, "post")[0]
     assert sent[SEVERITY] == {"value": level}
     assert sent["assignee"] == {"accountId": ACCOUNT}
@@ -129,7 +130,7 @@ async def test_a_ticket_carries_the_mapped_severity_field_and_the_assignee(sever
 async def test_an_update_carries_the_severity_field_never_the_assignee():
     adapter, calls = _jira()
     sync = TicketingSync(field_map=FIELD_MAP, assignee=ACCOUNT)
-    await adapter.update("ITS-9", tk.draft_of(_case(severity="P2"), sync))
+    await adapter.update("ITS-9", tk.draft_of(_case(severity="P2"), sync, provider="jira"))
     sent = _bodies(calls, "put")[0]
     assert sent[SEVERITY] == {"value": "1 - Major impact"}
     assert "assignee" not in sent
@@ -138,7 +139,7 @@ async def test_an_update_carries_the_severity_field_never_the_assignee():
 @pytest.mark.asyncio
 async def test_no_field_map_and_no_assignee_send_what_they_sent_before():
     adapter, calls = _jira()
-    await adapter.create(tk.draft_of(_case(), TicketingSync(), now=NOW))
+    await adapter.create(tk.draft_of(_case(), TicketingSync(), now=NOW, provider="jira"))
     sent = _bodies(calls, "post")[0]
     assert set(sent) == {"project", "summary", "issuetype", "description", "labels", "priority", "duedate"}
 
@@ -176,7 +177,7 @@ async def test_a_field_jira_refuses_at_create_is_dropped_and_named_on_the_case()
 async def test_a_refusal_of_a_field_the_sync_did_not_map_still_fails_the_create():
     adapter, _calls = _jira(refuse={"summary"})
     with pytest.raises(tk.TicketingError) as raised:
-        await adapter.create(tk.draft_of(_case(), TicketingSync(field_map=FIELD_MAP)))
+        await adapter.create(tk.draft_of(_case(), TicketingSync(field_map=FIELD_MAP), provider="jira"))
     assert raised.value.fields == ("summary",)
 
 
@@ -189,7 +190,7 @@ class _IntegrationSession:
         return type("Integration", (), {"provider": "jira"})()
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, adapter: tk.JiraAdapter) -> None:
+def _serve(monkeypatch: pytest.MonkeyPatch, adapter: jira_tk.JiraAdapter) -> None:
     async def _adapter_for(db, *, target=None, repository=""):
         return adapter
 

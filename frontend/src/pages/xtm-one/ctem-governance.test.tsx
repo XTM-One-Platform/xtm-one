@@ -11,7 +11,7 @@ import CtemGovernance from "./CtemGovernance";
 const state = vi.hoisted(() => ({
   target: null as number | null,
   admin: true,
-  risks: [] as { subject: string; scope: string; owner: string; expires_on: string; reason: string }[],
+  risks: [] as { id: string; title: string; owner: { id: string | null; name: string } | null; expires_at: string | null }[],
   crq: { present: false } as { present: boolean; url?: string },
 }));
 
@@ -35,10 +35,14 @@ vi.mock("@/hooks/api/useCtemMetricsApi", async (importOriginal) => ({
   }),
 }));
 
+vi.mock("@/hooks/api/useCtemAcceptedRisksApi", () => ({
+  useActiveAcceptedRisks: () => ({ data: { items: state.risks, total: state.risks.length, hidden: 0 }, isLoading: false, isError: false }),
+}));
+
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
   useOrganizationContext: () => ({
-    data: { profile: { posture_target: state.target, prioritization_policy: { accepted_risks: state.risks } } },
+    data: { profile: { posture_target: state.target } },
   }),
   usePatchOrganizationContext: () => ({ isPending: false, mutate: () => undefined }),
 }));
@@ -71,10 +75,16 @@ describe("CtemGovernance", () => {
     state.admin = true;
   });
 
-  it("places the accepted risks by expiry, and states SLA adherence needs OpenCRQ", () => {
-    state.risks = [{ subject: "CVE-2026-1", scope: "", owner: "CISO", expires_on: "2026-11-10", reason: "" }];
+  it("places the accepted risks of the ledger by end date, and states SLA adherence needs OpenCRQ", () => {
+    state.risks = [
+      { id: "1", title: "CVE-2026-1", owner: { id: null, name: "CISO" }, expires_at: "2026-11-10T23:59:59+00:00" },
+      { id: "2", title: "CVE-2026-2", owner: null, expires_at: null },
+    ];
     page();
-    expect(screen.getByTestId("ctem-governance-risk-list").textContent).toContain("Expired 3 days ago");
+    const list = screen.getByTestId("ctem-governance-risk-list").textContent;
+    expect(list).toContain("Expired 3 days ago");
+    // No end date: nothing to place on the strip.
+    expect(list).not.toContain("CVE-2026-2");
     expect(screen.getByTestId("ctem-governance-sla-not-configured").textContent).toContain("SLA adherence needs OpenCRQ");
     state.risks = [];
   });

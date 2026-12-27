@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
@@ -28,7 +29,7 @@ class _Resp:
         return {}
 
 
-def _jira(monkeypatch: pytest.MonkeyPatch, *, project_ok: bool) -> tk.JiraAdapter:
+def _jira(monkeypatch: pytest.MonkeyPatch, *, project_ok: bool) -> jira_tk.JiraAdapter:
     """A Jira adapter whose issue calls answer 404 and whose project reads (or not)."""
     from app.integrations.providers.jira import _common
 
@@ -44,7 +45,7 @@ def _jira(monkeypatch: pytest.MonkeyPatch, *, project_ok: bool) -> tk.JiraAdapte
         return _Resp(404), "Issue does not exist or you do not have permission to see it."
 
     monkeypatch.setattr(_common, "jira_request", _request)
-    return tk.JiraAdapter("https://jira.example.com", {}, "PRJ")
+    return jira_tk.JiraAdapter("https://jira.example.com", {}, "PRJ")
 
 
 @pytest.mark.asyncio

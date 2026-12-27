@@ -13,9 +13,11 @@ import dataclasses
 import io
 import json
 import pathlib
+import shutil
 import tarfile
+import tempfile
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -25,7 +27,7 @@ import pytest
 
 from app.core.config import settings
 from app.core.feature_flags import KNOWN_FEATURE_FLAGS, is_feature_enabled
-from app.services.sandbox_workspace import checks, kube, labs, preview, services
+from app.services.sandbox_workspace import checks, kube, labs, local, moving, preview, services
 from app.services.sandbox_workspace.manifest import Limits
 from app.services.sandbox_workspace.session import WorkspaceSession
 from app.services.sandbox_workspace.store import MemoryWorkspaceStore, WorkspaceScope
@@ -439,14 +441,9 @@ async def test_a_sync_copies_the_files_written_since_the_last_copy_into_the_runn
     assert started.ready, started.text
     held = (await workspace.record(create=False)).kernel_state["labs"]["co:lab"]
     assert isinstance(held["copied_at"], float)
-    # The copy is pushed back in time past the slack, so only the edit made after it is new.
-    await labs._remember(workspace, "co:lab", {**held, "copied_at": held["copied_at"] - 1000})
-    for path in ("co/.xtm-one/checks.toml", "co/backend/app.py"):
-        entry = (await workspace.entries(refresh=True))[path]
-        data = (await workspace.get_bytes(path))[1]
-        await workspace.put_bytes(path, data, mtime=entry.mtime - 2000)
-    # The edit lands after that (pushed-back) copy and before this test's clock: only it is new.
-    await workspace.put_bytes("co/backend/app.py", b"print('edited')\n", mtime=held["copied_at"] - 500)
+    # The files and the copy are pushed back in time past the slack, so only the edit made after them is new.
+    await _age_the_copy(workspace)
+    await workspace.put_bytes("co/backend/app.py", b"print('edited')\n")
     fake.execs.clear()
     synced = await labs.sync_lab(resolved, workspace=workspace, client=fake)
     assert not synced.refused and "synced 1 file(s)" in synced.text and synced.service_id == started.service_id
@@ -455,12 +452,81 @@ async def test_a_sync_copies_the_files_written_since_the_last_copy_into_the_runn
     with tarfile.open(fileobj=io.BytesIO(stdin)) as tf:
         assert tf.getnames() == ["co/backend/app.py"]
         assert tf.extractfile("co/backend/app.py").read() == b"print('edited')\n"
+    # The answer names what a sync does not do.
+    assert "the old path of a moved one, stays in the lab" in synced.text
     # The stamp moved on: a second sync with nothing new copies nothing.
+    await _age_the_copy(workspace)
     fake.execs.clear()
     again = await labs.sync_lab(resolved, workspace=workspace, client=fake)
-    assert not again.refused and "nothing" in again.text and fake.execs == []
+    assert not again.refused and "synced nothing" in again.text and fake.execs == []
     # The pod never changed.
     assert list(fake.pods) == [started.service_id]
+
+
+async def _age_the_copy(workspace: WorkspaceSession) -> None:
+    """Everything the workspace holds was written, then copied into the lab, well before now."""
+    record = await workspace.record(create=False)
+    files = workspace.store.files[record.id]
+    for path, entry in files.items():
+        files[path] = dataclasses.replace(entry, mtime=entry.mtime - 2000, written_at=entry.written_at - 2000)
+    held = record.kernel_state["labs"]["co:lab"]
+    await labs._remember(workspace, "co:lab", {**held, "copied_at": held["copied_at"] - 1000})
+
+
+async def _move_with_the_tool(workspace: WorkspaceSession, src: str, dst: str) -> None:
+    entries = await workspace.entries(refresh=True)
+    planned = moving.plan([(src, dst)], entries, overwrite=True)
+    await workspace.relink(planned.upserts, planned.removals)
+
+
+async def _copy_with_the_tool(workspace: WorkspaceSession, src: str, dst: str) -> None:
+    entries = await workspace.entries(refresh=True)
+    planned = moving.plan([(src, dst)], entries, overwrite=True, copy=True)
+    await workspace.relink(planned.upserts, [], operation="copy")
+
+
+async def _in_code(workspace: WorkspaceSession, change: Callable[[pathlib.Path], object]) -> None:
+    """*change* run on the workspace's files as ``code_interpreter`` runs code: placed, changed, scanned, saved."""
+    with tempfile.TemporaryDirectory() as root:
+        snapshot = await local.materialize(workspace, root, cache=local.BlobCache(root="", max_bytes=0))
+        change(pathlib.Path(root))
+        scanned = local.scan(root, snapshot, max_files=200)
+        await workspace.commit(scanned.upserts, scanned.removals)
+
+
+async def _rename_in_code(workspace: WorkspaceSession, src: str, dst: str) -> None:
+    await _in_code(workspace, lambda root: (root / src).rename(root / dst))
+
+
+async def _copy_with_dates_in_code(workspace: WorkspaceSession, src: str, dst: str) -> None:
+    await _in_code(workspace, lambda root: shutil.copy2(root / src, root / dst))
+
+
+@pytest.mark.usefixtures("lab_settings", "no_quota", "redis")
+@pytest.mark.parametrize(
+    "change", [_move_with_the_tool, _copy_with_the_tool, _rename_in_code, _copy_with_dates_in_code]
+)
+@pytest.mark.parametrize("target", ["co/backend/new.py", "co/backend/held.py"])
+async def test_a_file_moved_or_copied_after_the_last_copy_reaches_the_running_lab(change, target):
+    # #6755: the file keeps its own date, older than the last copy, on a new path or over a file the lab holds.
+    workspace = _workspace()
+    resolved = await _resolved(workspace)
+    fake = _Kube()
+    if target.endswith("held.py"):
+        await workspace.put_bytes(target, b"print('replaced')\n")
+    started = await labs.start_lab(resolved, workspace=workspace, client=fake, sleep=_no_sleep)
+    assert started.ready, started.text
+    await _age_the_copy(workspace)
+    await change(workspace, "co/backend/app.py", target)
+    record = await workspace.record(create=False)
+    moved = (await workspace.entries(refresh=True))[target]
+    assert moved.mtime < record.kernel_state["labs"]["co:lab"]["copied_at"]
+    fake.execs.clear()
+    synced = await labs.sync_lab(resolved, workspace=workspace, client=fake)
+    assert not synced.refused and "synced 1 file(s)" in synced.text, synced.text
+    with tarfile.open(fileobj=io.BytesIO(fake.execs[0][3])) as tf:
+        assert tf.getnames() == [target]
+        assert tf.extractfile(target).read() == b"print('hi')\n"
 
 
 def test_a_service_runs_under_a_supervisor_that_reruns_it_on_a_restart_only():
