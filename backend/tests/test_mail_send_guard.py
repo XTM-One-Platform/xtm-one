@@ -624,13 +624,3 @@ def test_the_tools_offer_the_escape_and_say_what_the_guard_does(monkeypatch):
         assert "300 s" in definitions[name].description
     _, bare = _tools(monkeypatch, _Graph())
     assert "force_duplicate=true" not in bare["send_microsoft_draft"].description, "no scope: no guard, no note"
-
-
-def test_the_integration_tools_hand_the_agent_to_the_microsoft_tools():
-    import inspect
-
-    from app.services import integration_tools
-
-    source = inspect.getsource(integration_tools)
-    assert 'if provider == "microsoft" and context.get("agent_id"):' in source
-    assert '_builder_kwargs["agent_id"] = str(context["agent_id"])' in source

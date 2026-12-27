@@ -11,7 +11,6 @@ channel and is left alone.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -220,8 +219,3 @@ async def test_the_rest_of_the_microsoft_integration_is_not_guarded(graph):
     result = await _call(executor, "list_microsoft_emails")
     assert result.is_error is False
     assert graph, "mail tools must still reach Graph under a Teams channel scope"
-
-
-def test_every_run_builds_the_teams_tools_under_its_scope():
-    source = (Path(__file__).resolve().parents[1] / "app/services/integration_tools.py").read_text(encoding="utf-8")
-    assert '_builder_kwargs["teams_channel_scope"] = _teams_scope' in source

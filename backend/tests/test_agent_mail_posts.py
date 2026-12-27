@@ -327,11 +327,24 @@ async def test_a_reply_draft_is_recorded_as_soon_as_it_exists(store, monkeypatch
     assert agent_posts.agent_post_key("microsoft_mail_draft", "reply-draft-1") in store.values
 
 
-def test_the_integration_tools_hand_the_mailbox_to_the_microsoft_tools():
-    import inspect
+@pytest.mark.parametrize("provider", ["notion", "microsoft", "whatsapp"])
+async def test_the_tools_are_built_with_the_integration_they_act_through(provider: str) -> None:
+    from app.integrations.tool_build_adapter import ToolBuild, tool_build_adapter
 
-    from app.services import integration_tools
-
-    source = inspect.getsource(integration_tools)
-    # WhatsApp joined the tuple for its read tools.
-    assert 'if provider in ("notion", "microsoft", "whatsapp"):' in source
+    build = ToolBuild(
+        db=AsyncMock(),
+        integration_id=MAILBOX,
+        integration=None,
+        auth_type="oauth",
+        holder="holder-1",
+        own_account=False,
+        read_only=False,
+        context={},
+        element_scope=None,
+        extra_value=AsyncMock(return_value=""),
+    )
+    builder_options = tool_build_adapter(provider).builder_options
+    assert builder_options is not None
+    options = await builder_options(build)
+    assert options is not None
+    assert options["integration_id"] == MAILBOX

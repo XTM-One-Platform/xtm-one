@@ -245,3 +245,28 @@ async def test_live_writes_follow_the_setting_and_never_a_read_only_binding(read
 
     options = await tool_build_adapter("opencti").builder_options(_build(read_only=read_only, extra_value=_on))
     assert options.get("live_writes", False) is live
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "option", "key"),
+    [
+        ("github", "repo_scope", "github:repository"),
+        ("slack", "channel_scope", "slack:slack_channel"),
+        ("microsoft", "teams_channel_scope", "microsoft:teams_channel"),
+        ("hubspot", "object_type_scope", "hubspot:crm_object_type"),
+    ],
+)
+async def test_every_run_builds_the_tools_under_its_scope(provider, option, key):
+    builder_options = tool_build_adapter(provider).builder_options
+    assert option not in await builder_options(_build())
+    # A selection narrowed to nothing is a boundary that allows nothing, never no boundary.
+    narrowed = await builder_options(_build(element_scope={key: []}))
+    assert option in narrowed
+    assert narrowed[option] is not None
+
+
+@pytest.mark.asyncio
+async def test_the_mail_send_guard_is_given_the_agent_of_the_run():
+    options = await tool_build_adapter("microsoft").builder_options(_build(context={"agent_id": "agent-1"}))
+    assert options["agent_id"] == "agent-1"

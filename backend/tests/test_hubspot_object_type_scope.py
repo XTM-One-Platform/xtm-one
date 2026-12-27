@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -201,9 +200,3 @@ async def test_an_empty_selection_allows_nothing():
     assert result.is_error is True
     assert "none (no valid object type is selected)" in result.content
     assert sent == []
-
-
-def test_every_run_builds_the_hubspot_tools_under_its_scope():
-    source = (Path(__file__).resolve().parents[1] / "app/services/integration_tools.py").read_text(encoding="utf-8")
-    assert 'if provider == "hubspot":' in source
-    assert '_builder_kwargs["object_type_scope"] = _object_type_scope' in source

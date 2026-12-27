@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -324,11 +323,3 @@ async def test_an_empty_selection_allows_nothing():
     assert post.is_error is True and "none (no valid channel is selected)" in post.content
     assert search.is_error is True
     assert sent == []
-
-
-def test_every_run_builds_the_slack_tools_under_its_scope():
-    """Pinned at the source level: the builder reads the run's effective
-    scope for Slack exactly as it does for GitHub."""
-    source = (Path(__file__).resolve().parents[1] / "app/services/integration_tools.py").read_text(encoding="utf-8")
-    assert 'if provider == "slack":' in source
-    assert '_builder_kwargs["channel_scope"] = _channel_scope' in source
