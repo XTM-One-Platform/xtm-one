@@ -52,7 +52,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.dialects.postgresql import JSON, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -107,6 +107,13 @@ class ExposureFinding(Base):
         ),
         # #6303: the findings of a case's signals, by their id at the source (``exposure_findings.of_signals``).
         Index("ix_exposure_findings_org_external", "organization_id", "external_id"),
+        # #6859: and by the other issues of a finding several stand behind, the few rows that have any.
+        Index(
+            "ix_exposure_findings_other_issues",
+            "other_issues",
+            postgresql_using="gin",
+            postgresql_where=text("other_issues IS NOT NULL"),
+        ),
         # #6303: the running versions the open endpoint findings recorded, per asset, answered from the index alone
         # (``ctem_primary_assets._endpoint_finding_versions``).
         Index(
@@ -155,8 +162,12 @@ class ExposureFinding(Base):
     #: the source gave none. Pushed to OpenCRQ when its manifest takes ``description``.
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_link: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    #: The finding's id at its source (the reader's ``external_id``).
+    #: The finding's id at its source (the reader's ``external_id``). #6859: of its lead issue, when several stand
+    #: behind it.
     external_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    #: #6859: the other open issues of its source behind it, issue id -> its facts (``exposure_finding_issues``);
+    #: null: one issue only.
+    other_issues: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     #: A secret's fingerprint (sha256 of what the source names it by), never its value.
     secret_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: The asset's names and identity keys as the source gave them.
