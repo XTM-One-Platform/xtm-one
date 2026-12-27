@@ -80,7 +80,12 @@ VENDOR_CHANNEL_ADAPTERS = frozenset(path.stem for path in (APP / "channels").glo
 
 #: Packages of adapters (``core/adapter_package.py``): a generic module reads one through the
 #: package's own interface, never by importing a vendor's module from it.
-ADAPTER_PACKAGES = ("app.channels.profiles", "app.integrations.connection_adapters", "app.integrations.event_adapters")
+ADAPTER_PACKAGES = (
+    "app.channels.profiles",
+    "app.integrations.connection_adapters",
+    "app.integrations.poll_adapters",
+    "app.integrations.webhook_adapters",
+)
 
 #: Provider slugs too short or too common to tell from an ordinary literal
 #: ("flow" is also the platform's own Flows); their catalog display names are
