@@ -19,7 +19,10 @@ from urllib.parse import unquote
 
 import pytest
 
+from app.integrations.providers.github import ticketing as gh_tk
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.jira._common import adf_to_marked_text, markdown_to_adf
+from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
@@ -639,7 +642,7 @@ async def test_a_detach_writes_on_the_tracker_of_the_ticket_s_own_behaviour(
 # --- Jira by default, the ticket on GitHub ----------------------------------------------------
 
 
-class GitHub(tt.GitHubIssuesAdapter):
+class GitHub(gh_tk.GitHubIssuesAdapter):
     """The real GitHub adapter over an in-memory issues API of one repository."""
 
     def __init__(self) -> None:
@@ -801,7 +804,7 @@ async def test_a_link_to_a_followed_ticket_names_its_cases(world: World, how: st
 
 @pytest.mark.asyncio
 async def test_jira_removes_the_named_labels_alone_in_one_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
     writes: list[Any] = []
 
     async def _call(method: str, _path: str, _action: str, **kw: Any) -> Any:
@@ -819,7 +822,7 @@ async def test_jira_removes_the_named_labels_alone_in_one_write(monkeypatch: pyt
 
 @pytest.mark.asyncio
 async def test_github_removes_the_named_labels_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = tt.GitHubIssuesAdapter("token", "acme/app")
+    adapter = gh_tk.GitHubIssuesAdapter("token", "acme/app")
     calls: list[tuple[str, str]] = []
 
     async def _call(method: str, path: str, _action: str, **_kw: Any) -> Any:
@@ -837,7 +840,7 @@ async def test_github_removes_the_named_labels_alone(monkeypatch: pytest.MonkeyP
 @pytest.mark.asyncio
 @pytest.mark.parametrize("held, moved", [("xtm-ctem-a", True), ("xtm-ctem-b", False), ("their-own", False)])
 async def test_servicenow_moves_its_one_reference(held: str, moved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident")
+    adapter = sn_tk.ServiceNowAdapter("https://sn.example", {}, "incident")
     writes: list[Any] = []
 
     async def _call(method: str, _url: str, _action: str, **kw: Any) -> Any:

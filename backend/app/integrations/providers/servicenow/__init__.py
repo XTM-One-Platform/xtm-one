@@ -30,6 +30,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
+from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import (
@@ -53,6 +54,9 @@ from ._common import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The tickets of the CTEM cases.
+register_ticketing("servicenow", f"{__name__}.ticketing")
 
 __all__ = [
     "ServiceNowIntegration",

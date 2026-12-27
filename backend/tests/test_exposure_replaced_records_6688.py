@@ -12,6 +12,7 @@ import pytest
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_unaffected_close as close
 from app.services import exposure_replaced_records as replaced
+from app.services.ctem_case_versions import CaseFlaw
 from app.services.exposure_replaced_records import CurrentRecord, OldFinding, Reading, Ref, judge, read_version
 
 READ = datetime(2026, 12, 23, 10, 3, tzinfo=UTC)
@@ -24,9 +25,9 @@ def _macos(product: str = "macos") -> OldFinding:
     return OldFinding(REF, "d-1:CVE-2026-1000:apple/macos", "apple", product)
 
 
-def _on(version: str, *fixes: tuple[str, Any], finding: OldFinding | None = None) -> Reading:
+def _on(version: str, *fixes: tuple[str, Any], finding: OldFinding | None = None, flaw: Any = None) -> Reading:
     row = {"os_family": "macOS", "os_version": version, "last_seen": READ}
-    return read_version(finding or _macos(), list(fixes), os_row=row, software=())
+    return read_version(finding or _macos(), list(fixes), os_row=row, software=(), flaw=flaw)
 
 
 @pytest.mark.parametrize(
@@ -48,7 +49,8 @@ def test_the_rule(current: list[CurrentRecord], reading: Reading, settled: bool)
     ("version", "fixes", "on_fix"),
     [
         ("26.7.3", ["26.7.3"], True),
-        ("26.8", ["26.7.3"], True),
+        # #6750: one fix does not say where the release lines part; the affected range below does.
+        ("26.8", ["26.7.3"], False),
         ("26.6.2", ["26.7.3"], False),
         # Another release line than the only fix known: nothing says 27.1 carries it.
         ("27.1", ["26.7.3"], False),
@@ -62,6 +64,12 @@ def test_the_rule(current: list[CurrentRecord], reading: Reading, settled: bool)
 def test_a_version_proves_the_fix_of_its_own_release_line(version: str, fixes: list[str], on_fix: bool) -> None:
     fixed = fixes[0] if len(fixes) == 1 else fixes
     assert _on(version, ("macOS", fixed)).on_fix is on_fix
+
+
+def test_the_affected_range_of_the_case_proves_a_later_version() -> None:
+    flaw = CaseFlaw((("macOS 26.0", "<26.7.3"),))
+    assert _on("26.8", ("macOS", "26.7.3"), flaw=flaw).on_fix is True
+    assert _on("26.6.2", ("macOS", "26.7.3"), flaw=flaw).on_fix is False
 
 
 def test_only_the_product_of_the_finding_is_compared() -> None:

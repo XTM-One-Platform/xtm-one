@@ -110,7 +110,7 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
 
     monkeypatch.setattr(close, "_live_assets", live)
     monkeypatch.setattr(versions, "assets_with_known_software", software_known)
-    case = SimpleNamespace(id=uuid.uuid4(), organization_id=uuid.uuid4())
+    case = SimpleNamespace(id=uuid.uuid4(), organization_id=None)  # no inventory to look the names up in
     verdicts = await close.decide_case(None, case, [_signal()], now=NOW, stale_days=STALE_DAYS)  # type: ignore[arg-type]
     assert [v.verdict for v in verdicts] == [close.EXPOSED]
     assert not close.settles(verdicts)

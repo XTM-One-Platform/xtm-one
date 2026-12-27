@@ -305,8 +305,21 @@ async def test_git_stopped_early_leaves_no_child_running(
 def _alive(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # ended before the open, or between the open and the read
         return False
+
+
+def test_a_process_that_ends_during_the_read_is_not_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    process = subprocess.Popen(["/bin/sleep", "60"])
+
+    def ends_after_the_open(path: Path) -> str:
+        with open(path) as stat:
+            process.kill()
+            process.wait()
+            return stat.read()
+
+    monkeypatch.setattr(Path, "read_text", ends_after_the_open)
+    assert not _alive(process.pid)
 
 
 def test_a_rewrite_without_history_removes_the_bundle_an_earlier_checkout_left() -> None:

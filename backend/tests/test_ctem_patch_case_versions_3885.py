@@ -70,8 +70,10 @@ def test_a_patch_fix_is_one_version_whatever_the_platform() -> None:
     ]
     upgrade = versions.running_versions(rows, product_label="Google Chrome", fixed_version="157.0.8103.50")
     assert upgrade is not None and upgrade["platform_unverified"] is True
+    # #6750: the affected range its source states says the later major is past it.
+    flaw = versions.CaseFlaw((("Chrome 157.0.8103.50", "<157.0.8103.50"),))
     patch = versions.running_versions(
-        rows, product_label="Google Chrome", fixed_version="157.0.8103.50", platform_neutral=True
+        rows, product_label="Google Chrome", fixed_version="157.0.8103.50", platform_neutral=True, flaw=flaw
     )
     assert patch is not None and patch["platform_unverified"] is False
     assert (patch["assets_on_fixed"], patch["assets_below_fixed"]) == (1, 1)
