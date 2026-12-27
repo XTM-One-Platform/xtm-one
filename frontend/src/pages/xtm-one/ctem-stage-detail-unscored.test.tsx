@@ -29,10 +29,10 @@ vi.mock("@/hooks/api/useCtemMetricsApi", async (importOriginal) => ({
     isLoading: false,
     data: {
       posture_score: null, posture_band: "unknown", covered_stages: 1, total_stages: 5,
-      context: { state: "partial", missing_fields: ["software"] },
+      context: { state: "partial", missing_fields: ["software", "sector"], gaps: ["software", "sector"], inventory_fed: false },
       products: state.products,
       stages: [{
-        qualitative_score: state.score == null ? null : 50, qualitative_band: state.score == null ? "unknown" : "at_risk",
+        qualitative_score: state.score == null ? null : 50, qualitative_band: state.score == null ? "unknown" : "at_risk", context_gaps: state.score == null ? [] : ["sector"],
         key: "discovery", label: "Discovery", score: state.score, prev_score: null,
         band: state.score == null ? "unknown" : "fair", covered: true, confidence: "low",
         primary_products: ["opencti"], secondary_products: [], missing_products: state.missing, products_present: ["opencti"],
@@ -100,12 +100,13 @@ describe("CtemStageDetail header", () => {
     expect(screen.queryByTestId("ctem-page-header-stats")).toBeNull();
   });
 
-  it("shows both scores, labelled, and names the missing context instead of the old knowledge base (#11464)", () => {
+  it("shows both scores, labelled, and asks for the gaps of its stage only instead of the old knowledge base (#11464, #6843)", () => {
     state.score = 64;
     page();
     expect(screen.getByTestId("ctem-score-quantitative").textContent).toContain("64");
     expect(screen.getByTestId("ctem-score-qualitative").textContent).toContain("50");
-    expect(screen.getByTestId("ctem-context-partial").textContent).toContain("Software");
+    expect(screen.getByText("Your sector is not set")).toBeTruthy();
+    expect(screen.queryByText("Your inventory has no software yet")).toBeNull();
     expect(screen.queryByText(/Company context is sharpening/)).toBeNull();
   });
 

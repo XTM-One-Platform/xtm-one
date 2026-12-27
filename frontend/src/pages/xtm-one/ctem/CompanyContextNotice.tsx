@@ -1,47 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The organization context behind a CTEM page (#11464). The only source of
- * company context is the organization profile of Settings (never a knowledge
- * base). The state is the posture's `context` (`GET /ctem-metrics/posture`);
- * nothing is drawn while it is not read yet, so no notice flashes on load.
+ * The organization context behind a CTEM page (#11464, #6843): the one notice
+ * that asks for what the scores lack, on the home command center, a stage page
+ * and the exposure briefing.
  *
- * - missing (no profile saved) or partial (a field the CTEM scores read is
- *   empty, the fields named): an info notice;
- * - complete: one quiet confirmation line (`ContextScoredLine`), drawn by the
- *   page header itself, never on a row of its own: the home dashboard toolbar
- *   next to the context bar (#12258), a stage page on its breadcrumb line and
- *   the exposure briefing on its title line (`inline`), so both placements
- *   draw nothing then.
+ * - For administrators only: they are the ones who can fill it.
+ * - It names real gaps only (`context-gaps.ts`): what is empty, what it changes
+ *   and the link to the page that fills it. One gap is the title itself;
+ *   several are one line each in one notice, never several banners. No gap, or
+ *   a posture not read yet: nothing is drawn, so nothing flashes on load.
+ * - A stage page passes the gaps of its stage, the other pages every gap.
+ * - Dismissible (#11586, #5043): the close is stored per user server-side with
+ *   the fields asked for then; it comes back only for a field outside them.
  *
- * Two placements (#11586):
- *
- * - `dashboard` (the home command center): for administrators only (the
- *   people who can complete it), dismissible, the close stored per user
- *   server-side with the fields missing then; it comes back only when a field
- *   outside them becomes missing. No permanent block on the home dashboard.
- * - `brief` (a stage page, the exposure briefing): for every reader, since it
- *   explains the quality of the analysis; the link to Settings and the close
- *   for administrators only (#5043), with the dashboard's stored list and rule.
+ * A complete context is one quiet confirmation line (`ContextScoredLine`),
+ * drawn by the page header itself (#12258), never on a row of its own.
  */
-import { Icon } from "@filigran/design-system";
+import { Icon, Link } from "@filigran/design-system";
+import { Link as RouterLink } from "react-router-dom";
 
 import { DashboardNotice, NoticeAction } from "@/components/ui/dashboard-notice";
-import { ORGANIZATION_SETUP_PATH } from "@/components/layout/organization-setup-path";
+import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { FIELD_LABELS } from "@/lib/organization-profile";
 import type { CtemContextState } from "@/types";
 
+import { contextGaps } from "./context-gaps";
 import { contextNoticeVisible, useNoticeDismissals } from "./notice-dismissal";
-
-/** The words of a missing field, from the Settings form's own labels. */
-function contextFieldLabel(path: string): string {
-  return (FIELD_LABELS as Record<string, string>)[path] ?? path;
-}
-
-export type CompanyContextPlacement = "dashboard" | "brief";
 
 /**
  * The quiet confirmation of a complete context. Default: one 32 px row line
@@ -77,69 +64,51 @@ export function ContextScoredLine({ className, inline = false }: { className?: s
 
 export function CompanyContextNotice({
   context,
-  placement,
+  fields = context?.gaps,
   className,
 }: {
   context: CtemContextState | undefined;
-  placement: CompanyContextPlacement;
+  /** The gaps of one stage (`stage.context_gaps`); every gap of the context without it. */
+  fields?: readonly string[];
   className?: string;
 }) {
   const { t_i18n } = useFormatter();
   const { isAdmin } = useAuth();
   const { dismissed, dismiss } = useNoticeDismissals();
-  if (!context) return null;
+  const gaps = contextGaps(fields, context);
+  const asked = gaps.map((gap) => gap.field);
+  if (!isAdmin || gaps.length === 0 || !contextNoticeVisible(asked, dismissed)) return null;
 
-  const onDashboard = placement === "dashboard";
-  // A complete context is confirmed by the page header itself (the dashboard
-  // toolbar, a stage page's breadcrumb line, the briefing's title line), never
-  // on a row of its own.
-  if (context.state === "complete") return null;
-
-  if (onDashboard && !isAdmin) return null;
-  if (isAdmin && !contextNoticeVisible(context.missing_fields, dismissed)) return null;
-
-  const missing = context.state === "missing";
-  const fields = context.missing_fields.map((f) => t_i18n(contextFieldLabel(f))).join(", ");
-  const testId = missing ? "ctem-context-missing" : "ctem-context-partial";
-  const action = isAdmin ? (
-    <NoticeAction variant="info" to={ORGANIZATION_SETUP_PATH}>
-      {missing ? t_i18n("Set up organization context") : t_i18n("Complete organization context")}
-    </NoticeAction>
-  ) : undefined;
-
-  if (!onDashboard) {
-    return (
-      <DashboardNotice
-        variant="info"
-        className={className}
-        title={missing ? t_i18n("No organization context") : t_i18n("Organization context incomplete")}
-        actions={action}
-        onDismiss={isAdmin ? () => dismiss(context.missing_fields) : undefined}
-        dismissLabel={isAdmin ? t_i18n("Dismiss until a new field is missing") : undefined}
-      >
-        <span data-testid={testId} data-placement="brief">
-          {missing
-            ? t_i18n("This analysis is not tailored to your organization. It would be sharper with your organization context.")
-            : t_i18n("Missing: {fields}. The analysis would be sharper with them.", { fields })}
-        </span>
-      </DashboardNotice>
-    );
-  }
-
+  const single = gaps.length === 1 ? gaps[0] : null;
   return (
     <DashboardNotice
       variant="info"
       className={className}
-      title={missing ? t_i18n("Set up your organization context") : t_i18n("Your organization context is incomplete")}
-      actions={action}
-      onDismiss={() => dismiss(context.missing_fields)}
-      dismissLabel={t_i18n("Dismiss until a new field is missing")}
+      title={single ? t_i18n(single.title) : t_i18n("Tailor the scores to your organization")}
+      actions={
+        single ? (
+          <NoticeAction variant="info" to={single.href}>
+            {t_i18n(single.action)}
+          </NoticeAction>
+        ) : undefined
+      }
+      onDismiss={() => dismiss(asked)}
+      dismissLabel={t_i18n("Dismiss until something else is missing")}
     >
-      <span data-testid={testId} data-placement="dashboard">
-        {missing
-          ? t_i18n("This analysis and its qualitative score need your organization context: primary assets, software, sector and risk priorities, set in Settings.")
-          : t_i18n("Missing: {fields}. Fill them in Settings to sharpen the analysis and the qualitative score.", { fields })}
-      </span>
+      {single ? (
+        <span data-testid="ctem-context-gaps">{t_i18n(single.effect)}</span>
+      ) : (
+        <ul className="flex flex-col gap-1" data-testid="ctem-context-gaps">
+          {gaps.map((gap) => (
+            <li key={gap.field} data-testid={`ctem-context-gap-${gap.field}`}>
+              <span className="font-medium text-default-primary">{t_i18n(gap.title)}.</span> {t_i18n(gap.effect)}{" "}
+              <Link asChild size="compact" className={cn(IN_APP_LINK_CLASS, "whitespace-nowrap")}>
+                <RouterLink to={gap.href}>{t_i18n(gap.action)}</RouterLink>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </DashboardNotice>
   );
 }

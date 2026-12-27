@@ -17,8 +17,8 @@ import { Icon } from "@filigran/design-system";
  *
  * Honest states (section 2): a stage with no source draws dashed ring tracks,
  * "--" and one link naming the product to connect; a stage with a measured
- * score but no organization context keeps its outer arc and asks for the
- * context instead of drawing an inner arc. Governance & Risk reads the
+ * score but no organization context keeps its outer arc and draws no inner arc;
+ * an administrator gets the link that fills its first gap (#6843). Governance & Risk reads the
  * posture: its two scores, its delta and its sparkline; there is no posture
  * target setting yet, so its bullet bar stays dashed and says so.
  *
@@ -36,13 +36,15 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { useCtemStageAssessments } from "@/hooks/api/useCtemMetricsApi";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
+import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import {
   CTEM_BAND_CONFIG, CTEM_PRODUCT_INFO, CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS, type CtemStageKey,
 } from "@/lib/constants";
 import { cn, safeExternalUrl } from "@/lib/utils";
-import type { CtemBand, CtemStage, CtemVertical } from "@/types";
+import type { CtemBand, CtemContextState, CtemStage, CtemVertical } from "@/types";
+import { contextGaps } from "./context-gaps";
 import { MiniTrend } from "./ctem-viz";
 import { CtemScoreTip } from "./CtemScoreTip";
 import { LifecycleHeader } from "./LifecycleHeader";
@@ -53,9 +55,6 @@ import { historyWindow, seriesChange } from "./trend-window";
 
 /** Days of the column sparkline and of every delta of the strip. */
 const LIFECYCLE_TREND_DAYS = 30;
-
-/** Where "Add organization context" leads: the same target as the other CTEM cards. */
-export const ORGANIZATION_CONTEXT_SETUP = "/settings/organization?setup=1";
 
 interface LifecycleHistoryPoint {
   date: string;
@@ -83,8 +82,8 @@ export interface LifecycleBandProps {
   onConnect: (product: ConnectProduct) => void;
   /** The height its content needs, so the page sizes the card to its columns. */
   onContentHeight?: (px: number) => void;
-  /** No organization context saved: the qualitative slots ask for it (#11464). */
-  contextMissing?: boolean;
+  /** The posture's organization context: a column with no score in it asks an administrator for its first gap (#6843). */
+  context?: CtemContextState | null;
   /** The overall posture, for the Governance & Risk column. */
   posture?: {
     score: number | null;
@@ -341,9 +340,9 @@ function Column({ children, stage, onOpen, openLabel, summary, tip }: {
 function RowAction({ children, onClick, href }: { children: ReactNode; onClick?: () => void; href?: string }) {
   const cls = "pointer-events-auto relative z-10 w-fit content-caption font-medium text-accent hover:underline text-left";
   return href ? (
-    <a href={href} className={cls}>
+    <Link to={href} className={cls}>
       {children}
-    </a>
+    </Link>
   ) : (
     <button type="button" onClick={onClick} className={cls}>
       {children}
@@ -353,9 +352,10 @@ function RowAction({ children, onClick, href }: { children: ReactNode; onClick?:
 
 export function LifecycleBandCard({
   stages, live, covered, total, history, vertical, aiLockReason, opencrq,
-  onExport, onConnect, onContentHeight, posture = null, now, refreshing = false, cases = null,
+  onExport, onConnect, onContentHeight, posture = null, now, refreshing = false, cases = null, context = null,
 }: LifecycleBandProps) {
   const { t_i18n } = useFormatter();
+  const { isAdmin } = useAuth();
   const navigate = useNavigate();
   // Read once at mount: the render body stays pure.
   const [mountedAt] = useState(() => new Date());
@@ -390,19 +390,25 @@ export function LifecycleBandCard({
   const deltaText = (n: number | null) => (n == null ? null : t_i18n("{delta} / 30 d", { delta: signed(n) }));
   const changeHelp = t_i18n("Change over the last 30 days");
   const measuredHelp = t_i18n("From the connected modules' metrics alone, whatever the organization.");
-  const contextHelp = t_i18n("The same metrics read against your organization context: primary assets, software, sector, PIRs and risk appetite. The more of it is filled, the more of the score holds.");
-  const contextLink = <RowAction href={ORGANIZATION_CONTEXT_SETUP}>{t_i18n("Add organization context")}</RowAction>;
+  const contextHelp = t_i18n("The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.");
+  // An unreadable context (`unknown`) is never said to be missing.
+  const contextRead = context?.state !== "unknown";
+  const contextLink = (fields: readonly string[] | undefined) => {
+    const gap = isAdmin ? contextGaps(fields, context)[0] : undefined;
+    return gap ? <RowAction href={gap.href}>{t_i18n(gap.action)}</RowAction> : null;
+  };
 
   const postureTrend = window30.map((h) => h.posture_score ?? null);
   const postureDelta = seriesChange(postureTrend).change;
   const postureQual = posture?.qualitativeScore ?? null;
+  const postureNoContext = contextRead && posture?.score != null && postureQual == null;
   const postureTarget = posture?.target ?? null;
   const postureName = t_i18n("Governance & Risk");
   const postureRing = posture?.score == null
     ? t_i18n("{stage}: not configured", { stage: postureName })
-    : postureQual == null
-      ? t_i18n("{stage}: measured {measured}, no organization context, add organization context", { stage: postureName, measured: posture.score })
-      : t_i18n("{stage}: measured {measured}, in your context {qualitative}", { stage: postureName, measured: posture.score, qualitative: postureQual });
+    : postureNoContext
+      ? t_i18n("{stage}: measured {measured}, no organization context", { stage: postureName, measured: posture.score })
+      : t_i18n("{stage}: measured {measured}, in your context {qualitative}", { stage: postureName, measured: posture.score, qualitative: postureQual ?? "--" });
 
   return (
     <Card className="@container flex flex-col" data-testid="ctem-lifecycle-band">
@@ -447,14 +453,14 @@ export function LifecycleBandCard({
               const metric = isCovered && recordedMetric.length > 0 ? (recordedMetric[recordedMetric.length - 1] as number) : null;
               const metricDelta = isCovered ? seriesChange(metricSeries).change : null;
               const connect = isCovered ? null : connectTarget(stage);
-              const noContext = measured != null && qualitative == null;
+              const noContext = contextRead && measured != null && qualitative == null;
               const band = bandOf(stage?.band);
               const ringLabel = measured == null
                 ? isCovered
                   ? t_i18n("{stage}: connected, not enough data to score", { stage: name })
                   : t_i18n("{stage}: not configured", { stage: name })
                 : noContext
-                  ? t_i18n("{stage}: measured {measured}, no organization context, add organization context", { stage: name, measured })
+                  ? t_i18n("{stage}: measured {measured}, no organization context", { stage: name, measured })
                   : t_i18n("{stage}: measured {measured}, in your context {qualitative}", { stage: name, measured, qualitative: qualitative ?? "--" });
               const metricLabel = t_i18n(STAGE_METRIC[stageKey].label);
               // The metric is the score's own input (Discovery's coverage is its
@@ -533,7 +539,7 @@ export function LifecycleBandCard({
                             <span className="tabular-nums text-default-secondary">{deltaText(delta)}</span>
                           )}
                         </span>
-                        {noContext && contextLink}
+                        {noContext && contextLink(stage?.context_gaps)}
                       </>
                     )}
                   </span>
@@ -570,7 +576,7 @@ export function LifecycleBandCard({
                   title={postureName}
                   measured={{ score: posture?.score ?? null, band: posture?.band }}
                   context={{ score: posture?.score != null ? postureQual : null, band: posture?.qualitativeBand }}
-                  noContext={posture?.score != null && postureQual == null}
+                  noContext={postureNoContext}
                   delta={postureDelta}
                   emptyText={postureRing}
                   footer={
@@ -609,11 +615,11 @@ export function LifecycleBandCard({
                     {postureDelta != null && <span className="tabular-nums text-default-secondary">{deltaText(postureDelta)}</span>}
                   </span>
                 )}
-                {posture?.score != null && postureQual == null ? contextLink : crqUrl && (
+                {(postureNoContext && contextLink(context?.gaps)) || (crqUrl && (
                   <a href={crqUrl} target="_blank" rel="noopener noreferrer" className="pointer-events-auto relative z-10 inline-flex h-[1lh] w-fit items-center gap-1 overflow-visible content-caption font-medium text-accent hover:underline">
                     <Icon name="external-link" size={16} className="shrink-0" /> {t_i18n("Open in OpenCRQ")}
                   </a>
-                )}
+                ))}
               </span>
               <span className="pointer-events-none">
                 {postureTarget != null ? (

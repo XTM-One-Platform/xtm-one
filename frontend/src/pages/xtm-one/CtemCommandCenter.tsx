@@ -1366,6 +1366,7 @@ export default function CtemCommandCenter({
       <BriefingCard
         briefing={briefing}
         isSample={!briefingReady}
+        context={posture?.context}
         agentName={briefingResp?.agent_name ?? "Exposure Briefing Analyst"}
         generatedAt={briefingResp?.generated_at}
         generating={briefingGenerating}
@@ -1701,6 +1702,7 @@ export default function CtemCommandCenter({
         rows={actNowBase}
         briefingActions={briefingActions}
         aiLockReason={aiLockReason}
+        context={posture?.context}
         onContentHeight={setActNowPx}
         refreshing={postureRefreshing || assessmentsRefreshing}
       />
@@ -1730,7 +1732,7 @@ export default function CtemCommandCenter({
         onExport={exportPosture}
         onConnect={(p) => setConnectProduct(p)}
         onContentHeight={setLifecyclePx}
-        contextMissing={contextMissing}
+        context={posture?.context}
         posture={posture ? {
           score: posture.posture_score,
           band: posture.posture_band,
@@ -1762,6 +1764,7 @@ export default function CtemCommandCenter({
             series: present ? metricSeries(histPoints, kpi.stage, kpi.headlineKey) : [],
           };
         })}
+        context={posture?.context}
         generic={vertical === "cyber" && octiPresent && kevTailored === null && kev !== null}
         onConnect={(m) => setConnectProduct(m)}
         onContentHeight={setStatsCoveragePx}
@@ -1854,7 +1857,7 @@ export default function CtemCommandCenter({
       {/* The organization context of Settings, the only company context (#11464):
           administrators only, dismissible per person (#11586). A complete
           context is one quiet line in the toolbar row below (#12258). */}
-      <CompanyContextNotice context={posture?.context} placement="dashboard" />
+      <CompanyContextNotice context={posture?.context} />
 
       {/* Per-user vertical switcher - small + pinned top-right OUTSIDE the hero.
           The "Customize" button sits with it: it turns the grid below into a
