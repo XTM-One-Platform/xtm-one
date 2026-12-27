@@ -56,7 +56,7 @@ jobs:
       sandbox: ${{ steps.changed.outputs.sandbox }}
       dev-targets: ${{ steps.changed.outputs.dev-targets }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         with:
           persist-credentials: false
@@ -89,7 +89,7 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -108,7 +108,7 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.sandbox-image-matrix.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -385,7 +385,7 @@ jobs:
     if: needs.changes.outputs.sandbox == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -473,7 +473,7 @@ jobs:
     env:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -632,7 +632,7 @@ jobs:
     env:
       IMAGE: sandbox-${{ matrix.target }}:ci
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -748,7 +748,7 @@ jobs:
     if: needs.changes.outputs.sandbox == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 

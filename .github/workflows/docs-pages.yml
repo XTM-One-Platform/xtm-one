@@ -38,7 +38,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           # mike pushes gh-pages with the job token.
           persist-credentials: true
