@@ -145,7 +145,8 @@ function TopList({
           </Link>
         </div>
       </CardHeader>
-      <CardContent>
+      {/* A grid item of the card: without min-w-0 a long path name (fr, es at 1080) pushed the bars out of it. */}
+      <CardContent className="min-w-0">
         <RankedBars
           items={entries.map((e) => ({ key: e.key, label: e.label, title: e.label, value: e.count, href: e.href }))}
           format={(v) => formatCount(intl.locale, v)}

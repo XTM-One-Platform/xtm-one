@@ -438,7 +438,8 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
         <DailyActivityChart daily={adoption.daily} />
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      {/* Three columns only where a row still has room for the name beside its two figures. */}
+      <div className="grid gap-4 2xl:grid-cols-3">
         <RankedUsersCard title="Top users" users={adoption.top_users} emptyLabel="No user in this window." />
         <RankedUsersCard title="Least active users" users={adoption.least_active_users} emptyLabel="No user in this window." />
         <NotUsingCard adoption={adoption} />

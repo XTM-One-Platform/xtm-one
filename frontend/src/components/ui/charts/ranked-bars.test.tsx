@@ -2,7 +2,7 @@
  * RankedBars (#6876): a rounded figure names its exact value on hover and on the
  * keyboard focus of its row, one tab stop per row; the share follows the locale.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { RankedBars, type RankedBarItem } from "@/components/ui/charts/ranked-bars";
@@ -41,6 +41,28 @@ describe("RankedBars", () => {
     await nextFrame();
     const tips = await screen.findAllByRole("tooltip");
     expect(tips[0].textContent).toContain("1,086");
+  });
+
+  it("opens again after the scroll its own focus caused, and closes on a later one", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      renderBars([{ key: "shodan", label: "Shodan", value: 1_086, href: "/sources/shodan" }]);
+      const scroll = () => act(() => void document.dispatchEvent(new Event("scroll")));
+      const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+      act(() => screen.getByRole("link").focus());
+      advance(20);
+      expect(screen.getAllByRole("tooltip")[0].textContent).toContain("1,086");
+      scroll();
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      advance(20);
+      expect(screen.getAllByRole("tooltip")[0].textContent).toContain("1,086");
+      advance(200);
+      scroll();
+      advance(20);
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names it on hover of the figure too", async () => {
