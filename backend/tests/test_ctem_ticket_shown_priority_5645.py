@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop
 from app.services import ctem_ticketing as tk
@@ -52,9 +53,9 @@ def _case(**kw: Any) -> CtemCase:
     return CtemCase(**base)
 
 
-def _jira(*, priorities: tuple[str, ...] | None = ("Blocker", "High", "Low")) -> tuple[tk.JiraAdapter, Calls]:
+def _jira(*, priorities: tuple[str, ...] | None = ("Blocker", "High", "Low")) -> tuple[jira_tk.JiraAdapter, Calls]:
     """A Jira adapter on a fake REST: a scheme without Highest, an option Severity field."""
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
     calls: Calls = []
 
     async def _call(method: str, path: str, action: str, **kwargs: Any) -> Any:
@@ -105,7 +106,9 @@ def test_the_ticket_severity_is_the_loop_one_else_the_shown_priority(
 
 
 def test_a_case_with_no_loop_severity_drafts_at_its_shown_priority() -> None:
-    draft = tk.draft_of(_case(), TicketingSync(field_map=FIELD_MAP), shown_priority="critical", now=NOW)
+    draft = tk.draft_of(
+        _case(), TicketingSync(field_map=FIELD_MAP), shown_priority="critical", now=NOW, provider="jira"
+    )
     assert draft.severity == "P1"
     assert draft.priority == "Highest"
     assert dict(draft.fields) == {SEVERITY: "0 - Urgent impact"}
@@ -113,7 +116,7 @@ def test_a_case_with_no_loop_severity_drafts_at_its_shown_priority() -> None:
 
 
 def test_a_set_loop_severity_wins_over_the_shown_priority_and_names_no_basis() -> None:
-    draft = tk.draft_of(_case(severity="P3"), TicketingSync(), shown_priority="critical", now=NOW)
+    draft = tk.draft_of(_case(severity="P3"), TicketingSync(), shown_priority="critical", now=NOW, provider="jira")
     assert (draft.severity, draft.priority) == ("P3", "Medium")
     assert "**Severity:** P3" in draft.description.splitlines()[0].split(" | ")
 
@@ -126,7 +129,9 @@ def test_servicenow_takes_the_derived_urgency() -> None:
 @pytest.mark.asyncio
 async def test_jira_sends_the_top_of_a_scheme_without_highest_and_the_p1_field() -> None:
     adapter, calls = _jira()
-    await adapter.create(tk.draft_of(_case(), TicketingSync(field_map=FIELD_MAP), shown_priority="critical", now=NOW))
+    await adapter.create(
+        tk.draft_of(_case(), TicketingSync(field_map=FIELD_MAP), shown_priority="critical", now=NOW, provider="jira")
+    )
     sent = _sent(calls)
     assert sent["priority"] == {"name": "Blocker"}
     assert sent[SEVERITY] == {"value": "0 - Urgent impact"}
@@ -136,7 +141,7 @@ async def test_jira_sends_the_top_of_a_scheme_without_highest_and_the_p1_field()
 @pytest.mark.asyncio
 async def test_an_underivable_priority_is_named_never_a_bare_success() -> None:
     adapter, calls = _jira()
-    draft = tk.draft_of(_case(), TicketingSync(), now=NOW)
+    draft = tk.draft_of(_case(), TicketingSync(), now=NOW, provider="jira")
     assert "**Severity:** not set" in draft.description.splitlines()[0].split(" | ")
     await adapter.create(draft)
     assert "priority" not in _sent(calls)
@@ -146,7 +151,7 @@ async def test_an_underivable_priority_is_named_never_a_bare_success() -> None:
 @pytest.mark.asyncio
 async def test_a_scheme_with_no_priority_field_is_named() -> None:
     adapter, _calls = _jira(priorities=None)
-    draft = tk.draft_of(_case(), TicketingSync(), shown_priority="critical", now=NOW)
+    draft = tk.draft_of(_case(), TicketingSync(), shown_priority="critical", now=NOW, provider="jira")
     await adapter.create(draft)
     assert tk.priority_not_sent(adapter, draft) == "the priority scheme of ITS has no priority field"
 
@@ -155,7 +160,7 @@ def test_a_github_issue_has_no_priority_to_report() -> None:
     class _GitHub:
         provider = "github"
 
-    assert tk.priority_not_sent(_GitHub(), tk.draft_of(_case(), TicketingSync(), now=NOW)) == ""
+    assert tk.priority_not_sent(_GitHub(), tk.draft_of(_case(), TicketingSync(), now=NOW, provider="jira")) == ""
 
 
 @pytest.mark.asyncio

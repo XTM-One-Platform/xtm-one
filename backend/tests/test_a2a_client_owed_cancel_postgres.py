@@ -49,9 +49,9 @@ async def _temp_database() -> AsyncIterator[async_sessionmaker]:
 
 
 async def _seed(session):
-    """A user, an agent, a running run, and one partner registration."""
+    """A user, an agent, a running run of its assignment, and one partner registration."""
     from app.models.agent import Agent
-    from app.models.assignment import AssignmentRun
+    from app.models.assignment import Assignment, AssignmentRun
     from app.models.integration import Integration
     from app.models.user import User
 
@@ -72,9 +72,14 @@ async def _seed(session):
     )
     session.add_all([agent, partner])
     await session.flush()
+    assignment = Assignment(
+        id=uuid.uuid4(), agent_id=agent.id, user_id=user.id, name="Work", trigger_type="manual", prompt="Work."
+    )
+    session.add(assignment)
+    await session.flush()
     run = AssignmentRun(
         id=uuid.uuid4(),
-        assignment_id=None,
+        assignment_id=assignment.id,
         agent_id=agent.id,
         user_id=user.id,
         status="running",

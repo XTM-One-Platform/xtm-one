@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
@@ -243,6 +244,6 @@ async def test_the_comment_of_a_long_plan_fits_the_ticketing_system(
     steps = [f"step {n} " + "x" * 900 for n in range(30)]
     done = await tk.deliver_steps(cast(AsyncSession, Session(case)), case, tracker, SYNC, steps, now=NOW)
     comment = tracker.comments[0]
-    assert done.commented and len(comment) <= tk.DESCRIPTION_LIMITS[provider]
+    assert done.commented and len(comment) <= contract.ticketing_provider(provider).description_limit
     assert "1. step 0" in comment and tk.STEPS_CUT_LINE in comment
     assert "host-0000" in comment and "the others are listed on the case" in comment

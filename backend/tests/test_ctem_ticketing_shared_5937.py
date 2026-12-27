@@ -167,7 +167,7 @@ def _three(*, pre_fix: bool = False) -> tuple[list[CtemCase], Session, Adapter]:
         _link(case, correlation, body_format=tk.BODY_FORMAT if pre_fix else None)
     adapter = Adapter()
     # The ticket the sync opened for B alone, with the label it opened it with.
-    adapter.body = tk.draft_of(b, SYNC, base_url=BASE, now=NOW).description
+    adapter.body = tk.draft_of(b, SYNC, base_url=BASE, now=NOW, provider="jira").description
     return [a, b, c], Session([a, b, c]), adapter
 
 
@@ -205,7 +205,7 @@ async def test_a_ticket_shared_by_three_cases_has_one_rendering_in_any_sync_orde
 @pytest.mark.asyncio
 async def test_a_pre_fix_shared_ticket_is_rebuilt_once_at_its_next_sync() -> None:
     cases, db, adapter = _three(pre_fix=True)
-    adapter.body = tk.draft_of(cases[2], SYNC, base_url=BASE, now=NOW).description
+    adapter.body = tk.draft_of(cases[2], SYNC, base_url=BASE, now=NOW, provider="jira").description
     await tk.sync_case(db, cases[2], adapter, SYNC, integration="jira", base_url=BASE, now=NOW)  # type: ignore[arg-type]
     _assert_shared(cases, adapter)
     assert adapter.rewrites == 1
@@ -331,6 +331,6 @@ def test_the_reopen_comment_names_no_transition() -> None:
 
 def test_a_ticket_followed_by_one_case_keeps_its_own_body_and_title() -> None:
     case = _case("Patch .NET Framework on the web farm", 0)
-    draft = tk.shared_draft([case], SYNC, correlation=tk.correlation_of(case), base_url=BASE, now=NOW)
+    draft = tk.shared_draft([case], SYNC, correlation=tk.correlation_of(case), base_url=BASE, now=NOW, provider="jira")
     assert draft.title == "Patch .NET Framework on the web farm"
     assert copy.copy(draft.labels)[-1] == tk.correlation_of(case)

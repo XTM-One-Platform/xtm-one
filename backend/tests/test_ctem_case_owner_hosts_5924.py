@@ -18,6 +18,7 @@ import pytest
 
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_owner as owner_of
+from app.services import ctem_cases as rules
 from app.services import ctem_cases_source
 from app.services import ctem_patch_case_title as titles
 from app.services.inventory import asset_owners
@@ -140,13 +141,10 @@ async def test_the_case_asset_count_counts_one_laptop_on_two_unreconciled_assets
     defender, intune = uuid.uuid4(), uuid.uuid4()
     _reads(monkeypatch, {"laptop-01": {defender, intune}, "laptop-01.corp.example": {intune}})
 
-    issue = SimpleNamespace(assets=("laptop-01", "laptop-01.corp.example"), assets_not_in_inventory=())
-    issues: dict[str, Any] = {"s-1": issue}
-    monkeypatch.setattr(
-        case_assets,
-        "fold_issue",
-        lambda i, r, *_a: SimpleNamespace(assets=tuple(case_assets.fold_names(i.assets, r)[0])),
+    issue = rules.SourceIssue(
+        source="signal", external_id="s-1", name="x", assets=("laptop-01", "laptop-01.corp.example")
     )
+    issues: dict[str, Any] = {"s-1": issue}
     assert await case_assets.fold_issues(cast("Any", Session()), uuid.uuid4(), issues) == 1
     assert len(issues["s-1"].assets) == 1
     # The owner basis names the duplicate.

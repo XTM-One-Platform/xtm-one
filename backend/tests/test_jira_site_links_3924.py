@@ -14,6 +14,7 @@ import pytest
 
 from app.core.security import decrypt_json, encrypt_value
 from app.integrations.providers.jira import _common as jira
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_ticketing as tk
 
@@ -55,14 +56,14 @@ def test_a_gateway_browse_link_is_rewritten_on_the_site_or_dropped():
 
 
 def test_the_adapter_links_the_site_while_rest_calls_keep_the_gateway():
-    adapter = tk.JiraAdapter(GATEWAY, {}, "ITS", site_url=SITE)
+    adapter = jira_tk.JiraAdapter(GATEWAY, {}, "ITS", site_url=SITE)
     assert adapter._browse("ITS-503") == f"{SITE}/browse/ITS-503"
     remote = adapter._remote({"key": "ITS-503", "fields": {"status": {"name": "To Do"}}})
     assert remote.url == f"{SITE}/browse/ITS-503"
     assert "api.atlassian.com" not in remote.url
     assert adapter.base == GATEWAY
     # No site known: the key, no link.
-    assert tk.JiraAdapter(GATEWAY, {}, "ITS")._browse("ITS-503") == ""
+    assert jira_tk.JiraAdapter(GATEWAY, {}, "ITS")._browse("ITS-503") == ""
 
 
 @pytest.mark.asyncio
@@ -83,14 +84,14 @@ async def test_jira_site_url_resolves_once_and_caches_it_on_the_integration(monk
         integration.extra_config_enc = encrypt_value(json.dumps({**extra, "site_url": site}))
 
     monkeypatch.setattr(jira, "fetch_site_url", fetch)
-    monkeypatch.setattr(tk, "_store_jira_site_url", store)
-    assert await tk.jira_site_url(integration) == ""  # no token: no network read
-    assert await tk.jira_site_url(integration, access_token="tok") == SITE
+    monkeypatch.setattr(jira_tk, "_store_jira_site_url", store)
+    assert await jira_tk.jira_site_url(integration) == ""  # no token: no network read
+    assert await jira_tk.jira_site_url(integration, access_token="tok") == SITE
     assert calls == [("tok", CLOUD)]
     assert kept == [(integration.id, SITE)]
     stored = decrypt_json(integration.extra_config_enc)
     assert stored["site_url"] == SITE and stored["cloud_id"] == CLOUD
-    assert await tk.jira_site_url(integration, access_token="tok") == SITE
+    assert await jira_tk.jira_site_url(integration, access_token="tok") == SITE
     assert len(calls) == 1
 
 
@@ -103,18 +104,18 @@ async def test_jira_site_url_without_an_answer_stores_nothing(monkeypatch):
         raise AssertionError("nothing is stored without a site")
 
     monkeypatch.setattr(jira, "fetch_site_url", fetch)
-    monkeypatch.setattr(tk, "_store_jira_site_url", store)
+    monkeypatch.setattr(jira_tk, "_store_jira_site_url", store)
     integration = _integration({"cloud_id": CLOUD})
     before = integration.extra_config_enc
-    assert await tk.jira_site_url(integration, access_token="tok") == ""
+    assert await jira_tk.jira_site_url(integration, access_token="tok") == ""
     assert integration.extra_config_enc == before
 
 
 def test_the_read_routes_read_the_stored_site_and_never_write():
     integration = _integration({"cloud_id": CLOUD, "sites": [{"id": CLOUD, "url": SITE}]})
     before = integration.extra_config_enc
-    assert tk.stored_jira_site_url(integration) == SITE
-    assert tk.stored_jira_site_url(_integration({"cloud_id": CLOUD})) == ""
+    assert jira_tk.stored_jira_site_url(integration) == SITE
+    assert jira_tk.stored_jira_site_url(_integration({"cloud_id": CLOUD})) == ""
     assert integration.extra_config_enc == before
 
 

@@ -48,9 +48,22 @@ FOUND = [
 ]
 
 
+class _NoRows:
+    def scalars(self) -> list[Any]:
+        return []
+
+    def all(self) -> list[Any]:
+        return []
+
+
 class _Db:
+    """An inventory where no two assets carry one name (#6705): each statement answers no row."""
+
     def begin_nested(self) -> contextlib.AbstractAsyncContextManager[None]:
         return contextlib.nullcontext()
+
+    async def execute(self, *_a: Any, **_k: Any) -> _NoRows:
+        return _NoRows()
 
 
 def _case() -> SimpleNamespace:

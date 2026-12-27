@@ -5,32 +5,60 @@
 On ctem.one (20 Dec 2026) the batch's ranked read (``row_number() OVER (PARTITION BY subject)`` over every signal of
 the batch's subjects) held the lookup retry's connection 17-21 s and no row was decided. Seeded with 200,000 signals
 on hot subjects (one CVE 60,000 times, 40 others 3,500 times each), a batch of 50 rows on those subjects reads its
-related signals as one ``ORDER BY id LIMIT`` descent per subject on ``ix_ctem_signals_org_subject_id``: the plan
-uses the index, each subject gets the same first signals by id the ranked read gave, and the read stays well under
-the decision window.
+related signals as one ``ORDER BY id LIMIT`` descent per subject on ``ix_ctem_signals_org_subject_id``: each subject
+gets the same first signals by id the ranked read gave, and the executed plan of the statement sent reads the rows
+of the limits and no other.
 """
 
 from __future__ import annotations
 
-import logging
 import time
 import uuid
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.database import Base
 from app.models.organization import Organization
 from app.services import ctem_scope_gate_store as store
-from tests.scratch_database import scratch_database
+from tests.scratch_database import ScratchDatabase, scratch_database
 
 pytestmark = pytest.mark.integration
 
 HOT = 60_000
 WARM_SUBJECTS = 40
 WARM = 3_500
+#: The time given to the read: what it reads is checked, never how long a busy machine takes to read it (#6800).
+READ_SECONDS = 600.0
+
+
+@contextmanager
+def _signal_reads_explained(db: ScratchDatabase) -> Iterator[list[dict[str, Any]]]:
+    """The executed plan of each read of ``ctem_signals`` sent in the block, taken just before the read itself."""
+    plans: list[dict[str, Any]] = []
+
+    def before(conn: Any, _cur: Any, statement: str, parameters: Any, _ctx: Any, _many: Any) -> None:
+        if "FROM ctem_signals" in statement and not statement.startswith("EXPLAIN"):
+            explained = conn.exec_driver_sql(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {statement}", parameters)
+            plans.append(explained.scalar_one()[0]["Plan"])
+
+    event.listen(db.engine.sync_engine, "before_cursor_execute", before)
+    try:
+        yield plans
+    finally:
+        event.remove(db.engine.sync_engine, "before_cursor_execute", before)
+
+
+def _nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield plan
+    for child in plan.get("Plans", []):
+        yield from _nodes(child)
 
 
 async def test_the_batch_reads_each_subject_as_one_bounded_index_descent() -> None:
@@ -56,23 +84,6 @@ async def test_the_batch_reads_each_subject_as_one_bounded_index_descent() -> No
             )
             await conn.execute(text("ANALYZE ctem_signals"))
 
-        async with db.engine.connect() as conn:
-            plan = "\n".join(
-                row[0]
-                for row in (
-                    await conn.execute(
-                        text(
-                            "EXPLAIN SELECT id FROM ctem_signals WHERE organization_id = :org"
-                            " AND subject_kind = 'vulnerability' AND lower(subject_ref) = 'cve-2026-0001'"
-                            " ORDER BY id LIMIT 101"
-                        ),
-                        {"org": org},
-                    )
-                ).all()
-            )
-        assert "ix_ctem_signals_org_subject_id" in plan, plan
-        assert "Sort" not in plan, plan
-
         subjects = ["cve-2026-0001"] + [f"cve-2026-1{n}" for n in range(WARM_SUBJECTS)]
         rows = [
             SimpleNamespace(
@@ -85,18 +96,17 @@ async def test_the_batch_reads_each_subject_as_one_bounded_index_descent() -> No
             )
             for n in range(50)
         ]
+        on_subject = Counter(row.subject_ref.lower() for row in rows)
         async with db.sessions() as session, session.begin():
             before = (await session.execute(text("SHOW statement_timeout"))).scalar()
-            with store.decide_reads_per_pass(rows, read_until=time.monotonic() + 10.0) as held:
-                started = time.monotonic()
-                await store.prepare_related(session, held)
-                elapsed = time.monotonic() - started
+            with store.decide_reads_per_pass(rows, read_until=time.monotonic() + READ_SECONDS) as held:
+                with _signal_reads_explained(db) as plans:
+                    await store.prepare_related(session, held)
                 assert not held.unread and not held.fallback
                 assert held.related is not None
                 hot = held.related[(org, "vulnerability", "cve-2026-0001")]
                 # The per-row limit plus the batch's rows on the subject, the first by id, as the ranked read.
-                on_hot = sum(1 for row in rows if row.subject_ref.lower() == "cve-2026-0001")
-                assert len(hot) == store.RELATED_READ_LIMIT + on_hot
+                assert len(hot) == store.RELATED_READ_LIMIT + on_subject["cve-2026-0001"]
                 first = (
                     (
                         await session.execute(
@@ -113,25 +123,19 @@ async def test_the_batch_reads_each_subject_as_one_bounded_index_descent() -> No
                 assert [sid for sid, _by, _r in hot] == list(first)
             # The transaction's statement timeout is given back after the read.
             assert (await session.execute(text("SHOW statement_timeout"))).scalar() == before
-        # The read #6359 replaced, on the same data: rank every signal of the batch's subjects, keep the first ones.
-        async with db.engine.connect() as conn:
-            began = time.monotonic()
-            await conn.execute(
-                text(
-                    "SELECT * FROM (SELECT id, row_number() OVER (PARTITION BY organization_id, subject_kind,"
-                    " lower(subject_ref) ORDER BY id) AS rank FROM ctem_signals WHERE (organization_id, subject_kind,"
-                    " lower(subject_ref)) IN (SELECT CAST(:org AS uuid), CAST('vulnerability' AS varchar), unnest(CAST(:subjects AS text[]))))"
-                    " AS ranked WHERE rank <= :n"
-                ),
-                {"org": org, "subjects": subjects, "n": store.RELATED_READ_LIMIT + 2},
-            )
-            ranked = time.monotonic() - began
-        total = HOT + WARM_SUBJECTS * WARM
-        logging.getLogger(__name__).warning(
-            "#6359 related read: 50 rows, %d subjects, %d signals: %.3fs (ranked read %.3fs)",
-            len(subjects),
-            total,
-            elapsed,
-            ranked,
-        )
-        assert elapsed < 1.0, elapsed
+
+        # One statement for the 41 subjects, and in it one descent of the index per subject.
+        assert len(plans) == 1
+        nodes = list(_nodes(plans[0]))
+        assert not [node["Node Type"] for node in nodes if "Sort" in node["Node Type"]], plans[0]
+        scans = [node for node in nodes if "Scan" in node["Node Type"]]
+        assert [(scan["Node Type"], scan.get("Index Name")) for scan in scans] == [
+            ("Index Scan", "ix_ctem_signals_org_subject_id")
+        ] * len(subjects), plans[0]
+        # Each descent stops at its subject's limit: no signal read past it, none read then left out.
+        limits = sorted(store.RELATED_READ_LIMIT + count for count in on_subject.values())
+        assert sorted(scan["Actual Rows"] for scan in scans) == limits
+        assert all(scan["Actual Loops"] == 1 and not scan.get("Rows Removed by Filter") for scan in scans), plans[0]
+        # A row costs its heap block, a descent a few index blocks: far under the thousands a subject holds.
+        blocks = [scan["Shared Hit Blocks"] + scan["Shared Read Blocks"] for scan in scans]
+        assert max(blocks) <= 2 * max(limits), blocks

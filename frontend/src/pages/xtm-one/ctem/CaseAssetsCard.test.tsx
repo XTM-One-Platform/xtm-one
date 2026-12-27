@@ -146,6 +146,20 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort(row("d", "exposed"))).toBeNull();
   });
 
+  it("says several inventory assets carry the name, never that one computer runs what is read (#6705)", () => {
+    const several = { ambiguous: true, inventory_matches: 3, in_inventory: false, asset_id: null, sources: [] };
+    const noData = row("e", "no_data", several);
+    const exposed = row("f", "exposed", { ...several, version_status: "below_fixed" });
+    for (const r of [noData, exposed]) {
+      expect(shortReason(r)).toBe("Several matches (short reason)");
+      expect(stateReason(r, (p) => p).values).toEqual({ count: 3 });
+    }
+    // Each state names its own cause: "none is picked" says why nothing is read, never why the row is exposed.
+    expect(stateReason(noData, (p) => p).key).toContain("# inventory assets carry this name: none is picked");
+    expect(stateReason(exposed, (p) => p).key).toContain("# inventory assets carry this name: at least one runs a version below the fix");
+    expect(shortReason(row("g", "fixed", { ...several, version_status: "fixed" }))).toBeNull();
+  });
+
   it("says the inventory lists no software on a device, never that no source reports the product (#6772)", () => {
     const never = row("e", "no_data", { in_inventory: true, state_at: null, unread_reason: "no_software_listed" });
     expect(shortReason(never)).toBe("No software listed (no data reason)");

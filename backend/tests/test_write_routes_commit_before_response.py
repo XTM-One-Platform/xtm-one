@@ -173,9 +173,9 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6703: the selects of the valid acceptances of a flaw, of their signals and of the CVEs and fix each covers; "
         "reads only"
     ),
-    r"depth limit at assets_by_device in app\.services\.ctem_case_signal_devices\.signal_names": (
-        "#6688: the inventory asset of each device id the case's signals carry, one SELECT per batch inside "
-        "begin_nested; a read only, nothing written through the session"
+    r"depth limit at (assets_by_device|_renamed) in app\.services\.ctem_case_signal_devices\.signal_names": (
+        "#6688, #6773: the inventory asset of each device id the case's signals carry and of each name that leads to a "
+        "renamed computer, SELECTs inside begin_nested; a read only, nothing written through the session"
     ),
     r"depth limit at (matches_of_names|_record_names|_source_ids) in "
     r"app\.services\.ctem_case_assets\.(lookup_names|matches_of_names)": (
@@ -183,7 +183,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "source ids of an asset), inside begin_nested; past the depth since a patch case reads the gate's products on "
         "its members (#6661, #6705); a read only, nothing written through the session"
     ),
-    r"depth limit at (_read_asset_rows|_case_scope|_read_scope_ids|matches_of_names) in "
+    r"depth limit at signal_names in app\.services\.ctem_case_versions\.signal_member_issues": (
+        "#6705: the names the case's signals give their devices, SELECTs only (the signals' assets, the inventory "
+        "asset of a device id); past the depth since the case page settles a name several assets carry"
+    ),
+    r"depth limit at (_read_asset_rows|_case_scope|_case_names|_read_scope_ids|matches_of_names) in "
     r"app\.services\.ctem_case_versions\.(_read_newest_versions|_case_scope|_read_scope_ids)": (
         "inventory reads only (select on the asset software, asset and source record tables); since #6247 the list "
         "reconcile runs them in a session of its own (ctem_version_match._open_session), never the "
