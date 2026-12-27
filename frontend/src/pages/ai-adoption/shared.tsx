@@ -24,6 +24,7 @@ import { CompactFigure } from "@/components/ui/compact-figure";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { cn, formatCompactNumber } from "@/lib/utils";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { useFormatter } from "@/i18n";
 import { useChartTheme } from "@/hooks/useColorMode";
 import { useDashboardStats, useAdoptionTimeSeries } from "@/hooks/api/useMiscApi";
 import type { RankedItem, TimeSeriesPoint } from "@/types";
@@ -194,6 +195,7 @@ export function KpiCard({ label, value, subtitle, icon: Icon, diff, diffLabel, d
   label: string; value: number | string; subtitle?: React.ReactNode; icon: React.ElementType; diff?: number; diffLabel?: string; diffInvert?: boolean; color?: string; onClick?: () => void; info?: React.ReactNode; headerRight?: React.ReactNode;
 }) {
   const nf = useNumberFormat();
+  const { t_i18n } = useFormatter();
   // A compact count carries its exact value on hover (#10476); "921" carries none.
   const exact = typeof value === "number" && nf.count(value) !== nf.exactCount(value) ? nf.exactCount(value) : undefined;
   return (
@@ -205,7 +207,7 @@ export function KpiCard({ label, value, subtitle, icon: Icon, diff, diffLabel, d
           <div className="flex h-5 flex-nowrap items-center gap-2" data-testid="kpi-card-label-row">
             <TruncatedText text={label} className="content-caption font-medium text-default-secondary uppercase tracking-wider" />
             {info && <Tip content={info}><Info className="h-3 w-3 shrink-0 text-default-disabled hover:text-default-secondary cursor-help transition-colors" /></Tip>}
-            {diff !== undefined && <span className="inline-flex shrink-0"><DiffBadge current={typeof value === "number" ? value : 0} previous={diff} label={diffLabel || "vs last month"} invertColor={diffInvert} /></span>}
+            {diff !== undefined && <span className="inline-flex shrink-0"><DiffBadge current={typeof value === "number" ? value : 0} previous={diff} label={t_i18n(diffLabel || "vs last month")} invertColor={diffInvert} /></span>}
           </div>
           {/* The range picker sits on its own row under the label, so label and picker never share a line and no button runs past the card (#9589, UX round 1 B2). */}
           {headerRight && <div className="mt-2 max-w-full">{headerRight}</div>}

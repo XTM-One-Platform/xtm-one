@@ -39,7 +39,9 @@ export function Tile({
   id,
   title,
   value,
+  exact,
   context,
+  contextExact,
   contextWraps,
   delta,
   goodWhenDown,
@@ -53,7 +55,11 @@ export function Tile({
   /** What the figure counts, on hover of the title (#5598: the signals and findings tiles define themselves). */
   hint?: string;
   value: string;
+  /** The whole figure behind a rounded `value`, on hover (#6876). */
+  exact?: string;
   context: string;
+  /** The context line with its whole figures, on hover when `context` rounds one. */
+  contextExact?: string;
   /** The context line wraps instead of being cut (#5698 UX B1: the closed count at its end must stay visible in every language). */
   contextWraps?: boolean;
   delta?: number | null;
@@ -105,11 +111,12 @@ export function Tile({
           </span>
         )}
       </div>
-      <span className="text-3xl font-semibold tabular-nums" data-testid={`ctem-number-tile-${id}-value`}>
+      <span className="text-3xl font-semibold tabular-nums" title={exact === value ? undefined : exact} data-testid={`ctem-number-tile-${id}-value`}>
         {value}
       </span>
       <span
         className={cn("content-caption text-default-secondary", contextWraps ? "break-words" : "truncate")}
+        title={contextExact === context ? undefined : contextExact}
         data-wraps={contextWraps ? "true" : undefined}
         data-testid={`ctem-number-tile-${id}-context`}
       >

@@ -9,6 +9,7 @@ import {
   bucketRows,
   bucketStart,
   defaultBucket,
+  edgePointPadding,
   foldStack,
   labelKey,
   longestFigure,
@@ -256,6 +257,18 @@ test("a flat figure sits over its own bar, a hidden one is not written", () => {
   assert.deepEqual(placeValueLabel(flat, { x: 10, y: 120, width: 20, index: 3, text: "$12" }), { x: 20, y: 116, anchor: "middle", angle: 0 });
   const hidden = valueLabelLayout(10, { plotWidth: 100, longest: 5 });
   assert.equal(placeValueLabel(hidden, { x: 10, y: 120, width: 8, index: 0, text: "$12" }), null);
+});
+
+test("the edge points keep room for half the longest figure on each side", () => {
+  // A short figure keeps the usual padding; the Spanish "3,5 mil US$" was cut on its left at 20 px.
+  assert.equal(edgePointPadding("$3.5K".length, 20), 20);
+  const text = "3,5 mil US$";
+  const inset = edgePointPadding(text.length, 20);
+  const layout = valueLabelLayout(6, { plotWidth: 600, longest: text.length });
+  assert.equal(layout.mode, "flat");
+  const first = placeValueLabel(layout, { x: inset, y: 100, width: 0, index: 0, text });
+  assert.ok(first && first.anchor === "middle");
+  assert.ok(first.x - (text.length * layout.fontSize * 0.6) / 2 >= 0);
 });
 
 test("the longest figure is the widest formatted value", () => {

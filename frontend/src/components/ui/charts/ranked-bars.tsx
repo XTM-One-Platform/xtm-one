@@ -5,6 +5,9 @@
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import { useFormatter } from "@/i18n";
+import { formatShare } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
 export interface RankedBarItem {
@@ -14,7 +17,9 @@ export interface RankedBarItem {
   title?: string;
   value: number;
   /** A figure beside the value (a count, a unit price). */
-  detail?: ReactNode;
+  detail?: string;
+  /** The unrounded text of `detail`: where the two differ, a tooltip shows it as it does for the value. */
+  detailExact?: string;
   onClick?: () => void;
   /** The page the row opens: a link, keyboard reachable. Wins over `onClick`. */
   href?: string;
@@ -27,6 +32,12 @@ export interface RankedBarItem {
 interface RankedBarsProps {
   items: RankedBarItem[];
   format: (value: number) => string;
+  /**
+   * The unrounded text of a value, in the unit `format` writes. Where it differs
+   * from the drawn figure, a tooltip shows it on hover of the figure and on
+   * keyboard focus of the row.
+   */
+  exact: (value: number) => string;
   /** What the shares are of; omitted = no share column. */
   total?: number;
   /** The bar colour class (a `bg-*` token). */
@@ -35,7 +46,8 @@ interface RankedBarsProps {
   emptyLabel: string;
 }
 
-export function RankedBars({ items, format, total, barClassName = "bg-accent", emptyLabel }: RankedBarsProps) {
+export function RankedBars({ items, format, exact, total, barClassName = "bg-accent", emptyLabel }: RankedBarsProps) {
+  const { locale } = useFormatter();
   if (items.length === 0) {
     return <p className="py-8 text-center content-compact text-default-secondary">{emptyLabel}</p>;
   }
@@ -43,11 +55,17 @@ export function RankedBars({ items, format, total, barClassName = "bg-accent", e
   return (
     <ol className="space-y-2.5">
       {items.map((item, index) => {
-        const share = total && total > 0 ? (item.value / total) * 100 : null;
+        const share = total && total > 0 ? item.value / total : null;
         const interactive = Boolean(item.href || item.onClick);
+        const shown = format(item.value);
+        const whole = exact(item.value);
+        // An inert row with a rounded figure is a tab stop itself: one stop, its tooltip naming every rounded figure.
+        const inertStop = !interactive && (shown !== whole || Boolean(item.detail && item.detailExact && item.detail !== item.detailExact));
+        const focusable = interactive || inertStop;
         const rowClassName = cn(
           "group block w-full space-y-1 rounded-sm text-left",
-          interactive && "cursor-pointer outline-none hover:bg-elevation-hover focus-visible:ring-2 focus-visible:ring-focus",
+          focusable && "outline-none focus-visible:ring-2 focus-visible:ring-focus",
+          interactive && "cursor-pointer hover:bg-elevation-hover",
         );
         const content = (
           <>
@@ -61,7 +79,7 @@ export function RankedBars({ items, format, total, barClassName = "bg-accent", e
                     title={item.title || undefined}
                     className={cn(
                       "truncate content-compact font-medium",
-                      interactive && "group-focus-visible:whitespace-normal group-focus-visible:break-words",
+                      focusable && "group-focus-visible:whitespace-normal group-focus-visible:break-words",
                       item.active && "text-accent",
                     )}
                   >
@@ -70,11 +88,14 @@ export function RankedBars({ items, format, total, barClassName = "bg-accent", e
                   {item.badge}
                 </span>
                 <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
-                  {item.detail && <span className="content-caption text-default-secondary">{item.detail}</span>}
-                  <span className="content-compact font-semibold text-default-primary">{format(item.value)}</span>
+                  {/* Both open on the row's own focus, in one tooltip; each opens its own on hover. */}
+                  {item.detail && (
+                    <TruncatedText text={item.detail} full={item.detailExact} className="content-caption text-default-secondary" />
+                  )}
+                  <TruncatedText text={shown} full={whole} className="content-compact font-semibold text-default-primary" />
                   {share !== null && (
                     <span className="w-12 text-right content-caption text-default-secondary">
-                      {share > 0 && share < 0.1 ? "<0.1%" : `${share.toFixed(1)}%`}
+                      {formatShare(locale, share)}
                     </span>
                   )}
                 </span>
@@ -98,7 +119,9 @@ export function RankedBars({ items, format, total, barClassName = "bg-accent", e
                 {content}
               </button>
             ) : (
-              <div className={rowClassName}>{content}</div>
+              <div className={rowClassName} tabIndex={inertStop ? 0 : undefined}>
+                {content}
+              </div>
             )}
           </li>
         );

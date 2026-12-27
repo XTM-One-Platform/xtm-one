@@ -155,6 +155,17 @@ export function formatPercent(locale: string, rate: number | null | undefined): 
   return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(rate);
 }
 
+/**
+ * A 0-1 share of a whole beside a ranked figure, always to one decimal so a
+ * column lines up: "98.7%", fr "98,7 %". A share too small to show reads
+ * "<0.1%", never "0.0%".
+ */
+export function formatShare(locale: string, share: number | null | undefined): string {
+  if (!isFigure(share)) return MISSING_FIGURE;
+  const percent = new Intl.NumberFormat(locale, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return share > 0 && share < 0.001 ? `<${percent.format(0.001)}` : percent.format(share);
+}
+
 /** The exact rate, to one decimal: "62.4%". */
 export function exactPercent(locale: string, rate: number | null | undefined): string {
   if (!isFigure(rate)) return MISSING_FIGURE;

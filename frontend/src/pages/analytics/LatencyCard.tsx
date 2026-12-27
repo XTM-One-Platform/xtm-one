@@ -18,10 +18,11 @@ import { ChartCard, ChartPlaceholder } from "@/components/ui/charts/chart-card";
 import { ChartScroller, PINNED_AXIS_WIDTH, PLOT_X_PADDING } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { cn, formatModelLabel } from "@/lib/utils";
 import { longestFigure, valueLabelLayout } from "@/pages/analytics/chart-data";
-import { formatBucketLabel, formatCount, formatLatency } from "@/pages/analytics/format";
+import { exactCount, exactLatency, formatBucketLabel, formatLatency } from "@/pages/analytics/format";
 import { drawValueLabel } from "@/pages/analytics/value-label";
 import type { TraceAnalyticsLatencyResponse } from "@/types";
 
@@ -66,6 +67,13 @@ export default function LatencyCard({
     .slice(0, MAX_MODELS)
     .map((row) => ({ name: formatModelLabel(row.model, t_i18n), p50: row.p50, p95: row.p95, traces: row.trace_count }));
 
+  const overall = latency?.overall;
+  const summaryText = (write: (value: number) => string) =>
+    t_i18n("Median {p50}, 95% under {p95}", {
+      p50: write(overall?.p50 ?? 0),
+      p95: overall?.p95 == null ? formatLatency(null) : write(overall.p95),
+    });
+
   let body;
   if (isLoading) {
     body = <ChartPlaceholder>{t_i18n("Loading...")}</ChartPlaceholder>;
@@ -82,7 +90,7 @@ export default function LatencyCard({
               <YAxis tickFormatter={(value) => formatLatency(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={52} />
               <Tooltip
                 // The series is named by what it measures, as the card title, never by its data key ("value").
-                formatter={(value) => [formatLatency(Number(value)), t_i18n("Latency")]}
+                formatter={(value) => [exactLatency(Number(value)), t_i18n("Latency")]}
                 {...CHART_TOOLTIP_PROPS}
                 cursor={{ fill: "color-mix(in srgb, var(--text-default-primary) calc(0.06 * 100%), transparent)" }}
               />
@@ -113,10 +121,10 @@ export default function LatencyCard({
               <XAxis dataKey="name" tick={TICK} stroke="var(--border-elevation-subtle)" interval={0} />
               <YAxis tickFormatter={(value) => formatLatency(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={52} />
               <Tooltip
-                formatter={(value, name) => [formatLatency(Number(value)), t_i18n(SERIES_LABELS[name === "p95" ? "p95" : "p50"])]}
+                formatter={(value, name) => [exactLatency(Number(value)), t_i18n(SERIES_LABELS[name === "p95" ? "p95" : "p50"])]}
                 labelFormatter={(label, payload) => {
                   const traces = payload?.[0]?.payload?.traces;
-                  return traces == null ? String(label) : `${label} - ${t_i18n("Traces: {count}", { count: formatCount(traces) })}`;
+                  return traces == null ? String(label) : `${label} - ${t_i18n("Traces: {count}", { count: exactCount(traces) })}`;
                 }}
                 {...CHART_TOOLTIP_PROPS}
                 cursor={{ fill: "color-mix(in srgb, var(--text-default-primary) calc(0.06 * 100%), transparent)" }}
@@ -182,7 +190,7 @@ export default function LatencyCard({
               <YAxis hide />
               <Tooltip
                 labelFormatter={(value) => formatBucketLabel(String(value), "day")}
-                formatter={(value) => [formatLatency(Number(value)), t_i18n("Median")]}
+                formatter={(value) => [exactLatency(Number(value)), t_i18n("Median")]}
                 {...CHART_TOOLTIP_PROPS}
                 cursor={{ stroke: "color-mix(in srgb, var(--text-default-primary) calc(0.2 * 100%), transparent)", strokeWidth: 1 }}
               />
@@ -207,12 +215,9 @@ export default function LatencyCard({
       isFetching={isFetching && !isLoading}
       className="xl:col-span-2"
       summary={
-        latency?.overall?.p50 != null
-          ? t_i18n("Median {p50}, 95% under {p95}", {
-              p50: formatLatency(latency.overall.p50),
-              p95: formatLatency(latency.overall.p95 ?? null),
-            })
-          : undefined
+        overall?.p50 != null ? (
+          <TruncatedText text={summaryText(formatLatency)} full={summaryText(exactLatency)} className="w-fit max-w-full" />
+        ) : undefined
       }
       actions={<SegmentedFilter size="sm" options={VIEW_OPTIONS} value={view} onChange={setView} ariaLabel={t_i18n("View")} />}
     >
