@@ -509,7 +509,7 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                         # findings read could not read for it.
                         "incomplete_webhooks": incomplete_webhooks(i.get("webhooks") or [], events),
                         "managed_webhooks": len(i.get("webhooks") or []),
-                        "read_gap": (i.get("read_gaps") or {}).get(s.name, "") if s.name else "",
+                        "read_gaps": (i.get("read_gaps") or {}).get(s.name, []) if s.name else [],
                     }
                     for i in integrations.get(s.provider, [])
                 ],

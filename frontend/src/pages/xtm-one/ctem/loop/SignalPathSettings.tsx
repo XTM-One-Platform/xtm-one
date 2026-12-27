@@ -109,7 +109,7 @@ function stateLabel(state: SourceState): string {
 }
 
 /** What a webhook listener that reads On still lacks: a first verified delivery (#2736), or the event it reads (#6860). @i18n-keys */
-const DELIVERY_LABEL = { none_yet: "On, no delivery yet", incomplete: "On, webhook incomplete" } as const;
+const DELIVERY_LABEL = { none_yet: "On, no delivery yet", incomplete: "Webhook incomplete" } as const;
 
 function rowStateLabel(row: { state: SourceState; source: CtemSignalPathSource }): string {
   if (row.state !== "bound") return stateLabel(row.state);
@@ -151,7 +151,11 @@ function useReasonLines(row: SourceTableRow, platformSources: readonly CtemPlatf
 /** The status of a row: the one state word of the path list (A4), with its reasons in its tooltip, one line each. */
 function SourceStatus({ row, platformSources }: { row: SourceTableRow; platformSources: readonly CtemPlatformSource[] }) {
   const { t_i18n } = useFormatter();
-  const icon = sourceStateIcon(row.state);
+  // A webhook that leaves out the event is a warning, never the green check of a source that works (#6860).
+  const icon =
+    rowStateLabel(row) === DELIVERY_LABEL.incomplete
+      ? ({ icon: "triangle-alert", className: "text-feedback-warning-primary" } as const)
+      : sourceStateIcon(row.state);
   const lines = useReasonLines(row, platformSources);
   // A one-word status wraps rather than being cut (UX round 1 on #2653, B3).
   const word = (

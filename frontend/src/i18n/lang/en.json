@@ -22465,7 +22465,7 @@
   "{count, plural, one {# warning} other {# warnings}}": "{count, plural, one {# warning} other {# warnings}}",
   "Waiting for webhook": "Waiting for webhook",
   "On, no delivery yet": "On, no delivery yet",
-  "On, webhook incomplete": "On, webhook incomplete",
+  "Webhook incomplete": "Webhook incomplete",
   "Last delivery: {date}": "Last delivery: {date}",
   "Use on this source": "Use on this source",
   "OAuth default app": "OAuth default app",
@@ -25602,7 +25602,6 @@
   "Fill the missing fields of the organization context.": "Fill the missing fields of the organization context.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.",
   "{sentence}.": "{sentence}.",
-  "Alerts already open were not all read: {reason}": "Alerts already open were not all read: {reason}",
   "Description outdated": "Description outdated",
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "The case changed, but the ticketing system refused the new description. The next sync tries again.",
   "The case changed. The ticket's description is updated at a next sync.": "The case changed. The ticket's description is updated at a next sync.",
@@ -25615,5 +25614,10 @@
   "Update the webhook": "Update the webhook",
   "Update the webhook on {target}": "Update the webhook on {target}",
   "Webhook updated on {target}.": "Webhook updated on {target}.",
-  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}"
+  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}",
+  "Open alerts were not all read on {count, plural, one {# repository} other {# repositories}} ({names}): the list is too long.": "Open alerts were not all read on {count, plural, one {# repository} other {# repositories}} ({names}): the list is too long.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the feature is off there, or the integration cannot see it.": "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the feature is off there, or the integration cannot see it.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the integration needs the permission {permission}.": "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the integration needs the permission {permission}.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.": "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the read failed. The next daily read tries again.": "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the read failed. The next daily read tries again."
 }

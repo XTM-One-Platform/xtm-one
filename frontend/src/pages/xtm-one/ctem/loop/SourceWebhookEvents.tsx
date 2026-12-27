@@ -16,6 +16,15 @@ import type { CtemSignalPathSource, CtemSourceIntegration } from "@/hooks/api/us
 import { useCompleteGitHubWebhookEvents } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
 
+/** Why open alerts were not read, and what follows. An unknown reason reads as a failed read. @i18n-keys */
+const GAP_LABEL = {
+  permission: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the integration needs the permission {permission}.",
+  not_visible: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the feature is off there, or the integration cannot see it.",
+  rate_limited: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.",
+  cut: "Open alerts were not all read on {count, plural, one {# repository} other {# repositories}} ({names}): the list is too long.",
+  failed: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the read failed. The next daily read tries again.",
+} as const;
+
 export function SourceWebhookEvents({
   source,
   integration,
@@ -32,8 +41,8 @@ export function SourceWebhookEvents({
   const incomplete = integration.incomplete_webhooks ?? [];
   const events = source.webhook_events ?? [];
   const byHand = events.length > 0 && !integration.managed_webhooks && !!integration.last_delivery_at;
-  const gap = integration.read_gap ?? "";
-  if (!incomplete.length && !byHand && !gap && !message) return null;
+  const gaps = integration.read_gaps ?? [];
+  if (!incomplete.length && !byHand && !gaps.length && !message) return null;
 
   const complete = (hook: (typeof incomplete)[number]) =>
     update.mutate(
@@ -86,12 +95,18 @@ export function SourceWebhookEvents({
           </span>
         </span>
       )}
-      {gap && (
-        <span className="flex min-w-0 items-start gap-1.5" data-testid="ctem-path-source-read-gap">
+      {gaps.map((gap) => (
+        <span key={gap.reason} className="flex min-w-0 items-start gap-1.5" data-testid="ctem-path-source-read-gap">
           <Icon name="triangle-alert" size={16} className="mt-0.5 shrink-0 text-feedback-warning-primary" aria-hidden />
-          <span className="min-w-0 break-words">{t_i18n("Alerts already open were not all read: {reason}", { reason: gap })}</span>
+          <span className="min-w-0 break-words">
+            {t_i18n(GAP_LABEL[gap.reason as keyof typeof GAP_LABEL] ?? GAP_LABEL.failed, {
+              count: gap.count,
+              names: gap.names.join(", ") + (gap.count > gap.names.length ? ", ..." : ""),
+              permission: gap.permission ?? "",
+            })}
+          </span>
         </span>
-      )}
+      ))}
       {message && (
         <span
           className={message.tone === "error" ? "text-feedback-error-primary" : "text-default-secondary"}

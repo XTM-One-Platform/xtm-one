@@ -400,6 +400,14 @@ export interface CtemSignalPathSource {
   provider_webhook_events?: string[];
 }
 
+/** The repositories whose open alerts were not read for one reason: how many, the first ones, the permission to grant (#6860). */
+interface CtemSourceReadGap {
+  reason: string;
+  count: number;
+  names: string[];
+  permission?: string;
+}
+
 /**
  * One integration a source reads (#2736): its state, whether a webhook delivery from it is trusted (a webhook secret
  * is set), its last verified delivery and whether it is used on the source (`signal_sources.excluded_integrations`).
@@ -416,8 +424,8 @@ export interface CtemSourceIntegration {
   incomplete_webhooks?: { hook_id: number; target: string; missing: string[] }[];
   /** How many webhooks XTM One made for it; none while it delivers: its webhook was made by hand (#6860). */
   managed_webhooks?: number;
-  /** Why the last findings read did not list every open alert of this source; empty when it did (#6860). */
-  read_gap?: string;
+  /** Where the last findings read could not list the open alerts of this source, per reason; empty when it read all (#6860). */
+  read_gaps?: CtemSourceReadGap[];
 }
 
 /** One trigger path with the signals the caller sees on it (`GET /ctem-signals/paths`, CTEM-30). */

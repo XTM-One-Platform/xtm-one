@@ -85,7 +85,7 @@ def test_a_webhook_without_the_event_is_incomplete_on_that_source_alone() -> Non
                 "name": "GitHub",
                 "last_delivery_at": "2026-12-27T09:00:00Z",
                 "webhooks": [{"hook_id": 9, "target": "acme", "events": ["dependabot_alert", "code_scanning_alert"]}],
-                "read_gaps": {"secret_scanning": "permission missing"},
+                "read_gaps": {"secret_scanning": [{"reason": "not_visible", "count": 1, "names": ["acme/api"]}]},
             }
         ]
     }
@@ -97,10 +97,10 @@ def test_a_webhook_without_the_event_is_incomplete_on_that_source_alone() -> Non
 
     secret = _integration("credential_leak", "secret_scanning")
     assert secret["incomplete_webhooks"] == [{"hook_id": 9, "target": "acme", "missing": ["secret_scanning_alert"]}]
-    assert secret["read_gap"] == "permission missing"
+    assert [gap["reason"] for gap in secret["read_gaps"]] == ["not_visible"]
     dependabot = _integration("code_flaw", "")
-    assert dependabot["incomplete_webhooks"] == [] and dependabot["read_gap"] == ""
-    assert "webhooks" not in secret and "read_gaps" not in secret
+    assert dependabot["incomplete_webhooks"] == [] and dependabot["read_gaps"] == []
+    assert "webhooks" not in secret
 
 
 def test_the_secret_values_are_asked_hidden_and_dropped(caplog: pytest.LogCaptureFixture) -> None:
@@ -127,9 +127,11 @@ def test_an_unread_secret_list_never_stops_the_others_nor_the_reverse(failure: A
         assert set(other.unread) == {"acme/api"}
 
 
-def test_a_missing_permission_is_named_and_a_404_is_not_read_as_no_secret() -> None:
-    assert code.SECRET_SCANNING_PERMISSION in _read(secret_scanning=403)[0].secrets_unread["acme/api"]
-    assert "not visible" in _read(secret_scanning=404)[0].secrets_unread["acme/api"]
+@pytest.mark.parametrize(
+    ("failure", "reason"), [(401, "permission"), (403, "permission"), (404, "not_visible"), (500, "failed")]
+)
+def test_why_the_secrets_were_not_read_is_a_code_the_screen_words(failure: int, reason: str) -> None:
+    assert _read(secret_scanning=failure)[0].secrets_unread == {"acme/api": reason}
 
 
 def test_each_kind_has_its_builder_and_an_unknown_one_is_refused() -> None:
@@ -155,7 +157,7 @@ async def test_the_reader_says_the_secret_gap_apart_from_its_error(monkeypatch: 
         return code.CodeFindingsRead(
             findings={"acme/api": []},
             scopes={"acme/api": {"4242:dependabot", "4242:code_scanning"}},
-            secrets_unread={"acme/api": "secret_scanning: permission missing"},
+            secrets_unread={"acme/api": "permission"},
         )
 
     async def _run(_db: Any, _iid: str, _provider: str, status: dict[str, Any]) -> None:
@@ -173,7 +175,9 @@ async def test_the_reader_says_the_secret_gap_apart_from_its_error(monkeypatch: 
     monkeypatch.setattr(ccf, "record_findings", record)
     await sync.sync_provider(db, "github", uuid.uuid4())  # type: ignore[arg-type]
     assert "secret_scanning" not in str(runs[-1].get("error") or "")
-    assert "permission missing on 1 (acme/api)" in runs[-1]["gaps"]["secret_scanning"]
+    assert runs[-1]["gaps"]["secret_scanning"] == [
+        {"reason": "permission", "count": 1, "names": ["acme/api"], "permission": code.SECRET_SCANNING_PERMISSION}
+    ]
 
 
 class _Hooks:

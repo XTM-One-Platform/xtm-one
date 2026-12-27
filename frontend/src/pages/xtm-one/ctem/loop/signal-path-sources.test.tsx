@@ -426,7 +426,8 @@ describe("the sources side panel (#1445)", () => {
       GH({ integrations: [{ ...delivering, managed_webhooks: 1, incomplete_webhooks: [{ hook_id: 9, target: "acme", missing: ["secret_scanning_alert"] }] }] }),
     );
     open(path);
-    expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("On, webhook incomplete");
+    expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("Webhook incomplete");
+    expect(screen.getByTestId("ctem-path-source-state").querySelector(".text-feedback-success-primary")).toBeNull();
     expect(screen.getByTestId("ctem-path-sources-missing").textContent).toContain("1 source with an incomplete webhook");
     expect(within(configOf("github")).getByTestId("ctem-path-source-webhook-incomplete").textContent).toContain("secret_scanning_alert");
   });

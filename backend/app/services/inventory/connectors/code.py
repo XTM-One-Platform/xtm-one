@@ -755,7 +755,7 @@ class AlertList:
 #: #5286: the GitHub permission the Dependabot alerts need, named when it is missing.
 DEPENDABOT_PERMISSION = "Dependabot alerts: read (security_events scope on a classic token)"
 #: #6860: the GitHub permission the secret scanning alerts need, named when it is missing.
-SECRET_SCANNING_PERMISSION = "Secret scanning alerts: read (security_events scope on a classic token)"  # noqa: S105
+SECRET_SCANNING_PERMISSION = "Secret scanning alerts: read / security_events"  # noqa: S105
 #: #5173, #5219: the open alert lists the GitHub findings reader reads per repository.
 GITHUB_ALERT_LISTS: tuple[AlertList, ...] = (
     # #5286: a 404, or the 403 of a repository whose Dependabot alerts are disabled, is no Dependabot finding.
@@ -787,6 +787,15 @@ def alerts_gap(alerts: AlertList, err: str) -> str:
     return f"{alerts.kind}: {err}"[:200]
 
 
+def unread_reason(err: str) -> str:
+    """#6860: the code of why a list was not read, worded by the screen in the reader's language (pure)."""
+    if RATE_LIMITED in err:
+        return "rate_limited"
+    if "HTTP 404" in err or FEATURE_OFF in err:
+        return "not_visible"
+    return "permission" if "HTTP 401" in err or "HTTP 403" in err else "failed"
+
+
 def alert_scope(external_id: str) -> str:
     """#6860: ``<repository id>:<kind>``, the list a GitHub alert id comes from; ``""`` for any other id (pure).
 
@@ -802,11 +811,13 @@ def alert_scope(external_id: str) -> str:
 @dataclass
 class RepositoryAlerts:
     """The open alerts of one GitHub repository (#6860): each as ``{kind, alert, repository}`` (the shape a webhook
-    delivery carries, so the listener's own builders map it), the lists read whole, and the others' reasons."""
+    delivery carries, so the listener's own builders map it), the lists read whole, and why the others were not:
+    in words (``gaps``) and as a code (``reasons``, :func:`unread_reason`)."""
 
     alerts: list[dict[str, Any]] = field(default_factory=list)
     read: set[str] = field(default_factory=set)
     gaps: dict[str, str] = field(default_factory=dict)
+    reasons: dict[str, str] = field(default_factory=dict)
 
 
 async def _github_alerts(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> RepositoryAlerts:
@@ -825,13 +836,16 @@ async def _github_alerts(client: Any, api: str, headers: dict[str, str], row: di
         except Exception as exc:  # reported on this list alone, never guessed
             logger.info("GitHub %s alerts of %s not read: %s", alerts.kind, row["external_id"], type(exc).__name__)
             out.gaps[alerts.kind] = f"{alerts.kind}: {type(exc).__name__}"
+            out.reasons[alerts.kind] = "failed"
             continue
         if err and (RATE_LIMITED in err or not any(code in err for code in alerts.none)):
             if RATE_LIMITED in err or not any(code in err for code in alerts.silent):
                 out.gaps[alerts.kind] = alerts_gap(alerts, err)
+                out.reasons[alerts.kind] = unread_reason(err)
             continue
         if cut:
             out.gaps[alerts.kind] = f"{alerts.kind}: list cut"
+            out.reasons[alerts.kind] = "cut"
             continue
         out.read.add(alerts.kind)
         if err:
@@ -968,7 +982,7 @@ class CodeFindingsRead:
     ``software`` the GitLab dependencies read with the findings (#4207: a finding gone while its package is
     still pinned is kept). #6860, GitHub: ``scopes`` the alert lists read whole, per repository
     (``<repository id>:<kind>``, :func:`alert_scope`); ``secrets_unread`` the repositories whose secret scanning
-    alerts were not read, by reason, told on that source alone.
+    alerts were not read, by reason code (:func:`unread_reason`), told on that source alone.
     """
 
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
@@ -1034,8 +1048,8 @@ async def read_code_findings(
             if source == GITHUB:
                 async with sem:
                     found = await _github_alerts(http, api, headers, row)
-                if gap := found.gaps.pop(SECRET_SCANNING, ""):
-                    result.secrets_unread[row["name"]] = gap.removeprefix(f"{SECRET_SCANNING}: ")
+                if found.gaps.pop(SECRET_SCANNING, ""):
+                    result.secrets_unread[row["name"]] = found.reasons[SECRET_SCANNING]
                 if found.gaps:
                     result.unread[row["name"]] = "; ".join(found.gaps.values())
                 if found.read:

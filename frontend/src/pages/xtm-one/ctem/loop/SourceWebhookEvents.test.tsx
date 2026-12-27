@@ -73,12 +73,14 @@ describe("SourceWebhookEvents (#6860)", () => {
   });
 
   it("says why the open alerts were not read", () => {
-    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ read_gap: "secret_scanning: permission missing" })} isAdmin />);
-    expect(screen.getByTestId("ctem-path-source-read-gap").textContent).toContain("secret_scanning: permission missing");
+    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ read_gaps: [{ reason: "permission", count: 4, names: ["acme/a", "acme/b", "acme/c"], permission: "Secret scanning alerts: read" }] })} isAdmin />);
+    expect(screen.getByTestId("ctem-path-source-read-gap").textContent).toBe(
+      "Open alerts were not read on 4 repositories (acme/a, acme/b, acme/c, ...): the integration needs the permission Secret scanning alerts: read.",
+    );
   });
 
   it("draws nothing when the webhook sends the event and everything was read", () => {
-    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ incomplete_webhooks: [], read_gap: "" })} isAdmin />);
+    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ incomplete_webhooks: [], read_gaps: [] })} isAdmin />);
     expect(screen.queryByTestId("ctem-path-source-webhook-events")).toBeNull();
   });
 });

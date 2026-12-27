@@ -99,6 +99,22 @@ def reasons(unread: dict[str, str]) -> str:
     return "; ".join(parts)
 
 
+def gap_items(unread: dict[str, str], permission: str) -> list[dict[str, Any]]:
+    """#6860: *unread* (repository: reason code) as the source's row words it, most frequent reason first (pure)."""
+    by_reason: dict[str, list[str]] = {}
+    for repository, reason in sorted(unread.items()):
+        by_reason.setdefault(reason, []).append(repository)
+    return [
+        {
+            "reason": reason,
+            "count": len(repositories),
+            "names": repositories[:_NAMED],
+            **({"permission": permission} if reason == "permission" else {}),
+        }
+        for reason, repositories in sorted(by_reason.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    ]
+
+
 async def sync_provider(
     db: AsyncSession, provider: str, organization_id: uuid.UUID, *, only: str | None = None
 ) -> dict[str, int]:
@@ -108,7 +124,7 @@ async def sync_provider(
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.inventory.connectors.code import SECRET_SCANNING, token_api
+    from app.services.inventory.connectors.code import SECRET_SCANNING, SECRET_SCANNING_PERMISSION, token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     connected = await platform_connected_ids(db, (provider,))
@@ -146,7 +162,7 @@ async def sync_provider(
                 db, integration_id, provider, exposure_findings.run_status(started, error=read.error)
             )
             continue
-        gaps = {SECRET_SCANNING: reasons(read.secrets_unread)}
+        gaps = {SECRET_SCANNING: gap_items(read.secrets_unread, SECRET_SCANNING_PERMISSION)}
         found = sum(len(items) for items in read.findings.values())
         resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
         resume_from = resume.isoformat() if resume is not None else ""
@@ -158,7 +174,7 @@ async def sync_provider(
             _started: str = started,
             _found: int = found,
             _resume: str = resume_from,
-            _gaps: dict[str, str] = gaps,
+            _gaps: dict[str, list[dict[str, Any]]] = gaps,
             _progress: dict[str, int] = progress,
         ) -> None:
             _progress["routed"] = routed

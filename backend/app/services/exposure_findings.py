@@ -597,7 +597,7 @@ def run_status(
     running: bool = False,
     routed: int | None = None,
     resume_from: str = "",
-    gaps: Mapping[str, str] | None = None,
+    gaps: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
@@ -623,7 +623,7 @@ def run_status(
         out["routed"] = max(0, int(routed))
     if resume_from:
         out["resume_from"] = _text(resume_from, 40)
-    if told := {name: _text(gap, 300) for name, gap in (gaps or {}).items() if gap}:
+    if told := {name: items for name, items in (gaps or {}).items() if items}:
         out["gaps"] = told
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})

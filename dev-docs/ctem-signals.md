@@ -833,9 +833,10 @@ every source of its provider (`provider_webhook_events`, what a created webhook 
 by hand use). A new listener needs no second list. A last delivery proves nothing about
 another event, so each integration also carries `incomplete_webhooks` (the webhooks XTM One
 made that leave out an event of the source), `managed_webhooks` (none while it delivers: made
-by hand, its events cannot be read, the event to check is named) and `read_gap` (why the last
-findings read did not list every open alert of the source). The source then reads "On,
-webhook incomplete" (`SourceWebhookEvents`). An administrator adds what is missing on a click
+by hand, its events cannot be read, the event to check is named) and `read_gaps` (per reason
+code, the repositories whose open alerts the last findings read did not list; the screen words
+the code). A webhook that leaves out an event makes the source read "Webhook incomplete"
+(`SourceWebhookEvents`). An administrator adds what is missing on a click
 (`POST /github-webhooks/{hook_id}/events`): the events are read on GitHub first and all kept,
 and the URL, the secret and the state are never sent.
 
