@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from app.core.egress import egress_client
 from app.integrations.connection_adapter import ConnectionAdapter
@@ -13,10 +14,10 @@ from app.integrations.http import bearer_auth_headers
 logger = logging.getLogger(__name__)
 
 
-async def _list_channels(token: str) -> list[dict]:
+async def _list_channels(token: str) -> list[dict[str, Any]]:
     """The channels the token reads: public ones alone without the private scope."""
     headers = bearer_auth_headers(token)
-    elements: list[dict] = []
+    elements: list[dict[str, Any]] = []
     cursor: str | None = None
     channel_types = "public_channel,private_channel"
     async with egress_client(timeout=30) as client:
@@ -82,6 +83,6 @@ ADAPTER = ConnectionAdapter(
     # OAuth v2: ``scope`` installs a bot, ``user_scope`` signs a person in, and
     # the answer nests their token under ``authed_user``.
     scope_param="user_scope",
-    user_token_key="authed_user",  # noqa: S106 - a field name of the answer, not a secret
+    signed_in_user_key="authed_user",
     element_listers={"slack_channel": _list_channels},
 )

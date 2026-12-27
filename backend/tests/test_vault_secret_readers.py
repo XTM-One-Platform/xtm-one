@@ -80,11 +80,11 @@ STORED_READS: dict[str, str] = {
         "reads the partner card URLs alone, never a credential: the mint flows read the credentials "
         "through _config, which resolves a reference with reveal_json_field"
     ),
-    "services/integration_tools.py:_compose_style_of": (
+    "integrations/tool_build_adapters/microsoft.py:_compose_style_of": (
         "reads the compose_style display setting alone, never a credential: a reference is not a style, so the "
         "default style applies"
     ),
-    "services/integration_tools.py:_extract_github_binding_metadata": (
+    "integrations/tool_build_adapters/github.py:_installations": (
         "reads the GitHub installation ids, logins and account types for the binding log alone, never a credential"
     ),
     "services/integration_tools.py:get_integration_public_url": (
@@ -130,7 +130,6 @@ _PENDING_EXTRA_CONFIG = (
 #: The same column name on a model whose column refuses references: ``decrypt_value``
 #: fails closed on one, and the write paths never store one there.
 OTHER_COLUMN_READS: dict[str, str] = {
-    "api/oauth_callbacks.py:_load_extra": _PENDING_EXTRA_CONFIG,
     "api/v1/integration_github_webhooks.py:_get_extra_config": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:_merge_masked_extra_config": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:_merge_registration_extra_config": _PENDING_EXTRA_CONFIG,
@@ -138,7 +137,7 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "api/v1/integrations.py:_to_response": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:_update_repoints_integration": _PENDING_EXTRA_CONFIG,
     # Shows the Notion verification token the receiver stored (#2185) to a manager.
-    "api/v1/integrations.py:get_notion_webhook_setup": _PENDING_EXTRA_CONFIG,
+    "api/v1/integration_notion_webhook.py:get_notion_webhook_setup": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:masked_stored_extra_config": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:required_extra_refusal": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:start_oauth": _PENDING_EXTRA_CONFIG,
@@ -148,11 +147,11 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "api/v1/settings.py:_stored_oauth_default_extra": _PENDING_EXTRA_CONFIG,
     "api/v1/users.py:_user_integration_item": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_admin_app_integrations": _PENDING_EXTRA_CONFIG,
-    "api/v1/webhooks.py:_handle_assignment_webhook_batch": _PENDING_EXTRA_CONFIG,
-    "api/v1/webhooks.py:_handle_webhook_batch": _PENDING_EXTRA_CONFIG,
+    "api/v1/webhooks.py:_handle_hubspot_assignment_webhook": _PENDING_EXTRA_CONFIG,
+    "api/v1/webhooks.py:_handle_hubspot_webhook": _PENDING_EXTRA_CONFIG,
     # Rewrites the stored document with the Notion handshake token added (#2185): a
     # revealed copy must never be stored.
-    "integrations/webhook_adapters/notion.py:_store_verification_token": _PENDING_EXTRA_CONFIG,
+    "api/v1/webhooks.py:_store_notion_verification_token": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:provider_webhook_unverified_reason": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:receive_assignment_webhook": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:receive_integration_webhook": _PENDING_EXTRA_CONFIG,
@@ -163,7 +162,7 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "integrations/providers/jira/ticketing.py:_jira_extra": _PENDING_EXTRA_CONFIG,
     "integrations/providers/openapi.py:decrypt_extra": _PENDING_EXTRA_CONFIG,
     "services/builtin_tools/agent_builder.py:build_agent_builder_tool._update_integration": _PENDING_EXTRA_CONFIG,
-    "services/slack_notification_auth.py:load_slack_signing_secrets": _PENDING_EXTRA_CONFIG,
+    "services/integration_notification_auth.py:load_slack_signing_secrets": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:account_extra": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:configuration_extra": _PENDING_EXTRA_CONFIG,
     "services/lmstudio_llm_provider.py:_refusal": _PENDING_EXTRA_CONFIG,
