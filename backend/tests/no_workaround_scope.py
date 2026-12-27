@@ -192,6 +192,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "llm/model_limits.py",
         "services/flow_import_n8n_apps.py",
         "services/hitl_whitelist_platform.py",
+        "services/inventory/source_catalog.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
     ),
