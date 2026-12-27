@@ -22465,6 +22465,7 @@
   "{count, plural, one {# warning} other {# warnings}}": "{count, plural, one {# advertencia} other {# advertencias}}",
   "Waiting for webhook": "Esperando el webhook",
   "On, no delivery yet": "Activado, sin entregas aún",
+  "On, webhook incomplete": "Activado, webhook incompleto",
   "Last delivery: {date}": "Última entrega: {date}",
   "Use on this source": "Usar en esta fuente",
   "OAuth default app": "Aplicación OAuth predeterminada",
@@ -25600,5 +25601,14 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "El contexto de la organización no tiene: {fields}. La fuente no se aprovisiona sin ello.",
   "Fill the missing fields of the organization context.": "Complete los campos que faltan en el contexto de la organización.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Las mismas métricas leídas según el contexto de su organización: activos primarios, software, sector, regiones y PIR. Cuanto más completo esté, más se sostiene la puntuación.",
-  "{sentence}.": "{sentence}."
+  "{sentence}.": "{sentence}.",
+  "Alerts already open were not all read. {reason}": "No se leyeron todas las alertas ya abiertas. {reason}",
+  "An administrator can update it.": "Un administrador puede actualizarlo.",
+  "Its webhook was made by hand, so XTM One cannot read which events it sends. In its settings on the provider, check that {events} is ticked.": "Su webhook se creó a mano, por lo que XTM One no puede leer qué eventos envía. En su configuración en el proveedor, compruebe que {events} esté marcado.",
+  "On, but a webhook of its integrations does not send the event it reads.": "Activada, pero un webhook de sus integraciones no envía el evento que lee.",
+  "The webhook on {target} does not send {events}, so this source receives nothing from it.": "El webhook en {target} no envía {events}, por lo que esta fuente no recibe nada de él.",
+  "Update the webhook": "Actualizar el webhook",
+  "Update the webhook on {target}": "Actualizar el webhook en {target}",
+  "Webhook updated on {target}.": "Webhook actualizado en {target}.",
+  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# fuente con un webhook incompleto} other {# fuentes con un webhook incompleto}}"
 }
