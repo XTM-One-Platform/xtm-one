@@ -2,7 +2,7 @@
 // using the agent, and the window kept in the URL.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
@@ -83,10 +83,27 @@ const ADOPTION: AgentAdoption = {
   ],
 };
 
-function mockApi() {
+const LARGE_USER = user("Eve", 1_234_567, 12_345);
+const LARGE: AgentAdoption = {
+  ...ADOPTION,
+  users_with_access: 2_345,
+  lapsed_users: 1_111,
+  inactive_users_count: 3_456,
+  conversations: 13_441,
+  anonymous_messages: 4_567,
+  feedback_positive: 5_000,
+  feedback_negative: 678,
+  top_users: [LARGE_USER],
+  least_active_users: [],
+  users: [LARGE_USER],
+  users_total: 1,
+  channels: [{ channel: "web", messages: 921, conversations: 5, users: 1_086 }],
+};
+
+function mockApi(adoption: AgentAdoption = ADOPTION, summary = { total_cost: 4, trace_count: 8 }) {
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url.includes("/adoption?")) return Promise.resolve(ADOPTION);
-    if (url.startsWith("/traces/analytics/summary")) return Promise.resolve({ total_cost: 4, trace_count: 8 });
+    if (url.includes("/adoption?")) return Promise.resolve(adoption);
+    if (url.startsWith("/traces/analytics/summary")) return Promise.resolve(summary);
     return Promise.resolve({ items: [], total: 0, series: [] });
   });
 }
@@ -119,6 +136,39 @@ describe("AdoptionTab", () => {
     expect(screen.getByText("And 4 more.")).toBeTruthy();
 
     expect(vi.mocked(api.get).mock.calls.some(([url]) => url === "/agents/agent-1/adoption?period=30d")).toBe(true);
+  });
+
+  it("writes every count of 1,000 or more compact and names it whole on keyboard focus", async () => {
+    mockApi(LARGE, { total_cost: 1_234.5, trace_count: 9_876 });
+    renderAt("/agents/agent-1/observability/adoption", "adoption");
+    await screen.findByText("Adoption rate");
+
+    const figures: [string, string][] = [
+      ["12.3K conversations", "12,345 conversations"],
+      ["1.2M messages", "1,234,567 messages"],
+      ["1.1K users", "1,086 users"],
+      ["13.4K conversations", "13,441 conversations"],
+      ["of 2.3K with access", "of 2,345 with access"],
+      ["1.1K stopped using it", "1,111 stopped using it"],
+      ["Plus 4.6K anonymous messages", "Plus 4,567 anonymous messages"],
+      ["5.7K ratings, 2 comments", "5,678 ratings, 2 comments"],
+      ["$1.2K over 9.9K requests", "$1,234.50 over 9,876 requests"],
+      ["3.5K people with access have not used it in this window.", "3,456 people with access have not used it in this window."],
+      ["And 3.5K more.", "And 3,454 more."],
+    ];
+    for (const [shown, whole] of figures) {
+      const stop = screen.getByText(shown).closest<HTMLElement>("[tabindex='0']");
+      act(() => stop?.focus());
+      await vi.waitFor(() => expect(screen.getAllByRole("tooltip")[0].textContent).toContain(whole));
+    }
+  });
+
+  it("gives the users table its exact counts", async () => {
+    mockApi(LARGE);
+    renderAt("/agents/agent-1/observability/adoption", "adoption");
+
+    expect((await screen.findByTitle("1,234,567")).textContent).toBe("1.2M");
+    expect(screen.getByTitle("12,345").textContent).toBe("12.3K");
   });
 
   it("asks for the window picked in the period switch", async () => {

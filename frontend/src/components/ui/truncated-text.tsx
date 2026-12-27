@@ -39,6 +39,9 @@ const FOCUSABLE_ANCESTOR = "a[href],button,[tabindex]:not([tabindex='-1'])";
  */
 const LINE_CLAMP = { 2: "line-clamp-2", 3: "line-clamp-3" } as const;
 
+/** How long after a focus a scroll is still the focus's own (a layout shift), in ms. */
+const FOCUS_SETTLE_MS = 150;
+
 export function TruncatedText({
   text,
   className,
@@ -87,6 +90,18 @@ export function TruncatedText({
       pointerDown = true;
       document.addEventListener("pointerup", () => (pointerDown = false), { once: true });
     };
+    let settle: number | undefined;
+    const openNextFrame = () =>
+      requestAnimationFrame(() => {
+        if (focused) setOpen(true);
+      });
+    // Leaving a row that unfolds its label on focus (RankedBars) shortens the page, and at
+    // the bottom of the page the browser corrects the scroll once the tooltip is open: it
+    // opens again after a scroll the focus itself caused, never after a later one (#6876).
+    const stopSettling = () => {
+      window.clearTimeout(settle);
+      window.removeEventListener("scroll", openNextFrame, { capture: true });
+    };
     // One frame later, as in `Tip`: focusing a row below the fold scrolls the list, and
     // Radix closes a tooltip whose trigger's ancestor scrolls.
     const onFocus = () => {
@@ -97,12 +112,13 @@ export function TruncatedText({
         setHostLines(cutLines.map((line) => line.dataset.fullText ?? line.textContent ?? ""));
       }
       focused = true;
-      requestAnimationFrame(() => {
-        if (focused) setOpen(true);
-      });
+      openNextFrame();
+      window.addEventListener("scroll", openNextFrame, { capture: true });
+      settle = window.setTimeout(stopSettling, FOCUS_SETTLE_MS);
     };
     const onBlur = () => {
       focused = false;
+      stopSettling();
       setOpen(false);
       setHostLines(null);
     };
@@ -110,6 +126,7 @@ export function TruncatedText({
     host.addEventListener("focus", onFocus);
     host.addEventListener("blur", onBlur);
     return () => {
+      stopSettling();
       host.removeEventListener("pointerdown", onPointerDown);
       host.removeEventListener("focus", onFocus);
       host.removeEventListener("blur", onBlur);

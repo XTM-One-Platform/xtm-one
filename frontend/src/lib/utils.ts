@@ -276,7 +276,7 @@ export function toggleArrayItem<T>(arr: T[], item: T): T[] {
  * The language the UI is drawn in, as `AppIntlProvider` writes it on
  * `<html lang>`; "en" outside a browser or before the provider mounts.
  */
-function uiLocale(): string {
+export function uiLocale(): string {
   if (typeof document === "undefined") return "en";
   return document.documentElement.lang || "en";
 }

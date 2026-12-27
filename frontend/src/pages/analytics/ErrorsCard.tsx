@@ -2,12 +2,15 @@
 
 import { useMemo } from "react";
 import { AlertTriangle } from "lucide-react";
+import { CountValue } from "@/components/ui/charts/breakdown-shared";
 import { ChartCard } from "@/components/ui/charts/chart-card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { useFormatter } from "@/i18n";
-import { formatCompactNumber, formatModelLabel } from "@/lib/utils";
+import { formatModelLabel } from "@/lib/utils";
+import { exactCount, formatCount } from "@/pages/analytics/format";
 import type { TraceAnalyticsErrorItem } from "@/types";
 
 /** Column headers, translated by the table and its CSV. @i18n-keys */
@@ -37,6 +40,13 @@ export function ErrorsCard({
 }) {
   const { t_i18n } = useFormatter();
   const total = items.reduce((sum, item) => sum + item.count, 0);
+  const summaryText = (write: (value: number) => string) =>
+    t_i18n("{count, plural, one {{shown} failure} other {{shown} failures}} in {groups, plural, one {{shownGroups} group} other {{shownGroups} groups}}", {
+      count: total,
+      shown: write(total),
+      groups: items.length,
+      shownGroups: write(items.length),
+    }) + (errorRate !== null ? ` - ${t_i18n("{rate} of the traces", { rate: `${(errorRate * 100).toFixed(1)}%` })}` : "");
   const filters = useMemo<DataTableFilter<TraceAnalyticsErrorItem>[]>(
     () => [
       { key: "agent", label: HEADERS.agent, values: (item) => [item.agent_name] },
@@ -70,7 +80,7 @@ export function ErrorsCard({
         key: "count",
         hideable: true,
         header: HEADERS.count,
-        cell: (item) => formatCompactNumber(item.count),
+        cell: (item) => <CountValue value={item.count} />,
         sortValue: (item) => item.count,
         csv: (item) => item.count,
         align: "right",
@@ -125,12 +135,9 @@ export function ErrorsCard({
       isFetching={isFetching && !isLoading}
       className="xl:col-span-2"
       summary={
-        !isLoading && items.length > 0
-          ? t_i18n("{count, plural, one {# failure} other {# failures}} in {groups, plural, one {# group} other {# groups}}", {
-              count: total,
-              groups: items.length,
-            }) + (errorRate !== null ? ` - ${t_i18n("{rate} of the traces", { rate: `${(errorRate * 100).toFixed(1)}%` })}` : "")
-          : undefined
+        !isLoading && items.length > 0 ? (
+          <TruncatedText text={summaryText(formatCount)} full={summaryText(exactCount)} className="w-fit max-w-full" />
+        ) : undefined
       }
     >
       <DataTable
