@@ -26,6 +26,7 @@ REGISTERING_DECORATORS = (
     "@*router.*",  # FastAPI routes, every APIRouter of the API
     "@application.*",  # the FastAPI app's own routes and exception handlers
     "@*event.listens_for",  # SQLAlchemy event listeners (``event`` or ``sa.event``)
+    "@validates",  # SQLAlchemy attribute validators, run on every ORM write of the attribute
     "@client.event",  # discord.py event handlers
     "@_tool",  # intune_management: registers the tool in the ToolExecutor under fn.__name__
     "@field_validator",

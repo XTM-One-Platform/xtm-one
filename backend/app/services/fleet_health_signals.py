@@ -335,9 +335,12 @@ def _finding(kind: str, summary: str, ids: Sequence[object], *, severity: str = 
 # ── Pure rules (unit-tested without a database) ─────────────────────────────
 
 
-def assignment_is_failing(runs: Sequence[tuple[str | None, str | None]]) -> bool:
-    """Whether the newest :data:`FAILING_RUNS` judged runs, newest first, all failed."""
-    judged = [o for o in (run_outcome(s, e) for s, e in runs) if o in (OUTCOME_OK, OUTCOME_FAILED)]
+def assignment_is_failing(runs: Sequence[tuple[str | None, bool]]) -> bool:
+    """Whether the newest :data:`FAILING_RUNS` judged runs, newest first, all failed.
+
+    *runs* are ``(status, interrupted)`` pairs.
+    """
+    judged = [o for o in (run_outcome(s, cut) for s, cut in runs) if o in (OUTCOME_OK, OUTCOME_FAILED)]
     return len(judged) >= FAILING_RUNS and all(o == OUTCOME_FAILED for o in judged[:FAILING_RUNS])
 
 
@@ -669,21 +672,21 @@ async def _assignment_findings(
         .label("rank")
     )
     ranked = (
-        select(AssignmentRun.assignment_id, AssignmentRun.status, AssignmentRun.error, rank)
+        select(AssignmentRun.assignment_id, AssignmentRun.status, AssignmentRun.interrupted, rank)
         .where(AssignmentRun.assignment_id.in_([r[0] for r in rows]), run_scope)
         .subquery()
     )
     # A window wide enough to find FAILING_RUNS judged runs among interruptions.
     run_rows = (
         await db.execute(
-            select(ranked.c.assignment_id, ranked.c.status, ranked.c.error)
+            select(ranked.c.assignment_id, ranked.c.status, ranked.c.interrupted)
             .where(ranked.c.rank <= FAILING_RUNS * 3)
             .order_by(ranked.c.assignment_id, ranked.c.rank)
         )
     ).all()
-    by_assignment: dict[uuid.UUID, list[tuple[str | None, str | None]]] = {}
-    for aid, status, error in run_rows:
-        by_assignment.setdefault(aid, []).append((status, error))
+    by_assignment: dict[uuid.UUID, list[tuple[str | None, bool]]] = {}
+    for aid, status, interrupted in run_rows:
+        by_assignment.setdefault(aid, []).append((status, interrupted))
     failing = [aid for aid, runs in by_assignment.items() if assignment_is_failing(runs)]
     out: list[FleetFinding] = []
     if failing:

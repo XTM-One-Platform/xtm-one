@@ -60,6 +60,7 @@ def _run(*, user_id, is_company_managed):
         actions_taken=None,
         result_summary="the summary",
         error=None,
+        interrupted=False,
         pending_approvals=None,
         approval_decisions=None,
         failure_cause=None,
