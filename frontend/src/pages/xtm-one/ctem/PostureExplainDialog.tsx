@@ -12,7 +12,6 @@
  * of its column renormalised over the stages that have a score in it. Every
  * figure is the payload's own: nothing is recomputed here.
  */
-import { Fragment } from "react";
 import { Link } from "@filigran/design-system";
 import { Link as RouterLink } from "react-router-dom";
 
@@ -107,17 +106,20 @@ export function PostureExplainDialog({
             {t_i18n("is the qualitative adjustment: each measured stage score weighed by the share of the organization context it reads that you filled in (40% plus 60% of that share). Prioritization also averages in the known-exploited vulnerabilities of your software.")}
           </p>
           {noContextReading && (
-            <p data-testid="ctem-posture-explain-no-context">
-              {t_i18n("There is no posture in your context yet: the organization context the scored stages read is empty.")}
-              {gaps.map((gap) => (
-                <Fragment key={gap.field}>
-                  {" "}
-                  <Link asChild size="compact" className={cn(IN_APP_LINK_CLASS, "whitespace-nowrap")}>
-                    <RouterLink to={gap.href}>{t_i18n(gap.action)}</RouterLink>
-                  </Link>
-                </Fragment>
-              ))}
-            </p>
+            <div data-testid="ctem-posture-explain-no-context">
+              <p>{t_i18n("There is no posture in your context yet: the organization context the scored stages read is empty.")}</p>
+              {gaps.length > 0 && (
+                <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  {gaps.map((gap) => (
+                    <li key={gap.field}>
+                      <Link asChild size="compact" className={cn(IN_APP_LINK_CLASS, "whitespace-nowrap")}>
+                        <RouterLink to={gap.href}>{t_i18n(gap.action)}</RouterLink>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
           <p>
             {t_i18n("Weights are per vertical (shown above) and renormalized over the stages that have data, so a stage with no connected product never drags the score down. The score is")}{" "}
