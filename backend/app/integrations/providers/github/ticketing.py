@@ -285,17 +285,39 @@ class GitHubIssuesAdapter:
         if wanted:
             await self._call("post", f"{self._issue_path(key)}/labels", f"label {key}", json={"labels": wanted})
 
+    async def read_labels(self, key: str) -> list[str]:
+        """The labels of the issue *key*."""
+        issue = await self._call("get", self._issue_path(key), f"read the labels of {key}")
+        return [str(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
+
     async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
         """#6692: take the labels *left* off the issue; any other label stays.
 
         *reference* is on no label (#6871): the description names it.
         """
-        issue = await self._call("get", self._issue_path(key), f"read the labels of {key}")
-        labels = [str(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
+        labels = await self.read_labels(key)
         for label in dict.fromkeys(left):
             if label in labels:
                 path = f"{self._issue_path(key)}/labels/{quote(label, safe='')}"
                 await self._call("delete", path, f"unlabel {key}")
+
+    async def drop_labels(self, key: str, names: Sequence[str]) -> None:
+        """#6871: delete the labels *names* from the repository of the issue *key*, those another issue carries aside.
+
+        *key* itself does not count: the list may still show it with the label it just lost.
+        """
+        self._issue_path(key)
+        repo, number = parse_key(key)
+        for name in names:
+            params = {"labels": name, "state": "all", "per_page": 2}
+            rows = await self._call("get", f"repos/{repo}/issues", f"read who uses {name}", params=params)
+            if not isinstance(rows, list) or any(row.get("number") != number for row in rows):
+                continue
+            try:
+                await self._call("delete", f"repos/{repo}/labels/{quote(name, safe='')}", f"delete the label {name}")
+            except TicketingError as exc:
+                if exc.fix_code != "fix_ticketing_project":  # already gone
+                    raise
 
     async def read_status(self, key: str) -> Any:
         return self._remote(await self._call("get", self._issue_path(key), f"read {key}"))
