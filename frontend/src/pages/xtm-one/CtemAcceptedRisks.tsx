@@ -81,7 +81,7 @@ const FILTERS: readonly { key: string; label: string; ordered?: boolean }[] = [
   // Ordinal scales: the most urgent first, then the nearest date first.
   { key: "priority", label: "Priority", ordered: true },
   { key: "known_exploited", label: "Known exploited", ordered: true },
-  { key: "ends", label: "Ends", ordered: true },
+  { key: "ends", label: "End date", ordered: true },
   { key: "accepted", label: "Accepted on", ordered: true },
   { key: "reported", label: "Still reported", ordered: true },
   { key: "held", label: "Signals held", ordered: true },
@@ -201,7 +201,7 @@ export default function CtemAcceptedRisks() {
     },
     { key: "accepted_by", header: "Accepted by", hideable: true, hideBelow: "6xl", width: 120, cell: (r) => r.accepted_by?.name || t_i18n("Not known"), csv: (r) => r.accepted_by?.name ?? "" },
     { key: "accepted_at", header: "Accepted on", hideable: true, hideBelow: "9xl", width: 144, cell: (r) => <DateTimeCell value={r.accepted_at} />, sortValue: (r) => r.accepted_at, firstSort: "desc", csv: (r) => day(r.accepted_at) },
-    { key: "expires_at", header: "Ends", width: 184, cell: (r) => <RiskEnds risk={r} now={now} />, sortValue: (r) => r.expires_at, firstSort: "asc", csv: (r) => day(r.expires_at) },
+    { key: "expires_at", header: "End date", width: 212, cell: (r) => <RiskEnds risk={r} now={now} />, sortValue: (r) => r.expires_at, firstSort: "asc", csv: (r) => day(r.expires_at) },
     {
       key: "why",
       header: "Why",

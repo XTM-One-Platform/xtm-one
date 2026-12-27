@@ -149,8 +149,11 @@ function PostureVsTarget({
 }
 
 /** The accepted risks on one strip, by days until expiry; the expired ones first, in red. */
-function RiskStrip({ risks }: { risks: (RiskOnStrip & { id: string })[] }) {
+function RiskStrip({ risks, total }: { risks: (RiskOnStrip & { id: string })[]; total: number }) {
   const { t_i18n } = useFormatter();
+  const listed = risks.slice(0, 5);
+  // Every other one in force, those with no end date included: they are on no strip.
+  const more = total - listed.length;
   const roving = useRovingMarks(risks.length);
   const dayLabel = (r: RiskOnStrip) =>
     r.expired
@@ -190,7 +193,7 @@ function RiskStrip({ risks }: { risks: (RiskOnStrip & { id: string })[] }) {
         <span>{t_i18n("{count, plural, one {# day} other {# days}}", { count: RISK_HORIZON_DAYS })}</span>
       </div>
       <ul className="space-y-1.5" data-testid="ctem-governance-risk-list">
-        {risks.slice(0, 5).map((r, i) => (
+        {listed.map((r, i) => (
           <li key={`${r.subject}-${i}`} className="flex items-baseline justify-between gap-3 content-compact">
             <Link to={acceptedRiskPath(r.id)} className="truncate font-medium text-accent hover:underline" title={r.subject}>{r.subject}</Link>
             <span className={r.expired ? "shrink-0 text-feedback-error-primary" : "shrink-0 text-default-secondary"}>{dayLabel(r)}</span>
@@ -198,7 +201,7 @@ function RiskStrip({ risks }: { risks: (RiskOnStrip & { id: string })[] }) {
         ))}
       </ul>
       <Link to={ACCEPTED_RISKS_PATH} className="inline-block content-compact text-accent hover:underline" data-testid="ctem-governance-open-risks">
-        {t_i18n("Open the accepted risks")}
+        {more > 0 ? t_i18n("{count, plural, one {Open the accepted risks, # more} other {Open the accepted risks, # more}}", { count: more }) : t_i18n("Open the accepted risks")}
       </Link>
     </div>
   );
@@ -476,7 +479,7 @@ export default function CtemGovernance() {
               testId="ctem-governance-no-risks"
             />
           ) : (
-            <RiskStrip risks={risks} />
+            <RiskStrip risks={risks} total={acceptedRisks.data?.total ?? risks.length} />
           )}
           <HiddenChartValues
             caption={t_i18n("Accepted risks by days until expiry")}

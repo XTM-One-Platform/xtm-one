@@ -423,7 +423,7 @@ function AddRiskDialog({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       onConfirm={confirm}
     >
-      <SettingsField id="risk-title" label={t_i18n("Title")} required>
+      <SettingsField id="risk-title" label={t_i18n("Name")} required>
         <Input id="risk-title" aria-labelledby={settingsFieldLabelId("risk-title")} maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} />
       </SettingsField>
       <CoveredFields id="risk-covers" value={item} onChange={setItem} required />

@@ -56,11 +56,11 @@ const FIELD_LABEL = {
   owner_group_id: "Owner",
   owner_name: "Owner",
   covers: "What it covers",
-  title: "Title",
+  title: "Name",
 } as const satisfies Record<string, string>;
 const isField = (name: string): name is keyof typeof FIELD_LABEL => name in FIELD_LABEL;
 /** What a history line did, English, translated where drawn. @i18n-keys */
-const EVENT_LABEL = { created: "Accepted", edited: "Changed", ended: "Ended", expired: "Expired" } as const satisfies Record<string, string>;
+const EVENT_LABEL = { created: "Risk accepted", edited: "Changed", ended: "Ended", expired: "Expired" } as const satisfies Record<string, string>;
 const isEvent = (change: string): change is keyof typeof EVENT_LABEL => change in EVENT_LABEL;
 
 function eventText(event: AcceptedRiskEvent, formatter: Pick<Formatter, "t_i18n" | "intl">): string {
@@ -106,7 +106,7 @@ function CoveredTable({ risk }: { risk: AcceptedRiskDetail }) {
     item.where === "everywhere" ? t_i18n("Everywhere") : item.names?.join(", ") || t_i18n("No device");
   const columns: DataTableColumn<AcceptedRiskItem & { key: string }>[] = [
     { key: "what", header: "What is accepted", cell: (item) => <TruncatedText text={what(item)} className="font-medium" />, sortValue: what, csv: what },
-    { key: "where", header: "Where", hideable: true, cell: (item) => <TruncatedText text={where(item)} />, sortValue: where, csv: where },
+    { key: "where", header: "Where it applies", hideable: true, cell: (item) => <TruncatedText text={where(item)} />, sortValue: where, csv: where },
     { key: "reported", header: "Still reported", hideable: true, width: 144, cell: (item) => reportedText(item, formatter), sortValue: (item) => item.reported_open, csv: (item) => reportedText(item, formatter) },
   ];
   return (
@@ -214,7 +214,7 @@ export default function CtemAcceptedRiskDetail() {
           <SettingsReadField label={t_i18n("Accepted by")} value={risk.accepted_by?.name || t_i18n("Not known")} />
           <SettingsReadField label={t_i18n("Accepted on")} value={risk.accepted_at ? <UserTime value={risk.accepted_at} /> : t_i18n("Not known")} />
           <SettingsReadField label={t_i18n("Owner")} value={risk.owner?.name || t_i18n("Unassigned")} />
-          <SettingsReadField label={t_i18n("Ends")} value={<RiskEnds risk={risk} now={now} />} />
+          <SettingsReadField label={t_i18n("End date")} value={<RiskEnds risk={risk} now={now} />} />
           <SettingsReadField
             wide
             label={t_i18n("Comes from")}
