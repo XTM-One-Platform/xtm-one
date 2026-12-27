@@ -1197,7 +1197,7 @@ export interface CtemCaseGateRecipient {
  */
 export interface CtemCaseGateRecord {
   key: string;
-  /** A decision outside the gate catalog (#2782): its work item's title, the name the page shows. */
+  /** Its work item's title, the name the page shows: a decision outside the gate catalog (#2782), or a re-test on another platform (#6849). */
   title?: string | null;
   phase: string | null;
   status: CtemCaseGateStatus;
