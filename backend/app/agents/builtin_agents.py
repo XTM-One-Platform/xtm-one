@@ -4004,8 +4004,8 @@ CTEM_ACCEPT_REFUSED_FALLBACK = (
     "When update_ctem_case refuses that accepted_risk (the item is not a CTEM gate decision of this case, or not "
     "answered by a person), file the accept card instead: correlation_key `ctem:accept-risk:CASE_ID`, "
     "needs_human true for the same person, the accept option recommended, the reason prefilled with the "
-    "person's own words in quotes and a review date prefilled; never close the case on that answer (no "
-    "resolved or not_relevant) and never tell the person to set Accepted risk by hand."
+    "person's own words in quotes and its review date set as that option's accepted_until; never close the case on "
+    "that answer (no resolved or not_relevant) and never tell the person to set Accepted risk by hand."
 )
 
 #: An approved artefact travels by value (#5453): a delegated run is stateless and cannot read

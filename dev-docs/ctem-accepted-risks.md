@@ -8,7 +8,7 @@ An accepted risk is a record of the CTEM loop: a decision a person took, with an
 - **Who**: `accepted_by_user_id` and `accepted_at`, apart from the owner (a person, a team, or a name). Unknown stays `None`; the owner is never used instead.
 - **How** (`accepted_via`): `card`, `case`, `bulk`, `agent` (applying a person's answer), `direct`, `policy` (moved from the exposure policy).
 - **Why** (`reason`, `reason_source`): the person's words, the card's text the person confirmed, or `none` when no reason was given.
-- **Until** (`expires_at`): `None` only when a person said it has no end date. 90 days is the default, not a limit. An accept option carries its date as data (`accepted_until`: a day, or `none`), so the date shown is the date stored.
+- **Until** (`expires_at`): `None` only when a person said it has no end date. 90 days is the default, not a limit. An accept option carries its date as data (`accepted_until`: a day, or `none`), so the date shown is the date stored. On the accept-risk card that field is also what makes the option the accept (`ctem-cases.md`, #6752).
 - **To confirm** (`to_confirm`): what the one-time fill could not establish. The entry does not cover it.
 - **History**: every change, with who, when, why and the values before and after.
 
