@@ -57,7 +57,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
@@ -66,6 +66,7 @@ from app.services import ctem_old_reading as old_reading
 
 if TYPE_CHECKING:
     from app.services.ctem_case_signal_devices import SignalNames
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -758,43 +759,58 @@ async def _stale_days(db: AsyncSession, organization_id: uuid.UUID, cache: dict[
 
 
 async def close_unaffected_patch_cases(
-    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+    db: AsyncSession,
+    *,
+    events: Any = None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Resolve the open patch cases no member of which is exposed (#5772); how many were resolved.
 
     The caller commits and publishes *events* (a ``ctem_case_loop.PendingEvents``). With *deadline*
     (a ``time.monotonic()`` value) the pass stops before the next case past it. The cases are read in
     id order, PASS_BATCH at a time, each batch after the last id read (as #4335 does for the retired
-    close), so the cases a pass leaves open never hide the ones past the first batch.
+    close), so the cases a pass leaves open never hide the ones past the first batch. *run* (#6914) says
+    after which case to start and is told where the pass stopped.
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem_sweep_round import PassRun, cases_left
 
     now = now or datetime.now(UTC)
+    run = run or PassRun()
     resolved = 0
     cache: dict[uuid.UUID, int] = {}
-    after: uuid.UUID | None = None
     while True:
-        cases = await _case_batch(db, after)
+        cases = await _case_batch(db, run.after)
         for case in cases:
             if loop._past_deadline(deadline):
+                run.cut = True
                 logger.info(
-                    "CTEM unaffected close: the sweep reached its deadline; the cases left wait for the next sweep"
+                    "CTEM unaffected close: the sweep reached its deadline; %d case(s) left wait for the next sweep",
+                    await cases_left(db, _open_patch_cases(run.after), CtemCase.id),
                 )
                 return resolved
+            # Read from here on, a failure included: a case that fails is met again at the next round.
+            run.after = case.id
             try:
                 async with db.begin_nested():
                     done = await _settle_case(db, case, events=events, now=now, cache=cache)
             except Exception:  # one case never stops the pass
-                logger.warning("CTEM unaffected close of case %s failed", case.id, exc_info=True)
+                logger.warning("CTEM unaffected close of case %s failed", run.after, exc_info=True)
                 continue
             resolved += 1 if done else 0
         if len(cases) < PASS_BATCH:
             return resolved
-        after = cases[-1].id
 
 
 async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCase]:
-    """One batch of open non-demo patch cases, in id order after *after*."""
+    """One batch of :func:`_open_patch_cases`."""
+    return list((await db.execute(_open_patch_cases(after).limit(PASS_BATCH))).scalars().all())
+
+
+def _open_patch_cases(after: uuid.UUID | None) -> Select[tuple[CtemCase]]:
+    """The open non-demo patch cases, in id order after *after*."""
     query = select(CtemCase).where(
         CtemCase.remediation_kind == "patch",
         # #6841: an accepted risk too, on a stricter proof (:func:`_accepted_hold`).
@@ -804,7 +820,7 @@ async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCas
     )
     if after is not None:
         query = query.where(CtemCase.id > after)
-    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
+    return query.order_by(CtemCase.id)
 
 
 async def case_history(db: AsyncSession, case_id: uuid.UUID) -> list[CtemCaseEvent]:
