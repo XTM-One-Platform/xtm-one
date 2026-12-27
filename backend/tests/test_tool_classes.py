@@ -71,6 +71,21 @@ def test_a_tool_nobody_knows_asks(name: str) -> None:
     assert effects_of(definition).impact == "high"
 
 
+@pytest.mark.parametrize(
+    ("name", "access"),
+    [
+        ("get_report", "read"),
+        ("get_or_create_report", "write"),
+        ("reset_search_index", "write"),
+        # The names of the old exceptions, on a tool server that is not the platform's.
+        ("acme_graphql_query", "write"),
+        ("run_metabase_query", "write"),
+    ],
+)
+def test_a_tool_of_somebody_elses_server_is_read_from_its_name(name: str, access: str) -> None:
+    assert definition_tool_type(ToolDefinition(name=name, description="")) == access
+
+
 def test_a_server_can_only_make_its_tool_stricter() -> None:
     """``readOnlyHint: true`` is the server's word on itself: nothing that asked before runs on it."""
     assert mcp_tool_effects({"annotations": {"readOnlyHint": True}}) is None

@@ -440,6 +440,7 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "services/fleet_doc_generation.py": frozenset({"TRIGGER_WORDS"}),
         "services/flow_catalog.py": frozenset({"NODE_KINDS"}),
         "services/kb_figure_pass.py": frozenset({"_REASON_WORDS"}),
+        "services/mcp_tool_metadata.py": frozenset({"_TITLE_WORDS"}),
         "services/organization/profile.py": frozenset({"CONTRACT_FIELDS"}),
         "services/organizations.py": frozenset({"TRACKED_CONTRACT_FIELDS"}),
         "services/quota_exhausted_notice.py": frozenset({"_PERIOD_WORDS"}),
@@ -479,6 +480,11 @@ KEPT: dict[str, dict[str, frozenset[str]]] = {
     "a dead refresh token some OAuth servers answer with the code of a refused client (`invalid_client`, "
     "`unauthorized_client`): only the description tells which of the two an administrator has to fix": {
         "services/token_refresh.py": frozenset({"_TERMINAL_REFRESH_TOKEN_MARKERS"}),
+    },
+    "a tool the platform does not define (a tool server's, a custom tool's): its server's own `readOnlyHint` is not "
+    "trusted to skip a person, and with no word read every one of its reads would ask; a tool of the platform declares "
+    "its effects and never reaches them": {
+        "services/tool_classification.py": frozenset({"READ_TOKENS", "READ_VERBS", "WRITE_TOKENS"}),
     },
     "an answer imported, or stored before its run's failure was: its text is all there is of the run that wrote "
     "it (a run that raises is classified from its error)": {

@@ -18,6 +18,7 @@ from app.core.egress import egress_client
 from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _BASE_URL = "https://api.travelperk.com"
 #: Cost Centers API (https://developers.perk.com/reference/list-cost-centers):
@@ -668,6 +669,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Trips ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_trips",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "List trips from Perk with traveler names, dates, status, and locations. "
@@ -708,6 +710,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_perk_trip",
+            effects=Effects.READ,
             description="Get full details of a specific trip by ID, including locations and booker.",
             priority=0,
             input_schema={
@@ -720,6 +723,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Bookings ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_bookings",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "List bookings (flights, hotels, cars, trains) from Perk. "
@@ -766,6 +770,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Invoices ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_invoices",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "List invoices from Perk with amounts, currency, status, dates and PDF link. "
@@ -821,6 +826,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_perk_invoice",
+            effects=Effects.READ,
             description="Retrieve a single invoice by ID with full line-item details and its PDF link.",
             input_schema={
                 "type": "object",
@@ -832,6 +838,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_perk_invoice_pdf",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an invoice's PDF into the conversation: a download card, its link and "
@@ -854,6 +861,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_perk_invoice_lines",
+            effects=Effects.READ,
             description=(
                 "List invoice line items (individual charges) from Perk. "
                 "Supports filtering by status, serial number, and issuing date range."
@@ -894,6 +902,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_perk_invoice_profiles",
+            effects=Effects.READ,
             description="List invoice profiles (billing entities) for the Perk account.",
             input_schema={
                 "type": "object",
@@ -917,6 +926,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Suppliers ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_suppliers",
+            effects=Effects.READ,
             description="List suppliers related to your Perk bookings (airlines, hotels, etc.).",
             priority=2,
             input_schema={
@@ -940,6 +950,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Users ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_users",
+            effects=Effects.READ,
             description="List users (travelers/employees) on the Perk account with names, emails, and phone numbers.",
             input_schema={
                 "type": "object",
@@ -968,6 +979,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Cost Centers ───────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_cost_centers",
+            effects=Effects.READ,
             description=(
                 "List the cost centers of the Perk account: ID, name, ERP code, "
                 "number of users, archived state. Paginated with limit / offset."
@@ -993,6 +1005,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_perk_cost_center",
+            effects=Effects.READ,
             description=(
                 "Get a cost center by ID: its users, approver, delegate, additional approvers, companies and ERP code."
             ),
@@ -1012,6 +1025,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Webhooks ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_webhooks",
+            effects=Effects.READ,
             description="List all webhook subscriptions configured on the Perk account.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:perk",
@@ -1019,6 +1033,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_perk_webhook_events",
+            effects=Effects.READ,
             description="List all available Perk webhook event types you can subscribe to.",
             priority=2,
             input_schema={"type": "object", "properties": {}, "required": []},
@@ -1026,6 +1041,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_perk_webhook",
+            effects=Effects.ADDS,
             description=(
                 "Create a webhook subscription on the Perk account. "
                 "Provide a name, target URL, shared secret, and comma-separated event names."
@@ -1057,6 +1073,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_perk_webhook",
+            effects=Effects.DELETES,
             description="Delete a webhook subscription by ID from the Perk account.",
             input_schema={
                 "type": "object",
@@ -1074,6 +1091,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Custom Fields ──────────────────────────────────────────────
         ToolDefinition(
             name="list_perk_custom_fields",
+            effects=Effects.READ,
             description=(
                 "Get the custom field values of a trip (project codes, events, "
                 "client names...). Perk exposes custom fields per trip only."

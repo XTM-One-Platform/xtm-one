@@ -77,6 +77,7 @@ from app.integrations.http import (
 )
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1965,6 +1966,7 @@ def build_tools(
         # ── 0. Connection ───────────────────────────────────────────────────
         ToolDefinition(
             name="whoami_threatq",
+            effects=Effects.ASKS,
             description=(
                 "Validate the ThreatQ connection and report the current API "
                 "user. Use first if other ThreatQ tools fail."
@@ -1976,6 +1978,7 @@ def build_tools(
         # ── 1. Search ───────────────────────────────────────────────────────
         ToolDefinition(
             name="search_threatq_objects",
+            effects=Effects.READ,
             description=(
                 "Quick cross-object search of the ThreatQ Threat Library by "
                 "value or name (like the UI Basic Search). Returns matching "
@@ -2002,6 +2005,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_threatq_indicators",
+            effects=Effects.READ,
             description=(
                 "Advanced Threat Library indicator search with structured "
                 "filters: substring value match, type name (e.g. 'IP Address', "
@@ -2045,6 +2049,7 @@ def build_tools(
         # ── 2. Indicators ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_indicators",
+            effects=Effects.READ,
             description=(
                 "List Threat Library indicators (paginated, newest first) with "
                 "type, status, and score. Use search_threatq_indicators for "
@@ -2068,6 +2073,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_indicator",
+            effects=Effects.READ,
             description=(
                 "Get full details of a ThreatQ indicator by id: type, status, "
                 "score, expiration, sources, tags, attributes, related "
@@ -2083,6 +2089,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_indicator_types",
+            effects=Effects.READ,
             description=(
                 "List indicator types (IP Address, FQDN, MD5, URL, ...) with "
                 "their ids and classes. Types are appliance-specific — call "
@@ -2094,6 +2101,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_indicator_statuses",
+            effects=Effects.READ,
             description=(
                 "List indicator statuses (Active, Expired, Indirect, Review, Whitelisted + custom) with descriptions."
             ),
@@ -2103,6 +2111,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatq_indicator",
+            effects=Effects.ADDS,
             description=(
                 "Create an indicator in the Threat Library. Type and status "
                 "are given by NAME (e.g. 'IP Address', 'Review') and resolved "
@@ -2140,6 +2149,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_threatq_indicator",
+            effects=Effects.CHANGES,
             description=(
                 "Update an indicator's value, description, type, and/or "
                 "status (names resolved to ids). Provide only the fields to "
@@ -2161,6 +2171,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_threatq_indicator_status",
+            effects=Effects.CHANGES,
             description=(
                 "Set an indicator's status by name — the triage action. Use "
                 "'Active' to operationalize, 'Expired' to deprecate, "
@@ -2182,6 +2193,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_threatq_indicator_expiration",
+            effects=Effects.CHANGES,
             description=(
                 "Bump an indicator's expiration date by a number of days from "
                 "now (keeps a still-relevant IOC alive past its policy expiry)."
@@ -2199,6 +2211,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_threatq_indicator_score",
+            effects=Effects.CHANGES,
             description=(
                 "Set a manual score override (0-10) on an indicator. The "
                 "effective score becomes the highest of the manual and "
@@ -2218,6 +2231,7 @@ def build_tools(
         # ── 3. Events ───────────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_events",
+            effects=Effects.READ,
             description=(
                 "List Threat Library events (spearphish, sightings, incidents, watering holes...), newest first."
             ),
@@ -2235,6 +2249,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_event",
+            effects=Effects.READ,
             description=(
                 "Get full details of a ThreatQ event by id: type, timeline, "
                 "sources, tags, related indicators and adversaries."
@@ -2249,6 +2264,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_event_types",
+            effects=Effects.READ,
             description="List event types (Spearphish, Sighting, Incident, ...) with ids.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -2256,6 +2272,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatq_event",
+            effects=Effects.ADDS,
             description=(
                 "Create an event in the Threat Library (e.g. record a "
                 "spearphish or a sighting). The event type is given by NAME "
@@ -2284,6 +2301,7 @@ def build_tools(
         # ── 4. Adversaries ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_adversaries",
+            effects=Effects.READ,
             description="List tracked adversaries (threat actors) in the Threat Library.",
             input_schema={
                 "type": "object",
@@ -2299,6 +2317,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_adversary",
+            effects=Effects.READ,
             description=(
                 "Get full details of an adversary by id: description, sources, "
                 "tags, attributes, related indicators and events."
@@ -2313,6 +2332,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatq_adversary",
+            effects=Effects.ADDS,
             description="Create an adversary (threat actor) with an optional description and source.",
             input_schema={
                 "type": "object",
@@ -2329,6 +2349,7 @@ def build_tools(
         # ── 5. Files ────────────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_files",
+            effects=Effects.READ,
             description=(
                 "List attachments/files in the Threat Library (malware "
                 "samples, intel reports, evidence documents) with their id, "
@@ -2348,6 +2369,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_file",
+            effects=Effects.READ,
             description="Get details of an attachment/file by id (hash, type, malware lock, sources, tags, download URL).",
             input_schema={
                 "type": "object",
@@ -2359,6 +2381,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_threatq_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store an attachment/file of the Threat Library as a file of the "
@@ -2379,6 +2402,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_threatq_file",
+            effects=Effects.ADDS,
             description=(
                 "Add a file of the conversation (attached, generated or "
                 "downloaded - by file_id) to the Threat Library as an "
@@ -2410,6 +2434,7 @@ def build_tools(
         # ── 6. Signatures ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_signatures",
+            effects=Effects.READ,
             description="List detection signatures (YARA, Snort, Suricata, OpenIOC...) with type and status.",
             input_schema={
                 "type": "object",
@@ -2425,6 +2450,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_signature",
+            effects=Effects.READ,
             description="Get a signature's details by id including the full rule body.",
             input_schema={
                 "type": "object",
@@ -2436,6 +2462,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatq_signature",
+            effects=Effects.ADDS,
             description=(
                 "Create a detection signature (YARA/Snort/Suricata rule). Type "
                 "and status are given by NAME and resolved automatically; the "
@@ -2462,6 +2489,7 @@ def build_tools(
         # ── 7. Generic objects ──────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_objects",
+            effects=Effects.READ,
             description=(
                 "List objects of any Threat Library collection — use for "
                 "STIX-style types without dedicated tools: attack_pattern, "
@@ -2483,6 +2511,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_object",
+            effects=Effects.READ,
             description="Get any Threat Library object by collection + id (ttp, malware, campaign, ...).",
             input_schema={
                 "type": "object",
@@ -2497,6 +2526,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_threatq_object",
+            effects=Effects.ADDS,
             description=(
                 "Create a STIX-style Threat Library object (attack_pattern, "
                 "campaign, course_of_action, exploit_target, identity, "
@@ -2519,6 +2549,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_threatq_object",
+            effects=Effects.CHANGES,
             description="Update a Threat Library object's value/name and/or description by collection + id.",
             input_schema={
                 "type": "object",
@@ -2536,6 +2567,7 @@ def build_tools(
         # ── 8. Context + relationships ──────────────────────────────────────
         ToolDefinition(
             name="list_threatq_related_objects",
+            effects=Effects.READ,
             description=(
                 "List objects related to a given object — the pivot move (e.g. "
                 "indicators related to an adversary: object_type='adversaries', "
@@ -2560,6 +2592,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="link_threatq_objects",
+            effects=Effects.ADDS,
             description=(
                 "Create a relationship between two Threat Library objects "
                 "(e.g. link an indicator to an adversary, a ttp to a malware). "
@@ -2580,6 +2613,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_object_comments",
+            effects=Effects.READ,
             description="List analyst comments on any Threat Library object.",
             input_schema={
                 "type": "object",
@@ -2595,6 +2629,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_threatq_comment",
+            effects=Effects.ADDS,
             description="Add an analyst comment to any Threat Library object (audit trail / analysis notes).",
             input_schema={
                 "type": "object",
@@ -2610,6 +2645,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_object_attributes",
+            effects=Effects.READ,
             description=(
                 "List contextual attributes (Confidence, Malware Family, "
                 "Country, ...) of any Threat Library object, with attribute "
@@ -2629,6 +2665,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_threatq_attributes",
+            effects=Effects.ADDS,
             description=(
                 "Attach contextual attributes to any Threat Library object. "
                 "Pass a JSON object of name/value pairs, e.g. "
@@ -2652,6 +2689,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_object_sources",
+            effects=Effects.READ,
             description="List provenance sources recorded on any Threat Library object.",
             input_schema={
                 "type": "object",
@@ -2666,6 +2704,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_threatq_source",
+            effects=Effects.ADDS,
             description="Record a provenance source (with optional TLP marking) on any Threat Library object.",
             input_schema={
                 "type": "object",
@@ -2685,6 +2724,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_threatq_tag",
+            effects=Effects.DRAFTS,
             description="Tag any Threat Library object (tags power saved searches and exports).",
             input_schema={
                 "type": "object",
@@ -2701,6 +2741,7 @@ def build_tools(
         # ── 9. Platform context ─────────────────────────────────────────────
         ToolDefinition(
             name="list_threatq_tags",
+            effects=Effects.READ,
             description="List Threat Library tags (with ids, needed to remove a tag from an object).",
             input_schema={
                 "type": "object",
@@ -2715,6 +2756,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_sources",
+            effects=Effects.READ,
             description="List intelligence sources (feeds, connectors, analysts) known to the appliance.",
             input_schema={
                 "type": "object",
@@ -2729,6 +2771,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_data_collections",
+            effects=Effects.READ,
             description=(
                 "List Threat Library data collections (saved searches) the API user can access, with their hashes."
             ),
@@ -2745,6 +2788,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_data_collection",
+            effects=Effects.READ,
             description=(
                 "Inspect a data collection (saved search) definition by hash: "
                 "targeted object types and the underlying API query."
@@ -2764,6 +2808,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_threatq_score_configuration",
+            effects=Effects.READ,
             description=(
                 "Inspect the indicator scoring algorithm configuration "
                 "(weighted indicator types, sources, attributes, relations)."
@@ -2774,6 +2819,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_threatq_exports",
+            effects=Effects.READ,
             description=(
                 "List export feed definitions (outbound intelligence feeds "
                 "consumed by SIEMs/firewalls) with enabled state and export URL."
@@ -2784,6 +2830,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_threatq_export",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Generate an export feed now (GET /export/{name} with its token) "
@@ -2805,6 +2852,7 @@ def build_tools(
         # ── 10. Consolidated management ─────────────────────────────────────
         ToolDefinition(
             name="manage_threatq_object",
+            effects=Effects.CHANGES,
             description=(
                 "Long-tail Threat Library management. Actions: delete_object "
                 "(PERMANENT — deletes any object by collection + id), "

@@ -34,6 +34,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "Zendesk"
 _SOURCE = "integration:zendesk"
@@ -594,9 +595,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     org_p = _i("Organization id")
     domains_p = {"type": "array", "items": {"type": "string"}, "description": "Email domains of the organization"}
 
-    def _tool(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -615,18 +619,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page": _i("Page, from the previous answer's hint"),
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_zendesk_ticket",
             "Read a Zendesk ticket with its description and comments.",
             {"ticket_id": ticket_p, "include_comments": {"type": "boolean", "description": "Default true"}},
             ["ticket_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_zendesk_ticket_comments",
             "List a Zendesk ticket's comments, newest first, public and internal.",
             {"ticket_id": ticket_p, "limit": limit_p},
             ["ticket_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_zendesk_ticket",
@@ -644,6 +651,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "external_id": _s("Id of the finding in another system"),
             },
             ["subject", "description"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_zendesk_ticket",
@@ -664,35 +672,50 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
             },
             ["ticket_id"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "delete_zendesk_ticket",
             "Delete a Zendesk ticket (restorable for 30 days).",
             {"ticket_id": ticket_p},
             ["ticket_id"],
+            effects=Effects.DELETES,
         ),
-        _tool("restore_zendesk_ticket", "Restore a deleted Zendesk ticket.", {"ticket_id": ticket_p}, ["ticket_id"]),
         _tool(
-            "list_zendesk_ticket_fields", "List the ticket fields of the Zendesk account, custom ones included.", {}, []
+            "restore_zendesk_ticket",
+            "Restore a deleted Zendesk ticket.",
+            {"ticket_id": ticket_p},
+            ["ticket_id"],
+            effects=Effects.CHANGES,
+        ),
+        _tool(
+            "list_zendesk_ticket_fields",
+            "List the ticket fields of the Zendesk account, custom ones included.",
+            {},
+            [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_zendesk_ticket_field",
             "Read a Zendesk ticket field and its options.",
             {"field_id": _i("Ticket field id")},
             ["field_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "search_zendesk_users",
             "Find Zendesk users by name or email (or list them), optionally by role.",
             {"query": _s("Name or email"), "role": _s("Role", enum=list(_USER_ROLES)), "limit": limit_p},
             [],
+            effects=Effects.READ,
         ),
-        _tool("get_zendesk_user", "Read a Zendesk user.", {"user_id": user_p}, ["user_id"]),
+        _tool("get_zendesk_user", "Read a Zendesk user.", {"user_id": user_p}, ["user_id"], effects=Effects.READ),
         _tool(
             "list_zendesk_user_organizations",
             "List the organizations a Zendesk user belongs to.",
             {"user_id": user_p},
             ["user_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_zendesk_user",
@@ -704,6 +727,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "organization_id": org_p,
             },
             ["name", "email"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_zendesk_user",
@@ -717,33 +741,44 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "suspended": {"type": "boolean"},
             },
             ["user_id"],
+            effects=Effects.CHANGES,
         ),
-        _tool("delete_zendesk_user", "Delete a Zendesk user.", {"user_id": user_p}, ["user_id"]),
+        _tool(
+            "delete_zendesk_user", "Delete a Zendesk user.", {"user_id": user_p}, ["user_id"], effects=Effects.DELETES
+        ),
         _tool(
             "list_zendesk_organizations",
             "List Zendesk organizations, or find them by name.",
             {"name": _s("Start of the organization name"), "limit": limit_p},
             [],
+            effects=Effects.READ,
         ),
         _tool(
-            "get_zendesk_organization", "Read a Zendesk organization.", {"organization_id": org_p}, ["organization_id"]
+            "get_zendesk_organization",
+            "Read a Zendesk organization.",
+            {"organization_id": org_p},
+            ["organization_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_zendesk_organization",
             "Create a Zendesk organization.",
             {"name": _s("Name"), "domain_names": domains_p, "notes": _s("Notes")},
             ["name"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_zendesk_organization",
             "Change a Zendesk organization's name, domains or notes.",
             {"organization_id": org_p, "name": _s("Name"), "domain_names": domains_p, "notes": _s("Notes")},
             ["organization_id"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "delete_zendesk_organization",
             "Delete a Zendesk organization.",
             {"organization_id": org_p},
             ["organization_id"],
+            effects=Effects.DELETES,
         ),
     ]

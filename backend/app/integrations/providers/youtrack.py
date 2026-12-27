@@ -45,6 +45,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "YouTrack"
 
@@ -1107,6 +1108,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 6. Attachments ────────────────────────────────────────────────
         ToolDefinition(
             name="list_youtrack_attachments",
+            effects=Effects.READ,
             description=(
                 "List the attachments of a YouTrack issue and its comments with name, size, "
                 "type, author, attachment id and download URL."
@@ -1123,6 +1125,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_youtrack_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an issue attachment by id into the conversation: a download card, its "
@@ -1144,6 +1147,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_youtrack_attachment",
+            effects=Effects.ADDS,
             description=(
                 "Attach a file of this conversation to a YouTrack issue byte-for-byte: any file "
                 "attached by the user, generated, or downloaded by another tool (a log, a "
@@ -1168,6 +1172,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 0. Current User ───────────────────────────────────────────────
         ToolDefinition(
             name="get_youtrack_myself",
+            effects=Effects.READ,
             description=(
                 "Get the authenticated YouTrack user's profile — login, display name, and email. "
                 "Use this to discover your own login for issue queries (e.g. 'assignee: LOGIN') "
@@ -1184,6 +1189,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 1. Projects ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_youtrack_projects",
+            effects=Effects.READ,
             description=(
                 "List YouTrack projects accessible to the current user. "
                 "Optionally filter by name. Returns project short names (used as project IDs in queries). "
@@ -1216,6 +1222,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 2. Issues ─────────────────────────────────────────────────────
         ToolDefinition(
             name="search_youtrack_issues",
+            effects=Effects.READ,
             description=(
                 "Search YouTrack issues using the YouTrack query language. "
                 "Examples: 'project: PROJ state: Open', 'assignee: me priority: Critical', "
@@ -1246,6 +1253,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_youtrack_issue",
+            effects=Effects.READ,
             description=(
                 "Get full details of a YouTrack issue including description, custom fields, "
                 "attachments (id, size, download URL) and comments. "
@@ -1266,6 +1274,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_youtrack_issue",
+            effects=Effects.ADDS,
             description=(
                 "Create a new YouTrack issue. Provide the project short name, summary, "
                 "and optionally description, assignee login, priority, and type."
@@ -1309,6 +1318,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_youtrack_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Update fields on an existing YouTrack issue. Only provided fields are changed. "
                 "Use state to transition the issue (e.g. 'In Progress', 'Fixed', 'Won't fix')."
@@ -1353,6 +1363,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_youtrack_issue",
+            effects=Effects.DELETES,
             description="Delete a YouTrack issue permanently. This action cannot be undone.",
             input_schema={
                 "type": "object",
@@ -1369,6 +1380,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_youtrack_comment",
+            effects=Effects.ADDS,
             description=("Add a comment to a YouTrack issue. Markdown formatting is supported in the text."),
             input_schema={
                 "type": "object",
@@ -1390,6 +1402,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 3. Work Items ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_youtrack_work_items",
+            effects=Effects.READ,
             description=(
                 "List time tracking work items for a YouTrack issue. "
                 "Returns work items with duration, author, date, and notes. "
@@ -1420,6 +1433,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_youtrack_work_item",
+            effects=Effects.ADDS,
             description=(
                 "Add a time tracking work item to a YouTrack issue. "
                 "Specify the duration in minutes (e.g. 90 = 1h 30m), an optional date (YYYY-MM-DD), "
@@ -1454,6 +1468,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_youtrack_work_items",
+            effects=Effects.READ,
             description=(
                 "Search work items (time tracking entries) across all YouTrack issues. "
                 "Prefer the dedicated parameters (author, start_date, end_date, project) over "
@@ -1511,6 +1526,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 4. Custom Fields ──────────────────────────────────────────────
         ToolDefinition(
             name="list_youtrack_custom_fields",
+            effects=Effects.READ,
             description=(
                 "List custom field definitions for a YouTrack project. "
                 "Returns field names, types, and allowed values. "
@@ -1542,6 +1558,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_youtrack_issue_custom_fields",
+            effects=Effects.READ,
             description=(
                 "Get the current custom field values set on a YouTrack issue. "
                 "Returns each field name with its current value (state, priority, assignee, etc.). "
@@ -1573,6 +1590,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 5. Tags ───────────────────────────────────────────────────────
         ToolDefinition(
             name="list_youtrack_tags",
+            effects=Effects.READ,
             description=(
                 "List issue tags available in the YouTrack instance. "
                 "Optionally filter by tag name. "

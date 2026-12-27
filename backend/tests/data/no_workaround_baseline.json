@@ -1,17 +1,5 @@
 {
   "families": {
-    "agent_loop_phrases": {
-      "what": "phrases read in the text a model or a person wrote decide what the agent loop or the chat does next",
-      "replaced_by": "a structured answer of the model, a fact the platform holds, or the model's own decision"
-    },
-    "error_wording": {
-      "what": "the wording of an error decides whether it is retried, blamed on a credential or shown",
-      "replaced_by": "the typed error, status or code its raiser holds"
-    },
-    "tool_name_words": {
-      "what": "the words of a tool or script name decide whether it reads, writes or destroys",
-      "replaced_by": "a property declared on the ToolDefinition, the MCP annotations or the check"
-    },
     "free_text_words": {
       "what": "words of a document, a work item, a mail or a report decide its meaning",
       "replaced_by": "a structured field, a standard header or a structured answer of the model"
@@ -1249,12 +1237,6 @@
         "app.integrations.providers.slack_scope"
       ]
     },
-    "services/evaluation/framing.py": {
-      "family": "agent_loop_phrases",
-      "phrase_lists": [
-        "_CHOICE_CUES"
-      ]
-    },
     "services/event_coalescing.py": {
       "family": "integration_events",
       "literals": {
@@ -1352,14 +1334,6 @@
         "opencti": 1
       }
     },
-    "services/fleet_gate_proposals.py": {
-      "family": "tool_name_words",
-      "word_lists": [
-        "DESTRUCTIVE_TOKENS",
-        "LOW_TOKENS",
-        "SEND_TOKENS"
-      ]
-    },
     "services/fleet_health_cards.py": {
       "family": "free_text_words",
       "word_lists": [
@@ -1409,12 +1383,6 @@
         "slack": 1,
         "teams": 1
       }
-    },
-    "services/frictions.py": {
-      "family": "error_wording",
-      "word_lists": [
-        "SERVER_ERROR_STATUS"
-      ]
     },
     "services/health/alerts.py": {
       "family": "suite_products",
@@ -1976,23 +1944,6 @@
         "xtm-one-opencti": 1
       }
     },
-    "services/mcp_tool_metadata.py": {
-      "family": "tool_name_words",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      },
-      "word_lists": [
-        "_ADDITIVE_VERBS",
-        "_DESTRUCTIVE_TOKENS",
-        "_IDEMPOTENT_VERBS",
-        "_TITLE_WORDS"
-      ]
-    },
     "services/mention_dispatch.py": {
       "family": "messaging_channels",
       "literals": {
@@ -2178,12 +2129,6 @@
         "XTM Hub": 1
       }
     },
-    "services/presentations.py": {
-      "family": "agent_loop_phrases",
-      "phrase_lists": [
-        "_NO_TEMPLATE_PHRASES"
-      ]
-    },
     "services/prompt_guards.py": {
       "family": "builtin_tool_names",
       "literals": {
@@ -2209,12 +2154,6 @@
       "family": "free_text_words",
       "word_lists": [
         "_STOP_WORDS"
-      ]
-    },
-    "services/sandbox_workspace/detect.py": {
-      "family": "tool_name_words",
-      "word_lists": [
-        "_NODE_SCRIPT_VERBS"
       ]
     },
     "services/skill_source.py": {
@@ -2285,34 +2224,6 @@
       "imports": [
         "app.channels.slack",
         "app.channels.teams"
-      ]
-    },
-    "services/time_after_write.py": {
-      "family": "agent_loop_phrases",
-      "word_lists": [
-        "_CLAUSE_END"
-      ]
-    },
-    "services/token_refresh.py": {
-      "family": "error_wording",
-      "literals": {
-        "openapi": 1
-      },
-      "imports": [
-        "app.integrations.providers.openapi"
-      ]
-    },
-    "services/tool_classification.py": {
-      "family": "tool_name_words",
-      "literals": {
-        "github_graphql_query": 1,
-        "run_metabase_query": 1,
-        "run_metabase_question": 1
-      },
-      "word_lists": [
-        "READ_TOKENS",
-        "READ_VERBS",
-        "WRITE_TOKENS"
       ]
     },
     "services/trigger_provisioning.py": {
