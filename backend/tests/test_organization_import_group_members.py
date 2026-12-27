@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import openaev
 
 GROUPS = [
     {"asset_group_id": "g1", "asset_group_name": "Servers"},
@@ -39,13 +40,13 @@ def _patch(monkeypatch: pytest.MonkeyPatch, *, failing: str = "") -> None:
         return SimpleNamespace(json=lambda: DETAILS[group_id]), None
 
     monkeypatch.setattr("app.services.ctem_metrics_collector._user_creds", fake_creds)
-    monkeypatch.setattr(imp, "_openaev_search", fake_search)
+    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
     monkeypatch.setattr("app.integrations.providers.openaev._common._api", fake_api)
 
 
 async def test_the_groups_read_carries_each_groups_static_and_dynamic_members(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch)
-    read = await imp._read_openaev(None, "u", "asset_groups", {}, "")  # type: ignore[arg-type]
+    read = await openaev._read_openaev(None, "u", "asset_groups", {}, "")  # type: ignore[arg-type]
     assert read.error is None
     assert [r.external_id for r in read.rows] == ["g1", "g2"]
     assert read.members == {"g1": ["a1", "a2", "a3"], "g2": []}
@@ -54,7 +55,7 @@ async def test_the_groups_read_carries_each_groups_static_and_dynamic_members(mo
 
 async def test_a_failed_member_read_stops_the_import(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, failing="g2")
-    read = await imp._read_openaev(None, "u", "asset_groups", {}, "")  # type: ignore[arg-type]
+    read = await openaev._read_openaev(None, "u", "asset_groups", {}, "")  # type: ignore[arg-type]
     assert read.error == "OpenAEV asset group g2: HTTP 500"
     assert read.members == {}
 
@@ -88,8 +89,8 @@ async def test_an_assets_read_carries_the_group_members_too(monkeypatch: pytest.
             return imp.ReadResult(rows=[{"asset_id": "a1", "asset_name": "host-1"}], total=1)
         return imp.ReadResult(rows=[], total=0)
 
-    monkeypatch.setattr(imp, "_openaev_search", fake_search)
-    read = await imp._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
+    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    read = await openaev._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
     assert read.error is None
     assert [r.external_id for r in read.rows] == ["a1"]
     assert read.members == {"g1": ["a1", "a2", "a3"], "g2": []}
@@ -106,8 +107,8 @@ async def test_a_failed_member_read_never_fails_the_assets_read(monkeypatch: pyt
             return imp.ReadResult(rows=list(GROUPS), total=len(GROUPS))
         return imp.ReadResult(rows=[{"asset_id": "a1", "asset_name": "host-1"}], total=1)
 
-    monkeypatch.setattr(imp, "_openaev_search", fake_search)
-    read = await imp._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
+    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    read = await openaev._read_openaev(None, "u", "assets", {"platform": ["Linux"]}, "")  # type: ignore[arg-type]
     assert read.error is None
     assert [r.external_id for r in read.rows] == ["a1"]
     assert read.members == {}

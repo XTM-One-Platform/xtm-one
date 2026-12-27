@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -240,6 +240,7 @@ async def test_namespaces_as_groups_with_workload_members() -> None:
     assert groups.members[shop] == [f"k8s:{HOST}/shop/deployment/web", f"k8s:{HOST}/shop/statefulset/db"]
 
 
-def test_options_offer_the_resource_types() -> None:
-    options = imp._kubernetes_options()
+@pytest.mark.asyncio
+async def test_options_offer_the_resource_types() -> None:
+    options = await k8s.READER.options(cast(Any, None), "u", k8s.KUBERNETES, "assets")
     assert [o["value"] for o in options.options["k8s_type"]] == list(k8s.KINDS)

@@ -116,7 +116,7 @@ def opencti_system(node: dict[str, Any], batch_type: str) -> AssetEntry | None:
         criticality=criticality if criticality in ASSET_CRITICALITIES else "unknown",  # type: ignore[arg-type]
         environment=environment if environment in ASSET_ENVIRONMENTS else ("other" if environment else ""),  # type: ignore[arg-type]
         internet_facing=internet_facing if internet_facing in INTERNET_FACING else "unknown",  # type: ignore[arg-type]
-        owner=owner[:200],
+        asset_owner=owner[:200],
         tags=tags[:50],
         source="opencti",
         external_id=system_id[:200],
