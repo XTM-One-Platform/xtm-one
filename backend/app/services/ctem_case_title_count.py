@@ -32,6 +32,7 @@ from app.services.inventory import systems
 if TYPE_CHECKING:
     from app.services.ctem_case_devices import CaseDevices
     from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -196,11 +197,14 @@ async def recount_open_titles(
     now: datetime | None = None,
     deadline: float | None = None,
     batch: int = RECOUNT_BATCH,
+    run: PassRun | None = None,
 ) -> int:
     """The sweep's pass over the open cases whose title ends with a device count; how many titles changed.
 
     At most *batch* cases, one inventory index per organization, and a case row is locked only when its title is to
     change. With *deadline* it stops there, each change committed; the next pass goes on after the last case read.
+    *run* (#6914) is told of a stop before the last case only: past it the pass is back at the first ones, already read,
+    and a stop there would never let the sweep complete.
     """
     from app.models.ctem_case import OPEN_STATES, CtemCase
     from app.services.ctem_case_devices import case_devices, inventory_index
@@ -215,12 +219,16 @@ async def recount_open_titles(
     )
     waiting = sorted((r.id for r in (await db.execute(query)).all() if counted_devices(r.title) is not None), key=str)
     after = await _cursor(vertical) if len(waiting) > 1 else ""
-    waiting = [i for i in waiting if str(i) > after] + [i for i in waiting if str(i) <= after]
+    ahead = [i for i in waiting if str(i) > after]
+    waiting = ahead + [i for i in waiting if str(i) <= after]
+    unread = len(ahead) or len(waiting)
     indexes: dict[uuid.UUID, Any] = {}
     changed = 0
     last = ""
-    for case_id in waiting[:batch]:
+    for position, case_id in enumerate(waiting[:batch]):
         if deadline is not None and time.monotonic() >= deadline:
+            if run is not None and position < unread:
+                run.cut = True
             break
         last = str(case_id)
         case = await db.get(CtemCase, case_id)
