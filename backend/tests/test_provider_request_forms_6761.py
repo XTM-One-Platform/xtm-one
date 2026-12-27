@@ -17,15 +17,18 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
-from app.api.v1 import llm_proxy
+from app.agents.seed import _resolve_llm_model
+from app.api.v1 import llm_proxy, llm_proxy_messages
 from app.llm import file_resolver, openai_compat, router, transcription
 from app.llm.anthropic_provider import _wire_tools
 from app.llm.base import FileRef
 from app.llm.gateway_provider import FiligranGatewayProvider
 from app.llm.gemini_provider import GeminiProvider, gemini_wire_tools
 from app.llm.litellm_provider import LiteLLMProvider
-from app.llm.model_capabilities import _normalize_family_key, takes_file_input
+from app.llm.model_capabilities import takes_file_input
+from app.llm.model_limits import _normalize_family_key
 from app.llm.openai_compat import OpenAICompatibleProvider, openai_function_tools
 from app.services import web_search
 from app.tools.base import ToolDefinition
@@ -115,7 +118,7 @@ def _tool() -> ToolDefinition:
     )
 
 
-def _wire(tools: list[ToolDefinition], upstream: str | None) -> list[tuple[str, str, dict | None]]:
+def _wire(tools: list[ToolDefinition], upstream: str | None) -> list[tuple[str, str, dict[str, Any] | None]]:
     if upstream == "anthropic":
         return [(w["name"], w["description"], w["input_schema"]) for w in _wire_tools(tools) or []]
     if upstream == "gemini":
@@ -226,8 +229,32 @@ async def test_the_gateway_speaks_the_prebuilt_voices_of_one_provider_alone(
     assert voices == (GeminiProvider.prebuilt_voices() if target == "gemini" else [])
 
 
+def test_the_messages_routes_keep_their_place_and_their_published_shape() -> None:
+    app = FastAPI()
+    for module in (llm_proxy, llm_proxy_messages):
+        app.include_router(module.router, prefix="/v1", tags=["llm-proxy"])
+    paths = app.openapi()["paths"]
+    assert list(paths)[-2:] == ["/v1/messages", "/v1/messages/count_tokens"]
+    answered = {"200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}}}
+    for path, name in (("/v1/messages", "messages"), ("/v1/messages/count_tokens", "count_tokens")):
+        [(method, operation)] = paths[path].items()
+        assert method == "post"
+        assert operation["tags"] == ["llm-proxy"]
+        assert operation["operationId"] == f"proxy_anthropic_{name}{path.replace('/', '_')}_post"
+        assert operation["responses"] == answered
+        assert "requestBody" not in operation and "parameters" not in operation
+
+
 def test_the_format_base_keeps_its_name() -> None:
     assert openai_compat.OpenAICompatibleProvider.provider_name == "openai_compat"
+
+
+def test_a_seeded_model_is_kept_only_when_its_provider_is_configured() -> None:
+    claude = {"llm_model": "claude-sonnet-5"}
+    assert _resolve_llm_model(claude, model_providers=frozenset({"openai"})) is None
+    assert _resolve_llm_model(claude, model_providers=frozenset({"anthropic"})) == "claude-sonnet-5"
+    assert _resolve_llm_model({"llm_model": "seed-model"}, model_providers=frozenset()) == "seed-model"
+    assert _resolve_llm_model({}, model_providers=frozenset()) is None
 
 
 async def test_a_silent_litellm_proxy_offers_the_same_four_models() -> None:
@@ -237,6 +264,11 @@ async def test_a_silent_litellm_proxy_offers_the_same_four_models() -> None:
     provider = object.__new__(LiteLLMProvider)
     provider.client = SimpleNamespace(models=SimpleNamespace(list=unreachable))
     assert await provider.list_models() == ["gpt-6-astra", "gpt-4o", "claude-sonnet-5", "gemini-3.8-flash"]
+
+
+def test_the_embedding_refusal_names_the_same_providers_in_the_same_order() -> None:
+    named = [router.PROVIDER_MAP[name].display_name for name in router.EMBEDDING_DEFAULTS]
+    assert ", ".join(named) == "OpenAI, Gemini, Azure OpenAI, Mistral, Bedrock, Ollama"
 
 
 async def test_dictation_runs_on_an_openai_key_and_names_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,7 +290,7 @@ async def test_dictation_runs_on_an_openai_key_and_names_it(monkeypatch: pytest.
     configs[0].display_name = ""
     assert (await transcription.resolve_transcriber(None, None)).provider == "OpenAI"
     configs.clear()
-    with pytest.raises(transcription.TranscriptionUnavailableError, match="^An OpenAI provider available to you"):
+    with pytest.raises(transcription.TranscriptionUnavailableError, match=r"^An OpenAI provider available to you"):
         await transcription.resolve_transcriber(None, None)
 
 
@@ -282,12 +314,12 @@ _SEARCHES = {
 
 
 @pytest.mark.parametrize("provider", sorted(_SEARCHES))
-async def test_a_web_search_sends_each_provider_its_own_request(
-    provider: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_web_search_sends_each_provider_its_own_request(provider: str, monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[Any] = []
 
-    async def post(_client: httpx.AsyncClient, url: str, *, headers: dict, json: dict) -> httpx.Response:
+    async def post(
+        _client: httpx.AsyncClient, url: str, *, headers: dict[str, str], json: dict[str, Any]
+    ) -> httpx.Response:
         sent.append((url, headers, json))
         return httpx.Response(200, json={})
 
@@ -298,5 +330,5 @@ async def test_a_web_search_sends_each_provider_its_own_request(
 
 
 async def test_a_provider_without_a_web_search_is_refused() -> None:
-    with pytest.raises(web_search.SearchError, match="^'mistral' has no web search this code can read$"):
+    with pytest.raises(web_search.SearchError, match=r"^'mistral' has no web search this code can read$"):
         await web_search.search("mistral", "k", "who")

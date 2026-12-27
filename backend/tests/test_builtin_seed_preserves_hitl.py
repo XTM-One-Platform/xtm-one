@@ -51,7 +51,7 @@ def test_sync_agent_fields_preserves_human_in_the_loop(operator_choice: bool):
     agent.approve_tool_calls = operator_choice
     agent.human_in_the_loop_prompt = "Ask me before anything irreversible."
 
-    _sync_agent_fields(agent, _seed_entry(), anthropic_enabled=False)
+    _sync_agent_fields(agent, _seed_entry(), model_providers=frozenset())
 
     assert agent.human_in_the_loop is operator_choice, (
         "seed sync overwrote agents.human_in_the_loop — built-in agents cannot "
@@ -198,7 +198,7 @@ def test_a_new_builtin_agent_carries_every_synced_field():
         "output_format": "json",
     }
     owner = uuid.uuid4()
-    agent = _new_builtin_agent(data, owner, anthropic_enabled=False)
+    agent = _new_builtin_agent(data, owner, model_providers=frozenset())
 
     assert agent.config == data["config"]
     assert agent.tool_deny_list == ["web_fetch"]

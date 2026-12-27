@@ -7,7 +7,7 @@ either native (raw bytes + MIME) when the provider supports the type,
 or fallback extracted text when it does not.
 
 Each provider declares which MIME types it can handle natively via
-:data:`PROVIDER_NATIVE_MIMES`. The resolver loads bytes from S3 only
+:func:`native_files`. The resolver loads bytes from S3 only
 when the provider can use them — otherwise it extracts text server-side.
 """
 
@@ -19,80 +19,21 @@ import logging
 from dataclasses import dataclass, field
 
 from app.llm.base import BaseLLMProvider, ChatMessage, FileRef
+from app.llm.provider_forms import NativeFiles
 from app.services.content_safety import wrap_untrusted
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Provider capability declarations
-# ---------------------------------------------------------------------------
-# Each provider key maps to the set of MIME prefixes/types it can handle
-# natively (sent as structured content blocks, not as text injection).
-# A prefix like "image/" matches any image type.
 
-PROVIDER_NATIVE_MIMES: dict[str, set[str]] = {
-    "anthropic": {
-        "image/",
-        "application/pdf",
-    },
-    "gemini": {
-        "image/",
-        "application/pdf",
-    },
-    "openai": {
-        "image/",
-        "application/pdf",
-    },
-    "bedrock": {
-        "image/",
-        "application/pdf",
-        "text/csv",
-        "text/plain",
-        "text/markdown",
-        "text/html",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.ms-excel",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    },
-    # OpenAI-compatible backends (OpenRouter, Ollama, Mistral, Azure, LiteLLM,
-    # custom) — we only know images are safe; docs support is unknown.
-    "openai_compat": {
-        "image/",
-    },
-}
+def native_files(provider_key: str) -> NativeFiles:
+    """What the provider of *provider_key* takes as it is, as its adapter declares it.
 
-# Maximum PDF page count each provider accepts in a native document block.
-# A PDF over the limit is a poison pill: it lives in the message history, so
-# every subsequent request in the conversation fails with the same 400
-# (e.g. Anthropic: "A maximum of 600 PDF pages may be provided").  Such PDFs
-# are degraded to server-side text extraction instead.
-#
-# The cap is per REQUEST, not per file: the same 400 fires when several
-# smaller PDFs across the conversation add up to it, which is why
-# :func:`resolve_payload_files` spends it as one budget over every document
-# block of the payload, newest first.
-PROVIDER_PDF_PAGE_LIMITS: dict[str, int] = {
-    "anthropic": 600,
-    "gemini": 1000,
-    # OpenAI documents 100 pages per request (its newer docs cap only bytes).
-    "openai": 100,
-    # Bedrock mostly fronts Anthropic models — use the same conservative cap.
-    "bedrock": 600,
-}
+    A key with no adapter is a server of the OpenAI format: only images are safe there.
+    """
+    from app.llm.openai_compat import OpenAICompatibleProvider
+    from app.llm.router import PROVIDER_MAP
 
-# Raw bytes of native PDFs one request may carry, spent like the page cap.
-# Anthropic (32 MB) and Gemini inline data (20 MB) cap the whole base64
-# request: 4/3 of these, with room left for images and text.
-PROVIDER_PDF_BYTE_LIMITS: dict[str, int] = {
-    "anthropic": 20 * 1024 * 1024,
-    "gemini": 12 * 1024 * 1024,
-    "openai": 32 * 1024 * 1024,
-}
-
-# Keys whose page cap is low enough that a PDF pypdf cannot count goes as
-# text rather than native and unchecked (OpenAI: 100 pages).
-PDF_UNCOUNTED_AS_TEXT: frozenset[str] = frozenset({"openai"})
+    return PROVIDER_MAP.get(provider_key, OpenAICompatibleProvider).native_files
 
 
 def carries_pdf(messages: list[ChatMessage]) -> bool:
@@ -101,10 +42,11 @@ def carries_pdf(messages: list[ChatMessage]) -> bool:
 
 
 def native_file_key(provider_key: str, model: str | None) -> str:
-    """*provider_key*, or ``openai_compat`` (images only) for a model that refuses file input."""
+    """*provider_key*, or the OpenAI format's own (images only) for a model that refuses file input."""
     from app.llm.model_capabilities import takes_file_input
+    from app.llm.openai_compat import OpenAICompatibleProvider
 
-    return provider_key if takes_file_input(model) else "openai_compat"
+    return provider_key if takes_file_input(model) else OpenAICompatibleProvider.provider_name
 
 
 # What a natively-sent PDF page costs. Anthropic bills each page as its
@@ -298,7 +240,7 @@ async def _count_pdf_pages(data: bytes, digest: str | None = None) -> int | None
     return pages
 
 
-def _mime_supported(content_type: str, supported: set[str]) -> bool:
+def _mime_supported(content_type: str, supported: frozenset[str]) -> bool:
     """Check if a MIME type is natively supported by a provider."""
     for pattern in supported:
         if pattern.endswith("/"):
@@ -504,16 +446,17 @@ def _pdf_over_native_limits(
     """The per-file page and byte caps: a PDF over one goes to text on its own.
 
     Fail-open on an unknown page count, like :func:`_count_pdf_pages`, except
-    for a :data:`PDF_UNCOUNTED_AS_TEXT` key.
+    for a provider whose low page cap refuses the doubt.
     """
-    if pages is None and provider_key in PDF_UNCOUNTED_AS_TEXT:
+    files = native_files(provider_key)
+    if pages is None and files.uncounted_pdf_as_text:
         logger.warning(
             "PDF %s has an unknown page count — degrading to text extraction for %s",
             file_ref.filename,
             provider_key,
         )
         return True
-    byte_limit = PROVIDER_PDF_BYTE_LIMITS.get(provider_key)
+    byte_limit = files.pdf_bytes
     if byte_limit is not None and size > byte_limit:
         logger.warning(
             "PDF %s is %d bytes, over the %s native limit of %d — degrading to text extraction",
@@ -523,7 +466,7 @@ def _pdf_over_native_limits(
             byte_limit,
         )
         return True
-    page_limit = PROVIDER_PDF_PAGE_LIMITS.get(provider_key)
+    page_limit = files.pdf_pages
     if pages is None or page_limit is None or pages <= page_limit:
         return False
     logger.warning(
@@ -574,9 +517,7 @@ async def resolve_file(
     the entry point for a single attachment - a tool result's screenshot, a
     file a builder meets outside the plan.
     """
-    supported = PROVIDER_NATIVE_MIMES.get(provider_key, set())
-
-    if _mime_supported(file_ref.content_type, supported):
+    if _mime_supported(file_ref.content_type, native_files(provider_key).kinds):
         data = await _load_bytes(file_ref)
         if data is not None:
             if file_ref.content_type == "application/pdf":
@@ -765,7 +706,7 @@ async def resolve_payload_files(
        was omitted and can be re-attached.
 
     The page cap is the provider's request-wide PDF limit
-    (:data:`PROVIDER_PDF_PAGE_LIMITS`); the token budget is
+    (:attr:`NativeFiles.pdf_pages`); the token budget is
     :func:`attachment_token_budget` of *context_window*, or unbounded when the
     window is unknown. Every text fallback and every stub is costed by its
     characters, so they all draw on the same budget - a conversation whose
@@ -786,12 +727,10 @@ async def resolve_payload_files(
     the resolver's usual placeholder text, exactly as :func:`resolve_file`.
     """
     plan = PayloadFilePlan()
-    supported = PROVIDER_NATIVE_MIMES.get(provider_key, set())
-    page_limit = PROVIDER_PDF_PAGE_LIMITS.get(provider_key)
-    byte_limit = min(
-        (cap for cap in (PROVIDER_PDF_BYTE_LIMITS.get(provider_key), max_pdf_bytes) if cap is not None),
-        default=None,
-    )
+    files = native_files(provider_key)
+    supported = files.kinds
+    page_limit = files.pdf_pages
+    byte_limit = min((cap for cap in (files.pdf_bytes, max_pdf_bytes) if cap is not None), default=None)
     token_budget = attachment_token_budget(context_window)
     current_turn = _current_turn_index(messages)
 

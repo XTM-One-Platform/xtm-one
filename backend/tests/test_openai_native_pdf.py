@@ -8,15 +8,17 @@ extracted text, even for Claude behind the gateway.
 import base64
 import json
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from app.llm.base import ChatMessage, FileRef, build_openai_messages_async
-from app.llm.file_resolver import PDF_TOKENS_PER_PAGE, PROVIDER_PDF_PAGE_LIMITS
+from app.llm.file_resolver import PDF_TOKENS_PER_PAGE
 from app.llm.gateway_provider import FiligranGatewayProvider
 from app.llm.identity import set_llm_caller
+from app.llm.openai_provider import OpenAIProvider
 
 _PDF_BYTES = b"%PDF-1.4 fake"
 _PDF_DATA_URL = "data:application/pdf;base64," + base64.b64encode(_PDF_BYTES).decode()
@@ -49,7 +51,7 @@ async def test_openai_gets_the_pdf_as_a_file_part(monkeypatch):
 
 
 async def test_openai_over_its_page_limit_gets_the_text(monkeypatch):
-    _install_fake_pypdf(monkeypatch, PROVIDER_PDF_PAGE_LIMITS["openai"] + 1)
+    _install_fake_pypdf(monkeypatch, (OpenAIProvider.native_files.pdf_pages or 0) + 1)
     oai = await build_openai_messages_async(_turn(), "openai")
     assert _FILE_PART not in _parts(oai)
     assert "extracted page text" in json.dumps(oai)
@@ -126,12 +128,14 @@ async def test_the_gateway_sends_the_pdf_natively_to_an_upstream_that_reads_it(m
     assert ("extracted page text" in body) is not native
 
 
+def _cap_pdf_bytes(monkeypatch: pytest.MonkeyPatch, cap: int) -> None:
+    monkeypatch.setattr(OpenAIProvider, "native_files", replace(OpenAIProvider.native_files, pdf_bytes=cap))
+
+
 async def test_a_pdf_over_the_request_byte_cap_gets_the_text(monkeypatch):
     """Bytes, not only pages: a few large scans exceed the request size cap (#2519 review)."""
-    from app.llm import file_resolver
-
     _install_fake_pypdf(monkeypatch, 3)
-    monkeypatch.setitem(file_resolver.PROVIDER_PDF_BYTE_LIMITS, "openai", len(_PDF_BYTES) - 1)
+    _cap_pdf_bytes(monkeypatch, len(_PDF_BYTES) - 1)
     oai = await build_openai_messages_async(_turn(), "openai")
     assert "file_data" not in json.dumps(oai)
     assert "extracted page text" in json.dumps(oai)
@@ -143,7 +147,7 @@ async def test_older_pdfs_go_to_text_once_the_byte_cap_is_spent(monkeypatch):
     _install_fake_pypdf(monkeypatch, 3)
     older = FileRef.from_bytes(b"%PDF-1.4 older", "older.pdf", "application/pdf")
     messages = [ChatMessage(role="user", content="first", files=[older]), *_turn()]
-    monkeypatch.setitem(file_resolver.PROVIDER_PDF_BYTE_LIMITS, "openai", len(_PDF_BYTES) + 1)
+    _cap_pdf_bytes(monkeypatch, len(_PDF_BYTES) + 1)
     plan = await file_resolver.resolve_payload_files(messages, "openai", context_window=1_000_000)
     assert isinstance(plan.get(1, 0), file_resolver.NativeFile)
     assert not isinstance(plan.get(0, 0), file_resolver.NativeFile)
