@@ -77,14 +77,14 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.services.assignment_pause import owner_not_deactivated
-from app.services.integration_credentials import agent_acting_user_id
-from app.services.integration_event_filters import trigger_filter
-from app.services.integration_notification_auth import (
+from app.services.graph_notification_auth import (
     GRAPH_NOTIFICATION_PATH,
     graph_subscription_key,
     new_graph_client_state,
     store_graph_subscription,
 )
+from app.services.integration_credentials import agent_acting_user_id
+from app.services.integration_event_filters import trigger_filter
 from app.services.integration_user_credentials import connected_for_clause, reader_clause, resolve_token_holder
 from app.services.relays import integration_egress_route
 from app.services.trigger_integration_access import trigger_integration_id

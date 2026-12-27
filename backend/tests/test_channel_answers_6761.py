@@ -159,6 +159,19 @@ async def test_a_bot_whose_platform_lists_no_channel_answers_an_empty_list(provi
     assert await channel_bots._list_platform_channels(SimpleNamespace(provider=provider)) == []  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("provider", ["slack_bot", "teams_bot", "whatsapp_bot", "telegram_bot", "googlechat_bot", "discord_bot"])
+async def test_a_bot_lists_the_tools_its_catalog_entry_shows(provider: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _bot(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id="b", provider=provider)
+
+    monkeypatch.setattr(channel_bots, "get_user_channel_bot", _bot)
+    user = SimpleNamespace(id="u", is_admin=True)
+    listed = await channel_bots.list_channel_bot_tools("b", user=user, db=None)  # type: ignore[arg-type]
+    shown = channel_bots._build_catalog_tools().get(provider, [])
+    assert [tool["name"] for tool in listed["tools"]] == [tool.name for tool in shown]
+    assert shown
+
+
 #: The digest of each entry, in the order an administrator is offered them.
 CATALOG: dict[str, str] = {
     "slack_bot": "a883af38bca40b892fe059f3a105426ea66ffd658b1722c8dcebd768369d03f7",

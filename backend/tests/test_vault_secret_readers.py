@@ -163,7 +163,7 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "integrations/providers/jira/ticketing.py:_jira_extra": _PENDING_EXTRA_CONFIG,
     "integrations/providers/openapi.py:decrypt_extra": _PENDING_EXTRA_CONFIG,
     "services/builtin_tools/agent_builder.py:build_agent_builder_tool._update_integration": _PENDING_EXTRA_CONFIG,
-    "services/integration_notification_auth.py:load_slack_signing_secrets": _PENDING_EXTRA_CONFIG,
+    "services/slack_notification_auth.py:load_slack_signing_secrets": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:account_extra": _PENDING_EXTRA_CONFIG,
     "services/integration_user_credentials.py:configuration_extra": _PENDING_EXTRA_CONFIG,
     "services/lmstudio_llm_provider.py:_refusal": _PENDING_EXTRA_CONFIG,

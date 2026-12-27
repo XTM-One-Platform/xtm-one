@@ -30,6 +30,7 @@ from app.core.adapter_package import AdapterPackage
 
 if TYPE_CHECKING:
     from app.channels.base import InboundMessage, OutboundMessage
+    from app.models.channel_bot import ChannelBot
 
 
 def _never(_value: Any) -> bool:
@@ -98,6 +99,14 @@ class ChannelProfile:
     #: Repairs what the channel keeps open at its platform, every hour and after
     #: a restart. Answers how many actions it took.
     upkeep: Callable[[], Awaitable[int]] | None = None
+    #: What an administrator reads and fills in to connect the bot: an entry of
+    #: ``channel_bots.CHANNEL_BOT_CATALOG``.
+    bot_form: Mapping[str, Any] = field(default_factory=dict)
+    #: Where the bot stands in the list an administrator picks from.
+    bot_form_rank: int = 0
+    #: The channels the bot can see (``{id, name, group}``). Unset: the
+    #: platform lists none, and the whitelist picker takes ids by hand.
+    list_channels: Callable[[ChannelBot], Awaitable[list[dict[str, str]]]] | None = None
 
 
 _PROFILES = AdapterPackage("app.channels.profiles", ChannelProfile)

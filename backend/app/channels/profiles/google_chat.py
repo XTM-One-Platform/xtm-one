@@ -15,7 +15,39 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.channels.profile import ChannelProfile
+
+#: What an administrator reads and fills in to connect the bot.
+_BOT_FORM: dict[str, Any] = {
+    "name": "Google Chat",
+    "fields": ["api_key"],
+    "extra_fields": {
+        "project_number": ("Google Cloud project number (enables bearer JWT webhook verification)"),
+    },
+    "description": "Receive and reply to messages in Google Chat spaces and DMs.",
+    "webhook_path": "/api/channels/googlechat/webhook",
+    "setup_guide": {
+        "title": "Google Chat Bot Setup",
+        "url": "https://console.cloud.google.com/apis/api/chat.googleapis.com",
+        "steps": [
+            "In Google Cloud Console, enable the Google Chat API.",
+            "Go to the Chat API configuration page.",
+            "Under 'Configuration', set the App name and description.",
+            "Set the connection settings to HTTPS endpoint URL.",
+            "Set the URL to: {base_url}/api/channels/googlechat/webhook",
+            "Create a service account (IAM → Service Accounts) and download the JSON key.",
+            "Paste the full JSON key contents below as the API key.",
+        ],
+        "permissions": [
+            {
+                "scope": "Service Account JSON Key",
+                "description": "The full JSON key file contents for the Chat bot's service account",
+            },
+        ],
+    },
+}
 
 ADAPTER = ChannelProfile(
     label="Google Chat",
@@ -45,4 +77,6 @@ ADAPTER = ChannelProfile(
     },
     # A file a person uploaded; the prefix of every ``google.chat_media_url()``.
     redirecting_endpoints=("https://chat.googleapis.com/v1/media/",),
+    bot_form=_BOT_FORM,
+    bot_form_rank=5,
 )

@@ -48,7 +48,6 @@ PLATFORM_INTERNAL = {
     "a2a/client/probe.py": "A2A Test Connection mints the partner's token from the platform, as registration does",
     "a2a/push.py": "A2A push notifications to registered webhooks, SSRF-checked",
     "api/auth_sso.py": "the platform's own SSO (OIDC discovery, token, userinfo)",
-    "api/v1/channel_bots.py": "channel bot credentials checked against Slack / Teams / Telegram APIs",
     "api/v1/datasets.py": "dataset import from the public Hugging Face API",
     "api/v1/hooks.py": "platform event hooks the administrator registered",
     "api/v1/llm_proxy.py": "the LLM proxy forwards to the platform's own model providers",

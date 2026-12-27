@@ -884,30 +884,30 @@ def stub_slack_channels(environ: dict) -> bool:
     """Answer the channel list of the lab's Slack channel bot from :data:`LAB_SLACK_CHANNELS`.
 
     Only for the bot whose token is ``LAB_SLACK_BOT_TOKEN`` (set by ``lab.py``, which seeds that bot):
-    any other Slack bot goes to the real ``conversations.list`` caller. ``_list_platform_channels`` calls
-    ``_list_slack_channels`` by name at each request, so the module attribute is the one it calls.
+    any other Slack bot goes to the real ``conversations.list`` caller. The profile of the channel calls
+    ``list_bot_channels`` by name at each request, so the module attribute is the one it calls.
     """
     lab_token = environ.get("LAB_SLACK_BOT_TOKEN", "")
     if not lab_token:
         return False
-    from app.api.v1 import channel_bots
+    from app.channels import slack
     from app.services.vault import reveal_field
 
-    real = channel_bots._list_slack_channels
+    real = slack.list_bot_channels
 
     async def list_slack_channels(bot):
         if (await reveal_field(bot, "api_key_enc")) == lab_token:
             return [dict(row) for row in LAB_SLACK_CHANNELS]
         return await real(bot)
 
-    channel_bots._list_slack_channels = list_slack_channels
+    slack.list_bot_channels = list_slack_channels
     return True
 
 
 stub_slack_channels(dict(os.environ))
 
 
-#: The teams and channels the lab's Teams channel bot lists, in the shape ``_list_teams_channels`` answers
+#: The teams and channels the lab's Teams channel bot lists, in the shape ``teams.list_bot_channels`` answers
 #: (``<team id>:<channel id>``, the team's name as the group).
 LAB_TEAMS_CHANNELS = [
     {"id": "lab-team-soc:19:lab-general@thread.tacv2", "name": "General", "group": "Security Operations"},
@@ -920,23 +920,23 @@ def stub_teams_channels(environ: dict) -> bool:
     """Answer the channel list of the lab's Teams channel bot from :data:`LAB_TEAMS_CHANNELS`.
 
     Only for the bot whose client id is ``LAB_TEAMS_BOT_CLIENT_ID`` (set by ``lab.py``, which seeds that bot):
-    any other Teams bot goes to the real Microsoft Graph caller. ``_list_platform_channels`` calls
-    ``_list_teams_channels`` by name at each request, so the module attribute is the one it calls.
+    any other Teams bot goes to the real Microsoft Graph caller. The profile of the channel calls
+    ``list_bot_channels`` by name at each request, so the module attribute is the one it calls.
     """
     lab_client_id = environ.get("LAB_TEAMS_BOT_CLIENT_ID", "")
     if not lab_client_id:
         return False
-    from app.api.v1 import channel_bots
+    from app.channels import teams
 
-    real = channel_bots._list_teams_channels
+    real = teams.list_bot_channels
 
     async def list_teams_channels(bot):
-        client_id = channel_bots.decrypt_value(bot.client_id_enc) if bot.client_id_enc else None
+        client_id = teams.decrypt_value(bot.client_id_enc) if bot.client_id_enc else None
         if client_id == lab_client_id:
             return [dict(row) for row in LAB_TEAMS_CHANNELS]
         return await real(bot)
 
-    channel_bots._list_teams_channels = list_teams_channels
+    teams.list_bot_channels = list_teams_channels
     return True
 
 

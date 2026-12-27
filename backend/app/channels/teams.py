@@ -31,7 +31,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlparse
 
 import httpx
@@ -83,13 +83,13 @@ from app.core.csp import PagePolicy, register_page_policy, script_hash_source
 from app.core.database import get_db
 from app.core.http_body import read_bounded_body
 from app.core.security import decrypt_value, encrypt_value
-from app.services.integration_notification_auth import (
-    GRAPH_RECORD_FETCH_CHUNK,
-    log_rate_limited,
-    verification_required,
-)
+from app.services.graph_notification_auth import GRAPH_RECORD_FETCH_CHUNK
+from app.services.integration_notification_auth import log_rate_limited, verification_required
 from app.services.teams_format import teams_bot_text_fields
 from app.services.vault import reveal_field, reveal_json_field
+
+if TYPE_CHECKING:
+    from app.models.channel_bot import ChannelBot
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -1647,6 +1647,97 @@ async def send_proactive(outbound: OutboundMessage) -> None:
     )
     await adapter.send_message(outbound)
     logger.info("Sent proactive Teams message for background task")
+
+
+async def list_bot_channels(bot: ChannelBot) -> list[dict[str, str]]:
+    """List all Teams channels the bot can see."""
+    from app.api.v1.graph_pagination import paginate_graph_collection
+
+    # Resolve credentials: tenant_id, client_id, client_secret
+    client_id = decrypt_value(bot.client_id_enc) if bot.client_id_enc else None
+    client_secret = (await reveal_field(bot, "client_secret_enc")) or None
+    extra = await reveal_json_field(bot, "extra_config_enc")
+    tenant_id = (extra or {}).get("tenant_id", "")
+
+    if not client_id or not client_secret:
+        return []
+
+    # Acquire app-level Graph API token via client credentials
+    from app.integrations.providers.teams_bot import _token_url
+
+    token_url = _token_url(tenant_id)
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        token_resp = await client.post(
+            token_url,
+            data={
+                "grant_type": "client_credentials",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "scope": "https://graph.microsoft.com/.default",
+            },
+        )
+        if not token_resp.is_success:
+            logger.warning(
+                "Failed to acquire Teams bot token: %s %s",
+                token_resp.status_code,
+                token_resp.text[:300],
+            )
+            return []
+        access_token = token_resp.json().get("access_token")
+        if not access_token:
+            return []
+
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+    }
+    elements: list[dict[str, str]] = []
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        # List teams using /teams endpoint (requires Team.ReadBasic.All)
+        teams = await paginate_graph_collection(
+            client,
+            initial_url=f"{GRAPH_API}/teams",
+            headers=headers,
+            select_fields="id,displayName",
+            top=100,
+            max_pages=50,
+            logger=logger,
+            error_prefix="Failed to list Teams",
+            truncate_prefix="Teams bot team listing",
+        )
+        if not teams:
+            return []
+
+        # For each team, list channels
+        for team in teams:
+            team_id = team.get("id", "")
+            team_name = team.get("displayName", "Untitled")
+            channels = await paginate_graph_collection(
+                client,
+                initial_url=f"{GRAPH_API}/teams/{team_id}/channels",
+                headers=headers,
+                select_fields="id,displayName",
+                # The /teams/{id}/channels endpoint rejects $top with
+                # HTTP 400 — omit it. The helper also
+                # self-heals if $top ever leaks back in.
+                top=None,
+                max_pages=50,
+                logger=logger,
+                error_prefix=f"Failed to list channels for team {team_name}",
+                truncate_prefix=f"Teams bot channel listing for team {team_name}",
+            )
+            for ch in channels:
+                elements.append(
+                    {
+                        "id": f"{team_id}:{ch.get('id', '')}",
+                        "name": ch.get("displayName", "Untitled"),
+                        "group": team_name,
+                    }
+                )
+
+    return elements
 
 
 def _is_personal_reference(ref: object) -> bool:

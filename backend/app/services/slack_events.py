@@ -14,7 +14,7 @@
 """Scoped dispatch of real-time Slack message events to ``new_slack_message`` assignments.
 
 ``POST /api/v1/integrations/notifications/slack`` authenticates a delivery first
-(``integration_notification_auth.check_slack_delivery``): the result is the set of
+(``slack_notification_auth.check_slack_delivery``): the result is the set of
 Slack integrations whose app signed it. This module decides which assignments the
 message may reach and makes sure it runs each of them once:
 

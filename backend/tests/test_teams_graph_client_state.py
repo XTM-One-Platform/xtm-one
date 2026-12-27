@@ -51,7 +51,7 @@ from app.channels import teams, teams_graph_verdict, teams_graph_worker
 from app.core import security_options
 from app.core.parse_offload import WEBHOOK_THREAD_NAME_PREFIX
 from app.core.security import decrypt_value, encrypt_value
-from app.services import integration_notification_auth
+from app.services import graph_notification_auth, integration_notification_auth
 
 TEAM = "team-1"
 CHANNEL = "19:channel@thread.tacv2"
@@ -839,7 +839,7 @@ async def test_the_channels_a_batch_names_are_read_in_chunks(client, redis, read
     ]
     response = await client.post(URL, json={"value": batch})
     assert response.status_code == 202 and spawned == []
-    chunk = integration_notification_auth.GRAPH_RECORD_FETCH_CHUNK
+    chunk = graph_notification_auth.GRAPH_RECORD_FETCH_CHUNK
     assert [c for c in redis.calls if c.startswith("mget ")] == [f"mget {chunk}", f"mget {chunk}", "mget 200"]
 
 

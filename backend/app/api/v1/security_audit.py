@@ -151,14 +151,16 @@ from app.services.integration_notification_auth import (
     NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     PROVIDER_WEBHOOK_PATH,
-    SLACK_NOTIFICATION_PATH,
-    SLACK_SIGNATURE_SETUP_HINT,
-    load_slack_signing_secrets,
 )
 from app.services.output_schema_validation import references_another_document
 from app.services.registered_platform_origins import registered_platforms_may_frame
 from app.services.runners import RUNNER_INLINE_TEXT_BYTES
 from app.services.schema_guard import REF_KEYWORDS
+from app.services.slack_notification_auth import (
+    SLACK_NOTIFICATION_PATH,
+    SLACK_SIGNATURE_SETUP_HINT,
+    load_slack_signing_secrets,
+)
 from app.services.tool_classification import infer_tool_type
 from app.tools.approval import platform_gates_tools
 

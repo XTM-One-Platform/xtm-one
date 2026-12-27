@@ -154,40 +154,6 @@
         "perk": 1
       }
     },
-    "api/v1/channel_bots.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "/api/channels/discord/interactions": 1,
-        "/api/channels/slack/events": 1,
-        "/api/channels/teams/messages": 1,
-        "/api/channels/telegram/webhook": 1,
-        "/api/channels/whatsapp/webhook": 1,
-        "/teams": 1,
-        "/teams/": 1,
-        "Discord": 1,
-        "Slack": 1,
-        "Telegram": 1,
-        "WhatsApp": 1,
-        "discord_bot": 1,
-        "https://api.slack.com/apps": 1,
-        "https://console.cloud.google.com/apis/api/chat.googleapis.com": 1,
-        "https://core.telegram.org/bots#botfather": 1,
-        "https://developers.facebook.com/apps/": 1,
-        "https://discord.com/developers/applications": 1,
-        "https://graph.microsoft.com/.default": 1,
-        "https://slack.com/api/conversations.list": 1,
-        "slack_bot": 2,
-        "teams_bot": 3,
-        "telegram_bot": 1,
-        "whatsapp_bot": 2,
-        "whatsapp_business_management": 1,
-        "whatsapp_business_messaging": 1
-      },
-      "imports": [
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.teams_bot"
-      ]
-    },
     "api/v1/ctem_metrics.py": {
       "family": "suite_products",
       "literals": {
@@ -1439,17 +1405,6 @@
       "family": "suite_products",
       "literals": {
         "opencti": 1
-      }
-    },
-    "services/integration_notification_auth.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "/api/v1/integrations/notifications/microsoft": 1,
-        "/api/v1/integrations/notifications/slack": 1,
-        "slack": 2,
-        "slack-refused": 1,
-        "slack-unreadable": 2,
-        "slack-unverified:": 1
       }
     },
     "services/integration_tools.py": {
