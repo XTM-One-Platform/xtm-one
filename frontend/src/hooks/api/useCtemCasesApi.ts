@@ -86,7 +86,10 @@ export interface CtemCaseSummary {
   owner_user_id: string | null;
   /** The platform group owning the case as a team (#2577, by hand since #5246); `owner_user_id` is then null (#5271: one owner). */
   owner_group_id?: string | null;
+  /** The one date every page shows (#6869): the date a person or an agent chose, else the SLA. */
   due_at: string | null;
+  /** What `due_at` is: `chosen` by a person or an agent, or the `sla` (the same date as `sla_due_at`). */
+  due_source?: "chosen" | "sla" | null;
   accepted_reason: string | null;
   accepted_until: string | null;
   priority: CtemCasePriority;
@@ -807,8 +810,8 @@ export interface CtemCaseDetectionRule {
   outcome: string | null;
 }
 
-/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, (#6632) it stopped listing the finding with no proof of a fix, or (#6858) it ignored or deleted it. */
-export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed" | "ignored" | "deleted";
+/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, or (#6632) it stopped listing the finding with no proof of a fix. */
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed";
 
 export interface CtemCaseAssetSource {
   provider: string;
@@ -884,7 +887,7 @@ export interface CtemCaseAssetOtherProduct {
   sources: CtemCaseAssetSource[];
   installed_version: string | null;
   fixed_version: string | null;
-  state: "exposed" | "not_proven" | "ignored" | "deleted" | "fixed";
+  state: "exposed" | "not_proven" | "fixed";
 }
 
 /** #6338: the newest conclusive reading a retest made on the device, when one did. */

@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, or_, select, true
+from sqlalchemy import Select, String, and_, cast, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
@@ -38,6 +38,7 @@ from app.models.ctem_signal import CtemSignal
 
 if TYPE_CHECKING:
     from app.services.ctem_accepted_risks import Reading
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -64,22 +65,14 @@ async def newest_entry(db: AsyncSession, case_id: uuid.UUID) -> CtemAcceptedRisk
     return (await db.execute(query)).scalars().first()
 
 
-#: The states of :func:`source_states`, the one that wins first, and those with nothing left to decide.
-_WORST = ("open", "ended", "fixed")
-_SETTLED = ("ended", "fixed")
-
-
 async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: Any = None) -> dict[uuid.UUID, str]:
-    """``open``, ``fixed`` or ``ended`` for each of *signals* (one organization) that has an exposure finding.
-
-    #6858: ``ended``: its source ignored or deleted it, which proves no fix.
+    """``open`` or ``fixed`` for each of *signals* (one organization) that has an exposure finding.
 
     A finding is judged on the current record of its device (``exposure_replaced_records``). One its source closed
     after it was last listed is fixed: a source close marks the signal before the finding is written.
     """
-    from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, ended_unfixed
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
     from app.services.ctem_case_versions import flaw_of_case, patch_products
     from app.services.ctem_cases import as_utc
     from app.services.exposure_finding_holds import _stamp
@@ -105,9 +98,8 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
             mark = _stamp((signal.decision or {}).get(CLOSED_AT_SOURCE)) if now.row is row else None
             seen = as_utc(row.last_seen_at)
             is_open = now.open and not (mark is not None and seen is not None and mark >= seen)
-            unfixed = row.state in UNFIXED_STATES or bool(ended_unfixed(signal))
-            found_state = "open" if is_open else "ended" if unfixed else "fixed"
-            out[signal.id] = min(out.get(signal.id, found_state), found_state, key=_WORST.index)
+            if is_open or signal.id not in out:
+                out[signal.id] = "open" if is_open else "fixed"
     return out
 
 
@@ -188,13 +180,11 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.ctem_case_asset_retire import ARCHIVED
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, ended_unfixed
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
     from app.services.ctem_source_reopen import is_source_close
 
     if event is None or event.kind != "issue_closed" or event.actor != rules.SYSTEM_ACTOR:
         return False
-    if signal is not None and ended_unfixed(signal):
-        return False  # #6858: ignored or deleted at its source
     if event.evidence:
         return event.evidence in (rules.CLOSED_AT_SOURCE, rules.FIXED_BELOW_RUNNING)
     reason = str(event.reason or "")
@@ -432,7 +422,7 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
         .order_by(risk.created_at, risk.id)
     )
     ended = [row for row in found.scalars() if ended_as_fixed(row)]
-    if not ended or (await source_states(db, [signal])).get(signal.id) in _SETTLED:
+    if not ended or (await source_states(db, [signal])).get(signal.id) == "fixed":
         return None
     for row in ended:
         reading = await ledger.covering(db, signal, vertical=vertical, now=now, entries=(ledger.entry_of(row),))
@@ -459,7 +449,7 @@ async def still_fixed(db: AsyncSession, signal: CtemSignal) -> bool:
     row = await db.get(CtemAcceptedRisk, entry_id) if entry_id is not None else None
     if row is None or not ended_as_fixed(row):
         return False
-    return (await source_states(db, [signal])).get(signal.id) in _SETTLED
+    return (await source_states(db, [signal])).get(signal.id) == "fixed"
 
 
 async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
@@ -495,7 +485,7 @@ async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
         states = await source_states(db, signals) if signals else {}
         for signal in signals:
             row = settled[signal.decision["reason_params"]["entry_id"]]
-            if row.recheck_at is None and states.get(signal.id) not in _SETTLED:
+            if row.recheck_at is None and states.get(signal.id) != "fixed":
                 row.recheck_at = now
                 woken += 1
     return woken
@@ -514,7 +504,12 @@ def _expired_event() -> Any:
 
 
 async def _batch(db: AsyncSession, after: uuid.UUID | None) -> list[uuid.UUID]:
-    """The next cases, in id order: accepted, or back to ``new`` at their end date, with members and none open."""
+    """One batch of :func:`_nothing_open`."""
+    return list((await db.execute(_nothing_open(after).limit(PASS_BATCH))).scalars().all())
+
+
+def _nothing_open(after: uuid.UUID | None) -> Select[tuple[uuid.UUID]]:
+    """The cases after *after*, in id order: accepted, or back to ``new`` at their end date, with members and none open."""
     member = select(CtemCaseIssue.id).where(CtemCaseIssue.case_id == CtemCase.id)
     expired = select(CtemCaseEvent.id).where(CtemCaseEvent.case_id == CtemCase.id, _expired_event())
     query = select(CtemCase.id).where(
@@ -525,7 +520,7 @@ async def _batch(db: AsyncSession, after: uuid.UUID | None) -> list[uuid.UUID]:
     )
     if after is not None:
         query = query.where(CtemCase.id > after)
-    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
+    return query.order_by(CtemCase.id)
 
 
 async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
@@ -542,22 +537,34 @@ async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
 
 
 async def close_fixed_acceptances(
-    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+    db: AsyncSession,
+    *,
+    events: Any = None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Resolve the accepted cases with nothing left open; how many. The caller commits and publishes *events*.
 
-    With *deadline* (a ``time.monotonic()`` value) the pass stops before the next case past it.
+    With *deadline* (a ``time.monotonic()`` value) the pass stops before the next case past it. *run* (#6914) says
+    after which case to start and is told where the pass stopped.
     """
     from app.services import ctem_case_loop as loop
+    from app.services.ctem_sweep_round import PassRun, cases_left
 
     now = now or datetime.now(UTC)
+    run = run or PassRun()
     resolved = 0
-    after: uuid.UUID | None = None
-    while ids := await _batch(db, after):
+    while ids := await _batch(db, run.after):
         for case_id in ids:
             if loop._past_deadline(deadline):
-                logger.info("CTEM #6841: the sweep reached its deadline; the accepted cases left wait for the next one")
+                run.cut = True
+                logger.info(
+                    "CTEM #6841: the sweep reached its deadline; %d accepted case(s) left wait for the next one",
+                    await cases_left(db, _nothing_open(run.after), CtemCase.id),
+                )
                 return resolved
+            run.after = case_id
             try:
                 async with db.begin_nested():
                     case = await loop.locked_case(db, case_id)
@@ -570,7 +577,6 @@ async def close_fixed_acceptances(
                 logger.warning("CTEM #6841: accepted case %s not read", case_id, exc_info=True)
         if len(ids) < PASS_BATCH:
             break
-        after = ids[-1]
     await wake_returned(db, now=now)
     return resolved
 
