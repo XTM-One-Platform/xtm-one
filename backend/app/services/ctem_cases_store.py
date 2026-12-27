@@ -747,6 +747,8 @@ async def _leave_acceptance(
     if (case.state, case.state_since) != (state, since):
         return 0, set(owed)  # Decided again since the read: the next recompute reads that decision.
     going, waiting = owed[: max(room, 0)], set(owed[max(room, 0) :])
+    if going:
+        case.pinned_issues = [p for p in case.pinned_issues or [] if p not in going]
     for member_id in going:
         gone = [held[member_id]] if member_id in held and held[member_id].open else []
         for signal in recorded.get(member_id, []):
@@ -1795,22 +1797,26 @@ async def _open_signals(db: AsyncSession, case_ids: list[uuid.UUID]) -> list[Any
     return list((await db.execute(query)).scalars())
 
 
-async def _send_back(db: AsyncSession, case: CtemCase, signals: list[Any], *, now: datetime) -> None:
-    """Take from an accepted *case* the *signals* its entry does not cover, each back through the scope gate."""
-    from app.services import ctem_accepted_risks as ledger
+async def _send_back(db: AsyncSession, case: CtemCase, left: list[Any], *, now: datetime) -> list[dict[str, Any]]:
+    """Take from an accepted *case* the signals *left* outside its entry, each back through the scope gate.
 
-    left = []
-    for signal in signals:
-        await db.refresh(signal)
-        if not await ledger.takes(db, case, signal, now=now):
-            left.append(signal)
+    Answers what each is about: its name and its devices.
+    """
+    from app.services.ctem_accepted_risks import source_issue_of
+    from app.services.ctem_settled_devices import named_devices
+
     if not left:
-        return
-    refs = {f"signal:{s.id}" for s in left} | {i for s in left if (i := ledger.source_issue_of(s))}
+        return []
+    refs = {f"signal:{s.id}" for s in left} | {i for s in left if (i := source_issue_of(s))}
     for row in (await _members(db, [case.id]))[case.id]:
         if f"{row.source}:{row.external_id}" in refs:
             await db.delete(row)
+    case.pinned_issues = [p for p in case.pinned_issues or [] if p not in refs]
+    devices: dict[str, list[str]] = {}
     for signal in left:
+        await db.refresh(signal)
+        found = named_devices(signal.subject_kind, signal.subject_ref, signal.evidence, signal.decision).names
+        devices.setdefault(signal.subject_label or signal.subject_ref, []).extend(found)
         signal.case_id, signal.state, signal.updated_at = None, "new", now
         name = signal.subject_label or signal.subject_ref
         ref = f"signal:{signal.id}"
@@ -1818,6 +1824,7 @@ async def _send_back(db: AsyncSession, case: CtemCase, signals: list[Any], *, no
     await db.flush()
     for signal in left:
         await _gate(db, signal, now)
+    return [{"name": name, "devices": sorted(set(found) - {name})} for name, found in sorted(devices.items())]
 
 
 async def merge_cases(
@@ -1832,6 +1839,7 @@ async def merge_cases(
     now: datetime | None = None,
     audit_user: Any = None,
     actor_kind: str = "system",
+    not_covered: list[dict[str, Any]] | None = None,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
 
@@ -1860,8 +1868,9 @@ async def merge_cases(
     nothing is left to merge.
 
     #6726, #6744: a target accepted as a risk takes the merged cases, and what its ledger entry does not cover goes
-    back through the scope gate (:func:`_send_back`). The entry of a merged case that was accepted stays in force
-    with no case.
+    back through the scope gate (:func:`_send_back`); *not_covered* receives the name and devices of each. A merged
+    case the entry does not cover whole gives it no priority. The entry of a merged case that was accepted stays in
+    force with no case.
     """
     now = now or datetime.now(UTC)
     wanted = list(dict.fromkeys(source_ids))
@@ -1874,9 +1883,16 @@ async def merge_cases(
     if unknown:
         raise rules.CaseRuleError(f"not a case of this organization: {', '.join(unknown[:5])}")
     target = cases[target_id]
-    brought = await _open_signals(db, wanted) if target.state == "accepted_risk" else []
     # #5690: read before the merged cases are removed: a merged P1 and its SLA are never dropped.
     settled = await not_affected_cases(db, wanted)
+    leaving: list[Any] = []
+    if target.state == "accepted_risk":
+        from app.services import ctem_accepted_risks as ledger
+
+        brought = await _open_signals(db, wanted)
+        leaving = [s for s in brought if not await ledger.takes(db, target, s, now=now)]
+        # #6726: only a case the acceptance covers whole gives it a priority.
+        settled = {*settled, *(set(wanted) - {s.case_id for s in brought}), *(s.case_id for s in leaving)}
     taken = _take_priority(target, [cases[s] for s in wanted if s not in settled])
     if taken:
         db.add(_event(target_id, actor, "note", reason=f"Priority {MERGE_PRIORITY_REASON}: {taken}", at=now))
@@ -1954,7 +1970,9 @@ async def merge_cases(
     target.tickets = tickets[-20:]
     await db.flush()
     # #6744: an accepted case takes no flaw or device its entry does not cover: the gate decides it on its own.
-    await _send_back(db, target, brought, now=now)
+    left = await _send_back(db, target, leaving, now=now)
+    if not_covered is not None:
+        not_covered.extend(left)
     # #5460: the moved owner events keep their time, so the newest one may be a merged case's: the survivor
     # re-states its own basis (recomputed over the union when the routing gave the owner), owner unchanged.
     restated = await ctem_case_owner.merged_owner_event(db, target, kept_owner, now=now)

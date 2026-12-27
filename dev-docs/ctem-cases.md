@@ -1196,7 +1196,8 @@ explained. A single-platform answer draws the card as before.
   inventory; nothing is refused when it lists no device or could not all be read.
   The answer of an accepted title says what the case holds (`case_devices`).
 - Manual merge: the surviving case lists the merged keys; recompute maps all
-  of them to it. The merged-away case's work ends with it (#4379): its open
+  of them to it. An accepted survivor takes only what its acceptance covers
+  (`ctem-accepted-risks.md`, #6726). The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
   armed timers are cancelled through `ctem_case_delete.cancel_case_work`
   with a result naming the survivor, whose own loop decides again; no

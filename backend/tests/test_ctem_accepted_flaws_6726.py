@@ -64,6 +64,12 @@ def test_a_member_that_joined_after_the_acceptance_never_comes_back_under_it() -
     assert plans[None].add == ["opencti:b"]
 
 
+def test_a_pin_a_merge_brought_is_no_acceptance() -> None:
+    held = {"opencti:a": True, "opencti:b": True}
+    plans = _plans([_accepted(held, pinned_issues=["opencti:a", "opencti:b"])], _issue("a", A), _issue("b", B))
+    assert plans["accepted"].leave == ["opencti:b"] and plans[None].add == ["opencti:b"]
+
+
 def test_a_covered_flaw_that_comes_back_stays_accepted() -> None:
     plans = _plans([_accepted({"opencti:a": False})], _issue("a", A))
     assert set(plans) == {"accepted"} and plans["accepted"].reopen == ["opencti:a"]

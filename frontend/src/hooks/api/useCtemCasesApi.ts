@@ -1896,10 +1896,20 @@ export function useDeleteCtemCases() {
   });
 }
 
+/** What an accepted risk did not take from a merge (#6726): each is decided on its own. */
+export interface CtemMergeNotCovered {
+  name: string;
+  devices: string[];
+}
+
 /** Merge cases into a surviving one, which keeps its state, owner and history. */
 export function useMergeCtemCases() {
   const qc = useQueryClient();
-  return useMutation<CtemCaseDetail, Error, { target_id: string; case_ids: string[]; reason?: string }>({
+  return useMutation<
+    CtemCaseDetail & { not_covered?: CtemMergeNotCovered[] },
+    Error,
+    { target_id: string; case_ids: string[]; reason?: string }
+  >({
     mutationFn: (body) => api.post("/ctem-cases/merge", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["ctem-cases"] }),
   });
