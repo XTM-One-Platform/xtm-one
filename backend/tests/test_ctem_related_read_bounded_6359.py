@@ -100,6 +100,10 @@ class _Db:
                     lens=row.lens,
                     source_provider=row.source_provider,
                     verdict="",
+                    trigger_path=row.trigger_path,
+                    subject_label=row.subject_label,
+                    source_external_id=row.source_external_id,
+                    evidence=None,
                 )
                 for row in self.stored
             ]

@@ -2138,7 +2138,7 @@ COUNT_DIMENSIONS: tuple[str, ...] = (
 )
 
 
-def _reason_code_column() -> Any:
+def reason_code_column() -> Any:
     """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided).
 
     The decision record is read only for a row whose keys are not filled yet (#6880).
@@ -2150,7 +2150,7 @@ def _reason_code_column() -> Any:
 def reason_code_condition(reason_code: str) -> Any:
     """The signals whose gate decision carries *reason_code* (#2830).
 
-    :func:`_reason_code_column` compared to it, written as an ``OR`` so that an index serves each side (#6880).
+    :func:`reason_code_column` compared to it, written as an ``OR`` so that an index serves each side (#6880).
     """
     wanted = reason_code.strip()
     recorded = CtemSignal.decision["reason_code"].as_string()
@@ -2215,7 +2215,7 @@ async def count_signals(
     columns = {
         "trigger_path": CtemSignal.trigger_path,
         "state": _counted_state_column(),
-        "reason_code": _reason_code_column(),
+        "reason_code": reason_code_column(),
         "source": CtemSignal.source_provider,
         "decided_hour": _decided_hour_column(),
         "case_state": _case_state_column(),

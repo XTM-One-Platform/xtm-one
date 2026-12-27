@@ -41,9 +41,8 @@ class _Nested:
 
 
 class _Result:
-    def __init__(self, rows: list[Any], stored: list[Any]) -> None:
+    def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
-        self._stored = stored
 
     def all(self) -> list[Any]:
         return self._rows
@@ -51,10 +50,6 @@ class _Result:
     def first(self) -> Any:
         # #6359: the read's ``current_setting`` / ``set_config`` of the statement timeout.
         return ("30s", "x")
-
-    def scalars(self) -> _Result:
-        # The per-row read of :func:`related_signals` selects the stored rows themselves.
-        return _Result(self._stored, self._stored)
 
 
 class _Db:
@@ -77,7 +72,7 @@ class _Db:
         if "statement_timeout" in sql:
             # #6359: the server-side bound of the batch's read, counted apart.
             self.timeouts.append(sql)
-            return _Result([], [])
+            return _Result([])
         self.clock.t += RELATED_QUERY_SECONDS
         self.queries.append(sql)
         return _Result(
@@ -91,10 +86,13 @@ class _Db:
                     lens=row.lens,
                     source_provider=row.source_provider,
                     verdict=(row.evidence or {}).get("verdict"),
+                    trigger_path=row.trigger_path,
+                    subject_label=row.subject_label,
+                    source_external_id=row.source_external_id,
+                    evidence=None,
                 )
                 for row in self.stored
-            ],
-            self.stored,
+            ]
         )
 
     async def get(self, _model: Any, key: Any) -> Any:

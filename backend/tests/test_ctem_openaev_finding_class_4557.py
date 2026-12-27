@@ -22,11 +22,10 @@ from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 from app.services.organization import profile as oc
+from tests.ctem_related import echo
 
 TODAY = date(2026, 12, 10)
 HOST = "tenant-7.example.com"
-#: Two lenses: medium confidence, so a critical scope is 5 points, P1, before any cap.
-RELATED = [gate.RelatedSignal(id="s2", lens="inside", source_provider="openaev")]
 
 
 def _profile() -> oc.OrganizationProfile:
@@ -57,7 +56,10 @@ def _decide(evidence: dict[str, Any], related: list[gate.RelatedSignal] | None =
         source_provider="openaev",
         evidence=evidence,
     )
-    return gate.decide(_profile(), facts, related=related if related is not None else RELATED, today=TODAY)
+    if related is None:
+        # Two lenses on the finding: medium confidence, so a critical scope is 5 points, P1, before any cap.
+        related = [echo(facts)] if gate.marks_of(facts).named else []
+    return gate.decide(_profile(), facts, related=related, today=TODAY)
 
 
 TLS_NOTE = {
@@ -164,7 +166,7 @@ def test_a_censys_finding_with_no_asset_and_a_live_inject_is_a_host_to_review() 
         evidence={"resource_type": "finding", "finding_type": "cve", "finding_unlinked": True},
     )
     assert gate.finding_class(facts) == "unlinked"
-    decision = gate.decide(_profile(), facts, related=RELATED, today=TODAY)
+    decision = gate.decide(_profile(), facts, today=TODAY)
     assert decision.outcome != "case"
     # Its host matched exactly in the inventory: decided as the weakness it is.
     assert gate.finding_class(facts, host_matched=True) == "weakness"

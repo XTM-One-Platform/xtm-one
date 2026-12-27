@@ -27,6 +27,7 @@ from app.services import ctem_surface_crypto as crypto
 from app.services.builtin_tools import ctem_cases as ctem_tools
 from app.services.ctem_surface_crypto import TlsPosture
 from app.services.organization import profile as oc
+from tests.ctem_related import echo
 
 NOW = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
 TODAY = date(2026, 12, 11)
@@ -179,7 +180,9 @@ def _profile() -> oc.OrganizationProfile:
     )
 
 
-RELATED = [gate.RelatedSignal(id="s2", lens="inside", source_provider="openaev")]
+def _decide(facts: gate.SignalFacts) -> gate.Decision:
+    """The gate on *facts* with the same finding seen through a second lens."""
+    return gate.decide(_profile(), facts, related=[echo(facts)], today=TODAY)
 
 
 def _drift(**evidence: Any) -> gate.SignalFacts:
@@ -202,7 +205,7 @@ def _drift(**evidence: Any) -> gate.SignalFacts:
 
 
 def test_a_passive_crypto_drift_on_a_critical_asset_is_capped_at_p3() -> None:
-    decision = gate.decide(_profile(), _drift(), related=RELATED, today=TODAY)
+    decision = _decide(_drift())
     assert decision.outcome == "case"
     assert decision.severity == "P3"
     assert decision.record["severity_capped_by"] == gate.CRYPTO_DRIFT_CAP
@@ -210,7 +213,7 @@ def test_a_passive_crypto_drift_on_a_critical_asset_is_capped_at_p3() -> None:
 
 
 def test_a_cve_bearing_or_quantum_drift_keeps_the_table() -> None:
-    cve = gate.decide(_profile(), _drift(cves=["CVE-2026-1234"]), related=RELATED, today=TODAY)
+    cve = _decide(_drift(cves=["CVE-2026-1234"]))
     assert cve.severity == "P1" and "severity_capped_by" not in cve.record
-    pqc = gate.decide(_profile(), _drift(quantum_vulnerable=True), related=RELATED, today=TODAY)
+    pqc = _decide(_drift(quantum_vulnerable=True))
     assert pqc.severity == "P1" and "severity_capped_by" not in pqc.record

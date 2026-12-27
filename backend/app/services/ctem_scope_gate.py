@@ -12,7 +12,8 @@ severity formula and the decision record are ``dev-docs/ctem-scope-gate.md``.
 1. **Reconcile** ("does the signal survive the cross-check?"): the subject
    is resolved to profile assets, asset groups, primary assets or software
    products on stable keys (hostname, IP, URL host, cloud id, external id);
-   the lenses that saw the same subject are counted. A verdict that
+   the lenses that saw the same finding are counted (#7007: on a device,
+   never another finding of that device). A verdict that
    contradicts it (``not_exposed``, ``not_affected``, ``false_positive``,
    ``fixed``) or a policy exclusion discards it; a subject nothing resolves
    is ``to_validate``; else it is confirmed and goes to the scope gate.
@@ -42,6 +43,7 @@ from typing import Any
 
 from app.services import ctem_exposure_read as exposure_read
 from app.services import ctem_finding_subject as finding_subject
+from app.services import ctem_same_finding as finding_marks
 from app.services.ctem_primary_assets import (
     FlawVersions,
     PrimaryAssetIndex,
@@ -324,12 +326,20 @@ def evidence_read_keys(evidence: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class RelatedSignal:
-    """Another signal of the organization on the same subject (any recorder)."""
+    """Another signal of the organization on the same subject (any recorder).
+
+    #7007: on a device it counts only when it is about the same finding (:func:`split_related`), read from the fields
+    below. ``evidence`` is ``None`` for one the store read as context: another finding, or dismissed by a person.
+    """
 
     id: str
     lens: str
     source_provider: str
     verdict: str = ""
+    trigger_path: str = ""
+    subject_label: str | None = None
+    source_external_id: str | None = None
+    evidence: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -2005,6 +2015,55 @@ def _resolve_repositories(profile: OrganizationProfile, software: list[str], out
             out.assets.append(asset)
 
 
+#: #7007: the subject kind that carries several findings at once, so its signals are compared on what they name.
+DEVICE_KIND = "asset"
+
+
+def marks_of(facts: SignalFacts) -> finding_marks.FindingMarks:
+    """#7007: what a signal names of its finding (pure). A CVE a coverage gap cites is context (#4815), never named."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return finding_marks.marks_of(
+        trigger_path=facts.trigger_path,
+        source_provider=facts.source_provider or "",
+        subject_ref=facts.subject_ref,
+        source_external_id=facts.source_external_id,
+        evidence=evidence,
+        cves=score_cve_ids(facts),
+        reads_flaws=not is_coverage_path(facts),
+    )
+
+
+def split_related(facts: SignalFacts, related: list[RelatedSignal]) -> tuple[list[RelatedSignal], list[RelatedSignal]]:
+    """#7007: the signals about the finding of *facts*, and the other signals of its device, each in order (pure).
+
+    Only the first confirm, prove or contradict it. Any other subject (a CVE, a threat, an account) is compared by
+    its reference alone, as before: every signal on it is in the first list.
+    """
+    if facts.subject_kind != DEVICE_KIND:
+        return list(related), []
+    mine = marks_of(facts)
+    same: list[RelatedSignal] = []
+    context: list[RelatedSignal] = []
+    for other in related:
+        about = other.evidence is not None and finding_marks.same_finding(
+            mine,
+            marks_of(
+                SignalFacts(
+                    trigger_path=other.trigger_path,
+                    lens=other.lens,
+                    subject_kind=facts.subject_kind,
+                    subject_ref=facts.subject_ref,
+                    source_provider=other.source_provider,
+                    source_external_id=other.source_external_id,
+                    subject_label=other.subject_label,
+                    evidence=other.evidence,
+                )
+            ),
+        )
+        (same if about else context).append(other)
+    return same, context
+
+
 def _confidence(
     facts: SignalFacts, related: list[RelatedSignal], *, name_only: bool = False
 ) -> tuple[str, list[str], bool]:
@@ -2394,8 +2453,10 @@ def decide(
     (``ctem_primary_assets.load_index``); every path that decides passes it.
     *resolution* (#4409 second reopen): ``resolve(profile, facts, primary_assets)`` the caller already
     ran, so a bulk pass resolves each signal once; read only, never changed here.
+    *related*: the other signals on the subject; those about another finding of a device are kept in the record as
+    context and weigh nothing (#7007, :func:`split_related`).
     """
-    related = list(related or [])
+    related, context = split_related(facts, list(related or []))
     scenarios = scenarios or ScenarioIndex()
     policy = profile.prioritization_policy
     if resolution is None:
@@ -2451,6 +2512,9 @@ def decide(
             # #3162: ids only, the first ones, and how many there are (contradicted_by names the dissenters).
             "related_signals": [r.id for r in related[:RELATED_SIGNALS_KEPT]],
             "related_signals_total": len(related),
+            # #7007: the other signals of the device, about another finding or dismissed: shown, never counted.
+            "context_signals": [r.id for r in context[:RELATED_SIGNALS_KEPT]],
+            "context_signals_total": len(context),
         },
         "reconcile": {
             "keys": resolution.keys,

@@ -15,10 +15,10 @@ from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
 from app.services.organization import profile as oc
+from tests.ctem_related import echo
 
 TODAY = date(2026, 12, 26)
 NOW = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
-RELATED = [gate.RelatedSignal(id="s2", lens="inside", source_provider="openaev")]
 WIDE = {"protocols": ["tcp"], "ports": "top 1000", "count": 1000, "wide": True}
 
 
@@ -53,7 +53,8 @@ def _listed(provider: str = "openaev", **evidence: Any) -> gate.SignalFacts:
 
 
 def _decide(facts: gate.SignalFacts, profile: Any = None) -> Any:
-    return gate.decide(profile or _profile(), facts, related=RELATED, today=TODAY)
+    related = [echo(facts)] if gate.marks_of(facts).named else []
+    return gate.decide(profile or _profile(), facts, related=related, today=TODAY)
 
 
 @pytest.mark.parametrize("category", ["HOST", "WEB_APPLICATION"])

@@ -29,6 +29,7 @@ from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_backfill as backfill
 from app.services.builtin_tools import ctem_signals as tools
 from app.services.organization import profile as oc
+from tests.ctem_related import echo
 
 TODAY = date(2026, 12, 16)
 SERVERS = "Hyper-V servers"
@@ -150,9 +151,7 @@ def test_an_inferred_primary_asset_with_nothing_proven_is_never_p1() -> None:
     """Three lenses give high confidence with nothing proven: the inferred primary asset link caps it at P2."""
     base = _signal(recorded_via="api", kev=False, running_version="10.0.20348.2000")
     facts = gate.SignalFacts(**{**base.__dict__, "cve_kev": False})
-    related = [
-        gate.RelatedSignal(id=f"r{i}", lens=lens, source_provider="x") for i, lens in enumerate(("surface", "code"))
-    ]
+    related = [echo(facts, f"r{i}", lens=lens) for i, lens in enumerate(("surface", "code"))]
     index = pa.PrimaryAssetIndex(loaded=True, reachers=[_device()])
     decision = gate.decide(_profile(), facts, related=related, primary_assets=index, today=TODAY)
     assert decision.outcome == "case"
