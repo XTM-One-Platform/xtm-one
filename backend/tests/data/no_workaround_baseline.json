@@ -76,17 +76,6 @@
         "oauth_a2a": 1
       }
     },
-    "agents/fleet_opt_in.py": {
-      "family": "suite_products",
-      "literals": {
-        "jira_webhook": 1,
-        "openaev-scenario-creator": 1,
-        "openaev_provisioning": 1,
-        "opencti-detection-rule-converter": 1,
-        "opencti-threat-hunt-creator": 1,
-        "opencti_provisioning": 1
-      }
-    },
     "agents/seed.py": {
       "family": "model_providers",
       "literals": {
@@ -219,27 +208,11 @@
         "opencti_wait": 1
       }
     },
-    "api/v1/custom_dashboards.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencti": 1,
-        "opencti-custom-view": 1
-      }
-    },
     "api/v1/custom_tool_sources.py": {
       "family": "content_sources",
       "literals": {
         "github": 1,
         "gitlab": 1
-      }
-    },
-    "api/v1/dashboard_widget_packs.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 2,
-        "opencrq": 2,
-        "opencti": 2
       }
     },
     "api/v1/datasets.py": {
@@ -451,23 +424,6 @@
       "imports": [
         "app.integrations.providers.opencrq"
       ]
-    },
-    "api/v1/platform_health_findings.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
-    "api/v1/schemas/custom_dashboard.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 3,
-        "opencrq": 2,
-        "opencti": 3,
-        "opencti-custom-view": 1
-      }
     },
     "api/v1/schemas/sso.py": {
       "family": "single_sign_on",
@@ -776,33 +732,12 @@
         "gitlab": 1
       }
     },
-    "models/dashboard_widget_pack.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencti": 1
-      }
-    },
-    "models/health_check.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
     "models/investigation.py": {
       "family": "suite_products",
       "literals": {
         "source.opencti_known": 2,
         "source.opencti_none_known": 2,
         "source.opencti_unavailable": 2
-      }
-    },
-    "models/organization_asset_record.py": {
-      "family": "suite_products",
-      "literals": {
-        "opencrq": 1
       }
     },
     "models/sso_config.py": {
@@ -1056,14 +991,6 @@
         "teams_monitoring_stopped": 1
       }
     },
-    "services/custom_dashboard_spec.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
     "services/custom_tool_sources.py": {
       "family": "content_sources",
       "literals": {
@@ -1080,103 +1007,6 @@
       "imports": [
         "app.integrations.providers.gitlab"
       ]
-    },
-    "services/dashboard_definition.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 2,
-        "opencrq": 2,
-        "opencti": 2
-      }
-    },
-    "services/dashboard_grid.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencti": 2
-      }
-    },
-    "services/dashboard_live/__init__.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 2,
-        "opencrq": 1,
-        "opencti": 2
-      }
-    },
-    "services/dashboard_native.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 4,
-        "opencti": 10,
-        "opencti_variable": 1
-      }
-    },
-    "services/dashboard_platform/__init__.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 6,
-        "opencrq": 6,
-        "opencti": 6
-      }
-    },
-    "services/dashboard_platform/_filters.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencti": 6
-      }
-    },
-    "services/dashboard_platform/forms.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
-    "services/dashboard_platform_schema.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 3,
-        "OpenCTI": 1,
-        "base_teams_side": 1,
-        "openaev": 2,
-        "opencrq": 2,
-        "opencti": 2,
-        "teams": 1,
-        "x_opencti_workflow_id": 2
-      }
-    },
-    "services/dashboard_publish.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 3,
-        "OpenCTI": 5,
-        "openCTI_version": 1,
-        "openaev": 8,
-        "opencti": 14,
-        "opencti-custom-view": 7,
-        "opencti_custom_dashboards": 1,
-        "xtm_hub": 2
-      },
-      "imports": [
-        "app.integrations.providers.xtm_hub"
-      ]
-    },
-    "services/dashboard_widget_packs.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "openaev-dashboard": 1,
-        "opencti": 3,
-        "opencti-custom-view": 1,
-        "opencti-dashboard": 1,
-        "opencti-widget": 1
-      }
     },
     "services/decision_answer_links.py": {
       "family": "messaging_channels",
@@ -1310,17 +1140,6 @@
         "_GENERIC_NAMES"
       ]
     },
-    "services/fleet_datasheet.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
     "services/fleet_doc_findings.py": {
       "family": "free_text_words",
       "phrase_lists": [
@@ -1332,17 +1151,6 @@
       "word_lists": [
         "_CONNECT_WORDS"
       ]
-    },
-    "services/fleet_docs.py": {
-      "family": "suite_products",
-      "literals": {
-        "integration:openaev": 1,
-        "integration:opencrq": 1,
-        "integration:opencti": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
     },
     "services/fleet_gate_proposals.py": {
       "family": "tool_name_words",
@@ -1357,14 +1165,6 @@
       "word_lists": [
         "_NEW_DUE"
       ]
-    },
-    "services/fleet_setup_status.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 2,
-        "opencrq": 2,
-        "opencti": 2
-      }
     },
     "services/flow_catalog.py": {
       "family": "messaging_channels",
@@ -1396,39 +1196,6 @@
       "word_lists": [
         "SERVER_ERROR_STATUS"
       ]
-    },
-    "services/health/alerts.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
-    "services/health/check_reports.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
-    "services/health/identity.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "openaev_checker": 2,
-        "opencrq": 1,
-        "opencrq_checker": 2,
-        "opencti": 1,
-        "opencti_checker": 2
-      }
     },
     "services/health/module_analyst.py": {
       "family": "suite_products",
@@ -1470,17 +1237,6 @@
         "search_openaev_exercises": 1,
         "search_openaev_findings": 1,
         "search_openaev_scenarios": 1
-      }
-    },
-    "services/health/run_as.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
       }
     },
     "services/integration_component_versions.py": {
