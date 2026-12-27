@@ -166,13 +166,15 @@ def _held(state: Mapping[str, Any] | None, run_id: str) -> bool:
     return False
 
 
-async def landed(workspace: Any, arguments: Mapping[str, Any] | None) -> str | bool | None:
+async def landed(workspace: Any, arguments: Mapping[str, Any] | None, *, settled: bool = True) -> str | bool | None:
     """The ``landed_probe`` of ``sandbox_run_command``: the saved result of the job a repeated call started.
 
     A ``str`` (the result, answered in place of the repeat) when the job's run ended, was saved, and its checkout
     still holds the files that result is for; ``False`` when the repeat must run (no job, a run still held, which
     the repeat reattaches to, a lost run, files changed since); ``None`` when the guard holds the repeat back once:
     a call that is no job (a ``stop``), or a free command whose files cannot be compared.
+    *settled*: ``False`` while a write of the call's own round is still in flight: the files may yet change, so a
+    tree that matches now tells nothing.
     """
     from app.services.sandbox_workspace import commands
 
@@ -190,7 +192,7 @@ async def landed(workspace: Any, arguments: Mapping[str, Any] | None) -> str | b
     # back once and the model decides.
     unknown = False if declared(arguments) else None
     same = await _same_tree(workspace, run_id)
-    if same is None:
+    if same is None or (same and not settled):
         return unknown
     if not same:
         # The checkout changed since that run (the resumed attempt edited it): its result is not this tree's.

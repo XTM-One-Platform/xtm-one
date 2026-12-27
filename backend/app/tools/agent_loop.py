@@ -3420,6 +3420,36 @@ async def _in_call_order(
         done.set()
 
 
+# ── A resumed turn's repeat of an interrupted write ──────────────────
+
+
+@dataclass(frozen=True)
+class _InFlightRepeat:
+    """A call repeating one the interrupted attempt had started."""
+
+    definition: ToolDefinition | None
+    #: The interrupted call, as the resume note keeps it.
+    earlier: dict[str, Any]
+    #: Matched on its natural key (``ToolDefinition.landed_key``), its wording changed.
+    reworded: bool
+
+    @property
+    def rechecks(self) -> bool:
+        return self.definition is not None and self.definition.recheck_after_write
+
+
+class _UnrunFirst:
+    """An executor that gives a call the answer *unrun* has for it in place of a run, else runs it on *inner*."""
+
+    def __init__(self, unrun: Callable[[ToolCall], Awaitable[ToolResult | None]], inner: Any) -> None:
+        self._unrun = unrun
+        self._inner = inner
+
+    async def execute_tool(self, call: ToolCall) -> ToolResult:
+        answer = await self._unrun(call)
+        return answer if answer is not None else await self._inner.execute_tool(call)
+
+
 # ── Near-duplicate read guard ────────────────────────────────────────
 # Steering, not enforcement: after a read tool has been called this many times
 # with the same EFFECTIVE arguments (cosmetic ones removed) and no write tool
@@ -11928,6 +11958,7 @@ async def run_agent_loop(
     # ``read_only_call``, :func:`call_is_read_only`): a read never landed.
     from app.services.turn_checkpoint import call_digest as _call_digest
     from app.services.turn_checkpoint import (
+        IN_FLIGHT_BEFORE_ROUND,
         in_flight_landed_answer,
         in_flight_poison,
         in_flight_poison_refusal,
@@ -11979,6 +12010,43 @@ async def run_agent_loop(
             _in_flight_probed,
             rechecks=frozenset(t.name for t in tools or () if t.recheck_after_write),
         )
+    # The repeats the guard left to dispatch, by call id (the round's own).
+    _in_flight_deferred: dict[str, _InFlightRepeat] = {}
+
+    async def _in_flight_answer(tc: ToolCall, repeat: _InFlightRepeat) -> ToolResult | None:
+        """The answer *tc*, a repeat of an interrupted write, gets in place of a run; ``None``: it runs.
+
+        A write the tool can look up (an issue by title, a commit on its
+        branch): landed, it is answered with what landed; not landed, the
+        repeat runs; unknown, it is held back once. A reworded repeat is probed
+        on the interrupted call's own arguments and runs unless that call
+        landed. The verdict read at the resume answers it, except for a tool
+        that checks what other writes change (``recheck_after_write``): this
+        turn may have changed it since, so that one is probed again now.
+        """
+        stored = None if repeat.rechecks else _in_flight_probed.get(str(repeat.earlier.get("digest") or ""))
+        landed = stored or await _probe_landed(
+            repeat.definition, repeat.earlier.get("arguments") if repeat.reworded else tc.arguments
+        )
+        if landed is False or (repeat.reworded and not isinstance(landed, str)):
+            return None
+        logger.warning(
+            "In-flight repeat guard: '%s' (id=%s) repeats call %s, started before the resume",
+            tc.name,
+            tc.id,
+            repeat.earlier.get("id"),
+        )
+        if isinstance(landed, str):
+            content = in_flight_landed_answer(repeat.earlier, landed, reworded=repeat.reworded)
+            return ToolResult(tool_call_id=tc.id, content=content, no_op=True, not_run="in_flight_landed")
+        content = in_flight_repeat_refusal(repeat.earlier)
+        return ToolResult(tool_call_id=tc.id, content=content, no_op=True, not_run="in_flight_repeat")
+
+    async def _unrun_deferred(tc: ToolCall) -> ToolResult | None:
+        """The same for a repeat the guard left to dispatch, once; ``None`` for every other call."""
+        repeat = _in_flight_deferred.pop(tc.id, None)
+        return None if repeat is None else await _in_flight_answer(tc, repeat)
+
     # A call in flight at two consecutive cuts, read or write: every identical
     # repeat in this turn is answered unrun (``not_run="in_flight_poison"``),
     # except a tool declared ``cut_safe`` (a service start answers its own job).
@@ -16066,6 +16134,8 @@ async def run_agent_loop(
                         content=superseded_write_refusal(call.name, reason),
                         is_error=True,
                     )
+                if (unrun := await _unrun_deferred(tc)) is not None:
+                    return unrun
                 return await executor.execute_tool(call)
 
             # ── Tool-side progress ────────────────────────────────
@@ -16899,8 +16969,38 @@ async def run_agent_loop(
                         },
                     )
                 tool_calls = _ip_kept
+            _in_flight_deferred.clear()
+
+            async def _answer_in_flight(tc: ToolCall, answer: ToolResult) -> None:
+                """Give *tc* its answer in place of a run (:func:`_in_flight_answer`)."""
+                landed = answer.not_run == "in_flight_landed"
+                messages.append(
+                    LLMMessage(
+                        role="tool",
+                        content=answer.content,
+                        tool_call_id=tc.id,
+                        name=tc.name,
+                        not_run=answer.not_run,
+                    )
+                )
+                _record_breaker_answer(tc)
+                _track_tool_result(tc.name, is_error=not landed, result_content=answer.content, refused=not landed)
+                await _emit(
+                    on_event,
+                    {
+                        "status": "tool_done",
+                        **_tool_timing(report_tool_durations, 0),
+                        "tool": tc.name,
+                        "success": landed,
+                        "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                        "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
+                        "tool_output": answer.content,
+                        "tool_output_full": answer.content,
+                    },
+                )
+
             if tool_calls and (_in_flight_writes or _in_flight_by_key):
-                _if_kept: list[ToolCall] = []
+                _if_repeats: dict[str, _InFlightRepeat] = {}
                 for tc in tool_calls:
                     _if_digest = _call_digest(tc.name, _literal_arguments.get(tc.id, tc.arguments))
                     _if_earlier = _in_flight_writes.pop(_if_digest, None)
@@ -16916,68 +17016,31 @@ async def run_agent_loop(
                         _ifk = _landed_key_of(_if_definition, tc.arguments)
                         if _ifk is not None:
                             _in_flight_by_key.pop((tc.name, _ifk), None)
-                    if _if_earlier is None or _call_is_read_only(_if_definition, tc.arguments):
-                        # Not a started write, or this call reads only (a wait on a running command).
-                        _if_kept.append(tc)
+                    # Not a started write, or a call that reads only (a wait on a running command): it runs.
+                    if _if_earlier is not None and not _call_is_read_only(_if_definition, tc.arguments):
+                        _if_repeats[tc.id] = _InFlightRepeat(_if_definition, _if_earlier, _if_reworded)
+                # A check of what other writes change (``recheck_after_write``)
+                # next to another call that will run is probed when it is
+                # dispatched, beside that call: probed here it would read the
+                # files the round is about to change (#7003). So those come
+                # last, once what is left to run is known.
+                _if_others = False
+                _if_answered: set[str] = set()
+                for tc in sorted(tool_calls, key=lambda c: c.id in _if_repeats and _if_repeats[c.id].rechecks):  # noqa: B023
+                    _if_repeat = _if_repeats.get(tc.id)
+                    if _if_repeat is None:
+                        _if_others = True
                         continue
-                    # A write the tool can look up (an issue by title, a commit on
-                    # its branch): landed, it is answered with what landed; not
-                    # landed, the repeat runs; unknown, it is held back once. A
-                    # reworded repeat is probed on the interrupted call's own
-                    # arguments and runs unless that call landed. The verdict read
-                    # at the resume answers it, except for a tool that checks what
-                    # other writes change (``recheck_after_write``): this turn may
-                    # have changed it since, so that one is probed again now.
-                    _if_rechecks = _if_definition is not None and _if_definition.recheck_after_write
-                    _if_stored = None if _if_rechecks else _in_flight_probed.get(str(_if_earlier.get("digest") or ""))
-                    _if_landed = _if_stored or await _probe_landed(
-                        _if_definition,
-                        _if_earlier.get("arguments") if _if_reworded else tc.arguments,
-                    )
-                    if _if_landed is False or (_if_reworded and not isinstance(_if_landed, str)):
-                        _if_kept.append(tc)
+                    if _if_repeat.rechecks and _if_others:
+                        _in_flight_deferred[tc.id] = _if_repeat
                         continue
-                    _if_refusal = (
-                        in_flight_landed_answer(_if_earlier, _if_landed, reworded=_if_reworded)
-                        if isinstance(_if_landed, str)
-                        else in_flight_repeat_refusal(_if_earlier)
-                    )
-                    logger.warning(
-                        "In-flight repeat guard: '%s' (id=%s) repeats call %s, started before the resume",
-                        tc.name,
-                        tc.id,
-                        _if_earlier.get("id"),
-                    )
-                    messages.append(
-                        LLMMessage(
-                            role="tool",
-                            content=_if_refusal,
-                            tool_call_id=tc.id,
-                            name=tc.name,
-                            not_run="in_flight_landed" if isinstance(_if_landed, str) else "in_flight_repeat",
-                        )
-                    )
-                    _record_breaker_answer(tc)
-                    _track_tool_result(
-                        tc.name,
-                        is_error=not isinstance(_if_landed, str),
-                        result_content=_if_refusal,
-                        refused=not isinstance(_if_landed, str),
-                    )
-                    await _emit(
-                        on_event,
-                        {
-                            "status": "tool_done",
-                            **_tool_timing(report_tool_durations, 0),
-                            "tool": tc.name,
-                            "success": isinstance(_if_landed, str),
-                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
-                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
-                            "tool_output": _if_refusal,
-                            "tool_output_full": _if_refusal,
-                        },
-                    )
-                tool_calls = _if_kept
+                    _if_answer = await _in_flight_answer(tc, _if_repeat)
+                    if _if_answer is None:
+                        _if_others = _if_others or not _if_repeat.rechecks
+                        continue
+                    _if_answered.add(tc.id)
+                    await _answer_in_flight(tc, _if_answer)
+                tool_calls = [tc for tc in tool_calls if tc.id not in _if_answered]
             # ── One writer per engine-run turn ────────────────────
             # A turn whose execution another attempt took over (taken back,
             # claimed by another worker) runs no further call: it stops here,
@@ -17316,7 +17379,8 @@ async def run_agent_loop(
                     )
 
                     await _apply_approval_decisions(
-                        executor=executor,
+                        # A deferred check among them is probed first, as in dispatch.
+                        executor=_UnrunFirst(_unrun_deferred, executor) if _in_flight_deferred else executor,
                         messages=messages,
                         proposals=_proposals,
                         decisions=_decisions or {},
@@ -17347,16 +17411,30 @@ async def run_agent_loop(
                     _proposed_ids = {p["tool_call_id"] for p in _proposals}
                     tool_calls = [c for c in tool_calls if c.id not in _proposed_ids]
                 elif _proposals:
-                    _names = ", ".join(p["tool_name"] for p in _proposals)
-                    raise HumanInputRequestedError(
-                        question=(f"Approval required before running: {_names}"),
-                        # First gated call, for compatibility with consumers
-                        # that read a single id. Resume matches on the id inside
-                        # each proposal, never on this one or on a tool name.
-                        tool_call_id=_proposals[0]["tool_call_id"],
-                        conversation=list(messages),
-                        proposals=_proposals,
-                    )
+                    # The turn stops here, and what the person approves runs
+                    # outside this loop, where no guard reads the resume note: a
+                    # deferred check is answered now, before the round's other
+                    # calls, and its answer says so.
+                    for tc in [c for c in tool_calls if c.id in _in_flight_deferred]:
+                        _if_answer = await _unrun_deferred(tc)
+                        if _if_answer is None:
+                            continue
+                        if _if_answer.not_run == "in_flight_landed":
+                            _if_answer.content += IN_FLIGHT_BEFORE_ROUND
+                        await _answer_in_flight(tc, _if_answer)
+                        tool_calls = [c for c in tool_calls if c.id != tc.id]
+                        _proposals = [p for p in _proposals if p["tool_call_id"] != tc.id]
+                    if _proposals:
+                        _names = ", ".join(p["tool_name"] for p in _proposals)
+                        raise HumanInputRequestedError(
+                            question=(f"Approval required before running: {_names}"),
+                            # First gated call, for compatibility with consumers
+                            # that read a single id. Resume matches on the id inside
+                            # each proposal, never on this one or on a tool name.
+                            tool_call_id=_proposals[0]["tool_call_id"],
+                            conversation=list(messages),
+                            proposals=_proposals,
+                        )
 
             # Near-duplicate reads that crossed the guard threshold in THIS
             # batch — (LLM-visible tool name, count); nudged after the batch,
@@ -17831,6 +17909,7 @@ async def run_agent_loop(
                             tool_call_id=tc.id,
                             name=tc.name,
                             files=result.files,
+                            not_run=result.not_run or None,
                             attachment_sentence=getattr(result, "attachment_sentence", ""),
                             is_error=bool(result.is_error),
                         )
@@ -18368,6 +18447,7 @@ async def run_agent_loop(
                             tool_call_id=tc.id,
                             name=tc.name,
                             files=(None if isinstance(result, BaseException) else result.files),
+                            not_run=getattr(result, "not_run", "") or None,
                             attachment_sentence=getattr(result, "attachment_sentence", ""),
                             is_error=(
                                 not result.success

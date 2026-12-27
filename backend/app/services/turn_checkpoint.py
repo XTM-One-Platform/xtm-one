@@ -319,6 +319,13 @@ def in_flight_repeat_refusal(call: dict) -> str:
     )
 
 
+#: Ends an answer given before the other calls of its round ran (the round stops for an approval).
+IN_FLIGHT_BEFORE_ROUND = (
+    " This was read before the other calls of this round ran: once one of them changed what this call reads, "
+    "make it again."
+)
+
+
 def in_flight_landed_answer(call: dict[str, Any], landed: str, *, reworded: bool = False) -> str:
     """The answer the loop gives in place of a repeat of the in-flight write *call* its tool found landed.
 
