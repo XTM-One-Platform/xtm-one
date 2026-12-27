@@ -132,9 +132,6 @@ PROVIDER_NAMES: dict[str, str] = {
     "okta": "Okta",
     "snyk": "Snyk",
     "prisma_cloud": "Prisma Cloud",
-    "horizon3": "Horizon3 NodeZero",
-    "picus": "Picus Security",
-    "attackiq": "AttackIQ",
     "entra": "Microsoft Entra ID",
     "securityscorecard": "SecurityScorecard",
     "shodan": "Shodan",
@@ -1527,15 +1524,17 @@ async def _note_changed_evidence(
     return closed
 
 
-_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
+#: A whole CVE id: 4 to 19 digits after the year, as the CVE record format bounds it.
+_CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,19}$", re.ASCII)
 
 
 def cve_condition(cve: str) -> Any:
-    """The signals that name *cve* (#2880): in their subject, label or evidence, as ``signal_cve_ids`` reads them.
+    """The signals that name *cve* (#2880) anywhere in their subject, their label or their evidence text.
 
     *cve* is a CVE id (``CVE-2021-44228``, any case); anything else is a :class:`SignalError`.
-    One SQL condition, no scan in Python: ``subject_ref``, ``subject_label`` and the evidence
-    text are matched case-insensitively on the id followed by a non-digit, so CVE-2021-4422
+    Wider than :func:`signal_cve_ids`, which the gate decides on: an advisory's CVE, a CVE in a free text
+    or in a display label is found here. The ids are read from the indexed ``named_cves`` (#6880); a row
+    not filled yet is matched on its texts, on the id followed by a non-digit. Either way CVE-2021-4422
     never matches CVE-2021-44228.
     """
     wanted = str(cve or "").strip().upper()
@@ -1544,9 +1543,15 @@ def cve_condition(cve: str) -> Any:
     # The id, then the end of the text or any character that is not a digit.
     pattern = f"{wanted}([^0-9]|$)"
     return or_(
-        CtemSignal.subject_ref.op("~*")(pattern),
-        CtemSignal.subject_label.op("~*")(pattern),
-        cast(CtemSignal.evidence, String).op("~*")(pattern),
+        CtemSignal.named_cves.contains([wanted]),
+        and_(
+            CtemSignal.named_cves.is_(None),
+            or_(
+                CtemSignal.subject_ref.op("~*")(pattern),
+                CtemSignal.subject_label.op("~*")(pattern),
+                cast(CtemSignal.evidence, String).op("~*")(pattern),
+            ),
+        ),
     )
 
 
@@ -1835,7 +1840,7 @@ def _filtered(
     if cve and cve.strip():
         statement = statement.where(cve_condition(cve))
     if reason_code and reason_code.strip():
-        statement = statement.where(_reason_code_column() == reason_code.strip())
+        statement = statement.where(reason_code_condition(reason_code))
     if trigger_paths:
         statement = statement.where(CtemSignal.trigger_path.in_(trigger_paths))
     if lens:
@@ -2124,8 +2129,22 @@ COUNT_DIMENSIONS: tuple[str, ...] = (
 
 
 def _reason_code_column() -> Any:
-    """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided)."""
-    return CtemSignal.decision["reason_code"].as_string()
+    """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided).
+
+    The decision record is read only for a row whose keys are not filled yet (#6880).
+    """
+    recorded = CtemSignal.decision["reason_code"].as_string()
+    return case((CtemSignal.named_cves.is_(None), recorded), else_=CtemSignal.reason_code)
+
+
+def reason_code_condition(reason_code: str) -> Any:
+    """The signals whose gate decision carries *reason_code* (#2830).
+
+    :func:`_reason_code_column` compared to it, written as an ``OR`` so that an index serves each side (#6880).
+    """
+    wanted = reason_code.strip()
+    recorded = CtemSignal.decision["reason_code"].as_string()
+    return or_(CtemSignal.reason_code == wanted, and_(CtemSignal.named_cves.is_(None), recorded == wanted))
 
 
 def _decided_at_column() -> Any:
@@ -2206,7 +2225,7 @@ async def count_signals(
         )
         statement = statement.where(provider_condition(forms))
     if reason_code and reason_code.strip():
-        statement = statement.where(_reason_code_column() == reason_code.strip())
+        statement = statement.where(reason_code_condition(reason_code))
     if since is not None:
         statement = statement.where(CtemSignal.last_seen_at >= since)
     if cve and cve.strip():

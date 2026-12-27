@@ -590,38 +590,6 @@ what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
 new, they mirror no default-on source), one integration taken off them per
 #2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 
-The validation platforms (#6849, `services/ctem/sources/reads.py`): one detached read every 6
-hours per provider (background pass `validation platforms`) of each connected
-Horizon3 NodeZero, Picus Security and AttackIQ integration, off by default, one
-integration taken off per #2736, never on copilot. The shared module holds the
-slot, the exclusions and the recording; each provider's reader answers a
-`SourceRead`. A read that failed or was cut records and closes nothing, and a
-finding the read does not mention stays as it is: only a finding a reader reports
-as proven gone closes its members, an `Observation` is a note on the case.
-
-- **NodeZero** (`providers/horizon3/signals.py`): open and regressed weakness series, on
-  `proven_exploitable` when the last weakness has `has_proof`, else on
-  `new_vulnerability`; subject the CVE when it has one, else the asset. Rapid
-  Response assets no series tracks. Credentials a pentest captured and used, on
-  `credential_leak`: account, type and fingerprint, the secret never requested. Only
-  a completed 1-Click Verify that names the weakness closes; `MITIGATED` without it
-  and `NO_LONGER_FOUND` are notes. A person's annotation in NodeZero is shown and
-  decides nothing. A tripwire alert is not a signal: no trigger path fits it. Its
-  webhook (`providers/horizon3/webhooks.py`, header `X-NodeZero-Webhook-Token`,
-  registered in `integrations/webhook_senders.py`)
-  starts the assignments listening to `nodezero_tripwire_alert`,
-  `nodezero_tripwire_test` or `nodezero_tripwire_unlabelled`: the vendor documents
-  no body, so an event with no `is_test` label is never announced as a real alert.
-- **Picus and AttackIQ** (`providers/picus/signals.py`, `providers/attackiq/signals.py`, one rule in
-  `services/ctem/sources/simulations.py`): the last two completed runs of each simulation or
-  assessment. An attack that reached its objective is `proven_exploitable` on the
-  machine; one stopped before and not now, or a score down 10 points or more, is
-  `mitigation_regression`. The first run read has no baseline, so it proves no
-  regression. No CVE is ever written: a simulation proves a control failed on that
-  machine. An attack a control stops is a note and closes nothing. AttackIQ publishes
-  no reference of its result names; any name other than `Prevented` and
-  `Not Prevented` says nothing.
-
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
@@ -1367,11 +1335,28 @@ the inventory evaluation's outcome for `stale_asset`) and `quiet_reason` when
 the path counted nothing; per source `count_30d` and `last_signal_at`
 (`source_activity`), under the caller's scope.
 
-`list_ctem_signals` takes a `reason_code` filter (the same JSON read of
-`decision.reason_code`). `list_ctem_signals` and `count_ctem_signals` take a
-`cve` filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched
-in `subject_ref`, `subject_label` and the evidence text, never a longer id;
-anything but a CVE id is refused.
+`list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
+(`decision.reason_code`, `ctem_signals.reason_code_condition`) and a `cve`
+filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched in
+`subject_ref`, `subject_label` and the evidence text, never a longer id;
+anything but a CVE id (4 to 19 digits after the year) is refused. The `cve`
+filter is wider than `signal_cve_ids`, which the gate decides on: it also finds
+an advisory's CVE, a CVE in a free text and one in a display label.
+
+Both filters, and the counts grouped by `reason_code`, read two small indexed
+columns, never the decision or evidence records (#6880,
+`services/ctem_signal_filter_keys.py`): `ctem_signals.reason_code` and
+`ctem_signals.named_cves` (every CVE id in those three texts, upper case). One
+row trigger derives them on every insert and on every update of the subject, the
+label, the evidence or the decision, whoever writes: no writer sets them, and
+they are read in SQL only. `named_cves` is `NULL` on a row written before the
+trigger; the filters read that row's records instead, so an answer is right
+while the worker fills them at its start (`ctem_upgrade_repairs`,
+`ctem-signal-filter-keys`; `updated_at` does not move). A new filter or count on
+the reason code uses these helpers, not `decision ->> 'reason_code'`.
+
+Past the statement timeout, both functions say so and name the filters that
+narrow the call; any other error keeps the generic message.
 
 The `state` filter of `list_ctem_signals` and `count_ctem_signals` takes every
 state key of `counts` (`SIGNAL_FILTER_STATES`, #6741): `case_opened` keeps the
