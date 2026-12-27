@@ -206,9 +206,7 @@ def never_folded(key: object) -> bool:
     from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
     from app.services.ctem_execution_failure_link import REPAIR_KEY_PREFIX
 
-    return is_ctem_gate(key) or (
-        isinstance(key, str) and key.startswith((EXECUTION_FAILURE_PREFIX, REPAIR_KEY_PREFIX))
-    )
+    return is_ctem_gate(key) or (isinstance(key, str) and key.startswith((EXECUTION_FAILURE_PREFIX, REPAIR_KEY_PREFIX)))
 
 
 def unowned_dated_clause(now: datetime | None = None) -> Any:

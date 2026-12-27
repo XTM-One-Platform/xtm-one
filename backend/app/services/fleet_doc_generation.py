@@ -904,9 +904,7 @@ def _asked_integrations(item: dict[str, Any]) -> list[str]:
     asked = item.get("integrations")
     keys = [str(key).strip().lower() for key in asked] if isinstance(asked, list) else []
     return [
-        key
-        for key in dict.fromkeys(keys)
-        if key in PROVIDER_CATALOG and prerequisite_check_known(f"integration:{key}")
+        key for key in dict.fromkeys(keys) if key in PROVIDER_CATALOG and prerequisite_check_known(f"integration:{key}")
     ]
 
 
