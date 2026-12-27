@@ -79,6 +79,27 @@ DEFAULTS = HealthOpenCTIThresholds()
 #: loop gives about 12 (a back-off of 5 minutes), an upgrade or a few manual restarts stay below.
 CONNECTOR_RESTARTING_STARTS = 6
 DOC_LINK = docs_url("xtm-one/administer/platform-health")
+#: The read tools this module's checker may call (``module_analyst.MODULE_CHECKER_TOOLS``).
+#: Playbooks through the read-only state tool of ``providers/opencti/health_reads.py``
+#: (S14a-2b-3): ``manage_opencti_playbook`` reaches the same objects but is a write.
+CHECKER_TOOLS: tuple[str, ...] = (
+    "get_opencti_platform_version",
+    "list_opencti_playbook_states",
+    # The module health reads of S15b-2 (same file), platform-wide.
+    "list_opencti_background_tasks",
+    "get_opencti_managers",
+    "get_opencti_platform_queues",
+    "list_opencti_stream_consumers",
+    "get_opencti_licence",
+    # S15b-2b: data health and error rate, platform-wide (same file).
+    "get_opencti_data_health",
+    # #2997: objects without author or marking, platform-wide (same file).
+    "get_opencti_data_completeness",
+    "get_opencti_error_rate",
+    "get_opencti_entity_stats",
+    "query_opencti_activity",
+    "list_opencti_drafts",
+)
 
 Read = Callable[[Any, dict[str, Any] | None, datetime, HealthOpenCTIThresholds], list[CheckResult]]
 

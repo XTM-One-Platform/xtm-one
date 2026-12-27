@@ -53,6 +53,7 @@ from app.llm.model_capabilities import (
     streams_tool_input_eagerly,
     supports_bedrock_structured_output,
 )
+from app.llm.provider_forms import IMAGES, PDF, NativeFiles
 from app.llm.tool_markup_recovery import (
     LeakedToolMarkupStream,
     recover_leaked_tool_calls,
@@ -272,6 +273,25 @@ class BedrockProvider(BaseLLMProvider):
     """AWS Bedrock — managed access to foundation models."""
 
     provider_name = "bedrock"
+    display_name = "Bedrock"
+    # Bedrock mostly fronts Anthropic models: the same conservative page cap.
+    native_files = NativeFiles(
+        kinds=frozenset(
+            {
+                IMAGES,
+                PDF,
+                "text/csv",
+                "text/plain",
+                "text/markdown",
+                "text/html",
+                "application/msword",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.ms-excel",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            }
+        ),
+        pdf_pages=600,
+    )
     # Default chat model used by chat / chat_stream / chat_stream_with_tools
     # when no explicit model is provided.  Exposed as a class attribute so
     # the FailoverLLMProvider can resolve per-model max_output_tokens

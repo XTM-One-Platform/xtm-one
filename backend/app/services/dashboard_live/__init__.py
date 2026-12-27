@@ -73,9 +73,12 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from importlib import import_module
 from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.suite_products import PRODUCT_IDS, ProductId
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +205,7 @@ class LiveError(Exception):
 class LiveRequest:
     """What to draw: the stored (or previewed) widget's source, integration and native configuration."""
 
-    source: Literal["opencti", "openaev", "opencrq"]
+    source: ProductId
     integration_id: uuid.UUID
     native: dict
     shape: str | None
@@ -1185,7 +1188,7 @@ def presentation_of(source: str, native: dict) -> dict | None:
     """
     from app.services.dashboard_visualization_options import OPTIONS_BY_TYPE, validate_options
 
-    preset = getattr(_module(source), "presentation", None)
+    preset = getattr(live_adapter(source), "presentation", None)
     try:
         value = preset(native) if preset is not None else None
         if value is None:
@@ -1215,7 +1218,7 @@ async def read_widget_data(db: AsyncSession, user_id: uuid.UUID, request: LiveRe
         client = await resolve_platform_client(db, user_id, request.integration_id, request.source)
     except PlatformAccessError as exc:
         return {"status": "error", "code": exc.code, "open_url": None}
-    module = _module(request.source)
+    module = live_adapter(request.source)
     open_url = module.open_url(client, request.native)
     if request.shape is None:
         return {"status": "error", "code": "unsupported", "open_url": open_url}
@@ -1241,18 +1244,16 @@ async def read_widget_data(db: AsyncSession, user_id: uuid.UUID, request: LiveRe
     return {**result, "open_url": open_url, "presentation": presentation_of(request.source, request.native)}
 
 
-def _module(source: str):
-    if source == "opencti":
-        from . import opencti
+def live_adapter(source: str) -> Any:
+    """The module of this package that reads *source*, named by the product's id.
 
-        return opencti
-    if source == "openaev":
-        from . import openaev
-
-        return openaev
-    from . import opencrq
-
-    return opencrq
+    It has ``fetch(client, request)`` and ``open_url(client, native)``; and, when its platform has them,
+    ``presentation(native)`` (:func:`presentation_of`), ``names_saved_filter(native)`` with
+    ``resolve_saved_filters(client, native, cache, keep_unreadable=)`` (``dashboard_publish``).
+    """
+    if source not in PRODUCT_IDS:
+        raise LiveError("unsupported")
+    return import_module(f"{__name__}.{source}")
 
 
 __all__ = [
@@ -1263,6 +1264,7 @@ __all__ = [
     "LiveRequest",
     "fixed_period",
     "is_range",
+    "live_adapter",
     "read_widget_data",
     "request_for",
 ]

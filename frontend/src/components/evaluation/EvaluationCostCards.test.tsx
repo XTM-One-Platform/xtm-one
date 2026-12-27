@@ -1,5 +1,6 @@
 // The Overview's cost cards: the evaluation's total, and its last finished batch against the one before.
 
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 
@@ -57,6 +58,22 @@ describe("EvaluationCostCards", () => {
     expect(screen.getByText("$3.00")).toBeTruthy();
     expect(screen.getByText("+$1.00")).toBeTruthy();
     expect(screen.getByText("+50% vs the previous batch")).toBeTruthy();
+  });
+
+  it("names the exact change and previous cost behind a rounded trend (#6876)", async () => {
+    serve(summary({ last_batch: batch(4_321.5), previous_batch: batch(2_000.25) }));
+    renderWithProviders(<EvaluationCostCards evaluationId="e-1" />);
+    await userEvent.setup().hover(await screen.findByText("+$2.3K"));
+    const tip = (await screen.findByRole("tooltip")).textContent;
+    expect(tip).toContain("+$2,321.25");
+    expect(tip).toContain("Was $2,000.25 in the previous batch");
+  });
+
+  it("names the exact average behind a rounded cost per run (#6876)", async () => {
+    serve(summary({ total: { total: 12_345.6, priced_entries: 16, entries: 16 } }));
+    renderWithProviders(<EvaluationCostCards evaluationId="e-1" />);
+    const line = await screen.findByText("$2.1K per run on average");
+    expect(line.getAttribute("data-full-text")).toBe("$2,057.60 per run on average");
   });
 
   it("reads a cheaper batch as a fall", async () => {

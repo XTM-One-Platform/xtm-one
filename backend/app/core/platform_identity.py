@@ -52,7 +52,7 @@ from app.models.platform_procedure_manifest import PlatformProcedureManifest
 from app.models.platform_registration import PlatformRegistration
 
 if TYPE_CHECKING:
-    from app.integrations.providers.opencrq.procedure_manifest import Manifest
+    from app.core.procedure_manifest import Manifest
 
 logger = logging.getLogger(__name__)
 
@@ -355,7 +355,7 @@ async def platform_for_integration(db: AsyncSession, integration_id: uuid.UUID |
 
 
 # Manifests already built, by (registration id, fingerprint): the fingerprint names the document, so a
-# stored manifest is never stale under it. Bounded: one entry per OpenCRQ registration in use.
+# stored manifest is never stale under it. Bounded: one entry per registration that holds one.
 _MANIFEST_CACHE_SIZE = 32
 _manifests: OrderedDict[tuple[uuid.UUID, str], Manifest] = OrderedDict()
 
@@ -369,7 +369,7 @@ async def registered_procedure_manifest(db: AsyncSession, platform: RegisteredPl
     found by its identifier, the one :func:`platform_for_integration` returned. The stored
     document is read and built only when no manifest is cached for its fingerprint.
     """
-    from app.integrations.providers.opencrq.procedure_manifest import stored_manifest
+    from app.core.procedure_manifest import stored_manifest
 
     on_fingerprint = (
         PlatformRegistration.platform_identifier == platform.platform_identifier,

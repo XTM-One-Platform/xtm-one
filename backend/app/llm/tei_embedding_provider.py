@@ -27,6 +27,7 @@ class TEIEmbeddingProvider(BaseLLMProvider):
     """Embedding-only provider for ``/embed``-compatible endpoints."""
 
     provider_name = "tei"
+    base_url_from_env_default = True
     only_capability = "embedding"
     default_model = "tei-embedding"
     base_url = "http://localhost:8080"

@@ -54,7 +54,7 @@ def test_proxy_chat_completions_releases_connection_before_stream():
 def test_proxy_anthropic_messages_releases_connection_before_stream():
     """The Anthropic pass-through (used by Claude Code) streams for the whole
     completion via its own httpx client."""
-    from app.api.v1.llm_proxy import proxy_anthropic_messages
+    from app.api.v1.llm_proxy_messages import proxy_anthropic_messages
 
     _assert_release_before_stream(proxy_anthropic_messages, "proxy_anthropic_messages")
 

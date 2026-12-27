@@ -1419,6 +1419,8 @@ BUILTIN_AGENTS: list[dict] = [
             "ONLY the reusable arsenal library, never a run's path/scope/state."
         ),
         "icon": "FlaskConical",
+        # Its part in an autonomous run, read by builtin_tools/filtering.py: always advisory.
+        "run_role": "arsenal_author",
         "output_format": "json",
         "disable_chat": True,
         "max_iterations": 100,
@@ -1460,13 +1462,13 @@ BUILTIN_AGENTS: list[dict] = [
         # search_openaev_injector_contracts, resolve_openaev_capabilities) stay
         # available for grounding. The arsenal write it DOES keep is create/update
         # only: this agent is forced arsenal-advisory in run_agent_chat
-        # (is_openaev_arsenal_advisory_agent) in EVERY context - consult AND the
+        # (is_arsenal_author_agent) in EVERY context - consult AND the
         # Scenario Creator's background task - so delete / bulk_delete are always
         # off the global library, not just on a consult.
         "tool_deny_list": [
             # Global writes it must not touch (only the threat arsenal is allowed;
             # manage_openaev_finding deletes since xtm-one #6018 and is stripped as a
-            # write by strip_openaev_write_tools).
+            # write by strip_product_write_tools).
             "manage_openaev_asset",
             "manage_openaev_asset_group",
             "manage_openaev_security_platform",
@@ -1518,6 +1520,10 @@ BUILTIN_AGENTS: list[dict] = [
             "launch, seeds itself from a scenario's authored steps then adapts."
         ),
         "icon": "Radar",
+        # Its part in an autonomous run, read by builtin_tools/filtering.py: the single
+        # author of the run, and the one agent whose lessons every user of it reads.
+        "run_role": "orchestrator",
+        "writes_tradecraft": True,
         "output_format": "markdown",
         # Open to chat (#4298): the operator asks it why a step was chosen and
         # steers the engagement; runs still start from the cockpit.
@@ -1548,7 +1554,7 @@ BUILTIN_AGENTS: list[dict] = [
             "manage_openaev_inject",
             # Do NOT deny manage_openaev_threat_arsenal: list/get/search must
             # stay. create/update/duplicate are stripped in code via
-            # is_openaev_orchestrator_agent.
+            # is_run_orchestrator_agent.
         ],
         # License-independent default specialist: the orchestrator DELEGATES the
         # payload creator (WS10 / D3) to author ORIGINAL arsenal payloads out-of-
@@ -3008,6 +3014,16 @@ def bind_ctem_fleet_tiles(agents: list[dict]) -> None:
 
 
 bind_ctem_fleet_tiles(BUILTIN_AGENTS)
+
+
+def builtin_agent_declares(slug: str, key: str, value: object) -> bool:
+    """Whether the seed of the built-in agent *slug* carries *value* under *key*.
+
+    Read from the definitions, never from the row: an administrator who edits a built-in
+    agent cannot give it a part in a run it was not seeded with, nor take one away.
+    """
+    return any(agent["slug"] == slug and agent.get(key) == value for agent in BUILTIN_AGENTS)
+
 
 # F4 slice 2 (#9112): the Event refresh and the Monthly board report. Both run
 # on the orchestrator; the weekly / manual stage assignments and the per-user

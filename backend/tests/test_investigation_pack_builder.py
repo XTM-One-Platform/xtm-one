@@ -42,13 +42,13 @@ from app.services.investigation_packs import (
     plan_for,
     run_goal_plan,
 )
-from app.services.investigation_queriers import _goal_hops
+from app.services.investigation_passive_dns import _goal_hops
 
 from .test_investigation_orchestrator import _StubSession
 
 RUNNER = CallerResources(
-    virustotal=("vt-runner", "Runner VirusTotal"),
-    opencti=("octi-registered", "OpenCTI"),
+    passive_dns=("vt-runner", "Runner VirusTotal"),
+    knowledge={"opencti": ("octi-registered", "OpenCTI")},
     mcp_tools=[("srv-runner", "Runner MCP", "lookup", "query")],
 )
 NOBODY = CallerResources()
@@ -322,7 +322,7 @@ def test_what_the_runner_cannot_use_is_dropped_and_said_and_its_step_kept():
 
 def test_an_mcp_server_the_runner_cannot_see_is_not_queried():
     other = CallerResources(
-        virustotal=RUNNER.virustotal, opencti=RUNNER.opencti, mcp_tools=[("srv-other", "O", "t", None)]
+        passive_dns=RUNNER.passive_dns, knowledge=RUNNER.knowledge, mcp_tools=[("srv-other", "O", "t", None)]
     )
     assert all(s.kind != "mcp_tool" for s in _pack(other).sources)
 
@@ -400,7 +400,7 @@ def test_a_pivot_step_switched_off_is_not_hopped_into_from_a_domain():
 
 @pytest.mark.asyncio
 async def test_a_pivot_step_switched_off_is_not_hopped_into_from_a_list():
-    from app.services import investigation_queriers as queriers
+    from app.services import investigation_passive_dns as passive_dns
     from app.services.investigation_packs import list_summary, with_seeds
 
     from .test_investigation_domain_list import _key, _vt
@@ -411,7 +411,7 @@ async def test_a_pivot_step_switched_off_is_not_hopped_into_from_a_list():
     async def _run(switch: str):
         pack = with_seeds(_pivot_pack(switch, "domain_list"), seeds)
         source = next(s for s in pack.sources if s.kind == "passive_dns")
-        querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt(answers, []))
+        querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt(answers, []))
         return await querier(source, list_summary(seeds), source.describe(list_summary(seeds)))
 
     on, off = await _run("on"), await _run("off")
@@ -491,7 +491,7 @@ def test_a_setting_of_a_source_the_runner_cannot_use_is_not_offered():
 @pytest.mark.parametrize(
     "pack",
     [
-        disinfo_infrastructure_pack(("vt", "VT"), ("octi", "OpenCTI")),
+        disinfo_infrastructure_pack(("vt", "VT"), {"opencti": ("octi", "OpenCTI")}),
         BUILTIN_PACKS["web-general"],
         BUILTIN_PACKS["web-research"],
     ],

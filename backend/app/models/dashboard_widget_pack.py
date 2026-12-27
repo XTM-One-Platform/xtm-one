@@ -28,9 +28,6 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.core.database import Base
 from app.models.visibility import VisibilityColumns
 
-#: Where a pack came from.
-PACK_ORIGINS: tuple[str, ...] = ("upload", "opencti", "openaev", "dashboard", "builtin")
-
 
 class DashboardWidgetPack(VisibilityColumns, Base):
     """A named set of ready-made widgets, inserted into dashboards."""
@@ -45,7 +42,7 @@ class DashboardWidgetPack(VisibilityColumns, Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    #: ``PACK_ORIGINS``.
+    #: Where it came from: ``upload`` (a pack file), a product's id (its export), ``dashboard`` or ``builtin``.
     origin: Mapped[str] = mapped_column(String(20), nullable=False, default="upload")
     #: The platforms its widgets read (``opencti`` / ``openaev`` / ``opencrq``), for filters.
     sources: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

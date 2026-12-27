@@ -40,18 +40,20 @@ from __future__ import annotations
 import dataclasses
 import re
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.suite_products import KnowledgeProductId, product_name
 from app.services.investigation_packs import (
     ACTION_WRITE_REPORT,
     DEFAULT_GOAL_OBJECTIVE,
     FINGERPRINT_SETS,
     GOAL_ACTION_ICONS,
     HOSTNAME_KEYWORD_SETS,
+    KNOWLEDGE_KINDS,
     NEWS_OUTLET_KEYWORDS,
     ONE_SUBJECT_TYPES,
     PASSIVE_DNS_MAX_PAGES,
@@ -69,7 +71,7 @@ from app.services.investigation_packs import (
     SourceDefinition,
     SourcePack,
     _check_query_template,
-    opencti_source,
+    knowledge_source,
 )
 
 #: A built pack's slug in runs and in the picker; never a built-in slug.
@@ -88,7 +90,7 @@ _STEP_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 #: The subject types each kind of source can answer. A step's sources answer
 #: the step's types that their kind supports.
 KIND_SUBJECT_TYPES: dict[str, tuple[str, ...]] = {
-    "opencti": ("domain", "url", "ip", "campaign", "threat_actor", "domain_list", "unknown"),
+    **dict.fromkeys(KNOWLEDGE_KINDS, ("domain", "url", "ip", "campaign", "threat_actor", "domain_list", "unknown")),
     "passive_dns": ("domain", "url", "ip", "domain_list"),
     "site_fingerprint": ("domain", "url"),
     "web_search": ONE_SUBJECT_TYPES,
@@ -103,7 +105,7 @@ BUILDER_SOURCE_KINDS = tuple(KIND_SUBJECT_TYPES)
 
 #: How a source of each kind is named in a run when its spec names none.
 _KIND_NAMES = {
-    "opencti": "OpenCTI knowledge",
+    **{kind: f"{product_name(kind)} knowledge" for kind in KNOWLEDGE_KINDS},
     "passive_dns": "VirusTotal passive DNS",
     "site_fingerprint": "Site fingerprint",
     "web_search": "Web research",
@@ -198,7 +200,14 @@ class SourceSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal[
-        "opencti", "passive_dns", "site_fingerprint", "web_search", "knowledge_base", "mcp_tool", "reference", "http"
+        KnowledgeProductId,
+        "passive_dns",
+        "site_fingerprint",
+        "web_search",
+        "knowledge_base",
+        "mcp_tool",
+        "reference",
+        "http",
     ]
     name: str | None = Field(default=None, max_length=80)
     #: Narrower than the step's, e.g. a fingerprint in a step on domains and IPs.
@@ -246,7 +255,7 @@ class SourceSpec(BaseModel):
             "knowledge_base": {"kb_slug", "kb_tags", "knowledge_base_ids", "query_template", "min_similarity"},
             "mcp_tool": {"server_id"},
             "http": {"url_template", "value_transform"},
-            "opencti": set(),
+            **{kind: set() for kind in KNOWLEDGE_KINDS},
         }[self.kind]
         foreign = sorted(
             f
@@ -467,8 +476,10 @@ def parse_definition(data: Any) -> PackDefinition:
 class CallerResources:
     """What a caller may use, read once by the resolver for every pack."""
 
-    virustotal: tuple[str, str] | None = None
-    opencti: tuple[str, str] | None = None
+    #: ``(integration id, name)`` a `passive_dns` source reads through.
+    passive_dns: tuple[str, str] | None = None
+    #: The same per registered product of `KNOWLEDGE_KINDS` the caller can see.
+    knowledge: Mapping[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
     #: ``(server id, server name, tool, argument)`` of the designated MCP tools.
     mcp_tools: Sequence[tuple[str, str, str, str | None]] = ()
 
@@ -684,24 +695,24 @@ def _build_source(
     mcp: dict[str, tuple[str, str, str | None]],
 ) -> SourceDefinition | None:
     name = spec.name or _KIND_NAMES[spec.kind]
-    if spec.kind == "opencti":
-        if resources.opencti is None:
+    if spec.kind in KNOWLEDGE_KINDS:
+        if spec.kind not in resources.knowledge:
             return None
-        return opencti_source(name, subject_types=types, action=action)
+        return knowledge_source(spec.kind, name, subject_types=types, action=action)
     if spec.kind == "passive_dns":
-        if resources.virustotal is None:
+        if resources.passive_dns is None:
             return None
         return SourceDefinition(
             name=name,
             subject_types=types,
             kind="passive_dns",
-            integration_id=resources.virustotal[0],
+            integration_id=resources.passive_dns[0],
             value_transform="host",
             hostname_keywords=spec.hostname_keywords,
             max_pages=spec.max_pages,
             pivot_scope=spec.pivot_scope if "domain_list" in types else "shared",
             hop_action=f"{STEP_ACTION_PREFIX}{spec.pivot_step}" if spec.pivot_step else None,
-            hop_opencti=resources.opencti is not None,
+            hop_knowledge=next(iter(resources.knowledge), None),
             action=action,
         )
     if spec.kind == "site_fingerprint":
@@ -800,8 +811,8 @@ def _spec_of(source: SourceDefinition, step_key: str, pivot_key: str | None) -> 
     from app.services.investigation_packs import ACTION_MAP_INFRASTRUCTURE, ACTION_PIVOT_NEIGHBOURS
 
     spec: dict[str, Any] = {"subject_types": list(source.subject_types)}
-    if source.kind == "opencti" and not source.opencti_values and source.subject is None:
-        return {**spec, "kind": "opencti", "name": source.name}
+    if source.kind in KNOWLEDGE_KINDS and not source.lookup_values and source.subject is None:
+        return {**spec, "kind": source.kind, "name": source.name}
     if source.kind == "site_fingerprint":
         return {**spec, "kind": "site_fingerprint", "name": source.name, "fingerprint_set": source.fingerprint_set}
     if source.kind == "http" and REFERENCE_SOURCES.get(source.name) is not None:
@@ -889,7 +900,9 @@ def definition_from_builtin(pack: SourcePack) -> dict[str, Any]:
 
 #: How each kind of source reads in the builder (translated in the frontend catalogs).
 KIND_DESCRIPTIONS = {
-    "opencti": "What the registered OpenCTI already knows, read as the runner.",
+    **{
+        kind: f"What the registered {product_name(kind)} already knows, read as the runner." for kind in KNOWLEDGE_KINDS
+    },
     "passive_dns": "VirusTotal passive DNS, with the runner's own VirusTotal; may pivot into a step.",
     "site_fingerprint": "Fetch the site's home page and test a set of signals.",
     "web_search": "A cited web search, with the runner's search provider.",

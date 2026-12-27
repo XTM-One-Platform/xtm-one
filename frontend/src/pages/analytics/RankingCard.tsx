@@ -6,6 +6,7 @@ import { ChartCard, ChartPlaceholder } from "@/components/ui/charts/chart-card";
 import { RankedBars } from "@/components/ui/charts/ranked-bars";
 import { MaskedCost, COST_DATA_UNAVAILABLE_I18N_KEY } from "@/components/ui/masked-cost";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 
 /** @i18n-keys */
@@ -19,6 +20,8 @@ export interface RankingMetric<T> {
   label: string;
   value: (item: T) => number | null | undefined;
   format: (value: number) => string;
+  /** The unrounded text of a value, in the unit `format` writes. */
+  exact: (value: number) => string;
   /** A sum (cost, traces): each row shows its share of the whole. An average shows none. */
   additive: boolean;
   /** Hidden where the platform masks costs. */
@@ -89,6 +92,8 @@ export function RankingCard<T>({
   }, [items, metric]);
   const total = metric?.additive ? ranked.reduce((sum, entry) => sum + entry.value, 0) : undefined;
   const shown = ranked.slice(0, Number(top));
+  const summaryText = (figure: string) =>
+    t_i18n("{total} across {count, plural, one {# row} other {# rows}}", { total: figure, count: ranked.length });
 
   let body: ReactNode;
   if (isLoading) {
@@ -116,6 +121,7 @@ export function RankingCard<T>({
           active: isItemActive?.(item),
         }))}
         format={metric.format}
+        exact={metric.exact}
         total={total}
         barClassName={barClassName}
         emptyLabel={emptyLabel}
@@ -131,12 +137,9 @@ export function RankingCard<T>({
       isFetching={isFetching && !isLoading}
       className={className}
       summary={
-        metric && total !== undefined && ranked.length > 0
-          ? t_i18n("{total} across {count, plural, one {# row} other {# rows}}", {
-              total: metric.format(total),
-              count: ranked.length,
-            })
-          : undefined
+        metric && total !== undefined && ranked.length > 0 ? (
+          <TruncatedText text={summaryText(metric.format(total))} full={summaryText(metric.exact(total))} className="w-fit max-w-full" />
+        ) : undefined
       }
       actions={
         <>

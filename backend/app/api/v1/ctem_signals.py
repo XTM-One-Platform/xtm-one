@@ -12,6 +12,7 @@ anyone else gets 403 on every route (#2441). The rules are
 
 from __future__ import annotations
 
+import importlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -246,12 +247,16 @@ async def list_ctem_signal_sources(
     from app.models.integration import Integration
     from app.services import ctem_platform_sources as platform_sources
     from app.services.integration_tools import get_integration_public_url
-    from app.services.opencti_trigger_provisioning import legacy_pending
 
     providers = sorted({p for p, _ in platform_sources.PROVISIONED})
-    # Legacy Threat response objects XTM One still holds, per OpenCTI integration (#2627): the
-    # "Remove legacy OpenCTI objects" action shows only while some are left.
-    pending = await legacy_pending(db)
+    # Legacy Threat response objects XTM One still holds, per integration of each provider whose
+    # provisioning module counts them (#2627): the "Remove legacy objects" action shows only while
+    # some are left.
+    legacy_pending: dict[str, dict[str, int]] = {}
+    for (provider, _), spec in platform_sources.PROVISIONED.items():
+        count_legacy = getattr(importlib.import_module(spec.module), "legacy_pending", None)
+        if count_legacy is not None and provider not in legacy_pending:
+            legacy_pending[provider] = await count_legacy(db)
     integrations = (
         (
             await db.execute(
@@ -312,8 +317,8 @@ async def list_ctem_signal_sources(
             others = platform_sources.fleet_objects(configs, provider, str(integration.id))
             item["objects"] = platform_sources.with_shared_events(item.get("objects") or [], others)
             item["fleet_objects"] = others if kind == "listener" else []
-            if provider == "opencti":
-                item["legacy_pending"] = pending.get(str(integration.id), 0)
+            if provider in legacy_pending:
+                item["legacy_pending"] = legacy_pending[provider].get(str(integration.id), 0)
             out.append(item)
     return {"sources": out}
 
@@ -649,6 +654,57 @@ async def remove_ctem_signal_routes(
         )
     await db.commit()
     return {"removed": removed, "routes": await store.list_rows(db, organization_id)}
+
+
+class SourceUseIn(BaseModel):
+    """Use one source on one trigger path, or take it off (#6987)."""
+
+    trigger_path: TriggerPath
+    source_key: str = Field(min_length=3, max_length=140)
+    used: bool
+
+
+@router.post("/routes/use")
+async def set_ctem_signal_source_use(
+    body: SourceUseIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Use a source on a path or take it off (#6987); ``used`` is the state read back after the write.
+
+    422 when the source cannot feed the path or has no connected integration, 409 when the
+    organization profile was saved at the same time.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_path_use as path_use
+    from app.services.audit import log_audit
+    from app.services.organization.profile import StaleRevisionError
+
+    organization_id = await _organization_id(db)
+    try:
+        result = await path_use.set_source_use(
+            db, organization_id, body.trigger_path, body.source_key, body.used, author_user_id=user.id
+        )
+    except path_use.SourceUseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StaleRevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result.added_sources:
+        await _audit_sources(
+            db, user, "create", f"Added {len(result.added_sources)} signal source(s)", result.added_sources
+        )
+    changed = result.added_routes or result.removed_routes
+    if changed:
+        await log_audit(
+            db,
+            user=user,
+            action="create" if result.added_routes else "delete",
+            entity_type="ctem_signal_route",
+            summary=f"{'Added' if result.added_routes else 'Removed'} {len(changed)} signal route(s)",
+            details={"routes": [[r.trigger_path, r.source_key, r.integration_id] for r in changed]},
+        )
+    await db.commit()
+    return {"trigger_path": body.trigger_path, "source_key": body.source_key, "used": result.used}
 
 
 class AddedSourceIn(BaseModel):

@@ -1224,8 +1224,8 @@ def build_workspace_tools(
     about = (
         f"{platform} workspaces are the platform's own named environments that "
         "group a person's conversations, the knowledge bases bound to them and "
-        "the shared state and work items their agents build (not an OpenCTI "
-        "workspace or dashboard)."
+        "the shared state and work items their agents build (not a workspace "
+        "or dashboard of a connected product)."
     )
     definitions = [
         ToolDefinition(

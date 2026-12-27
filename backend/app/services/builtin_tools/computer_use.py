@@ -717,8 +717,8 @@ def build_computer_use_tools(
                 f"{label} captured on runner '{runner.name}' ({att.size} "
                 "bytes, stored byte-for-byte — never re-rendered).",
                 f"- source_file_id: {file_ref.file_id} — pass this id to an "
-                "evidence tool that accepts source_file_id (e.g. Drata "
-                "external evidence upload) to file the EXACT captured bytes.",
+                "evidence tool that accepts source_file_id to file the "
+                "EXACT captured bytes.",
             ]
             if meta.get("sha256"):
                 verified = meta.get("sha256_verified")
@@ -1313,8 +1313,8 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                 "ask the user to describe or verify the capture. The result "
                 "also gives the capture's source_file_id, its SHA-256 "
                 "(hash-verified end to end), and an integrity-sidecar JSON — "
-                "pass those source_file_ids to an evidence tool (e.g. Drata "
-                "external evidence) to file the exact captured bytes."
+                "pass those source_file_ids to an external evidence tool "
+                "to file the exact captured bytes."
             ),
             input_schema={
                 "type": "object",
