@@ -45,6 +45,8 @@ export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly Prof
 
 /** CTEM > Cases > Accepted risks (#6744), and the `?card=` of the card it replaced: a link kept from it opens the page. */
 export const ACCEPTED_RISKS_PATH = "/ctem/cases/accepted-risks";
+/** The same list, on the risks accepted on a case: what a figure that counts accepted cases opens. */
+export const RISKS_ACCEPTED_ON_CASES_PATH = `${ACCEPTED_RISKS_PATH}?ar_f_origin=case`;
 export const ACCEPTED_RISKS_CARD = "accepted_risks";
 
 export function acceptedRiskPath(id: string): string {

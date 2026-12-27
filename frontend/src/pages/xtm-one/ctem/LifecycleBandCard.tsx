@@ -47,7 +47,7 @@ import { MiniTrend } from "./ctem-viz";
 import { CtemScoreTip } from "./CtemScoreTip";
 import { LifecycleHeader } from "./LifecycleHeader";
 import { assessmentBusy } from "./landing-refresh";
-import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
+import { RISKS_ACCEPTED_ON_CASES_PATH } from "@/lib/organization-profile-tabs";
 import { casesListHref } from "./cases-due";
 import { historyWindow, seriesChange } from "./trend-window";
 
@@ -629,7 +629,7 @@ export function LifecycleBandCard({
                 {/* Cases carry no Governance phase: the column counts the risks accepted on them. */}
                 {cases && (
                   <CasesFooter
-                    href={ACCEPTED_RISKS_PATH}
+                    href={RISKS_ACCEPTED_ON_CASES_PATH}
                     text={cases.acceptedRisk === 0
                       ? t_i18n("No accepted risk")
                       : t_i18n("{count, plural, one {# accepted risk} other {# accepted risks}}", { count: cases.acceptedRisk })}

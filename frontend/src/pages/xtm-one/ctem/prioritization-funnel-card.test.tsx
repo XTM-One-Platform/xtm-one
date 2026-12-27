@@ -270,6 +270,8 @@ describe("the cases layer", () => {
     expect(screen.getByRole("link", { name: "Waiting for decision: 2 cases" }).getAttribute("href")).toBe("/ctem/cases?state=waiting_decision");
     expect(screen.getByRole("link", { name: "In work: 3 cases" }).getAttribute("href")).toBe("/ctem/cases?state=open");
     expect(screen.getByTestId("ctem-flow-cases-closed").textContent).toBe("4 resolved, 1 accepted risk");
+    // The figure counts accepted cases: it opens the risks accepted on a case, never those of no case beside them.
+    expect(screen.getByRole("link", { name: "1 accepted risk" }).getAttribute("href")).toBe("/ctem/cases/accepted-risks?ar_f_origin=case");
     expect(screen.getByTestId("ctem-flow-outcome").textContent).toBe("21 issues grouped into 5 open cases");
   });
 

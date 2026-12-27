@@ -53,7 +53,7 @@ import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { cn, safeExternalUrl } from "@/lib/utils";
 import type { CtemFunnel, CtemFunnelLayer } from "@/types";
 
-import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
+import { RISKS_ACCEPTED_ON_CASES_PATH } from "@/lib/organization-profile-tabs";
 import { casesListHref } from "./cases-due";
 import { CASE_STATE_LABEL } from "./cases-shared";
 import {
@@ -782,7 +782,7 @@ export function PrioritizationFunnel({ funnel, variant, openctiUrl, sample = fal
                 {t_i18n("{count, plural, one {# resolved} other {# resolved}}", { count: caseStates.resolved })}
               </Link>
               {", "}
-              <Link to={ACCEPTED_RISKS_PATH} className={cn("text-accent hover:underline", BUTTON_ROLE_FOCUS_RING)} data-flow-mark="" tabIndex={-1}>
+              <Link to={RISKS_ACCEPTED_ON_CASES_PATH} className={cn("text-accent hover:underline", BUTTON_ROLE_FOCUS_RING)} data-flow-mark="" tabIndex={-1}>
                 {t_i18n("{count, plural, one {# accepted risk} other {# accepted risk}}", { count: caseStates.accepted_risk })}
               </Link>
             </p>
