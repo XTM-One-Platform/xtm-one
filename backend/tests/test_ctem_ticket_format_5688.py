@@ -18,7 +18,9 @@ import pytest
 
 from app.core.base_path import public_url
 from app.integrations.providers.jira._common import markdown_to_adf
+from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
 from app.services.organization.profile import TicketingSync
@@ -109,12 +111,12 @@ def test_the_body_has_words_not_codes_and_a_linked_case(provider: str) -> None:
 
 
 def test_steps_are_cut_and_the_case_link_kept_within_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(tk.DESCRIPTION_LIMITS, "servicenow", 1500)
+    monkeypatch.setattr(contract.ticketing_provider("servicenow"), "description_limit", 1500)
     case = _case()
     draft = _draft(case, "servicenow", steps=[f"step {n} " + "x" * 400 for n in range(10)])
     assert len(draft.description) <= 1500
     assert tk.STEPS_CUT_LINE in draft.description and tk.CASE_LINK_TEXT in draft.description
-    assert len(tk.markdown_to_plain(draft.description)) <= len(draft.description)
+    assert len(contract.markdown_to_plain(draft.description)) <= len(draft.description)
 
 
 # --- Rendered per tracker ------------------------------------------------------------
@@ -169,7 +171,7 @@ def test_markdown_to_adf_keeps_mentions_bare_urls_and_code_blocks() -> None:
 
 def test_servicenow_gets_clean_plain_text() -> None:
     case = _case()
-    plain = tk.markdown_to_plain(_draft(case, "servicenow", steps=["Reinstall the sensor"]).description)
+    plain = contract.markdown_to_plain(_draft(case, "servicenow", steps=["Reinstall the sensor"]).description)
     assert "WHY" in plain.split("\n") and "STEPS" in plain.split("\n")
     assert f"{tk.CASE_LINK_TEXT}: {BASE}/ctem/cases/{case.id}" in plain
     assert "**" not in plain and "`" not in plain and "](" not in plain and "##" not in plain
@@ -177,7 +179,7 @@ def test_servicenow_gets_clean_plain_text() -> None:
 
 
 def test_servicenow_adapter_sends_the_plain_body() -> None:
-    adapter = tk.ServiceNowAdapter.__new__(tk.ServiceNowAdapter)
+    adapter = sn_tk.ServiceNowAdapter.__new__(sn_tk.ServiceNowAdapter)
     adapter.table = "incident"
     adapter.group = ""
     case = _case()

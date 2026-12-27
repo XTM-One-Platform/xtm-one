@@ -867,7 +867,7 @@ class TicketingSync(BaseModel):
         return data
 
     #: The Jira issue type, or the ServiceNow table (``incident``, ``change_request`` or ``problem``,
-    #: ``ctem_ticketing.SERVICENOW_TABLES``; another table is refused at save).
+    #: ``TABLES`` of its ``ticketing`` module; another table is refused at save).
     record_type: str = Field(default="", max_length=80)
     #: Labels (Jira) or the category (ServiceNow) every ticket carries.
     labels: list[str] = Field(default_factory=list, max_length=20)

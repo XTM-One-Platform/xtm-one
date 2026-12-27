@@ -55,6 +55,7 @@ from app.integrations.reference_state import (
     register_workflow_run_reader,
 )
 from app.integrations.run_payload_shapers import register_run_payload_shaper
+from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import (
@@ -119,6 +120,8 @@ register_tag_reader("github", read_tag_carrying)
 register_pull_request_ci_reader("github", read_pull_request_ci)
 # The full CI run of a pull request parked on its base's red, run again at the base's green.
 register_full_ci_redispatcher("github", redispatch_full_ci)
+# The tickets of the CTEM cases, as issues.
+register_ticketing("github", f"{__name__}.ticketing")
 
 __all__ = ["GITHUB_API", "GitHubIntegration", "build_tools", "gh_graphql"]
 

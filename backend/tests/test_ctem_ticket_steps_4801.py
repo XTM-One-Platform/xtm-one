@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.servicenow import ticketing as sn_tk
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticketing as tk
 from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession, _case
 
@@ -71,21 +73,21 @@ def test_the_steps_come_in_order_under_the_heading(provider: str) -> None:
 
 def test_no_steps_leaves_the_description_unchanged() -> None:
     case = _case()
-    plain = tk.draft_of(case, SYNC).description
+    plain = tk.draft_of(case, SYNC, provider="jira").description
     assert tk.STEPS_HEADING not in plain
-    assert tk.draft_of(case, SYNC, steps=[]).description == plain
-    assert tk.draft_of(case, SYNC, steps=tk.clean_steps(["", "  "])).description == plain
+    assert tk.draft_of(case, SYNC, steps=[], provider="jira").description == plain
+    assert tk.draft_of(case, SYNC, steps=tk.clean_steps(["", "  "]), provider="jira").description == plain
 
 
 @pytest.mark.parametrize("provider", ["jira", "servicenow"])
 def test_steps_past_the_limit_are_cut_and_the_case_link_kept(provider: str) -> None:
     case = _case()
-    limit = tk.DESCRIPTION_LIMITS[provider]
+    limit = contract.ticketing_provider(provider).description_limit
     long_steps = [f"step {n} " + "x" * 990 for n in range(tk.MAX_STEPS)]
     if provider == "jira":  # 30 steps of 1,000 characters fit in Jira: lower its limit for the test.
         limit = 8000
     with pytest.MonkeyPatch.context() as patch:
-        patch.setitem(tk.DESCRIPTION_LIMITS, provider, limit)
+        patch.setattr(contract.ticketing_provider(provider), "description_limit", limit)
         draft = tk.draft_of(case, SYNC, provider=provider, steps=long_steps, base_url="https://x.example")
     assert len(draft.description) <= limit
     lines = draft.description.splitlines()
@@ -179,7 +181,7 @@ def test_a_pending_entry_without_a_plan_retries_as_before() -> None:
 @pytest.mark.asyncio
 async def test_servicenow_update_leaves_the_description() -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
-    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident")
+    adapter = sn_tk.ServiceNowAdapter("https://sn.example", {}, "incident")
 
     async def _call(method: str, url: str, action: str, **kwargs: Any) -> Any:
         calls.append((method, kwargs))

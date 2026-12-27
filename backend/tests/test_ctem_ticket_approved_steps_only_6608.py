@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import REMEDIATION_KINDS, CtemCase
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from tests.test_ctem_ticket_ownership_6448 import (  # noqa: F401
@@ -79,42 +80,48 @@ def _only_the_steps(text: str) -> bool:
 def test_the_approved_steps_are_the_only_instruction(provider: str) -> None:
     case = _stale()
     draft = tk.draft_of(case, SYNC, provider=provider, base_url=BASE, now=NOW, steps=LOCATE)
-    for text in (draft.description, tk.markdown_to_plain(draft.description)):
+    for text in (draft.description, contract.markdown_to_plain(draft.description)):
         assert _only_the_steps(text) and tk.STEPS_DONE_LINE in text
         assert all(f"{n}. {step}" in text for n, step in enumerate(LOCATE, 1))
 
 
 def test_without_approved_steps_the_fix_and_the_done_condition_stay() -> None:
-    lines = tk.draft_of(_stale(), SYNC, base_url=BASE, now=NOW).description.split("\n")
+    lines = tk.draft_of(_stale(), SYNC, base_url=BASE, now=NOW, provider="jira").description.split("\n")
     at = lines.index(tk.STEPS_SECTION_HEADING)
     assert lines[at + 1 : at + 7] == ["", "**Fix:** Decommission", "", tk.DONE_WHEN_HEADING, "", tk.DONE_WHEN_LINE]
-    versioned = tk.draft_of(_case(remediation_kind="upgrade", fixed_version="3.0.15"), SYNC, now=NOW).description
+    versioned = tk.draft_of(
+        _case(remediation_kind="upgrade", fixed_version="3.0.15"), SYNC, now=NOW, provider="jira"
+    ).description
     assert "**Fix:** Upgrade to `3.0.15`" in versioned and "Target version" not in versioned
 
 
 def test_a_target_version_stays_beside_the_steps() -> None:
     case = _case(remediation_kind="upgrade", fixed_version="3.0.15")
-    text = tk.draft_of(case, SYNC, now=NOW, steps=LOCATE).description
+    text = tk.draft_of(case, SYNC, now=NOW, steps=LOCATE, provider="jira").description
     assert "**Target version:** `3.0.15`" in text and "Fix:" not in text
 
 
 @pytest.mark.parametrize("version", [None, "3.0.15"])
 def test_with_no_room_for_one_step_the_ticket_says_where_they_are(version: str | None) -> None:
     case = _stale(fixed_version=version)
-    limit = tk.DESCRIPTION_LIMITS["servicenow"]
+    limit = contract.ticketing_provider("servicenow").description_limit
     bare = len(tk.draft_of(case, SYNC, provider="servicenow", base_url=BASE, now=NOW).description)
     # The assets fill the whole description.
     assets = (["a" * (limit - bare - len(tk.ASSETS_SECTION_HEADING) - 6)], 0)
     draft = tk.draft_of(case, SYNC, provider="servicenow", base_url=BASE, now=NOW, steps=LOCATE, assets=assets)
     lines = draft.description.split("\n")
     assert tk.STEPS_ON_CASE_LINE in lines and tk.STEPS_DONE_LINE in lines and tk.STEPS_HEADING not in lines
-    assert _only_the_steps(draft.description) and len(tk.markdown_to_plain(draft.description)) <= limit
+    assert _only_the_steps(draft.description) and len(contract.markdown_to_plain(draft.description)) <= limit
 
 
 def test_steps_cut_in_the_middle_leave_a_true_done_condition() -> None:
     steps = [f"step {n} " + "x" * 600 for n in range(20)]
     text = tk.draft_of(_stale(), SYNC, provider="servicenow", base_url=BASE, now=NOW, steps=steps).description
-    assert len(text) <= tk.DESCRIPTION_LIMITS["servicenow"] and "1. step 0" in text and "20. step" not in text
+    assert (
+        len(text) <= contract.ticketing_provider("servicenow").description_limit
+        and "1. step 0" in text
+        and "20. step" not in text
+    )
     assert tk.STEPS_CUT_LINE in text and tk.STEPS_DONE_LINE in text and _only_the_steps(text)
 
 
@@ -134,7 +141,7 @@ def test_a_shared_ticket_with_no_room_for_steps_names_the_case() -> None:
     plans = {c.id: LOCATE for c in cases}
     draft = tk.shared_draft(cases, SYNC, correlation="xtm-ctem-abc", provider="servicenow", now=NOW, plans=plans)
     assert tk.STEPS_ON_CASE_LINE in draft.description and _only_the_steps(draft.description)
-    assert len(draft.description) <= tk.DESCRIPTION_LIMITS["servicenow"]
+    assert len(draft.description) <= contract.ticketing_provider("servicenow").description_limit
 
 
 # --- What the sync recognises as its own -----------------------------------------------------
@@ -144,10 +151,10 @@ def test_a_shared_ticket_with_no_room_for_steps_names_the_case() -> None:
 @pytest.mark.parametrize("version", [None, "1.2.3"])
 def test_every_kind_of_fix_line_is_the_sync_s_own(kind: str, version: str | None) -> None:
     case = _case(remediation_kind=kind, fixed_version=version)
-    new = tk.draft_of(case, SYNC, now=NOW, steps=LOCATE).description
+    new = tk.draft_of(case, SYNC, now=NOW, steps=LOCATE, provider="jira").description
     for old in (_before_6608(new, case), f"Fix: {kind}" + (f" to {version}" if version else "")):
         assert ownership.dropped_lines(old, new) == []
-        assert ownership.dropped_lines(tk.markdown_to_plain(old), new) == []
+        assert ownership.dropped_lines(contract.markdown_to_plain(old), new) == []
 
 
 def test_the_new_sentences_are_the_sync_s_own_and_other_words_are_not() -> None:
