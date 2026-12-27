@@ -320,6 +320,18 @@ async def test_get_issue_formats_detail(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_get_issue_reads_a_mapping_whose_framework_is_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = {"id": "r1", "securitySubCategories": [{"title": "3.1", "category": {"name": "Access", "framework": None}}]}
+    issue = {"id": "issue-1", "severity": "HIGH", "status": "OPEN", "sourceRule": rule}
+    executor, _ = _build(monkeypatch, [{"data": {"issue": issue}}])
+
+    result = await executor.execute_tool(ToolCall(id="c1", name="get_wiz_issue", arguments={"issue_id": "issue-1"}))
+
+    assert not result.is_error, result.content
+    assert "? > Access > 3.1" in str(result.content)
+
+
+@pytest.mark.asyncio
 async def test_get_issue_not_found(monkeypatch):
     executor, _ = _build(monkeypatch, [{"data": {"issue": None}}])
     result = await executor.execute_tool(ToolCall(id="c1", name="get_wiz_issue", arguments={"issue_id": "nope"}))

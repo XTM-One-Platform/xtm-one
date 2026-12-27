@@ -506,7 +506,7 @@ def _serialize_dashcard(dc: dict[str, Any]) -> dict[str, Any]:
     """
     return {
         "id": dc.get("id"),
-        "card_id": dc.get("card_id") or dc.get("card", {}).get("id"),
+        "card_id": dc.get("card_id") or (dc.get("card") or {}).get("id"),
         "row": dc.get("row", 0),
         "col": dc.get("col", 0),
         "size_x": dc.get("size_x", 6),
@@ -1537,7 +1537,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             lines.append("")
             lines.append("Cards:")
             for card in cards:
-                c = card.get("card", {})
+                c = card.get("card") or {}
                 if c.get("name"):
                     tab_name = ""
                     if card.get("dashboard_tab_id") and tabs:

@@ -770,7 +770,7 @@ def register(
                 )
                 if sa_err:
                     return sa_err
-                sa_data = ((sa_resp.json() if sa_resp else {}) or {}).get("data", {})
+                sa_data = ((sa_resp.json() if sa_resp else {}) or {}).get("data") or {}
                 sa = (sa_data.get("repository") or {}).get("suggestedActors", {})
                 for node in sa.get("nodes", []):
                     login = node.get("login") or ""
@@ -808,7 +808,7 @@ def register(
             )
             if iq_err:
                 return iq_err
-            iq_data = ((iq_resp.json() if iq_resp else {}) or {}).get("data", {}).get("repository") or {}
+            iq_data = (((iq_resp.json() if iq_resp else {}) or {}).get("data") or {}).get("repository") or {}
             repo_id = iq_data.get("id")
             issue_obj = iq_data.get("issue") or {}
             issue_id = issue_obj.get("id")

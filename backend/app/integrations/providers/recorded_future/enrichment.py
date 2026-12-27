@@ -243,7 +243,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     def _format_triage_result(item: dict[str, Any]) -> str:
         entity = item.get("entity") or {}
         verdict = item.get("verdict")
-        score = item.get("score", item.get("risk", {}).get("score", "?"))
+        score = item.get("score", (item.get("risk") or {}).get("score", "?"))
         # Distinguish a definitive clean (verdict False) from a missing/null
         # verdict (unknown) - never assert "clean" when the API omitted the
         # verdict, which would be misleading in an allow/block decision.

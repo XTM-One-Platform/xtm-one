@@ -428,7 +428,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             return (
                 f"Badge issued successfully!\n"
                 f"Badge ID: {b.get('id', 'N/A')}\n"
-                f"Template: {b.get('badge_template', {}).get('name', 'N/A')}\n"
+                f"Template: {(b.get('badge_template') or {}).get('name', 'N/A')}\n"
                 f"Issued To: {b.get('issued_to', 'N/A')} ({b.get('recipient_email', 'N/A')})\n"
                 f"State: {b.get('state', 'N/A')}\n"
                 f"Accept URL: {b.get('accept_badge_url', 'N/A')}"
@@ -504,7 +504,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             return (
                 f"Badge replaced successfully!\n"
                 f"New Badge ID: {b.get('id', 'N/A')}\n"
-                f"Template: {b.get('badge_template', {}).get('name', 'N/A')}\n"
+                f"Template: {(b.get('badge_template') or {}).get('name', 'N/A')}\n"
                 f"Issued To: {b.get('issued_to', 'N/A')} ({b.get('recipient_email', 'N/A')})\n"
                 f"State: {b.get('state', 'N/A')}"
             )
