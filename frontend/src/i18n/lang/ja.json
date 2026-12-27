@@ -25262,6 +25262,7 @@
   "A check by {source} failed without naming which asset is exposed": "{source} の確認は不合格でしたが、露出している資産は特定されていません",
   "A check by {source} found it not exposed": "{source} の確認で露出なしと判定されました",
   "A check by {source} no longer finds the exposure": "{source} の確認で露出は検出されなくなりました",
+  "A check by {source} no longer found the exposure on {date}. The inventory reads {running}, and no date says which is newer: not proven fixed": "{source} の {date} の確認で露出は検出されなくなりました。インベントリの値は {running} ですが、どちらが新しいかを示す日付がなく、修正は確認されていません",
   "A check by {source} proved a mitigation, not the permanent fix": "{source} の確認で証明されたのは緩和策であり、恒久的な修正ではありません",
   "A check by {source} proved the exposure": "{source} の確認で露出が証明されました",
   "A test by {source} failed on this asset": "{source} のテストがこの資産で不合格でした",
