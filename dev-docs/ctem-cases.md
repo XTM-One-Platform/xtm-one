@@ -157,6 +157,12 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+**A former name keeps the computer it leads to (#6773).** A name that leads to one asset only and is not the name the
+asset shows decides that asset, as a device id does: the issue carries its `asset_ids`, so the row is never looked up
+again by a name another asset shows too. Two such computers of one name are two rows, whatever the order of the
+issues. The close pass and the ticket name them the same way (`signal_names(former=True)`). A shared name with no
+other clue stays ambiguous.
+
 `split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
 cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
 open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
@@ -692,7 +698,9 @@ The case read also carries `affected_assets` (`ctem_case_versions.assets_for_cas
 `asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it; #4417: a
 name several inventory assets carry gets `ambiguous: true` and `inventory_matches` (the count), no `asset_id`
 and no guess, reads "Several matches" (the count in its tooltip), never "Not in the inventory", and is left off the
-case-level `assets_not_in_inventory`, computed at read time):
+case-level `assets_not_in_inventory`, computed at read time; #6705: on an upgrade or patch case such a row keeps
+the versions read on its assets, with the worst status: never `fixed` while one asset of that name is not read. A
+name the case settles, by the device id of a signal or by another of its names, stays one row on that asset):
 one row per asset the caller's visible issues name (restricted rows and signal
 rows add none), names folded on case and spaces, with `issue_count`,
 `open_issue_count`, `kev` and `max_cvss`, the most exposed first, at most 500
@@ -2038,8 +2046,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (a multi-product advisory: Edge and Chrome) resolves each row's
   `fixed_version` from the product its running version names
   (`product_fix_keys`, `fix_of_reading`: the plain name of a qualified
-  advisory product included; longest name wins; `patch_read_plan` reads a product the case
-  names against the one fixed product whose name it carries), and a conclusive retest
+  advisory product and the names of a product that follows its builds, such as
+  Edge WebView2 Runtime, included; longest name wins), and a conclusive retest
   is compared with the fix of the product it read; a row whose product carries
   no fix is `fix_unknown`, never compared with another product's fix. A member
   the inventory holds no reading of, but whose source names the version it runs
@@ -2074,14 +2082,11 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   the source gave, not the displayed label. An issue settles on a fix below the running
   versions (`ctem_cases.fixed_below_running`) under the same rule. Every fix of one
   `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry per CVE.
-- Names of an operating system (#6694, #6721, #6750): `services/inventory/systems.py` holds
-  the one table of the names a source writes an `os_family` under, and every system
-  follows one rule. `macOS`, `mac_os` and `Apple Mac OS X` are one product (`bare`), a
-  label naming a release (`macOS 26`) keeps to the devices on it, and any other word
-  names another product (`macOS Server`, `Windows Defender`, `macOS Tahoe` with no
-  number). A name two publishers use (`iOS`) is read behind its own publisher or in a CPE.
-  The fix of a device numbered by builds is found by its build under any name of the same
-  release (`same`: `Windows` is every release, a server is never a client).
+- Names of an operating system (#6694, #6721): `macOS`, `mac_os` and `Apple Mac OS X`
+  are one product (`names_macos_alone`), a label naming a release (`macOS 26`) keeps to
+  that line and `macOS Server` is another product. The fix of a Windows device is found
+  by its build under any name of the same Windows (`same_windows`: `Windows` is every
+  release, a server is never a client).
 - No fix for the line (#6721): a finding its source closed settles the device only when
   it runs a higher build of the same line than the one the finding names (`moved_past`),
   on the table and in the close pass; devices that share a name are each read on their

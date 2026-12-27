@@ -131,7 +131,7 @@ def member_verdict(
     *seen* maps an asset id to the source and time that saw it last, *live* holds the asset ids
     a live record of the same device keeps (#5625).
     """
-    from app.services.ctem_case_versions import system_reading
+    from app.services.ctem_case_versions import windows_reading
 
     name = str(row.get("name") or "")
     asset_id = str(row.get("asset_id") or "")
@@ -139,12 +139,18 @@ def member_verdict(
     days = (now - last[1]).days if last else None
     seen_text = f"last seen {last[1]:%Y-%m-%d} by {last[0]} ({days} days)" if last else "last seen unknown"
     tail = f"; signal {signal_id}" if signal_id else ""
-    if not asset_id or not row.get("in_inventory"):
+    # #6705: a name several assets carry, read on the fix on every one of them.
+    every_one = bool(row.get("ambiguous")) and not asset_id and row.get("status") == "fixed"
+    if not every_one and (not asset_id or not row.get("in_inventory")):
         return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
     # #6302: a source that still reports the finding open on the asset outweighs every inventory read.
     open_at = str(row.get("open_at_source") or "")
     if open_at:
         return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}")
+    if every_one:
+        # No date: the last contact of each asset is not read here, so it never answers a hold of the close.
+        line = f"{name}: not affected, every inventory asset of this name is on the fix{tail}"
+        return Verdict(name, NOT_AFFECTED, line, on_fix=True)
     signal_version = str(row.get("signal_version") or "")
     # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
     # product running is exposed, never not affected (the disagreement counts as doubt).
@@ -164,16 +170,16 @@ def member_verdict(
         newest = _aware((row.get("version_reading") or {}).get("synced_at"))
         if newest and contact:
             newest = min(newest, contact)
-        builds = tuple(b for v in row.get("versions") or () if (b := system_reading(v)[1]))
+        builds = tuple(b for v in row.get("versions") or () if (b := windows_reading(v)[1]))
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, read_at, source_fixed, builds, newest)
-    # #6721: the device runs a system build the case holds no fix for. Its source's word alone never settles it: only
+    # #6721: the device runs a Windows build the case holds no fix for. Its source's word alone never settles it: only
     # a build above the one the finding was closed on does (the rule of the case's table, ``moved_past``).
     if row.get("moved_past") and not row.get("affected_no_fix"):
         line = f"{name}: not affected, runs a build above the one its source closed the finding on; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id)
     # #6688: every finding of the member is on a record its EDR replaced, and the current one settles it. #6757: never
     # while a product the gate proved affected has no fix on the case.
-    settled = row.get("settled_by_current") if not (build_gap(row) or row.get("affected_no_fix")) else None
+    settled = row.get("settled_by_current") if not (windows_gap(row) or row.get("affected_no_fix")) else None
     if settled and status != "below_fixed":
         line = f"{name}: not affected, {settled[0]} no longer finds it on the current record; {seen_text}{tail}"
         return Verdict(name, NOT_AFFECTED, line, asset_id, True, _aware(settled[1]))
@@ -188,11 +194,11 @@ def member_verdict(
     return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}", never_read=never_read)
 
 
-def build_gap(row: Mapping[str, Any]) -> bool:
-    """Whether a build places the member's system and no fix of the case is on its line (pure, #6721)."""
-    from app.services.ctem_case_versions import placed_by_build
+def windows_gap(row: Mapping[str, Any]) -> bool:
+    """Whether the inventory reads Windows on the member and no fix of the case is on its build line (pure, #6721)."""
+    from app.services.ctem_case_versions import windows_reading
 
-    return row.get("status") == "not_comparable" and any(placed_by_build(v) for v in row.get("versions") or ())
+    return row.get("status") == "not_comparable" and any(windows_reading(v)[0] for v in row.get("versions") or ())
 
 
 def unweighed_hosts(events: Iterable[Any], verdicts: Iterable[Verdict]) -> list[str]:
@@ -445,10 +451,10 @@ async def read_case_rows(
 
 
 async def _names_of(db: AsyncSession, case: Any, signals: list[Any]) -> SignalNames:
-    """The names of the case's *signals* (#6688); raises when a device cannot be told: nothing closes on a guess."""
+    """The names of the case's *signals* (#6688, #6773); raises when a device cannot be told: nothing closes on a guess."""
     from app.services.ctem_case_signal_devices import signal_names
 
-    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True)
+    return await signal_names(db, getattr(case, "organization_id", None), signals, strict=True, former=True)
 
 
 def _given(signal: Any, named: SignalNames | None) -> Iterable[str]:
@@ -582,7 +588,7 @@ async def _open_at_source(
 async def _moved_past(
     db: AsyncSession, case: Any, signals: list[Any], rows: list[dict[str, Any]], named: SignalNames | None = None
 ) -> set[str]:
-    """#6721: the asset keys of the members on a build line without a fix whose device left the closed build.
+    """#6721: the asset keys of the members on a Windows build line without a fix whose device left the closed build.
 
     The findings behind the member's own signals are read, only when a member is in that case
     (``ctem_version_verdict.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
@@ -590,14 +596,14 @@ async def _moved_past(
     """
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
-    from app.services.ctem_case_versions import system_reading
+    from app.services.ctem_case_versions import windows_reading
     from app.services.ctem_version_verdict import moved_past
     from app.services.exposure_findings import of_signals
 
     builds = {
-        asset_key(row.get("name")): [system_reading(v)[1] for v in row.get("versions") or () if system_reading(v)[0]]
+        asset_key(row.get("name")): [windows_reading(v)[1] for v in row.get("versions") or () if windows_reading(v)[0]]
         for row in rows
-        if build_gap(row)
+        if windows_gap(row)
     }
     organization_id = getattr(case, "organization_id", None)
     if not builds or organization_id is None:
