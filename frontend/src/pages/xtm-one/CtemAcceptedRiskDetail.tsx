@@ -152,7 +152,7 @@ function HeldSignalsTable({ riskId }: { riskId: string }) {
   const columns: DataTableColumn<HeldSignal>[] = [
     { key: "subject_ref", header: "Signal", cell: (s) => <TruncatedText text={s.subject_ref} className="font-medium" />, sortValue: (s) => s.subject_ref, csv: (s) => s.subject_ref },
     { key: "subject_kind", header: "Type of subject", hideable: true, width: 176, cell: kind, sortValue: (s) => s.subject_kind, csv: kind },
-    { key: "last_seen_at", header: "Last seen", hideable: true, width: 176, cell: (s) => <DateTimeCell value={s.last_seen_at} />, sortValue: (s) => s.last_seen_at, firstSort: "desc", csv: (s) => s.last_seen_at ?? "" },
+    { key: "last_seen_at", header: "Last seen", hideable: true, width: 216, cell: (s) => <DateTimeCell value={s.last_seen_at} />, sortValue: (s) => s.last_seen_at, firstSort: "desc", csv: (s) => s.last_seen_at ?? "" },
   ];
   return (
     <DataTable
