@@ -15,10 +15,12 @@ import asyncio
 import logging
 import uuid
 from types import MappingProxyType, SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.integrations.providers.opencrq as opencrq
 import app.services.integration_tools as integration_tools
@@ -394,9 +396,12 @@ class _Session:
         return _Savepoint()
 
 
+_DB = cast("AsyncSession", _Session())
+
+
 async def test_an_integration_no_registration_owns_is_given_the_probe(monkeypatch):
     monkeypatch.setattr(platform_identity, "platform_for_integration", AsyncMock(return_value=None))
-    assert await opencrq_build._manifest(_Session(), "integration-1") is PROBE
+    assert await opencrq_build._manifest(_DB, "integration-1") is PROBE
 
 
 async def test_a_registered_integration_is_given_the_manifest_its_registration_holds(monkeypatch):
@@ -405,7 +410,7 @@ async def test_a_registered_integration_is_given_the_manifest_its_registration_h
     held = AsyncMock(return_value=stored)
     monkeypatch.setattr(platform_identity, "platform_for_integration", owner)
     monkeypatch.setattr(platform_identity, "registered_procedure_manifest", held)
-    assert await opencrq_build._manifest(_Session(), "integration-1") is stored
+    assert await opencrq_build._manifest(_DB, "integration-1") is stored
     owner.assert_awaited_once()
     assert held.await_args.args[1] is owner.return_value
 
@@ -416,7 +421,7 @@ async def test_a_registered_integration_whose_manifest_decides_nothing_fails_ope
         platform_identity, "platform_for_integration", AsyncMock(return_value=SimpleNamespace(platform_identifier="p"))
     )
     monkeypatch.setattr(platform_identity, "registered_procedure_manifest", AsyncMock(return_value=None))
-    assert await opencrq_build._manifest(_Session(), "integration-1") is None
+    assert await opencrq_build._manifest(_DB, "integration-1") is None
 
 
 async def test_a_manifest_that_cannot_be_read_leaves_the_probe_to_the_first_call(monkeypatch):
@@ -426,12 +431,12 @@ async def test_a_manifest_that_cannot_be_read_leaves_the_probe_to_the_first_call
     monkeypatch.setattr(
         platform_identity, "registered_procedure_manifest", AsyncMock(side_effect=RuntimeError("db down"))
     )
-    assert await opencrq_build._manifest(_Session(), "integration-1") is PROBE
+    assert await opencrq_build._manifest(_DB, "integration-1") is PROBE
 
 
 async def test_a_registration_that_cannot_be_read_leaves_the_probe_to_the_first_call(monkeypatch):
     monkeypatch.setattr(platform_identity, "platform_for_integration", AsyncMock(side_effect=RuntimeError("db down")))
-    assert await opencrq_build._manifest(_Session(), "integration-1") is PROBE
+    assert await opencrq_build._manifest(_DB, "integration-1") is PROBE
 
 
 # --- the probe, at call time ----------------------------------------------------------

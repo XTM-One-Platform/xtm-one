@@ -89,7 +89,9 @@ BOUND_READS: dict[str, str] = {
         "same as _try_inline_refresh: the back-off digest of that row's ciphertext; never decrypted"
     ),
     "services/integration_tools.py:_needs_proactive_refresh": ("predicate over the build's rows"),
-    "integrations/providers/entra_delegated_tokens.py:acquire_sharepoint_token": ("closure the build creates for a binding it resolves"),
+    "integrations/providers/entra_delegated_tokens.py:acquire_sharepoint_token": (
+        "closure the build creates for a binding it resolves"
+    ),
     "integrations/providers/entra_delegated_tokens.py:acquire_delegated_token": (
         "closure the build creates for a binding it resolves"
     ),

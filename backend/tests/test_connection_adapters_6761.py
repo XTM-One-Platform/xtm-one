@@ -239,9 +239,7 @@ def _build(**changes: Any) -> ToolBuild:
         ),
     ],
 )
-async def test_what_a_provider_s_builder_takes(
-    provider: str, changes: dict[str, Any], names: set[str]
-) -> None:
+async def test_what_a_provider_s_builder_takes(provider: str, changes: dict[str, Any], names: set[str]) -> None:
     options = await _options(provider, _build(**changes))
     assert options is not None
     assert set(options) == names

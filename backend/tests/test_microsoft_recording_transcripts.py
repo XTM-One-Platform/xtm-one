@@ -701,7 +701,9 @@ async def test_sharepoint_token_is_minted_for_the_onedrive_host(monkeypatch):
 
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
     monkeypatch.setattr(entra_delegated_tokens, "load_token_holder", _holder)
-    monkeypatch.setattr(entra_delegated_tokens, "decrypt_value", {"cid": "client-id", "rt": "refresh-token"}.__getitem__)
+    monkeypatch.setattr(
+        entra_delegated_tokens, "decrypt_value", {"cid": "client-id", "rt": "refresh-token"}.__getitem__
+    )
     monkeypatch.setattr(entra_delegated_tokens, "reveal_field", _reveal)
     monkeypatch.setattr(entra_delegated_tokens, "integration_of", lambda integration: integration)
     monkeypatch.setattr(entra_delegated_tokens, "egress_client", _TokenEndpoint())
