@@ -165,3 +165,113 @@ async def test_an_alert_without_times_says_so_and_prints_no_resolution(routes):
 
     assert "Created: not returned by Defender | Last update: not returned by Defender" in out
     assert "Resolved:" not in out
+
+
+def _evidence(kind: str, **properties: Any) -> dict[str, Any]:
+    return {
+        "@odata.type": f"#microsoft.graph.security.{kind}",
+        "createdDateTime": "2026-12-14T09:30:00Z",
+        "verdict": "suspicious",
+        **properties,
+    }
+
+
+DEVICE = _evidence("deviceEvidence", deviceDnsName="desktop-01.contoso.com")
+
+
+async def _alert_with(routes: dict[tuple[str, str], Any], *evidence: dict[str, Any]) -> str:
+    routes[(GRAPH, "/v1.0/security/alerts_v2/da3")] = {
+        "id": "da3",
+        "title": "Credential theft tool",
+        "severity": "high",
+        "status": "new",
+        "evidence": list(evidence),
+    }
+    out = await _run("get_defender_alert", alert_id="da3")
+    assert "Alert: Credential theft tool (id: da3)" in out
+    assert "high" in out
+    assert f"Evidence ({len(evidence)}):" in out
+    return out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row", "printed"),
+    [
+        (
+            _evidence("processEvidence", userAccount=None, imageFile={"fileName": None, "sha256": "ab" * 32}),
+            f"[processEvidence] imageFile.sha256: {'ab' * 32}",
+        ),
+        (
+            _evidence("processEvidence", imageFile=None, userAccount={"accountName": "svc-build"}),
+            "[processEvidence] svc-build",
+        ),
+        (
+            _evidence("processEvidence", imageFile=None, userAccount=None, processId=4242),
+            "[processEvidence] processId: 4242",
+        ),
+        (
+            _evidence("fileEvidence", fileDetails=None, mdeDeviceId="dev-1"),
+            "[fileEvidence] mdeDeviceId: dev-1",
+        ),
+    ],
+)
+async def test_evidence_with_a_null_object_leaves_the_alert_readable(
+    routes: dict[tuple[str, str], Any], row: dict[str, Any], printed: str
+) -> None:
+    """A null file, process image or account read as absent; the other rows stay (#6803)."""
+    out = await _alert_with(routes, row, DEVICE)
+
+    assert f"  {printed} — verdict: suspicious" in out
+    assert "  [deviceEvidence] desktop-01.contoso.com — verdict: suspicious" in out
+
+
+@pytest.mark.asyncio
+async def test_an_evidence_row_without_identifier_names_its_properties_not_their_values(
+    routes: dict[tuple[str, str], Any],
+) -> None:
+    out = await _alert_with(
+        routes,
+        _evidence("processEvidence", imageFile=None, userAccount=None, processCommandLine="tool /p hunter2"),
+    )
+
+    assert (
+        "[processEvidence] no identifier returned by Defender (properties set: createdDateTime, processCommandLine)"
+    ) in out
+    assert "hunter2" not in out
+
+
+@pytest.mark.asyncio
+async def test_evidence_that_already_read_prints_the_same_rows(routes: dict[tuple[str, str], Any]) -> None:
+    out = await _alert_with(
+        routes,
+        _evidence("fileEvidence", fileDetails={"fileName": "a.exe", "sha256": "ab" * 32}),
+        _evidence("processEvidence", imageFile={"fileName": "b.exe"}, userAccount=None),
+        _evidence("ipEvidence", ipAddress="192.0.2.1"),
+        _evidence("urlEvidence", url="https://example.com/x"),
+        _evidence("userEvidence", userAccount={"accountName": "jdoe"}),
+        DEVICE,
+    )
+
+    assert out.split("Evidence (6):\n")[1].splitlines() == [
+        "  [fileEvidence] a.exe — verdict: suspicious",
+        "  [processEvidence] b.exe — verdict: suspicious",
+        "  [ipEvidence] 192.0.2.1 — verdict: suspicious",
+        "  [urlEvidence] https://example.com/x — verdict: suspicious",
+        "  [userEvidence] jdoe — verdict: suspicious",
+        "  [deviceEvidence] desktop-01.contoso.com — verdict: suspicious",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "last"), [(30, None), (34, "  ... and 4 more not listed")])
+async def test_a_long_evidence_list_says_how_many_rows_are_not_listed(
+    routes: dict[tuple[str, str], Any], count: int, last: str | None
+) -> None:
+    out = await _alert_with(routes, *([DEVICE] * count))
+
+    assert out.count("[deviceEvidence]") == 30
+    if last:
+        assert out.splitlines()[-1] == last
+    else:
+        assert "not listed" not in out
