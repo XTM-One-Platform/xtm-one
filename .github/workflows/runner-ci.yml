@@ -58,7 +58,7 @@ jobs:
 
       - name: Restore cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -107,7 +107,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         timeout-minutes: 10
         continue-on-error: true
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -190,7 +190,7 @@ jobs:
 
       - name: Restore cargo cache
         id: cargo-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -242,7 +242,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         timeout-minutes: 10
         continue-on-error: true
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -275,7 +275,7 @@ jobs:
       # The build job's windows/x64 cache, restored and never saved: the
       # repository's cache is already at its size limit.
       - name: Restore cargo cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -361,7 +361,7 @@ jobs:
       # The build job's cache for this architecture, restored and never saved:
       # the repository's cache is already at its size limit.
       - name: Restore cargo cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index/

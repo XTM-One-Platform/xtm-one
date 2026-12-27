@@ -559,7 +559,7 @@ jobs:
 
       - name: Restore the apt packages
         id: apt-restore
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/apt-archives
           key: ${{ steps.apt-cache.outputs.key }}
@@ -648,7 +648,7 @@ jobs:
 
       - name: Save the apt packages
         if: github.ref == 'refs/heads/main' && steps.apt-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/apt-archives
           key: ${{ steps.apt-cache.outputs.key }}

@@ -378,7 +378,7 @@ jobs:
       # Browser tool jobs' apt packages among them.
       - name: Restore Yarn dependencies
         id: yarn-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.yarn-cache-dir.outputs.dir }}
           key: ${{ runner.os }}-yarn-${{ hashFiles('frontend/yarn.lock') }}
@@ -391,14 +391,14 @@ jobs:
 
       - name: Save Yarn dependencies
         if: github.ref == 'refs/heads/main' && steps.yarn-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.yarn-cache-dir.outputs.dir }}
           key: ${{ runner.os }}-yarn-${{ hashFiles('frontend/yarn.lock') }}
 
       - name: Restore Playwright browsers
         id: playwright-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/yarn.lock') }}
@@ -429,7 +429,7 @@ jobs:
 
       - name: Save Playwright browsers
         if: github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/yarn.lock') }}

@@ -80,7 +80,7 @@ jobs:
         run: echo "prefix=docs-git-committers-${{ hashFiles('docs/mkdocs.yml', 'docs/uv.lock') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
       - name: Restore page contributors cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: docs/.cache/plugin/git-committers
           key: ${{ steps.contributors-cache.outputs.prefix }}-${{ github.run_id }}
@@ -111,7 +111,7 @@ jobs:
       # plugin writes it before --strict aborts, partial lists included.
       - name: Save page contributors cache
         if: steps.build.outputs.contributors == 'complete'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: docs/.cache/plugin/git-committers
           key: ${{ steps.contributors-cache.outputs.prefix }}-${{ github.run_id }}
