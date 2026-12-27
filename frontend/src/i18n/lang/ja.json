@@ -25013,7 +25013,7 @@
   "Last refresh failed: sign in to {modules} once, then regenerate.": "前回の更新に失敗しました。{modules} に一度サインインしてから再生成してください。",
   "The last refresh could not assess this stage: your account lacks a permission in {modules}. Ask an administrator. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} でアカウントに権限が不足しています。管理者に依頼してください。前回の評価を表示しています。",
   "The last refresh could not assess this stage: sign in to {modules} once, then regenerate. Showing the previous assessment.": "前回の更新ではこのステージを評価できませんでした。{modules} に一度サインインしてから再生成してください。前回の評価を表示しています。",
-  "Events recorded on a trigger path in the last 30 days from this source, as on the Overview. One finding seen again can record several signals; a finding no trigger path takes records none.": "このソースから過去 30 日間にトリガーパスで記録されたイベント (概要と同じ)。再度検出された検出事項は複数のシグナルを記録することがあり、どのトリガーパスも扱わない検出事項はシグナルを記録しません。",
+  "Events recorded on a trigger path in the last 30 days from this source, as on the Overview. One finding seen again can record several signals; a finding no trigger path takes records none. A signal several sources saw counts for each of them, so the rows can add up to more than the total on the Overview.": "このソースから過去 30 日間にトリガーパスで記録されたイベント (概要と同じ)。再度検出された検出事項は複数のシグナルを記録することがあり、どのトリガーパスも扱わない検出事項はシグナルを記録しません。複数のソースが検出したシグナルはそれぞれのソースで数えるため、行の合計が概要の合計を上回ることがあります。",
   "When this source last recorded a signal. A dash: none in the last 30 days.": "このソースが最後にシグナルを記録した日時。ダッシュ: 過去 30 日間にシグナルなし。",
   "Open findings this source read in the last 30 days, each counted once however often it is read again.": "このソースが過去 30 日間に読み取った未解決の検出事項。再読み取りの回数にかかわらず 1 件として数えます。",
   "When this source last read an open finding. A dash: none in the last 30 days.": "このソースが最後に未解決の検出事項を読み取った日時。ダッシュ: 過去 30 日間になし。",
