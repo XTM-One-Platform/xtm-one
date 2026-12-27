@@ -45,7 +45,7 @@
     "d3-geo": "3.1.2",
     "dagre": "0.8.5",
     "dompurify": "3.5.1",
-    "lucide-react": "0.577.0",
+    "lucide-react": "1.96.0",
     "mermaid": "11.17.2",
     "react": "19.2.6",
     "react-diff-viewer-continued": "4.4.0",
