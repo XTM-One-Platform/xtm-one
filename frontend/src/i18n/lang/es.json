@@ -25621,5 +25621,11 @@
   "The NodeZero read finds a weakness with proof of exploitation on an asset": "La lectura de NodeZero encuentra una debilidad con prueba de explotación en un activo",
   "The NodeZero read finds a weakness without proof of exploitation on an asset": "La lectura de NodeZero encuentra una debilidad sin prueba de explotación en un activo",
   "The Picus read finds a simulated attack that reached its objective on an asset": "La lectura de Picus encuentra un ataque simulado que alcanzó su objetivo en un activo",
-  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "La lectura de Picus encuentra un ataque que antes se detenía y ya no, o una puntuación de prevención que ha bajado"
+  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "La lectura de Picus encuentra un ataque que antes se detenía y ya no, o una puntuación de prevención que ha bajado",
+  "Re-test result received": "Resultado de la nueva prueba recibido",
+  "Start not confirmed": "Inicio no confirmado",
+  "{count, plural, =0 {Planned on no asset ({where})} one {Planned on # asset ({where})} other {Planned on # assets ({where})}}": "{count, plural, =0 {Previsto en ningún activo ({where})} one {Previsto en # activo ({where})} other {Previsto en # activos ({where})}}",
+  "{count, plural, =0 {Planned on no asset} one {Planned on # asset} other {Planned on # assets}}": "{count, plural, =0 {Previsto en ningún activo} one {Previsto en # activo} other {Previsto en # activos}}",
+  "{count, plural, =0 {Runs on no asset ({where})} one {Runs on # asset ({where})} other {Runs on # assets ({where})}}": "{count, plural, =0 {En curso en ningún activo ({where})} one {En curso en # activo ({where})} other {En curso en # activos ({where})}}",
+  "{count, plural, =0 {Runs on no asset} one {Runs on # asset} other {Runs on # assets}}": "{count, plural, =0 {En curso en ningún activo} one {En curso en # activo} other {En curso en # activos}}"
 }
