@@ -834,9 +834,11 @@ except:
   # The tool contract, provider-agnostic: every integration provider and the
   # Platform MCP Servers build their tools on it.
   - backend/app/tools/base.py
+  - backend/app/tools/effects.py
   # The read/write classifier of tool names: the integration catalog's "Read"
   # badge and the Platform MCP Servers' tool annotations read it.
   - backend/app/services/tool_classification.py
+  - backend/app/services/tool_effects_index.py
   # The home dashboards' grid (CTEM command center, Copilot), not an agent-built dashboard.
   - backend/app/services/dashboard_layouts.py
 
