@@ -60,18 +60,15 @@ import httpx
 
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
-from app.integrations.attack_knowledge import register_attack_knowledge
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import format_network_error, parse_compound_token
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
 _PROVIDER = "MITRE ATT&CK"
 _SOURCE = "integration:mitre_attack"
-
-# The knowledge base the grounded STIX extraction links names to.
-register_attack_knowledge("mitre_attack", __name__)
 
 #: Official STIX 2.1 dataset (master branch always carries the latest release).
 DEFAULT_SOURCE_URL = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master"
@@ -1279,6 +1276,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="search_mitre_attack",
+            effects=Effects.READ,
             description=(
                 "Search the MITRE ATT&CK knowledge base by keyword. Matches names, "
                 "aliases (e.g. 'Cozy Bear' finds APT29), ATT&CK IDs, and descriptions "
@@ -1323,6 +1321,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_mitre_attack_object",
+            effects=Effects.READ,
             description=(
                 "Get the full detail of one ATT&CK object by ATT&CK ID (T1059, "
                 "T1059.001, TA0002, G0016, S0154, M1038, C0028, DS0029, DC0045, "
@@ -1354,6 +1353,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_mitre_attack_tactics",
+            effects=Effects.READ,
             description=(
                 "List an ATT&CK domain's tactics in official matrix order with their "
                 "TA IDs, shortnames (used as the 'tactic' filter in "
@@ -1370,6 +1370,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_mitre_attack_techniques",
+            effects=Effects.READ,
             description=(
                 "List ATT&CK techniques filtered by tactic shortname (e.g. "
                 "'privilege-escalation' — discover shortnames via "
@@ -1419,6 +1420,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_mitre_attack_objects",
+            effects=Effects.READ,
             description=(
                 "List ATT&CK objects of one type: groups (G####), software (S####, "
                 "malware + tools), campaigns (C####), mitigations (M####), "
@@ -1463,6 +1465,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_mitre_attack_related",
+            effects=Effects.READ,
             description=(
                 "Traverse ATT&CK relationships from one object — the core pivot "
                 "tool. Answers questions like: which techniques does group G0016 "
@@ -1523,6 +1526,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_mitre_attack_status",
+            effects=Effects.READ,
             description=(
                 "Report the MITRE ATT&CK integration configuration (enabled domains, "
                 "pinned version, data source) and the latest published release of "
