@@ -22465,7 +22465,7 @@
   "{count, plural, one {# warning} other {# warnings}}": "{count, plural, one {# avertissement} other {# avertissements}}",
   "Waiting for webhook": "En attente du webhook",
   "On, no delivery yet": "Activé, aucune livraison encore",
-  "On, webhook incomplete": "Activé, webhook incomplet",
+  "Webhook incomplete": "Webhook incomplet",
   "Last delivery: {date}": "Dernière livraison : {date}",
   "Use on this source": "Utiliser sur cette source",
   "OAuth default app": "Application OAuth par défaut",
@@ -25602,7 +25602,6 @@
   "Fill the missing fields of the organization context.": "Renseignez les champs manquants du contexte de l'organisation.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Les mêmes métriques lues au regard du contexte de votre organisation : actifs primaires, logiciels, secteur, régions et PIR. Plus il est complet, plus le score tient.",
   "{sentence}.": "{sentence}.",
-  "Alerts already open were not all read: {reason}": "Les alertes déjà ouvertes n'ont pas toutes été lues : {reason}",
   "Description outdated": "Description obsolète",
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "Le cas a changé, mais l'outil de ticketing a refusé la nouvelle description. La prochaine synchronisation réessaiera.",
   "The case changed. The ticket's description is updated at a next sync.": "Le cas a changé. La description du ticket sera mise à jour lors d'une prochaine synchronisation.",
@@ -25615,5 +25614,10 @@
   "Update the webhook": "Mettre à jour le webhook",
   "Update the webhook on {target}": "Mettre à jour le webhook sur {target}",
   "Webhook updated on {target}.": "Webhook mis à jour sur {target}.",
-  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# source avec un webhook incomplet} other {# sources avec un webhook incomplet}}"
+  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# source avec un webhook incomplet} other {# sources avec un webhook incomplet}}",
+  "Open alerts were not all read on {count, plural, one {# repository} other {# repositories}} ({names}): the list is too long.": "Les alertes ouvertes n'ont pas toutes été lues sur {count, plural, one {# dépôt} other {# dépôts}} ({names}) : la liste est trop longue.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the feature is off there, or the integration cannot see it.": "Les alertes ouvertes n'ont pas été lues sur {count, plural, one {# dépôt} other {# dépôts}} ({names}) : la fonctionnalité y est désactivée, ou l'intégration ne peut pas la voir.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the integration needs the permission {permission}.": "Les alertes ouvertes n'ont pas été lues sur {count, plural, one {# dépôt} other {# dépôts}} ({names}) : l'intégration a besoin de la permission {permission}.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.": "Les alertes ouvertes n'ont pas été lues sur {count, plural, one {# dépôt} other {# dépôts}} ({names}) : la limite de requêtes du fournisseur a été atteinte. La prochaine lecture quotidienne réessaiera.",
+  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the read failed. The next daily read tries again.": "Les alertes ouvertes n'ont pas été lues sur {count, plural, one {# dépôt} other {# dépôts}} ({names}) : la lecture a échoué. La prochaine lecture quotidienne réessaiera."
 }
