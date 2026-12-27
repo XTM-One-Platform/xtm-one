@@ -4827,6 +4827,7 @@ async def close_signal_members(
     events: PendingEvents | None = None,
     now: datetime | None = None,
     note: str | None = None,
+    state: str = "fixed",
 ) -> int:
     """The source closed its object: close the case members of the signals it recorded for it.
 
@@ -4836,11 +4837,15 @@ async def close_signal_members(
     any validation. A case already closed, or with members still open, only
     records the closed member. #6580: a member other signals folded into closes once
     the source closed every one of them; until then a note says how many it waits for. *note* (#4207): the evidence the close read (the
-    version pinned and the commit), written on the event and the validation. The caller commits.
+    version pinned and the commit), written on the event and the validation. #6858: *state* is what the object became;
+    one ignored or deleted proves no fix, so a case that closes with it is resolved ``closed_at_source``, with no
+    validation, and an accepted risk stays. The caller commits.
     """
     if not (provider or "").strip() or not (external_id or "").strip():
         return 0
     now = now or datetime.now(UTC)
+    if note is None and state != "fixed":
+        note = f"closed at source, {state} there: {provider} {external_id}"
     signals = (
         (
             await db.execute(
@@ -4861,7 +4866,7 @@ async def close_signal_members(
     # Each signal is marked first: two of one source object may stand behind one member (#6580).
     fresh = {s.id for s in signals if not (s.decision or {}).get(issue_fold.CLOSED_AT_SOURCE)}
     for signal in signals:
-        issue_fold.mark_source_state(signal, closed_at=now)
+        issue_fold.mark_source_state(signal, closed_at=now, state=state)
     await db.flush()
     for signal in signals:
         case_id = signal.case_id
@@ -4922,6 +4927,16 @@ async def close_signal_members(
             # still read below the fix keeps the case as it is, the rescan stored inconclusive.
             hold = await source_close_hold(db, case)
             written = (note or "closed at source")[:300]
+            if unfixed := await issue_fold.case_ended_unfixed(db, case.id):
+                if hold:
+                    db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+                    continue
+                from app.services.ctem_accepted_risk_fixed import resolve
+
+                if state == "fixed":
+                    written = f"closed at source, another finding of the case {unfixed} there"
+                await resolve(db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events)
+                continue
             await record_validation(
                 db,
                 case,
@@ -4999,12 +5014,17 @@ async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
 
     The newest state event moved it to ``resolved`` as the system, and the newest validation
     entry is a passing :data:`RESCAN_KIND`. A person's close (accepted risk, a resolve by hand)
-    or a check that proved the fix is never undone by a source reopening its object.
+    or a check that proved the fix is never undone by a source reopening its object. #6858: a case whose findings the
+    source ignored or deleted has no such entry; its state event says it closed at source.
     """
+    from app.services.ctem_source_reopen import SOURCE_CLOSE
+
     if case.state != "resolved":
         return False
     validations = [v for v in (case.validations or []) if isinstance(v, dict)]
-    if not validations or validations[-1].get("kind") != RESCAN_KIND or validations[-1].get("result") != "passed":
+    rescan = bool(validations) and validations[-1].get("kind") == RESCAN_KIND
+    unfixed = case.resolution_kind == rules.CLOSED_AT_SOURCE_KIND
+    if not unfixed and not (rescan and validations[-1].get("result") == "passed"):
         return False
     last = (
         await db.execute(
@@ -5014,7 +5034,9 @@ async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
             .limit(1)
         )
     ).scalar_one_or_none()
-    return last is not None and last.to_value == "resolved" and last.actor == rules.SYSTEM_ACTOR
+    if last is None or last.to_value != "resolved" or last.actor != rules.SYSTEM_ACTOR:
+        return False
+    return not unfixed or str(last.evidence or "").startswith(SOURCE_CLOSE)
 
 
 async def reopen_signal_members(

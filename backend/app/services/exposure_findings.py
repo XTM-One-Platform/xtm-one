@@ -1031,7 +1031,13 @@ async def record(
                 unique = placed.rows
                 for start in range(0, len(unique), UPSERT_BATCH):
                     batch = [
-                        {"id": uuid.uuid4(), **row.values(), **common} for row in unique[start : start + UPSERT_BATCH]
+                        {
+                            "id": uuid.uuid4(),
+                            **row.values(),
+                            **common,
+                            "ended_issues": placed.ended.get(row.finding_key) or None,
+                        }
+                        for row in unique[start : start + UPSERT_BATCH]
                     ]
                     stmt = pg_insert(ExposureFinding).values(batch)
                     stmt = stmt.on_conflict_do_update(
@@ -1237,12 +1243,16 @@ async def mark_fixed_at_source(
     provider: str,
     external_ids: Iterable[str],
     now: datetime | None = None,
+    state: str = "fixed",
+    integration_id: str | None = None,
 ) -> int:
-    """#5229: mark fixed the open findings of *provider* its source closed (by their ``external_id``); never raises.
+    """#5229: end the open findings of *provider* its source closed (by their ``external_id``); never raises.
 
     A closing delivery or a sync's resolved ids name the source's own finding ids: the findings written for them
     leave the open state with a ``fixed_at``, so the next push of a destination withdraws them. #6859: a finding
-    several issues stand behind is fixed with the last of them only. The caller commits.
+    several issues stand behind is fixed with the last of them only. #6858: *state* is what they became (``fixed``,
+    ``ignored``, ``deleted``) and *integration_id* limits the write to the findings of that integration, when the
+    state was read with its credential. The caller commits.
     """
     from app.models.exposure_finding import ExposureFinding
 
@@ -1259,12 +1269,20 @@ async def mark_fixed_at_source(
                     ExposureFinding.source_provider.in_(provider_keys([provider])),
                     ExposureFinding.external_id.in_(ids),
                     ExposureFinding.other_issues.is_(None),
+                    ExposureFinding.ended_issues.is_(None),
                     ExposureFinding.state == "open",
+                    *([] if integration_id is None else [ExposureFinding.integration_id == integration_id]),
                 )
-                .values(state="fixed", fixed_at=at, held_at=None, silent_since=None, returned_at=None, updated_at=at)
+                .values(state=state, fixed_at=at, held_at=None, silent_since=None, returned_at=None, updated_at=at)
             )
             shared = await finding_issues.close_issues(
-                db, organization_id=organization_id, providers=provider_keys([provider]), ids=ids, now=at
+                db,
+                organization_id=organization_id,
+                providers=provider_keys([provider]),
+                ids=ids,
+                now=at,
+                state=state,
+                integration_id=integration_id,
             )
         return int(getattr(done, "rowcount", 0) or 0) + shared
     except Exception:
@@ -1518,7 +1536,9 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "trigger_path": row.trigger_path,
         "first_seen_at": row.first_seen_at.isoformat() if row.first_seen_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
-        "fixed_at": row.fixed_at.isoformat() if row.fixed_at else None,
+        "fixed_at": row.fixed_at.isoformat() if row.fixed_at and row.state == "fixed" else None,
+        # #6858: when it left the open state, whatever it ended in.
+        "ended_at": row.fixed_at.isoformat() if row.fixed_at else None,
         # #6632: not listed by its source any more, with no proof of a fix (the state stays open).
         **{key: at.isoformat() if (at := getattr(row, key, None)) else None for key in HOLD_KEYS},
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
