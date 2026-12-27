@@ -29,7 +29,7 @@ NEW_SOURCES = {
 }
 #: Default-off sources that are not listener deliveries, so they have no listener row (#3929: runZero sync,
 #: Okta risk read, Snyk issues read; #3927 slice 3: Entra ID Protection sync; #3927 slice 4b: EDR sensor coverage;
-#: #3927 slice 5: SecurityScorecard ratings).
+#: #3927 slice 5: SecurityScorecard ratings; #6849: NodeZero, Picus and AttackIQ results).
 NEW_NON_LISTENER_SOURCES = {
     ("surface_drift", "runzero", "sync"),
     ("credential_leak", "okta", "sync"),
@@ -41,6 +41,13 @@ NEW_NON_LISTENER_SOURCES = {
     ("credential_leak", "entra", "sync"),
     ("blind_spot", "xtm_one", "pass"),
     ("third_party_event", "securityscorecard", "sync"),
+    ("proven_exploitable", "horizon3", "sync"),
+    ("new_vulnerability", "horizon3", "sync"),
+    ("credential_leak", "horizon3", "sync"),
+    ("proven_exploitable", "picus", "sync"),
+    ("mitigation_regression", "picus", "sync"),
+    ("proven_exploitable", "attackiq", "sync"),
+    ("mitigation_regression", "attackiq", "sync"),
 }
 
 
