@@ -25618,9 +25618,10 @@
   "Update the webhook on {target}": "{target} の Webhook を更新",
   "Webhook updated on {target}.": "{target} の Webhook を更新しました。",
   "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, other {Webhook が不完全なソース # 件}}",
-  "Open alerts were not all read on {count, plural, one {# repository} other {# repositories}} ({names}): the list is too long.": "{count, plural, other {# 件のリポジトリ}} ({names}) の未解決アラートの一部を読み取れませんでした。リストが長すぎます。",
-  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the feature is off there, or the integration cannot see it.": "{count, plural, other {# 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。機能がオフになっているか、インテグレーションから参照できません。",
-  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the integration needs the permission {permission}.": "{count, plural, other {# 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。インテグレーションに権限 {permission} が必要です。",
-  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.": "{count, plural, other {# 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。プロバイダーのレート制限に達しました。次回の日次読み取りで再試行します。",
-  "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the read failed. The next daily read tries again.": "{count, plural, other {# 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。読み取りに失敗しました。次回の日次読み取りで再試行します。"
+  "Open alerts were not all read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the list is too long.": "{count, plural, other {{shown} 件のリポジトリ}} ({names}) の未解決アラートの一部を読み取れませんでした。リストが長すぎます。",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the feature is off there, or the integration cannot see it.": "{count, plural, other {{shown} 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。機能がオフになっているか、インテグレーションから参照できません。",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the integration needs the permission {permission}.": "{count, plural, other {{shown} 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。インテグレーションに権限 {permission} が必要です。",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.": "{count, plural, other {{shown} 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。プロバイダーのレート制限に達しました。次回の日次読み取りで再試行します。",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the read failed. The next daily read tries again.": "{count, plural, other {{shown} 件のリポジトリ}} ({names}) の未解決アラートを読み取れませんでした。読み取りに失敗しました。次回の日次読み取りで再試行します。",
+  "{count, plural, one {{shown} repository} other {{shown} repositories}}": "{count, plural, other {{shown} 件のリポジトリ}}"
 }
