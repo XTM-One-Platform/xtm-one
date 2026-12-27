@@ -99,7 +99,6 @@ from app.services.template_containers import (
     resolve_kind_update,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
-from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -1275,7 +1274,6 @@ def build_template_authoring_tools(
     definitions = [
         ToolDefinition(
             name="create_template",
-            effects=Effects.ADDS,
             description=(
                 "Create a reusable design template (a brand deck design - "
                 "palette, fonts, logos - or a report skin) from what the user "
@@ -1304,7 +1302,6 @@ def build_template_authoring_tools(
         ),
         ToolDefinition(
             name="update_template",
-            effects=Effects.CHANGES,
             description=(
                 "Change fields on a template the user owns (or an admin may "
                 "manage). Only the fields you pass are touched — leave the rest "
@@ -1333,7 +1330,6 @@ def build_template_authoring_tools(
         ),
         ToolDefinition(
             name="delete_template",
-            effects=Effects.DELETES,
             description=(
                 "Delete a template and its assets. Decks already generated from "
                 "it keep working — they carry their own copy of the slides — "
@@ -1354,7 +1350,6 @@ def build_template_authoring_tools(
         ),
         ToolDefinition(
             name="attach_template_asset",
-            effects=Effects.PRODUCES,
             description=(
                 "Bind a file that is ALREADY in the platform — one the user "
                 "attached to this conversation (its id is in the Available "
@@ -1386,7 +1381,7 @@ def build_template_authoring_tools(
                     "description": {
                         "type": "string",
                         "description": (
-                            "One line saying what the asset DEPICTS ('OpenAEV "
+                            "One line saying what the asset DEPICTS ('Product "
                             "architecture: agents, injectors and collectors around "
                             "the platform'). It is how a future deck picks this "
                             "asset over the others, so write it whenever you know."
@@ -1399,7 +1394,6 @@ def build_template_authoring_tools(
         ),
         ToolDefinition(
             name="detach_template_asset",
-            effects=Effects.REMOVES,
             description=(
                 "Remove one asset from a template (and delete its stored copy). "
                 "Asset ids come from get_template. The user's original file in "
@@ -1423,7 +1417,6 @@ def build_template_authoring_tools(
         ),
         ToolDefinition(
             name="validate_presentation",
-            effects=Effects.READ,
             description=(
                 "Check a template, and optionally check that a deck really "
                 "follows it. Two ways to call it:\n"

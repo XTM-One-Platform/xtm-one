@@ -44,6 +44,7 @@ from app.core.feature_flags import FeatureFlag, is_feature_enabled
 from app.core.http_headers import headers_problem
 from app.core.lone_surrogates import lone_surrogate_error
 from app.core.security_options import security_option
+from app.core.suite_products import PRODUCT_IDS
 from app.core.utils import (
     MCP_SERVER_URL_LABELS,
     MaskedArgumentError,
@@ -60,7 +61,7 @@ from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
 from app.services.agent_ownership import accountable_owner
 from app.services.assignment_activation_check import describe_check as _describe_gate_check
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.element_scope import ScopeEnforcementError, parse_scope_enforcement
+from app.services.element_scope import ScopeEnforcementError, enforceable_scope_labels, parse_scope_enforcement
 from app.services.handover_types import is_legacy_handover_map
 from app.services.integration_auth_guard import UNREADABLE_STOP_REASON, auth_failures_line
 from app.services.integration_credentials import (
@@ -78,7 +79,6 @@ from app.services.vault import (
     variable_reference_problem,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
-from app.tools.effects import Effects
 
 from ._shared import _bounded_display, _platform_label, logger
 
@@ -3553,7 +3553,7 @@ def build_agent_builder_tool(
                             "Invalid integration_bindings entry(ies): "
                             f"{', '.join(malformed)}. Use 'provider:integration_id' "
                             "pairs (integration_id must be a valid UUID) separated "
-                            "by commas (e.g. 'github:UUID,slack:UUID')."
+                            "by commas (e.g. 'PROVIDER:UUID,PROVIDER:UUID')."
                         )
 
                 # Company-managed agents can only bind company-managed
@@ -6314,7 +6314,7 @@ def build_agent_builder_tool(
                             "Invalid integration_bindings entry(ies): "
                             f"{', '.join(malformed)}. Use 'provider:integration_id' "
                             "pairs (integration_id must be a valid UUID) separated "
-                            "by commas (e.g. 'github:UUID,slack:UUID'), or "
+                            "by commas (e.g. 'PROVIDER:UUID,PROVIDER:UUID'), or "
                             "'none'/'clear' to clear all bindings."
                         )
                     if not bindings:
@@ -13658,7 +13658,6 @@ def build_agent_builder_tool(
     definitions = [
         ToolDefinition(
             name="list_agent_templates",
-            effects=Effects.READ,
             description=(
                 f"List all available agent templates in the {_platform_label()} platform. "
                 "Templates provide pre-configured agent setups with default personas "
@@ -13675,10 +13674,9 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_available_resources",
-            effects=Effects.READ,
             description=(
                 "List resources available to the user that can be attached to agents: "
-                "connected integrations (email, calendar, GitHub, Slack, etc.), "
+                "connected integrations (email, calendar, code, chat, etc.), "
                 "knowledge bases, MCP tool servers, and custom tools. Use this to "
                 "discover what resources exist before creating an agent, so you can "
                 "bind the right integrations and knowledge bases."
@@ -13701,7 +13699,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_agent",
-            effects=Effects.ADDS,
             description=(
                 f"Create a new AI agent in the {_platform_label()} platform, "
                 "optionally from a template (which adds its default assignments); "
@@ -13776,7 +13773,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "Integration bindings as 'provider:id' pairs, comma-separated. "
-                            "Example: 'microsoft:abc-123,github:def-456'. Use list_available_resources "
+                            "Example: 'PROVIDER:ID,PROVIDER:ID'. Use list_available_resources "
                             "to find integration IDs and their providers."
                         ),
                         "default": "",
@@ -13830,7 +13827,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="clone_agent",
-            effects=Effects.ADDS,
             description=(
                 "Personal copy of an agent you can see, with overrides. Copies the "
                 "rest (model, memory flags, scoping, deny list, read-only bindings, "
@@ -13909,7 +13905,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="run_agent_once",
-            effects=Effects.RUNS_AGENT,
             description=(
                 "Run an agent once on a prompt (smoke test) in its own run and "
                 "sandbox workspace. Waits a minute, else returns a task_id to "
@@ -13950,7 +13945,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_integration_tools",
-            effects=Effects.READ,
             description=(
                 "The tools of an integration provider, each read or write. A "
                 "read-only binding (integration_read_only) keeps the read tools. "
@@ -13984,7 +13978,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_assignment",
-            effects=Effects.ADDS,
             description=(
                 "Add a new assignment to an existing agent. Assignments are automation rules "
                 "that define when and how an agent should act. Each assignment has a trigger "
@@ -14019,7 +14012,7 @@ def build_agent_builder_tool(
                         "description": (
                             "Optional activation gate prompt - a YES/NO pre-filter evaluated "
                             "BEFORE the action prompt that decides whether the assignment should "
-                            "run at all (e.g. 'Is this a GitHub pull_request opened event from a "
+                            "run at all (e.g. 'Is this a pull request opened event from a "
                             "non-bot sender? Answer YES or NO only.'). Leave empty (or pass the "
                             "literal 'none') for no gate, so the assignment always runs; any "
                             "other value is stored verbatim as the gate prompt."
@@ -14043,7 +14036,7 @@ def build_agent_builder_tool(
                             "JSON string with trigger configuration. For schedule: "
                             '\'{"cron": "0 9 * * 1-5"}\' (weekdays at 9am). For webhook: '
                             '\'{"path": "my-hook"}\'. For integration_event: '
-                            '\'{"provider": "microsoft", "event": "new_email"}\', plus an '
+                            '\'{"provider": "PROVIDER", "event": "new_email"}\', plus an '
                             'optional "filter" object evaluated before any run or gate '
                             "(a dropped event creates no run and is counted). Each "
                             "provider's events and the filter keys each one takes are "
@@ -14188,7 +14181,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_agent",
-            effects=Effects.READ,
             description=(
                 f"Get an agent's configuration in the {_platform_label()} platform, "
                 "every editable option (bindings as 'provider:id' with names, "
@@ -14217,7 +14209,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_agents",
-            effects=Effects.READ,
             description=(
                 f"List agents in the {_platform_label()} platform (names, IDs, "
                 "enabled status, assignment counts), paginated, the agents "
@@ -14280,7 +14271,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_groups",
-            effects=Effects.READ,
             description=(
                 f"List the user groups of the {_platform_label()} platform: "
                 "name, id, description, member count, and whether the user you "
@@ -14324,7 +14314,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_runs",
-            effects=Effects.READ,
             description=(
                 f"List assignment runs (executions) in the "
                 f"{_platform_label()} platform, most recent first, "
@@ -14403,7 +14392,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="cancel_runs",
-            effects=Effects.CHANGES,
             description=(
                 "ADMIN ONLY. Cancel, in one call, every assignment run that has "
                 "not started yet (status pending, delayed or queued) of an "
@@ -14451,7 +14439,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_run",
-            effects=Effects.READ,
             description=(
                 "Get the full details of a single assignment run "
                 "(execution): agent, assignment, status, trigger, timing, "
@@ -14492,7 +14479,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_agent",
-            effects=Effects.CHANGES,
             description=(
                 f"Edit ANY of an agent's configuration options in the "
                 f"{_platform_label()} platform — full parity with the agent "
@@ -14571,8 +14557,8 @@ def build_agent_builder_tool(
                     "llm_provider": {
                         "type": "string",
                         "description": (
-                            "LLM provider key to pin the agent to (e.g. "
-                            "'anthropic', 'openai', 'gemini'). 'none'/'clear' "
+                            "LLM provider key to pin the agent to (one the "
+                            "platform has configured). 'none'/'clear' "
                             "resets to auto-resolution and also clears "
                             "llm_provider_id."
                         ),
@@ -14653,7 +14639,7 @@ def build_agent_builder_tool(
                             "given pairs are merged into / subtracted from the "
                             "current bindings, so you can attach or detach a "
                             "single integration without re-sending the rest. "
-                            "Example: 'microsoft:abc-123,github:def-456'"
+                            "Example: 'PROVIDER:ID,PROVIDER:ID'"
                         ),
                         "default": "",
                     },
@@ -14768,7 +14754,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "Comma-separated integration provider keys resolved "
-                            "per-user at runtime (e.g. 'opencti,openaev'). "
+                            f"per-user at runtime (e.g. '{','.join(PRODUCT_IDS)}'). "
                             "REPLACES the list; 'none'/'clear' empties it."
                         ),
                         "default": "",
@@ -14822,8 +14808,7 @@ def build_agent_builder_tool(
                             "Comma-separated element types whose "
                             "integration_element_bindings selection is a hard "
                             "boundary on the tools instead of guidance: "
-                            "github:repository, slack:slack_channel, "
-                            "microsoft:teams_channel, hubspot:crm_object_type. "
+                            f"{', '.join(enforceable_scope_labels())}. "
                             "A type without a selection is ignored. REPLACES "
                             "the list; 'none'/'clear' makes every selection "
                             "guidance."
@@ -14957,7 +14942,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "Comma-separated channels that may route to this "
-                            "agent (e.g. 'web,slack'). Admin-only. 'none'/'clear' "
+                            "agent (e.g. 'web'). Admin-only. 'none'/'clear' "
                             "= all channels."
                         ),
                         "default": "",
@@ -14990,7 +14975,7 @@ def build_agent_builder_tool(
                     "is_public_catalog": {
                         "type": "string",
                         "description": (
-                            "'true'/'false' - publish to the Filigran AI Catalog (company-managed agent, admin only)."
+                            "'true'/'false' - publish to the public AI catalog (company-managed agent, admin only)."
                         ),
                         "default": "",
                     },
@@ -15086,7 +15071,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_agent",
-            effects=Effects.DELETES,
             description=(
                 f"Delete an agent and all its assignments from the "
                 f"{_platform_label()} platform. Only agents you own can be "
@@ -15116,7 +15100,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_assignments",
-            effects=Effects.READ,
             description=(
                 "List assignments visible to the current user. Optionally "
                 "filter by agent ID. Returns assignment names, IDs, trigger "
@@ -15137,7 +15120,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_assignment",
-            effects=Effects.READ,
             description=(
                 "Get one assignment: name, trigger and its configuration, delay, "
                 "enabled, every execution setting (HITL, AI label, notify, digest, "
@@ -15169,7 +15151,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_assignment",
-            effects=Effects.CHANGES,
             description=(
                 "Update an assignment you can edit (built-in agents are read-only). Provide "
                 "only the fields you want to change. This exposes the full "
@@ -15366,7 +15347,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_assignment",
-            effects=Effects.DELETES,
             description=(
                 "Delete an assignment. You can delete any assignment you have "
                 "permission to edit - those on your own agents, plus "
@@ -15394,7 +15374,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="trigger_assignment",
-            effects=Effects.RUNS_AGENT,
             description=(
                 "Manually trigger an assignment to execute immediately. "
                 "The assignment and its agent must both be enabled. "
@@ -15421,7 +15400,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_knowledge_bases",
-            effects=Effects.READ,
             description=(
                 f"List all knowledge bases visible to the current user in "
                 f"the {_platform_label()} platform. Returns names, IDs, "
@@ -15436,7 +15414,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_knowledge_base",
-            effects=Effects.ADDS,
             description=(
                 f"Create a new knowledge base in the {_platform_label()} "
                 "platform. A knowledge base stores vectorized documents "
@@ -15471,7 +15448,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="add_kb_document",
-            effects=Effects.ADDS,
             description=(
                 "Add a text document to an existing knowledge base. "
                 "The document will be automatically chunked and embedded "
@@ -15500,7 +15476,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_custom_tools",
-            effects=Effects.READ,
             description=(
                 f"List all custom tools visible to the current user in "
                 f"the {_platform_label()} platform. Returns tool names, "
@@ -15515,7 +15490,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_custom_tool",
-            effects=Effects.READ,
             description=(
                 "Get detailed information about a specific custom tool. "
                 "Returns name, description, language, input schema, and "
@@ -15535,7 +15509,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_integrations",
-            effects=Effects.READ,
             description=(
                 f"List all integrations visible to the current user in "
                 f"the {_platform_label()} platform. Returns integration "
@@ -15551,7 +15524,6 @@ def build_agent_builder_tool(
         # ── Custom tools (create / update / delete) ───────────────────
         ToolDefinition(
             name="create_custom_tool",
-            effects=Effects.ADDS,
             description=(
                 "Create a custom tool — a user-defined function (JavaScript or "
                 "Python) the agent can call. Provide a JSON Schema describing the "
@@ -15605,7 +15577,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_custom_tool",
-            effects=Effects.CHANGES,
             description=("Update an existing custom tool. Provide only the fields to change. Creator or admin only."),
             input_schema={
                 "type": "object",
@@ -15640,7 +15611,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_custom_tool",
-            effects=Effects.DELETES,
             description=(
                 "Delete a custom tool and unbind it from all agents. Creator or "
                 "admin only. This action cannot be undone."
@@ -15659,7 +15629,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_platform_events",
-            effects=Effects.READ,
             description=(
                 "List the platform events an assignment with trigger_type "
                 "'platform_event' can subscribe to (work item notes, status "
@@ -15681,7 +15650,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="watch_platform_event",
-            effects=Effects.PRODUCES,
             description=(
                 "Set a one-off watch on a platform event that wakes a BACKGROUND TASK of an agent, "
                 "with no assignment to create or delete: the first matching event starts one task "
@@ -15715,7 +15683,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_platform_event_watches",
-            effects=Effects.READ,
             description=(
                 "List your platform event watches that wake a background task, with their state "
                 "(armed, fired, cancelled, expired) and the task a fired one started."
@@ -15735,7 +15702,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="cancel_platform_event_watch",
-            effects=Effects.CHANGES,
             description="Cancel one of your armed platform event watches before it fires.",
             input_schema={
                 "type": "object",
@@ -15749,10 +15715,9 @@ def build_agent_builder_tool(
         # ── Integrations (catalog / get / create / update / delete) ───
         ToolDefinition(
             name="list_integration_catalog",
-            effects=Effects.READ,
             description=(
-                "List integration providers available to connect (e.g. github, "
-                "slack, notion). Returns each provider's key, auth type, and the "
+                "List integration providers available to connect. "
+                "Returns each provider's key, auth type, and the "
                 "credential fields it needs. Use before create_integration."
             ),
             input_schema={
@@ -15770,7 +15735,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_integration",
-            effects=Effects.READ,
             description=(
                 "Get details of a specific integration (name, provider, auth "
                 "type, connection status). Secrets are never returned."
@@ -15789,7 +15753,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_integration",
-            effects=Effects.ADDS,
             description=(
                 "Create an integration (external service connection). Provide the "
                 "provider key (from list_integration_catalog) and credentials. "
@@ -15803,7 +15766,7 @@ def build_agent_builder_tool(
                 "properties": {
                     "provider": {
                         "type": "string",
-                        "description": "Provider key (e.g. 'github', 'slack')",
+                        "description": "Provider key (list_integration_catalog)",
                     },
                     "name": {"type": "string", "description": "Display name"},
                     "auth_type": {
@@ -15854,7 +15817,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_integration",
-            effects=Effects.CHANGES,
             description=(
                 "Update an integration (name, description, tool suffix, tags, "
                 "credentials, auth type, OAuth endpoint fields, group and per-user sharing, "
@@ -15938,7 +15900,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_integration",
-            effects=Effects.DELETES,
             description=("Delete an integration. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
@@ -15954,7 +15915,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="request_integration_sign_in",
-            effects=Effects.ADDS,
             description=(
                 "Ask one person to sign an OAuth integration in with their own account. Owner or admin. "
                 "They get a sign-in-only access (Connect, nothing else) and a notification with a link; "
@@ -15974,7 +15934,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="cancel_integration_sign_in",
-            effects=Effects.CHANGES,
             description="Withdraw an integration's pending sign-in request. Owner or admin.",
             input_schema={
                 "type": "object",
@@ -15985,7 +15944,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="import_agent_memory",
-            effects=Effects.ADDS,
             description=(
                 "Recreate persistent memory entries on an agent you can manage, "
                 "for a migration or a restore: each entry keeps its created_at, "
@@ -16035,14 +15993,12 @@ def build_agent_builder_tool(
         # ── Prompts ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_prompts",
-            effects=Effects.READ,
             description=("List prompts visible to the user (attachable to agents)."),
             input_schema=_catalog_list_schema(),
             source="builtin:platform",
         ),
         ToolDefinition(
             name="get_prompt",
-            effects=Effects.READ,
             description=(
                 "Get a prompt's details, including its full content (never truncated) so it can be faithfully edited."
             ),
@@ -16060,7 +16016,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_prompt",
-            effects=Effects.ADDS,
             description=(
                 "Create a reusable prompt template. Attach it to an agent later "
                 "with update_agent (prompt_ids) so its content is injected into "
@@ -16097,7 +16052,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_prompt",
-            effects=Effects.CHANGES,
             description=(
                 "Update a prompt; only the fields given change. 'mode' as "
                 "update_skill. A content edit writes a version. Creator or admin only." + _CATALOG_ACCESS_DESCRIPTION
@@ -16144,7 +16098,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_prompt",
-            effects=Effects.DELETES,
             description=("Delete a prompt. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
@@ -16161,14 +16114,12 @@ def build_agent_builder_tool(
         # ── Skills ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_skills",
-            effects=Effects.READ,
             description=("List skills visible to the user (instruction sets for agents)."),
             input_schema=_catalog_list_schema(),
             source="builtin:platform",
         ),
         ToolDefinition(
             name="search_config_text",
-            effects=Effects.READ,
             description=(
                 "Find a text in the skills, prompts, agent personas/guardrails "
                 "and assignment prompts you can see: id, field, matching lines."
@@ -16185,7 +16136,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_skill",
-            effects=Effects.READ,
             description=(
                 "Get a skill's details, including its full content "
                 "(never truncated) so it can be faithfully edited. For a long "
@@ -16219,7 +16169,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_skill",
-            effects=Effects.ADDS,
             description=(
                 "Create a reusable skill. Provide either a 'url' to a SKILL.md "
                 "file (fetched and cached) OR 'content' (markdown pasted "
@@ -16268,7 +16217,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_skill",
-            effects=Effects.CHANGES,
             description=(
                 "Update a skill; only given fields change. 'content' replaces "
                 "the body, drops any URL; 'url' re-fetches SKILL.md (not "
@@ -16353,7 +16301,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_skill",
-            effects=Effects.DELETES,
             description=("Delete a skill. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
@@ -16370,7 +16317,6 @@ def build_agent_builder_tool(
         # ── Variables ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_variables",
-            effects=Effects.READ,
             description=(
                 "List template variables visible to the user. Variables can be "
                 "referenced in personas, prompts, skills, and tool definitions "
@@ -16381,7 +16327,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_variable",
-            effects=Effects.READ,
             description=("Get a variable's details. Secret values are masked and never returned in plaintext."),
             input_schema={
                 "type": "object",
@@ -16397,7 +16342,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_variable",
-            effects=Effects.ADDS,
             description=(
                 "Create a template variable for reuse across prompts/personas/"
                 "tools. Reference it as `{{var_id.VARIABLE_ID}}`. Mark is_secret=true to "
@@ -16431,7 +16375,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_variable",
-            effects=Effects.CHANGES,
             description=("Update a variable. Provide only the fields to change. Creator or admin only."),
             input_schema={
                 "type": "object",
@@ -16456,7 +16399,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_variable",
-            effects=Effects.DELETES,
             description=("Delete a variable. Creator or admin only. This action cannot be undone."),
             input_schema={
                 "type": "object",
@@ -16473,7 +16415,6 @@ def build_agent_builder_tool(
         # ── MCP Servers ───────────────────────────────────────────────
         ToolDefinition(
             name="list_mcp_servers",
-            effects=Effects.READ,
             description=(
                 "List MCP servers visible to the user. Returns name, ID, "
                 "transport, enabled status, and discovered tool count."
@@ -16483,7 +16424,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_mcp_server",
-            effects=Effects.READ,
             description=("Get an MCP server's details, including its discovered tools."),
             input_schema={
                 "type": "object",
@@ -16499,7 +16439,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="create_mcp_server",
-            effects=Effects.ADDS,
             description=(
                 "Create an MCP (Model Context Protocol) server connection. For "
                 "'sse'/'streamable_http' give a url (+ optional headers); for "
@@ -16553,7 +16492,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_mcp_server",
-            effects=Effects.CHANGES,
             description=(
                 "Update an MCP server. Provide only the fields to change. "
                 "Supports the transport, stdio (command/args), remote "
@@ -16647,7 +16585,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_mcp_server",
-            effects=Effects.DELETES,
             description=(
                 "Delete an MCP server and unbind it from all agents. Creator or "
                 "admin only. This action cannot be undone."
@@ -16667,7 +16604,6 @@ def build_agent_builder_tool(
         # ── Knowledge Bases (get / update / delete + documents) ───────
         ToolDefinition(
             name="get_knowledge_base",
-            effects=Effects.READ,
             description=("Get a knowledge base's details (document count, chunk count, tags, visibility)."),
             input_schema={
                 "type": "object",
@@ -16683,7 +16619,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_knowledge_base",
-            effects=Effects.CHANGES,
             description=(
                 "Update a knowledge base's name, description, tags, owner, sharing or "
                 "company-managed (platform-wide visibility) status. Provide only "
@@ -16720,7 +16655,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_knowledge_base",
-            effects=Effects.DELETES,
             description=(
                 "Delete a knowledge base, all its documents, and embeddings, and "
                 "unbind it from agents/assignments. Creator or admin only. This "
@@ -16740,7 +16674,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="list_kb_documents",
-            effects=Effects.READ,
             description=(
                 "List the documents in a knowledge base (most recent 100), with "
                 "their IDs, source types, and processing status."
@@ -16759,7 +16692,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="get_kb_document",
-            effects=Effects.READ,
             description=(
                 "Fetch ONE knowledge-base document by exact id: its FULL "
                 "de-chunked content and embedding status (a not-yet-indexed "
@@ -16783,7 +16715,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="delete_kb_document",
-            effects=Effects.DELETES,
             description=(
                 "Delete a single document from a knowledge base. Creator or admin only. This action cannot be undone."
             ),
@@ -16805,7 +16736,6 @@ def build_agent_builder_tool(
         ),
         ToolDefinition(
             name="update_kb_document",
-            effects=Effects.CHANGES,
             description=(
                 "Replace (or append to) a document of a knowledge base you may add "
                 "documents to, then re-embed it; it keeps its id."

@@ -47,7 +47,6 @@ from typing import TYPE_CHECKING
 
 from app.core.utils import safe_uuid
 from app.tools.base import ToolDefinition, consent_approved, consent_screened
-from app.tools.effects import Effects
 
 from . import agent_builder as _builder
 from ._shared import _platform_label, logger
@@ -1225,13 +1224,12 @@ def build_workspace_tools(
     about = (
         f"{platform} workspaces are the platform's own named environments that "
         "group a person's conversations, the knowledge bases bound to them and "
-        "the shared state and work items their agents build (not an OpenCTI "
-        "workspace or dashboard)."
+        "the shared state and work items their agents build (not a workspace "
+        "or dashboard of a connected product)."
     )
     definitions = [
         ToolDefinition(
             name="list_workspaces",
-            effects=Effects.READ,
             description=(
                 f"List the {platform} workspaces the user can see, with what each "
                 "holds (conversations, knowledge bases, work items, shared state), "
@@ -1253,7 +1251,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="get_workspace",
-            effects=Effects.READ,
             description=(
                 "Get one workspace: its details, what it holds, the knowledge bases "
                 "bound to it, and the user's most recent conversations filed in it."
@@ -1269,7 +1266,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="create_workspace",
-            effects=Effects.ADDS,
             description=(
                 f"Create a {platform} workspace owned by the user. {about} To create "
                 "one and put conversations in it, call this, then "
@@ -1302,7 +1298,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="update_workspace",
-            effects=Effects.CHANGES,
             description=(
                 "Rename, describe, restyle, archive or restore a workspace. Provide "
                 "only the fields to change: an omitted field is left as it is, and an "
@@ -1340,7 +1335,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="delete_workspace",
-            effects=Effects.DELETES,
             description=(
                 "Delete a workspace. Its conversations are kept, in no workspace; "
                 "bound knowledge bases are kept (only the binding goes), "
@@ -1359,7 +1353,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="set_default_workspace",
-            effects=Effects.CHANGES,
             description=(
                 "Make a workspace the user's default (where they land when nothing "
                 "else is chosen). Only a workspace they own and that is not archived."
@@ -1375,7 +1368,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="update_workspace_knowledge_bases",
-            effects=Effects.CHANGES,
             description=(
                 "Bind knowledge bases to a workspace, or unbind them. Binding grants "
                 "nothing: each knowledge base keeps its own owner and sharing, and "
@@ -1403,7 +1395,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="list_conversations",
-            effects=Effects.READ,
             description=(
                 "List the user's own chat conversations, most recent first, with the "
                 "workspace each is filed in and the agent it is held with (a deleted "
@@ -1471,7 +1462,6 @@ def build_workspace_tools(
         ),
         ToolDefinition(
             name="move_conversations_to_workspace",
-            effects=Effects.CHANGES,
             description=(
                 "File conversations of the user into a workspace, or take them out of "
                 "any workspace with workspace_id='none'. With no conversation_ids it "

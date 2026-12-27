@@ -98,7 +98,6 @@ from app.services.runners import (
     runner_lacks_shell_jobs,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
-from app.tools.effects import Effects
 from app.tools.tool_events import (
     RUNNER_APPROVAL_REQUIRED_EVENT,
     RUNNER_APPROVAL_RESOLVED_EVENT,
@@ -718,8 +717,8 @@ def build_computer_use_tools(
                 f"{label} captured on runner '{runner.name}' ({att.size} "
                 "bytes, stored byte-for-byte — never re-rendered).",
                 f"- source_file_id: {file_ref.file_id} — pass this id to an "
-                "evidence tool that accepts source_file_id (e.g. Drata "
-                "external evidence upload) to file the EXACT captured bytes.",
+                "evidence tool that accepts source_file_id to file the "
+                "EXACT captured bytes.",
             ]
             if meta.get("sha256"):
                 verified = meta.get("sha256_verified")
@@ -1289,7 +1288,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
     return [
         ToolDefinition(
             name="list_runners",
-            effects=Effects.READ,
             description=(
                 "List the native OS-control runners this agent may drive, with "
                 "their online status, platform, permission mode, granted "
@@ -1304,7 +1302,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="computer_screenshot",
-            effects=Effects.ASKS,
             description=(
                 "Capture a GENUINE full-desktop screenshot on a runner — the "
                 "entire screen including the OS clock/taskbar, the signed-in "
@@ -1316,8 +1313,8 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
                 "ask the user to describe or verify the capture. The result "
                 "also gives the capture's source_file_id, its SHA-256 "
                 "(hash-verified end to end), and an integrity-sidecar JSON — "
-                "pass those source_file_ids to an evidence tool (e.g. Drata "
-                "external evidence) to file the exact captured bytes."
+                "pass those source_file_ids to an external evidence tool "
+                "to file the exact captured bytes."
             ),
             input_schema={
                 "type": "object",
@@ -1337,7 +1334,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="computer_action",
-            effects=Effects.ASKS,
             description=(
                 "Synthesize real mouse / keyboard input on a runner's desktop "
                 "(move, click, double_click, right_click, drag, scroll, type, "
@@ -1385,7 +1381,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="run_shell",
-            effects=Effects.ADDS,
             description=(
                 "Run a shell command on a runner and return stdout, stderr and "
                 "the exit code. On Windows the runner uses PowerShell; on "
@@ -1419,7 +1414,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="shell_jobs",
-            effects=Effects.ASKS,
             description=(
                 "Follow the background jobs run_shell started on a runner: "
                 "'list' the jobs (id, command, status running/exited/stopped, "
@@ -1443,7 +1437,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="runner_read_file",
-            effects=Effects.READ,
             description=(
                 "Read a file from a runner's filesystem. Small text is returned "
                 "inline; larger/binary content is saved as a downloadable file. "
@@ -1462,7 +1455,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="runner_write_file",
-            effects=Effects.CHANGES,
             description=(
                 "Write UTF-8 text to a file on a runner's filesystem. Requires "
                 "the 'file_ops' capability (and any allowed-paths list)."
@@ -1480,7 +1472,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="runner_list_dir",
-            effects=Effects.READ,
             description=(
                 "List the entries of a directory on a runner. Requires the "
                 "'file_ops' capability (and any allowed-paths list)."
@@ -1497,7 +1488,6 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ),
         ToolDefinition(
             name="browser_control",
-            effects=Effects.ASKS,
             description=(
                 "Drive a REAL browser window on a runner (not a headless render): "
                 "navigate, click, type and screenshot the actual browser, browser "

@@ -424,7 +424,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "the company's entries); SharedState has no access_restricted, and it lists nothing to a caller"
     ),
     ("services/flow_events.py", "emit_flow_event"): ("a signed-in user's event dispatch (own + company-managed flows)"),
-    ("services/investigation_pack_resolver.py", "only_registered_opencti"): (
+    ("services/investigation_pack_resolver.py", "only_registered"): (
         "on top of user_visible_query: names the integration a registered OpenCTI creates "
         "(company-managed, platform_managed), the one a run reads as its caller"
     ),
@@ -455,8 +455,8 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
     ("services/flow_examples.py", "seed_example_flow"): "seed idempotency",
     ("services/flow_examples.py", "_seed_one_flow"): "seed idempotency",
     ("services/integration_state.py", "any_provider_connected"): "platform state",
-    ("services/kb_source_drata.py", "_get_drata_integration"): "sync credential selection",
     ("services/kb_sync.py", "resolve_sync_integration"): "sync credential selection",
+    ("services/kb_sync.py", "_get_drata_integration"): "sync credential selection",
     ("services/nova_engine.py", "load_rule_rows"): "platform rules",
     ("services/nova_engine.py", "resolve_nova_models"): "platform integration",
     ("services/nova_guard.py", "load_platform_rules"): "platform rules",
@@ -537,7 +537,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "the company-wide OpenCTI an administrator's identity link and PIR sync write against, "
         "on top of integration_visible_filter for that signed-in administrator; never a caller tier"
     ),
-    ("services/organization/pirs.py", "_opencti_integrations"): (
+    ("services/organization/opencti_pirs.py", "policy_integrations"): (
         "the company-wide OpenCTIs the scheduled Intelligence policy refresh reads PIRs from, "
         "with no acting user; lists nothing to a caller, never a caller tier (#2435)"
     ),

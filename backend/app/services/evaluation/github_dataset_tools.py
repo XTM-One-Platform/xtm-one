@@ -15,7 +15,7 @@
 conversion script, import the dataset it produces.
 
 The agent's half of ``services/evaluation/github_dataset_import.py``: each tool calls
-the dataset route a person's page calls (``api/v1/datasets_github.py``), as the calling user,
+the dataset route a person's page calls (``api/v1/datasets.py``), as the calling user,
 so the routes' rules (administrators only, the sandbox, the import's validation) are
 the tools' rules. The ``dataset-import-from-github`` skill says how to use them
 together: read the repository, explain what it holds and how it maps onto a dataset,
@@ -41,19 +41,12 @@ from sqlalchemy import select
 from app.core.database import async_session
 from app.core.utils import format_exception_message
 from app.models.user import User
+from app.services.evaluation.github_dataset_import import DATASET_IMPORT_TOOLS
 from app.tools.base import ToolDefinition
-from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
-GITHUB_DATASET_TOOL_NAMES = frozenset(
-    {
-        "inspect_github_repository",
-        "read_github_file",
-        "preview_github_dataset_conversion",
-        "import_github_dataset",
-    }
-)
+GITHUB_DATASET_TOOL_NAMES = frozenset(DATASET_IMPORT_TOOLS)
 
 #: The two that run the conversion script in the code interpreter's sandbox: withheld
 #: while the interpreter is off (``build_evaluation_tools``), since they could only fail.
@@ -86,7 +79,7 @@ async def _admin(db: Any, user_id: str) -> User | str:
 
 def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, Any]]:
     """The tools' definitions and handlers, for ``build_evaluation_tools`` to register."""
-    from app.api.v1 import datasets_github as datasets_api
+    from app.api.v1 import datasets as datasets_api
     from app.api.v1.schemas.dataset import GitHubConversionPreviewRequest, GitHubImportRequest
 
     async def _inspect(repository: str, ref: str = "", path_prefix: str = "", limit: int = _DEFAULT_TREE_LIMIT) -> str:
@@ -216,7 +209,6 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
     definitions = [
         ToolDefinition(
             name="inspect_github_repository",
-            effects=Effects.ASKS,
             source=_SOURCE,
             description=(
                 "A public GitHub repository at one commit, to import an evaluation dataset from: the commit SHA "
@@ -235,7 +227,6 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ),
         ToolDefinition(
             name="read_github_file",
-            effects=Effects.READ,
             source=_SOURCE,
             description=("The first 64 KB of a repository file at a commit, as text (or that it is binary)."),
             input_schema={
@@ -250,7 +241,6 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ),
         ToolDefinition(
             name="preview_github_dataset_conversion",
-            effects=Effects.READ,
             source=_SOURCE,
             description=(
                 "Run a conversion script over repository files and check its dataset as the import would, storing "
@@ -272,7 +262,6 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ),
         ToolDefinition(
             name="import_github_dataset",
-            effects=Effects.ADDS,
             source=_SOURCE,
             description=(
                 "Create an evaluation dataset from a conversion the preview accepts, recording its repository, "
