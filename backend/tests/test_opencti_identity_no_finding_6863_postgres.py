@@ -149,14 +149,16 @@ async def test_the_hourly_pass_deletes_the_rows_stored_on_a_subject_and_nothing_
             on_asset = ef.from_signal_fields(named, asset_key=asset, trigger_path="credential_leak")
             assert on_asset is not None
             await _record(session, org, "opencti", on_asset, kind="listener", integration=CTI)
-            # An Entra leaked account, through its own mapper: the integration as asset, the address as finding key.
+            # An Entra leaked account, through its own mapper: the integration as asset, keyed by the account's own id
+            # (#6859), named by its address.
             account = ctem_identity_risk.RiskyAccount(user_id="u-1", upn=OWNED)
             spec = ctem_identity_risk.ENTRA_RISK
             read, _keys = ef.rows_of_read(
                 {"entra-int": [account.as_record("entra-int")]}, spec.fields, trigger_path=spec.trigger_path
             )
             ((entra,),) = read.values()
-            assert (entra.asset_key, entra.finding_key, entra.kind) == ("entra-int", OWNED, "secret")
+            assert (entra.asset_key, entra.finding_key, entra.kind) == ("entra-int", "id:entra-int:u-1", "secret")
+            assert OWNED in entra.title
             await _record(session, org, "entra", entra, kind="sync", integration="entra-int")
             # Code scanners: a secret, and a GHSA finding on a repository.
             for external_id, path, ref in (("s-1", "credential_leak", "org/app AWS key"), ("g-1", "code_flaw", GHSA)):

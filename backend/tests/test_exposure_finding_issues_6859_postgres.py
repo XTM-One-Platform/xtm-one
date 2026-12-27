@@ -239,6 +239,51 @@ async def test_a_fixed_finding_is_renamed_never_reopened(db: ScratchDatabase) ->
     assert {k: r.state for k, r in (await _stored(db)).items()} == {"code:AIKIDO-2026-1/lodash": "fixed"}
 
 
+async def test_the_rebuild_writes_nothing_for_a_signal_that_names_no_asset(db: ScratchDatabase) -> None:
+    """#6863: an address, an account, a CVE or an advisory seen in OpenCTI is a signal, whatever is stored on its ref."""
+    subjects = [
+        ("identity", "credential_leak", "actor@mail.example"),
+        ("identity", "credential_leak", "jdoe"),
+        ("vulnerability", "new_vulnerability", CVE),
+        ("vulnerability", "new_vulnerability", "GHSA-2222-3333-4444"),
+    ]
+    async with db.sessions() as session:
+        for number, (kind, path, ref) in enumerate(subjects):
+            # A row an older build stored on the ref for another object, so the rebuild has a neighbour to join.
+            fields = {"external_id": f"old--{number}", "ref": ref, "label": ref, "evidence": {"event": "create"}}
+            row = ef.from_signal_fields(fields, asset_key=ref, trigger_path=path)
+            assert row is not None
+            done = await ef.record(
+                session,
+                organization_id=ORG,
+                provider="opencti",
+                source_kind="listener",
+                integration_id="cti",
+                rows={ref: [row]},
+                close_gone=False,
+            )
+            assert done.written == 1
+            session.add(
+                _signal(
+                    str(number + 1),
+                    "high",
+                    source_provider="opencti",
+                    source_external_id=f"new--{number}",
+                    dedupe_key=f"opencti:{number}",
+                    subject_kind=kind,
+                    subject_ref=ref,
+                    trigger_path=path,
+                    evidence={"event": "create"},
+                )
+            )
+        await session.commit()
+        before = set((await session.execute(sa.select(F.id, F.finding_key, F.external_id))).all())
+    totals = await repair.rebuild(db.sessions)
+    assert totals == {"signals": 4, "rebuilt": 0, "rekeyed": 0, "no_asset": 4}
+    async with db.sessions() as session:
+        assert set((await session.execute(sa.select(F.id, F.finding_key, F.external_id))).all()) == before
+
+
 async def test_a_source_read_whole_is_left_to_its_next_read(db: ScratchDatabase) -> None:
     await _record(db, _finding("1", "code:lodash"), whole=True, kind="sync")
     async with db.sessions() as session:
