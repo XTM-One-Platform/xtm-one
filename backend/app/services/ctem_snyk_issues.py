@@ -170,6 +170,8 @@ def issue_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
         "severity": _text(finding.get("severity")),
         "cve_id": _text(finding.get("cve_id")),
         "snyk_id": _text(finding.get("snyk_id")),
+        # #6859: what tells two flaws of one package apart when neither has a CVE.
+        "advisory_id": "" if _text(finding.get("cve_id")) else _text(finding.get("snyk_id")),
         "summary": title[:_SUMMARY_CAP],
         "repository": repository,
         "project": _text(finding.get("project_name")),
