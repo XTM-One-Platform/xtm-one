@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.integrations.poll_adapters import opencrq as opencrq_polls
 from app.services import event_coalescing, event_poller, opencrq_job_events
 
 
@@ -155,7 +156,7 @@ async def test_list_finished_runs_reads_jobs_list_all_runs(monkeypatch):
 async def test_first_poll_starts_from_now():
     redis = _Redis()
     wf = _wf()
-    events = await event_poller._poll_opencrq_job_runs("https://crq||tok", "risk_scenario_recomputed", wf, redis)
+    events = await opencrq_polls._poll_opencrq_job_runs("https://crq||tok", "risk_scenario_recomputed", wf, redis)
     assert events == []
     assert redis.values[f"event_cursor:{wf.id}"]
 
@@ -176,8 +177,8 @@ async def test_poll_dispatches_oldest_first_and_moves_the_cursor(monkeypatch):
         )
 
     monkeypatch.setattr(opencrq_job_events, "list_finished_runs", _list)
-    events = await event_poller._poll_opencrq_job_runs("https://crq||tok", "risk_scenario_recomputed", wf, redis)
-    assert seen == {"since": "2026-11-06T07:00:00Z", "tenant_id": "t9", "limit": event_poller._OPENCRQ_PAGE + 1}
+    events = await opencrq_polls._poll_opencrq_job_runs("https://crq||tok", "risk_scenario_recomputed", wf, redis)
+    assert seen == {"since": "2026-11-06T07:00:00Z", "tenant_id": "t9", "limit": opencrq_polls._OPENCRQ_PAGE + 1}
     # The page is one event: the newest run, covering both (#1417).
     assert [e["message_id"] for e in events] == ["opencrq:t9:late"]
     assert [c["message_id"] for c in events[0]["covers"]] == ["opencrq:t9:early", "opencrq:t9:late"]
@@ -483,7 +484,7 @@ async def test_runs_already_dispatched_are_left_out_of_a_page_read_again(monkeyp
         )
 
     monkeypatch.setattr(opencrq_job_events, "list_finished_runs", _list)
-    events = await event_poller._poll_opencrq_job_runs(
+    events = await opencrq_polls._poll_opencrq_job_runs(
         "https://crq||tok",
         "risk_scenario_recomputed",
         wf,
@@ -501,7 +502,7 @@ async def test_a_failed_poll_keeps_the_cursor(monkeypatch):
         return [], "", "", "Error: OpenCRQ 503"
 
     monkeypatch.setattr(opencrq_job_events, "list_finished_runs", _list)
-    assert await event_poller._poll_opencrq_job_runs("https://crq||tok", "finding_score_changed", wf, redis) == []
+    assert await opencrq_polls._poll_opencrq_job_runs("https://crq||tok", "finding_score_changed", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-06T07:00:00Z"
 
 
@@ -513,7 +514,7 @@ async def test_poll_provider_routes_opencrq_events(monkeypatch):
         called["event"] = event_type
         return []
 
-    monkeypatch.setattr(event_poller, "_poll_opencrq_job_runs", _poll)
+    monkeypatch.setattr(opencrq_polls, "_poll_opencrq_job_runs", _poll)
     await event_poller._poll_provider("opencrq", "control_validation_ingested", "c", _wf(), _Redis(), "k")
     assert called == {"event": "control_validation_ingested"}
 

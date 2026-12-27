@@ -87,11 +87,14 @@ DECLARED: dict[str, tuple[str, ...]] = {
     ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
+        # The polls, filters and provisioning of one provider, reached through integrations.poll_adapter.
+        "integrations/poll_adapters/*.py",
         "services/dealhub_events.py",
         "services/defender_stream.py",
         "services/docusign_connect.py",
         "services/drata_webhooks.py",
         "services/github_echo.py",
+        "services/graph_event_polls.py",
         "services/graph_event_subscriptions.py",
         "services/jira_events.py",
         "services/jira_webhooks.py",
@@ -296,7 +299,6 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
     ),
     "services/token_refresh.py": frozenset({"_JSON_REFRESH_PROVIDERS"}),
     # The poller and the webhook provisioning of each provider.
-    "services/event_poller.py": frozenset({"POLL_INTERVALS", "_poll_provider"}),
     # The routes of each adapter, mounted by the composition root.
     "main.py": frozenset({"application.include_router"}),
     # The tools each suite product may call over MCP: allow lists, a security boundary.

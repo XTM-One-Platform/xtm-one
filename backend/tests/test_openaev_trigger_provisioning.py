@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.api.v1 import webhooks
+from app.integrations.poll_adapter import poll_adapter
 from app.services import openaev_trigger_provisioning as prov
-from app.services import trigger_provisioning
 
 NOW = datetime(2026, 11, 6, 6, 0, tzinfo=UTC)
 URL = "https://xtm.example/api/hooks/integrations/i1/assignments/a1"
@@ -53,7 +53,7 @@ class FakeOpenAEV:
 
 
 def test_the_provider_is_registered():
-    assert trigger_provisioning._PROVISIONERS["openaev"] == "app.services.openaev_trigger_provisioning"
+    assert poll_adapter("openaev").provisioner == "app.services.openaev_trigger_provisioning"
 
 
 @pytest.mark.parametrize(

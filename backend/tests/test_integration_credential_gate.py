@@ -36,7 +36,7 @@ HELPER_MODULES = frozenset({HELPER_MODULE, "app.services.integration_user_creden
 
 #: Reads made after the rule was applied (``module:function`` -> how).
 GATED_READS: dict[str, str] = {
-    "services/event_poller.py:_poll_credential": (
+    "services/event_poller.py:_poll_credential.access_token": (
         "handed only the integration of poll_integration_events' query gated on the "
         "agent's owner (reader_clause) and the holder resolved for them"
     ),
@@ -220,8 +220,9 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     # a token minted for that administrator.
     "_get_token": {
         "services/ctem_metrics_collector.py",
-        # OpenCRQ job-run events: polled for the assignment's acting user (#8991 S2d).
-        "services/event_poller.py",
+        # The credential an event poll shares with the provider's tools: read for the
+        # assignment's acting user (#8991 S2d), by event_poller._poll_credential.
+        "integrations/poll_adapter.py",
         "services/investigation_queriers.py",
         # The sender's directory profile: the company directory bound to the
         # agent of the turn, for the turn's acting user; the lookup requests the

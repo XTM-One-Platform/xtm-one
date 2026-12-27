@@ -25,7 +25,7 @@ Pennylane sends no outbound webhook to a company token):
 * ``transaction_matched``: a bank transaction is matched to invoices (again
   when the set of matched invoices changes).
 
-The poll (``event_poller._poll_pennylane_changes``) reads the changelog entries
+The poll (``integrations/poll_adapters/pennylane.py``) reads the changelog entries
 processed since its cursor, oldest first, then the record each one names, so
 the payload carries the amounts, the parties and the status a filter reads.
 The first poll starts from now. Each change runs once (``message_id``).

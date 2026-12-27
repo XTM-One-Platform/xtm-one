@@ -130,6 +130,10 @@ ee:
   - backend/app/services/desktop_*.py
   - backend/app/services/element_scope.py
   - backend/app/services/event_poller.py
+  - backend/app/services/event_poll_pages.py
+  - backend/app/services/graph_event_polls.py
+  - backend/app/integrations/poll_adapter.py
+  - backend/app/integrations/poll_adapters/**
   - backend/app/services/failure_causes.py
   - backend/app/services/github_echo.py
   - backend/app/services/message_context.py

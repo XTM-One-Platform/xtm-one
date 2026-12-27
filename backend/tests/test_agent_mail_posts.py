@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.services import agent_posts, event_poller, mail_send_guard
+from app.services import agent_posts, graph_event_polls, mail_send_guard
 from app.tools.base import CallableToolExecutor
 
 MAILBOX, OTHER_MAILBOX = str(uuid.uuid4()), str(uuid.uuid4())
@@ -201,7 +201,7 @@ async def test_the_poller_skips_the_agents_mail_and_keeps_the_rest(store):
     }
     http = _Http(listing)
     wf = SimpleNamespace(id=POSTING)
-    events = await event_poller._poll_microsoft_emails("tok", wf, store, http, integration_id=MAILBOX)
+    events = await graph_event_polls.poll_emails("tok", wf, store, http, integration_id=MAILBOX)
     # Graph lists the latest first; the poller returns them oldest first.
     assert [e["message_id"] for e in events] == ["inbound", "typed"]
     # sentDateTime read for the check stays out of the payload; to / cc are the
@@ -231,7 +231,7 @@ async def test_the_poller_advances_its_cursor_past_a_skipped_mail(store):
     await agent_posts.record_mail_draft("draft-agent")
     wf = SimpleNamespace(id=POSTING)
     listing = {"value": [_message("draft-agent", "Re: q", ["c@x.example"], sent=NOW + timedelta(minutes=3))]}
-    assert await event_poller._poll_microsoft_emails("tok", wf, store, _Http(listing), integration_id=MAILBOX) == []
+    assert await graph_event_polls.poll_emails("tok", wf, store, _Http(listing), integration_id=MAILBOX) == []
     assert store.values[f"event_cursor:{wf.id}"] == "2026-09-27T10:03:00Z"
 
 

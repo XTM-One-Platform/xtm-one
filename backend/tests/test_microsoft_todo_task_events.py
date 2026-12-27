@@ -20,9 +20,9 @@ import pytest
 from app.integrations.providers import microsoft as ms
 from app.integrations.providers.microsoft import build_tools
 from app.integrations.providers.microsoft.tasks import appended_body, task_line
-from app.services import agent_posts, event_poller
+from app.services import agent_posts, graph_event_polls
 from app.services.graph_event_subscriptions import parse_todo_resource, subscription_plan
-from app.services.integration_event_filters import FILTER_SIGNALS_KEY, event_filter_reason, todo_list_matches
+from app.services.integration_event_filters import FILTER_SIGNALS_KEY, event_filter_reason
 from app.tools.base import CallableToolExecutor, ToolCall
 
 LIST_ID = "AAMkADY0" + "x" * 60
@@ -216,11 +216,11 @@ async def test_a_run_write_is_its_own_only(redis):
 
 def test_lists_and_exclude_lists_match_names_ids_and_well_known_lists():
     keep_tasks = {"lists": ["Tasks"], "exclude_lists": ["Flagged Emails"]}
-    assert todo_list_matches("id1", "To Do", "defaultList", keep_tasks)
-    assert not todo_list_matches("id2", "Courses", "none", keep_tasks)
-    assert not todo_list_matches("id3", "Courrier marqué", "flaggedEmails", {"exclude_lists": ["flagged emails"]})
-    assert todo_list_matches("id2", "Courses", "none", {"lists": ["ID2"]})
-    assert todo_list_matches("id2", "Courses", "none", {})
+    assert graph_event_polls.todo_list_matches("id1", "To Do", "defaultList", keep_tasks)
+    assert not graph_event_polls.todo_list_matches("id2", "Courses", "none", keep_tasks)
+    assert not graph_event_polls.todo_list_matches("id3", "Courrier marqué", "flaggedEmails", {"exclude_lists": ["flagged emails"]})
+    assert graph_event_polls.todo_list_matches("id2", "Courses", "none", {"lists": ["ID2"]})
+    assert graph_event_polls.todo_list_matches("id2", "Courses", "none", {})
 
 
 def test_event_filter_reason_reads_lists_and_change_kinds():
@@ -286,7 +286,7 @@ async def test_poll_seeds_from_now_then_tells_created_updated_completed(redis):
     ]
     wf = _wf({"lists": ["Tasks"], "exclude_lists": ["Flagged Emails"]})
     http = _Http(lists, {})
-    assert await event_poller._poll_microsoft_todo_changes("tok", wf, redis, http) == []
+    assert await graph_event_polls.poll_todo_changes("tok", wf, redis, http) == []
     assert await redis.get("event_cursor:wf-todo")
 
     await redis.set("event_cursor:wf-todo", "2026-11-07T06:00:00Z")
@@ -305,7 +305,7 @@ async def test_poll_seeds_from_now_then_tells_created_updated_completed(redis):
         "lastModifiedDateTime": "2026-11-07T06:11:00Z",
     }
     http = _Http(lists, {"L1": [new_task, old_task], "L2": [{**new_task, "id": "F1"}]})
-    events = await event_poller._poll_microsoft_todo_changes("tok", wf, redis, http)
+    events = await graph_event_polls.poll_todo_changes("tok", wf, redis, http)
     assert [(e["task_id"], e["change_kind"]) for e in events] == [("T1", "created"), ("T2", "updated")]
     assert events[0]["list_name"] == "Tasks" and events[0]["event"] == "todo_task_changed"
     assert not any("/lists/L2/" in url for url, _ in http.calls), "an excluded list is never read"
@@ -313,7 +313,7 @@ async def test_poll_seeds_from_now_then_tells_created_updated_completed(redis):
 
     done = {**new_task, "status": "completed", "lastModifiedDateTime": "2026-11-07T06:20:00Z"}
     http = _Http(lists, {"L1": [done]})
-    events = await event_poller._poll_microsoft_todo_changes("tok", wf, redis, http)
+    events = await graph_event_polls.poll_todo_changes("tok", wf, redis, http)
     assert [(e["task_id"], e["change_kind"]) for e in events] == [("T1", "completed")]
 
 
@@ -330,9 +330,9 @@ async def test_poll_skips_the_platform_own_writes_with_exclude_self(redis):
         "lastModifiedDateTime": "2026-11-07T06:30:00Z",
     }
     http = _Http(lists, {"L1": [task]})
-    assert await event_poller._poll_microsoft_todo_changes("tok", _wf({"exclude_self": True}), redis, http) == []
+    assert await graph_event_polls.poll_todo_changes("tok", _wf({"exclude_self": True}), redis, http) == []
 
     await redis.set("event_cursor:wf-todo", "2026-11-07T06:00:00Z")
     await redis.delete("event_todo_state:wf-todo")
-    events = await event_poller._poll_microsoft_todo_changes("tok", _wf({}), redis, _Http(lists, {"L1": [task]}))
+    events = await graph_event_polls.poll_todo_changes("tok", _wf({}), redis, _Http(lists, {"L1": [task]}))
     assert [e["task_id"] for e in events] == ["T9"], "without exclude_self, another writer's task triggers"

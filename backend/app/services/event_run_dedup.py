@@ -138,7 +138,7 @@ def normalize_message_id(value: Any) -> str:
 
 
 def mail_dedup_key(payload: Mapping[str, Any] | None) -> str | None:
-    """The dedup key of a ``new_email`` payload (``event_poller.microsoft_mail_payload``).
+    """The dedup key of a ``new_email`` payload (``graph_event_polls.microsoft_mail_payload``).
 
     The Message-ID when the payload carries one; else the conversation, the
     received instant and the sender, which name one mail of one thread as well
