@@ -647,8 +647,8 @@ def looks_like_tool_error(content: str) -> bool:
     Four forms, all written by the platform or by a standard, never the wording
     of a server: ``FAILURE_LEAD``, the wrapper around a RAISED tool error
     (``_RAISED_ERROR_WRAPPER_RE``), the lead of a GraphQL error
-    (``GraphQL error in '<operation>': ...``) and an HTTP error status that
-    opens the text.
+    (``GraphQL error in '<operation>': ...``, with or without its HTTP status)
+    and an HTTP error status that opens the text.
 
     A call whose failure is known otherwise - raised, flagged by its handler or
     by a tool server (MCP ``isError``) - carries it on ``ToolResult.is_error``
@@ -773,11 +773,14 @@ _QUOTED_DETAIL_MARKERS = (_QUOTED_DETAIL_MARKER, " \u2014 bad request. ", _VALID
 _FALLBACK_STATEMENT_RE = re.compile(r"returned http \d{3} while trying to [^\n]*?\. ")
 # An OpenCTI GraphQL error quotes the server's messages after this lead-in; a
 # platform hint may trail them as " — <auth phrase>: ..." (``_permission_hint``).
-_GRAPHQL_ERROR_LEAD_RE = re.compile(r"^graphql (?:upload )?error in '[^'\n]*':\s*")
+# The lead names the HTTP status when the server refused the request itself
+# ("GraphQL error (HTTP 500) in '...'", ``_context_failure_message``).
+_GRAPHQL_ERROR_KIND = r"graphql (?:upload )?error(?: \(http \d{3}\))? in '"
+_GRAPHQL_ERROR_LEAD_RE = re.compile(r"^" + _GRAPHQL_ERROR_KIND + r"[^'\n]*':\s*")
 # A short "<Section>: " label a provider puts before that GraphQL error
 # ("Data completeness: GraphQL error in '...': ...", #4134): the label is not
 # the statement, the GraphQL error after it is.
-_LABELLED_GRAPHQL_ERROR_RE = re.compile(r"^[\w .()/-]{1,40}:\s*(?=graphql (?:upload )?error in ')", re.IGNORECASE)
+_LABELLED_GRAPHQL_ERROR_RE = re.compile(r"^[\w .()/-]{1,40}:\s*(?=" + _GRAPHQL_ERROR_KIND + ")", re.IGNORECASE)
 # The same short label before an error-shaped ``Error: ...`` statement
 # ("OpenAEV expectations due: Error: OpenAEV access denied ...", #4765): read
 # only on a single-line result, where the label cannot be a field name of data.
