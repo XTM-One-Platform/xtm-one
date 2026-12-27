@@ -27,6 +27,7 @@ from app.integrations.providers.hubspot_scope import (
 from app.services.element_scope import agent_run_scope, assignment_element_scope
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
+from tests.tool_build_loop import built_kwargs
 
 CONTACT = {"id": "contact", "name": "Contact", "metadata": {"object_type": "contact"}}
 DEAL = {"id": "deal", "name": "Deal", "metadata": {"object_type": "deal"}}
@@ -200,3 +201,13 @@ async def test_an_empty_selection_allows_nothing():
     assert result.is_error is True
     assert "none (no valid object type is selected)" in result.content
     assert sent == []
+
+
+async def test_every_run_builds_the_hubspot_tools_under_its_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real build loop hands the run's enforced scope over; an empty one allows nothing."""
+    scoped, _ = await built_kwargs(monkeypatch, "hubspot", element_scope={HUBSPOT_OBJECT_TYPE_SCOPE_KEY: [CONTACT]})
+    empty, _ = await built_kwargs(monkeypatch, "hubspot", element_scope={HUBSPOT_OBJECT_TYPE_SCOPE_KEY: []})
+    free, _ = await built_kwargs(monkeypatch, "hubspot")
+    assert scoped["object_type_scope"] == SCOPE
+    assert empty["object_type_scope"] == frozenset()
+    assert "object_type_scope" not in free

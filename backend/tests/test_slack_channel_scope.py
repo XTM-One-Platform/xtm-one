@@ -26,6 +26,7 @@ from app.integrations.providers.slack_scope import (
 from app.services.element_scope import agent_run_scope, assignment_element_scope
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
+from tests.tool_build_loop import built_kwargs
 
 SUPPORT = {"id": "C0SUPPORT", "name": "support"}
 ALERTS = {"id": "C0ALERTS", "name": "alerts"}
@@ -323,3 +324,13 @@ async def test_an_empty_selection_allows_nothing():
     assert post.is_error is True and "none (no valid channel is selected)" in post.content
     assert search.is_error is True
     assert sent == []
+
+
+async def test_every_run_builds_the_slack_tools_under_its_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real build loop hands the run's enforced scope over; an empty one allows nothing."""
+    scoped, _ = await built_kwargs(monkeypatch, "slack", element_scope={SLACK_CHANNEL_SCOPE_KEY: [SUPPORT]})
+    empty, _ = await built_kwargs(monkeypatch, "slack", element_scope={SLACK_CHANNEL_SCOPE_KEY: []})
+    free, _ = await built_kwargs(monkeypatch, "slack")
+    assert scoped["channel_scope"] == SCOPE
+    assert empty["channel_scope"] == {}
+    assert "channel_scope" not in free

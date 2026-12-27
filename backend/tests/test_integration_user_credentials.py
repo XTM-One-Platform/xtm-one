@@ -838,6 +838,7 @@ def test_every_key_a_sign_in_learns_is_declared_as_an_account_key():
     from pathlib import Path
 
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.integrations import connection_adapters
 
     app = Path(__file__).resolve().parents[1] / "app"
     writers = [

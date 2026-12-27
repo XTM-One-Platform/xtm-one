@@ -624,3 +624,13 @@ def test_the_tools_offer_the_escape_and_say_what_the_guard_does(monkeypatch):
         assert "300 s" in definitions[name].description
     _, bare = _tools(monkeypatch, _Graph())
     assert "force_duplicate=true" not in bare["send_microsoft_draft"].description, "no scope: no guard, no note"
+
+
+async def test_the_integration_tools_hand_the_agent_to_the_microsoft_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.tool_build_loop import built_kwargs
+
+    agent_id = uuid.uuid4()
+    run, _ = await built_kwargs(monkeypatch, "microsoft", agent_id=agent_id)
+    bare, _ = await built_kwargs(monkeypatch, "microsoft")
+    assert run["agent_id"] == str(agent_id)
+    assert "agent_id" not in bare

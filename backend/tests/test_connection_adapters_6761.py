@@ -22,6 +22,7 @@ from app.integrations.connection_adapter import connection_adapter, connection_a
 from app.integrations.directory import directory_providers
 from app.integrations.granted_scopes import requested_scopes
 from app.integrations.tool_build_adapter import ToolBuild, tool_build_adapter, tool_build_log_fields
+from app.integrations.webhook_adapter import webhook_adapters
 from app.services.element_scope import enforceable_scope_labels
 
 
@@ -45,13 +46,17 @@ def _declaring(fact: str) -> set[str]:
         ("issue_credential", {"oauth_a2a"}),
         ("directory_lookup", {"hibob"}),
         ("element_token", {"jira"}),
-        ("signs_with_client_secret", {"linkedin"}),
-        ("webhook_secret", {"hubspot"}),
         ("register", {"entra_a2a", "google_a2a", "lmstudio", "nova", "oauth_a2a", "openapi"}),
     ],
 )
 def test_each_connection_fact_belongs_to_the_providers_it_was_written_for(fact, providers):
     assert _declaring(fact) == providers
+
+
+def test_who_signs_a_delivery_with_a_secret_of_its_own() -> None:
+    # The security audit reads the declaration the signature check uses.
+    assert [p for p, adapter in webhook_adapters() if adapter.client_secret_signature is not None] == ["linkedin"]
+    assert [p for p, adapter in webhook_adapters() if adapter.webhook_secret is not None] == ["hubspot"]
 
 
 def test_a_provider_without_a_module_connects_the_standard_way():
