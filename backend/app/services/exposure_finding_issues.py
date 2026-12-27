@@ -13,7 +13,9 @@ The rules, one place for every writer and reader:
   older build wrote), it takes its row with it, or leaves the row it shared. A row left with no issue is renamed or
   deleted, never marked fixed (:func:`place`);
 - a delivery carries one issue and adds it to its row; a whole read replaces the issues of the row (:func:`place`);
-- an issue its source closed leaves its row; the row is fixed with its last one (:func:`close_issues`);
+- an issue its source closed leaves its row, which ends with its last one (:func:`close_issues`). ``ended_issues``
+  keeps what each became: the row is fixed only when all of them were (#6858), and one that opens again comes back to
+  its row (:func:`reopen_issues`);
 - a read that did not read every list of its source leaves the issues of the others (:func:`keep_uncovered`, #6860).
 """
 
@@ -195,6 +197,8 @@ class Placed:
 
     rows: list[FindingRow]
     first_seen: dict[str, datetime] = field(default_factory=dict)
+    #: #6858: per finding key, the issues that already left the row a delivery writes.
+    ended: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _columns(row: FindingRow) -> dict[str, Any]:
@@ -269,6 +273,9 @@ async def place(
             # The upsert writes it: a delivery adds its issue to those still open there.
             if row.state == "open":
                 kept[row.finding_key] = [issue for issue in stay if _adds(issue.external_id)]
+            if not whole:
+                gone = {**(row.ended_issues or {}), **({} if row.state == "open" else {row.external_id: row.state})}
+                placed.ended[row.finding_key] = {i: state for i, state in gone.items() if i and i not in key_of}
         elif stay:
             await _write(db, row.id, {**_columns(fold(stay)), "updated_at": now})
         elif (target := key_of[next(i for i in issue_ids(row) if i in left)]) in taken:
@@ -310,10 +317,22 @@ async def keep_uncovered(
     return kept
 
 
+def outcome(states: Collection[str]) -> str:
+    """What a finding ended as, from what each of its issues became: fixed only when all were (pure, #6858)."""
+    return next((state for state in ("ignored", "deleted") if state in states), "fixed")
+
+
 async def close_issues(
-    db: AsyncSession, *, organization_id: uuid.UUID, providers: Collection[str], ids: Collection[str], now: datetime
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    providers: Collection[str],
+    ids: Collection[str],
+    now: datetime,
+    state: str = "fixed",
+    integration_id: str | None = None,
 ) -> int:
-    """Take the issues *ids* their source closed off the open findings they share; how many findings became fixed.
+    """Take the issues *ids* their source closed (as *state*) off the open findings they share; how many ended.
 
     A finding keeps the state open, led by the most severe issue left, until its last one closes.
     """
@@ -326,19 +345,58 @@ async def close_issues(
             F.organization_id == organization_id,
             F.source_provider.in_(providers),
             F.state == "open",
-            F.other_issues.is_not(None),
+            or_(F.other_issues.is_not(None), F.ended_issues.is_not(None)),
             names_issue(closed),
+            *([] if integration_id is None else [F.integration_id == integration_id]),
         )
         .order_by(F.id)
         .with_for_update()
     )
-    fixed = 0
+    count = 0
     for row in rows.all():
         left = [issue for issue in split(from_stored(row)) if issue.external_id not in closed]
+        gone = {**(row.ended_issues or {}), **dict.fromkeys((i for i in issue_ids(row) if i in closed), state)}
         if left:
-            await _write(db, row.id, {**_columns(fold(left)), "updated_at": now})
+            await _write(db, row.id, {**_columns(fold(left)), "ended_issues": gone, "updated_at": now})
             continue
-        fixed += 1
-        ended = {"state": "fixed", "fixed_at": now, "held_at": None, "silent_since": None, "returned_at": None}
-        await _write(db, row.id, {**ended, "updated_at": now})
-    return fixed
+        count += 1
+        cleared = dict.fromkeys(("held_at", "silent_since", "returned_at"))
+        ended = {"state": outcome(gone.values()), "fixed_at": now, "ended_issues": gone, "updated_at": now}
+        await _write(db, row.id, {**cleared, **ended})
+    return count
+
+
+async def reopen_issues(
+    db: AsyncSession, *, organization_id: uuid.UUID, provider: str, issue_id: str, integration_id: str, now: datetime
+) -> int:
+    """Put the issue *issue_id*, open again at its source, back on the findings it left; how many (#6858).
+
+    A finding that kept another issue takes it back beside it. Its facts are those of the finding until its source
+    reports it again: the flaw and the asset are the same.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+
+    rows = await db.execute(
+        select(*F.__table__.columns)
+        .where(
+            F.organization_id == organization_id,
+            F.source_provider == provider,
+            F.integration_id == integration_id,
+            or_(and_(F.state != "open", F.external_id == issue_id), F.ended_issues.has_key(issue_id)),
+        )
+        .order_by(F.id)
+        .with_for_update()
+    )
+    count = 0
+    for row in rows.all():
+        gone = {i: state for i, state in (row.ended_issues or {}).items() if i != issue_id}
+        if row.state == "open":
+            others = {**(row.other_issues or {}), issue_id: _facts(row)}
+            values: dict[str, Any] = {"other_issues": others}
+        else:
+            if row.external_id and row.external_id != issue_id:
+                gone.setdefault(row.external_id, row.state)
+            values = {"external_id": issue_id, "state": "open", "fixed_at": None}
+        await _write(db, row.id, {**values, "ended_issues": gone or None, "updated_at": now})
+        count += 1
+    return count
