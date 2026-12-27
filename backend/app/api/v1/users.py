@@ -965,7 +965,7 @@ async def list_user_integrations(
 
 def _user_integration_item(i: Integration) -> UserIntegrationItem:
     """One row of a user's integrations, with what its shown status reads (#11837)."""
-    catalog = PROVIDER_CATALOG.get(i.provider, {})
+    catalog: dict[str, Any] = PROVIDER_CATALOG.get(i.provider) or {}
     required_scopes = requested_scopes(catalog, i.extra_config_enc)
     has_access_token = bool(i.access_token_enc)
     granted = i.granted_scopes if has_access_token else None

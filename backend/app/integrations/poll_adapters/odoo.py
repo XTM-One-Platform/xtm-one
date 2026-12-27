@@ -62,7 +62,7 @@ async def _poll_odoo_records(credential: str, event_type: str, wf: Assignment, r
     return [odoo_events.record_event(record, event_type, credential=cred) for record in page.items]
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_odoo_records(request.credential, request.event, request.assignment, request.redis)
 
 

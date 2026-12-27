@@ -115,7 +115,7 @@ async def _poll_netsuite_changes(credential: str, event_type: str, wf: Assignmen
     return [netsuite_events.transaction_event(row, event_type, account_id=account_id) for row in page.items]
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_netsuite_changes(request.credential, request.event, request.assignment, request.redis)
 
 

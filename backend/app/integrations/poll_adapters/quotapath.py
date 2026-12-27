@@ -63,7 +63,7 @@ async def _poll_quotapath_payouts(api_key: str, event_type: str, wf: Assignment,
     return [quotapath_events.payout_event(row, event_type) for row in rows]
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_quotapath_payouts(request.credential, request.event, request.assignment, request.redis)
 
 

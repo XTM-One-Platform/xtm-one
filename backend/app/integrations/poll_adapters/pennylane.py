@@ -72,7 +72,7 @@ async def _poll_pennylane_changes(
     )
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_pennylane_changes(request.credential, request.event, request.assignment, request.redis)
 
 
