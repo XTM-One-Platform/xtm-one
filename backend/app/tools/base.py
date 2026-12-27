@@ -573,16 +573,6 @@ _AUTH_FAILURE_KEYWORDS = frozenset(
     }
 )
 
-# GitHub-style 422 "Validation Failed" responses that are actually permission
-# failures in disguise (e.g. search over a repo the token cannot see).
-_PERMISSION_VALIDATION_KEYWORDS = frozenset(
-    {
-        "cannot be searched",
-        "you do not have permission",
-        "permission to view them",
-    }
-)
-
 _HTTP_401_RE = _http_status_re(401, "unauthori[sz]ed")
 
 
@@ -604,11 +594,7 @@ def is_auth_or_permission_error(content: str) -> bool:
     lowered = content.lower()
     if _HTTP_401_RE.search(lowered):
         return True
-    if any(kw in lowered for kw in _AUTH_FAILURE_KEYWORDS):
-        return True
-    return ("422" in lowered or "validation failed" in lowered) and any(
-        kw in lowered for kw in _PERMISSION_VALIDATION_KEYWORDS
-    )
+    return any(kw in lowered for kw in _AUTH_FAILURE_KEYWORDS)
 
 
 # ---------------------------------------------------------------------------
@@ -768,8 +754,7 @@ _RAISED_ERROR_WRAPPER_RE = re.compile(
 # error. " (422) and "while trying to {action}. " (every other status). A
 # detail that mentions "401" is about the request, not the error itself.
 _QUOTED_DETAIL_MARKER = " detail: "
-_VALIDATION_DETAIL_MARKER = " \u2014 validation error. "
-_QUOTED_DETAIL_MARKERS = (_QUOTED_DETAIL_MARKER, " \u2014 bad request. ", _VALIDATION_DETAIL_MARKER)
+_QUOTED_DETAIL_MARKERS = (_QUOTED_DETAIL_MARKER, " \u2014 bad request. ", " \u2014 validation error. ")
 _FALLBACK_STATEMENT_RE = re.compile(r"returned http \d{3} while trying to [^\n]*?\. ")
 # An OpenCTI GraphQL error quotes the server's messages after this lead-in; a
 # platform hint may trail them as " — <auth phrase>: ..." (``_permission_hint``).
@@ -838,8 +823,7 @@ def _states_auth_failure(text: str) -> bool:
     ``"<Provider>: "`` label or opens with a failure statement.  For an
     error-prefixed text the phrase must be in the error's own statement; the
     upstream detail it quotes counts only when the detail itself states the
-    failure, or for a 422 when it is GitHub's permission failure in disguise
-    (``_PERMISSION_VALIDATION_KEYWORDS``, the raw classifier's own 422 rule)."""
+    failure."""
     if looks_like_tool_error(text):
         statement, detail, marker = _split_error_statement(text.lower())
         if statement and is_auth_or_permission_error(statement):
@@ -852,8 +836,6 @@ def _states_auth_failure(text: str) -> bool:
                 is_auth_or_permission_error(message) and _states_auth_failure(message)
                 for message in _graphql_messages(detail)
             )
-        if marker == _VALIDATION_DETAIL_MARKER and any(kw in detail for kw in _PERMISSION_VALIDATION_KEYWORDS):
-            return True
         return _states_auth_failure(detail)
     first_line = text.partition("\n")[0].lower()
     if _AUTH_FAILURE_LEAD_RE.match(first_line):

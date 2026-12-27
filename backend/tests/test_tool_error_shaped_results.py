@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.integrations.providers.github._common import name_unseen_target
 from app.integrations.providers.opencti import _common as opencti_common
 from app.integrations.providers.opencti._common import (
     _describe_graphql_failure,
@@ -313,18 +314,23 @@ def test_a_quoted_detail_is_not_the_error_statement(content):
 @pytest.mark.parametrize(
     "content",
     [
-        # GitHub's 422 permission failure in disguise stays an auth failure.
-        _formatted(
-            422,
-            {
-                "message": "Validation Failed",
-                "errors": [
-                    {
-                        "message": "The listed users and repositories cannot be searched either "
-                        "because the resources do not exist or you do not have permission to view them."
-                    }
-                ],
-            },
+        # GitHub's 422 permission failure in disguise stays an auth failure:
+        # its adapter words it as the refusal it is.
+        name_unseen_target(
+            _formatted(
+                422,
+                {
+                    "message": "Validation Failed",
+                    "errors": [
+                        {
+                            "message": "The listed users and repositories cannot be searched either "
+                            "because the resources do not exist or you do not have permission to view them."
+                        }
+                    ],
+                },
+                "GitHub",
+                "search issues",
+            ),
             "GitHub",
             "search issues",
         ),
