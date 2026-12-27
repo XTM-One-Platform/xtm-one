@@ -494,6 +494,46 @@ async def test_a_person_who_edits_the_reference_away_changes_nothing_while_the_c
     assert tracker.store.creates == 1 and len(tracker.store.searches) == searched
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["", "lost", "refused", "no_comment"])
+async def test_a_reopened_case_opens_one_linked_ticket_with_the_reference_of_its_behaviour(
+    tracker: Any, target: str, answer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``on_reopen: linked`` opens the new ticket once too, whatever happens to the answer."""
+    case = _case()
+    await _open(case, tracker, target)
+    held = _held(case, target)
+    held["status"], held["sync"]["closed_by_case"] = "done", True
+    tracker.store.held[1]["state"] = "closed"
+    later = NOW + timedelta(hours=1)
+    tracker.store.clock = later + timedelta(seconds=1)
+    db = cast(AsyncSession, Recording(case))
+
+    async def _push(now: datetime) -> tk.SyncOutcome:
+        return await tk.push_case_state(db, case, tracker, TicketingSync(on_reopen="linked"), now=now, target=target)
+
+    async def _comment(_key: str, _text: str) -> None:
+        if answer == "no_comment" and tracker.failing:
+            raise TicketingError("HTTP 403", refused=True)
+
+    monkeypatch.setattr(tracker, "comment", _comment)
+    tracker.failing = True
+    tracker.store.answer = answer if answer != "no_comment" else ""
+    first = await _push(later)
+    assert bool(first.error) is bool(answer)
+    tracker.failing, tracker.store.answer = False, ""
+    if answer in ("lost", "no_comment"):
+        assert "looked for" in (await _push(later + timedelta(minutes=1))).error
+    if answer:
+        assert (await _push(later + timedelta(minutes=6))).created
+    assert len(tracker.store.held) == 2
+    ticket = _held(case, target)
+    assert ticket["key"] == tracker.key(2) and ticket["sync"]["origin"] == ownership.CREATED
+    assert ticket["sync"]["correlation"] == _reference(case, target)
+    assert ownership.references_in(tracker.store.held[2]["body"]) == {_reference(case, target)}
+    assert not any((t.get("sync") or {}).get("reopen_asked_at") for t in case.tickets)
+
+
 # --- Whose ticket it is --------------------------------------------------------------------
 
 

@@ -120,7 +120,8 @@ A relink or an adoption that puts a case on a ticket other open cases follow nam
 - A search that cannot be read whole (past `MAX_SEARCH_PAGES`) fails: no ticket is opened on a partial answer.
 - Of the matches, the ones detached from the case and the ones another behaviour of the case holds are left out; an open ticket comes before a closed one, then the newest.
 - The creation is written on the case's pending entry (`_record_creation`: reference, behaviour, `attempted_at`) and committed before the tracker is called. It raises no `ticket` event, does not count in the daily cap, and is not shown (`with_read_age`) until there is a ticket or a failure. A refusal (`TicketingError.refused`, a 4xx) clears `attempted_at`: a person can retry at once. With no answer, nothing is sent again before `next_retry_at`: the ticket is looked for first, among the ones created since the attempt with a day of margin (`ATTEMPT_MARGIN`), since Jira reads a date in the time zone of the account and indexes a new issue after a delay. With no such attempt the search has no start date: a shared ticket can be older than a case that joined it.
-- `ensure_ticket` commits, so its caller holds no savepoint and no lock it still needs.
+- The new ticket of a case reopened with `on_reopen: linked` (`_open_again`) is opened the same way: the creation is kept on the ticket it follows (`sync.reopen_asked_at`) until the new one is recorded.
+- `ensure_ticket` and `push_case_state` commit, so their caller holds no savepoint and no lock it still needs.
 
 Limit: a case that loses its record finds neither a ticket a person wrote (adopted or relinked since #6871: its description is never touched) nor one whose reference line a person removed.
 

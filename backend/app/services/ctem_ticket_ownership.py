@@ -61,12 +61,12 @@ _SIGNATURE = re.compile(r"^\W*(?:XTM One reference|Correlation):\s*`?" + CORRELA
 
 #: #6871: a whole reference, on the line the sync writes it. One is the start of another (a team's ends with its key).
 _REFERENCE = re.compile(
-    r"^\W*(?:XTM One reference|Correlation):[\s`*_]*(" + CORRELATION_LABEL_PREFIX + r"[\w-]*\w)", re.I | re.M
+    r"^[^\w\n]*(?:XTM One reference|Correlation):[ \t`*_]*(" + CORRELATION_LABEL_PREFIX + r"[\w-]*\w)", re.I | re.M
 )
 #: The part of a reference that names the case.
 _CASE_REFERENCE = re.compile(CORRELATION_LABEL_PREFIX + r"[0-9a-f]{16}(?![0-9a-f])")
 #: The heading of the section of one case in a shared description, and the case its link names.
-_SECTION = re.compile(r"^\W*Case: .*$", re.M)
+_SECTION = re.compile(r"^[^\w\n]*Case: .*$", re.M)
 _CASE_LINK = re.compile(r"/ctem/cases/([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-", re.I)
 
 

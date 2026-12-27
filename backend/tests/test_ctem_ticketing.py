@@ -74,7 +74,7 @@ class FakeAdapter:
         if self.fail:
             raise tk.TicketingError(self.fail, fix="reconnect", fix_code="reconnect_jira")
 
-    async def find_all(self, references: list[str], *, since: datetime | None = None) -> list[tk.RemoteTicket]:
+    async def find_all(self, references: list[str], *, since: datetime | None = None) -> list[Any]:
         self._check()
         keys = [self.by_correlation[r] for r in references if r in self.by_correlation]
         return [self.tickets[key] for key in keys if key in self.tickets]

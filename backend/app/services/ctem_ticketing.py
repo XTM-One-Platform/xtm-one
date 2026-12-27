@@ -2714,6 +2714,44 @@ async def _tell_linked(
     )
 
 
+async def _open_again(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: TicketingAdapter,
+    draft: TicketDraft,
+    now: datetime,
+) -> RemoteTicket:
+    """The new ticket of a case reopened with ``on_reopen: linked``, opened once (#6871).
+
+    As in :func:`ensure_ticket`, the creation is recorded on the ticket it follows and committed before the ticketing
+    system is called. With no answer, the ticket is looked for after the retry delay before another one is opened.
+    """
+    target = ticket_target(ticket)
+    asked = str((ticket.get("sync") or {}).get("reopen_asked_at") or "")
+    sent_at = _when(asked)
+    if sent_at is not None:
+        if now < sent_at + retry_delay(1):
+            raise TicketingError(
+                "a new ticket was asked and the answer never came: it is looked for before another one is opened",
+                fix="wait for the next pass",
+                fix_code="check_integration",
+            )
+        found, ours = await _find_ticket(
+            case, adapter, draft.correlation, waiting={"attempted_at": asked}, target=target
+        )
+        if found is not None and ours:
+            return found
+    _stamp_sync(case, ticket, reopen_asked_at=asked or now.isoformat())
+    await db.commit()
+    try:
+        return await adapter.create(draft)
+    except TicketingError as exc:
+        if exc.refused:
+            _stamp_sync(case, managed_ticket(case, target) or ticket, reopen_asked_at="")
+        raise
+
+
 async def push_case_state(
     db: AsyncSession,
     case: CtemCase,
@@ -2821,7 +2859,11 @@ async def push_case_state(
         if reopen and on_reopen == "linked":
             plan = await _whole_plan(db, case, recorded_plan(ticket) or [])
             fresh = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now, steps=plan)
-            linked = await adapter.create(fresh)
+            # #6871: the ticket is found again by the reference it carries: the one of its own behaviour.
+            if behaviour := ticket_target(ticket):
+                fresh = targeted_draft(case, fresh, target=behaviour)
+            linked = await _open_again(db, case, ticket, adapter, fresh, now)
+            ticket = managed_ticket(case, target) or ticket
             await adapter.comment(
                 linked.key, f"Reopened from {ticket.get('key')}. {reopen_comment(case, base_url=base_url)}"
             )
@@ -2838,7 +2880,7 @@ async def push_case_state(
                     "in_sync",
                     now,
                     adapter,
-                    correlation,
+                    fresh.correlation,
                     external_status=linked.external_status,
                     priority=linked.priority,
                     **_target_extra(ticket_target(ticket)),
@@ -2851,6 +2893,11 @@ async def push_case_state(
                     title_written=fresh.title,
                     **_plan_record(plan),
                 ),
+            )
+            _stamp_sync(
+                case,
+                next((t for t in case.tickets or [] if isinstance(t, dict) and t.get("key") == ticket["key"]), ticket),
+                reopen_asked_at="",
             )
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
             outcome.created = True
@@ -2868,6 +2915,7 @@ async def push_case_state(
             except TicketingError as exc:
                 logger.warning("CTEM ticket %s reopened without its comment: %s", ticket.get("key"), exc)
     except TicketingError as exc:
+        ticket = managed_ticket(case, target) or ticket
         fix, fix_code = exc.fix, exc.fix_code
         if others:
             # #5937: never a fix hint (a status mapping) that would move a ticket other cases follow.

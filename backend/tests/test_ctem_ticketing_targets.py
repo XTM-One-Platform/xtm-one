@@ -149,13 +149,14 @@ class _Ctx:
 async def test_github_issues_adapter_creates_finds_closes_and_reopens(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.github import _common as gh
     from app.services import ctem_ticketing as tk
+    from app.services.ctem_ticket_contract import TicketDraft
 
     fake = _FakeGitHub()
     monkeypatch.setattr(gh, "safe_request", fake.request)
     adapter = gh_tk.GitHubIssuesAdapter("token", "acme/app", client_factory=_Ctx)
     assert (await adapter.check_target()).ok is True
     reference = "xtm-ctem-0123456789abcdef-apps"
-    draft = tk.TicketDraft(
+    draft = TicketDraft(
         title="[P1] Patch x",
         description=f"d\n\n---\n{tk.reference_line(reference)}",
         correlation=reference,
