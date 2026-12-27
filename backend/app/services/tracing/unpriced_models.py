@@ -78,11 +78,13 @@ async def price_rules(db: AsyncSession):
 
 
 async def null_cost_models(db: AsyncSession, traces: Any = None) -> list[dict[str, Any]]:
-    """Every model with traces of no cost, most traces first: ``{model, trace_count, tokens, has_price}``.
+    """Every model with traces of no cost, most traces first: ``{model, trace_count, tokens, no_usage_count, has_price}``.
 
     *traces* narrows the read (a select of ``llm_traces`` rows, as the analytics
     filters build it); all traces otherwise. ``has_price`` says a rule matches
-    the model now: its traces only wait for a reprice.
+    the model now: its traces only wait for a reprice, but for the
+    ``no_usage_count`` whose model calls reported no usage (a run cut during
+    its first call), which no price can fill.
     """
     base = (traces if traces is not None else select(LLMTrace)).subquery()
     rows = (
@@ -91,6 +93,7 @@ async def null_cost_models(db: AsyncSession, traces: Any = None) -> list[dict[st
                 base.c.model.label("model"),
                 func.count(base.c.id).label("trace_count"),
                 func.coalesce(func.sum(base.c.total_tokens), 0).label("tokens"),
+                func.count(base.c.id).filter(func.coalesce(base.c.total_tokens, 0) == 0).label("no_usage_count"),
             )
             .where(base.c.total_cost.is_(None), base.c.model.is_not(None), base.c.model != "")
             .group_by(base.c.model)
@@ -103,6 +106,7 @@ async def null_cost_models(db: AsyncSession, traces: Any = None) -> list[dict[st
             "model": str(row.model),
             "trace_count": int(row.trace_count),
             "tokens": int(row.tokens or 0),
+            "no_usage_count": int(row.no_usage_count or 0),
             "has_price": has_price(str(row.model)),
         }
         for row in rows

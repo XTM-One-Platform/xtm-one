@@ -1253,19 +1253,33 @@ async def query_platform_analytics(
     null_cost = await _null_cost_models(db, scope, request)
     unknown_cost = sum(item["trace_count"] for item in null_cost)
     unpriced = [{k: item[k] for k in ("model", "trace_count", "tokens")} for item in null_cost if not item["has_price"]]
-    unrepriced = [{k: item[k] for k in ("model", "trace_count", "tokens")} for item in null_cost if item["has_price"]]
+    # A priced model's trace with no usage waits for nothing: its calls reported none (a run cut during its first call).
+    unrepriced = [
+        {
+            "model": item["model"],
+            "trace_count": item["trace_count"] - item["no_usage_count"],
+            "tokens": item["tokens"],
+        }
+        for item in null_cost
+        if item["has_price"] and item["trace_count"] > item["no_usage_count"]
+    ]
+    no_usage = sum(item["no_usage_count"] for item in null_cost if item["has_price"])
     if unknown_cost and request.metric in COST_METRICS:
+        reasons = []
+        if unpriced:
+            reasons.append(f"no price for {', '.join(item['model'] for item in unpriced[:5])}")
+        if unrepriced:
+            reasons.append(f"priced since, not repriced yet: {', '.join(item['model'] for item in unrepriced[:5])}")
+        if no_usage:
+            reasons.append(f"{no_usage} cut before a model call reported its usage")
         caveats.append(
-            f"{unknown_cost} trace(s) of the window have no known cost, left out of every cost: "
-            + (f"no price for {', '.join(item['model'] for item in unpriced[:5])}" if unpriced else "")
-            + ("; " if unpriced and unrepriced else "")
+            f"{unknown_cost} trace(s) of the window have no known cost, left out of every cost: {'; '.join(reasons)}."
             + (
-                f"priced since, not repriced yet: {', '.join(item['model'] for item in unrepriced[:5])}"
-                if unrepriced
+                " An administrator sets a price with its effective date in Settings > Usage and quotas > "
+                "Model pricing and reprices from that date."
+                if unpriced or unrepriced
                 else ""
             )
-            + ". An administrator sets a price with its effective date in Settings > Usage and quotas > Model pricing "
-            "and reprices from that date."
         )
     if previous_totals is None:
         previous_totals = await _window_totals(db, scope, request, start=request.prev_start, end=request.prev_end)
