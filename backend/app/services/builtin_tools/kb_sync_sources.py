@@ -225,7 +225,7 @@ def build_kb_sync_source_tools(
                     return f"Nothing was changed: {refused}"
                 logger.exception("Agent tool update of sync source %s failed", source_ref)
                 await db.rollback()
-                return "Failed to update the sync source. Please try again."
+                return "Error: failed to update the sync source. Please try again."
         return "\n".join(
             [
                 "Sync source updated. Documents the new scope leaves out are removed at the next sync; "

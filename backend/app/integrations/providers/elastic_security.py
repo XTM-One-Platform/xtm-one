@@ -759,7 +759,7 @@ def build_tools(
         if err:
             return err
         if not isinstance(resp, dict) or not resp.get("id"):
-            return f"Failed to add value: {_err_detail(resp) or 'unknown error'}"
+            return f"Error: failed to add value: {_err_detail(resp) or 'unknown error'}"
         return f"Value '{value}' added to value list {list_id}."
 
     # ══════════════════════════════════════════════════════════════════════

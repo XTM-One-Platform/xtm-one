@@ -847,7 +847,7 @@ def register(
             errs = mr_data.get("errors") or []
             if errs:
                 detail = errs[0].get("message", "unknown error")
-                return f"Failed to assign {bot_login} to issue #{number}: {detail}"
+                return f"Error: failed to assign {bot_login} to issue #{number}: {detail}"
             label = agent.strip().capitalize() or "Copilot"
             updated = ((mr_data.get("data") or {}).get("updateIssue") or {}).get("issue") or {}
             assignees = [a["login"] for a in (updated.get("assignees") or {}).get("nodes", [])]

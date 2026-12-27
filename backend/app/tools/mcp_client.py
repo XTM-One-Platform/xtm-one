@@ -2776,10 +2776,14 @@ class MCPConnection:
                         parts.append(_resource_link_line(block, self.config))
             content = "\n".join(parts) if parts else ""
             content = _sanitize_output(content)
-            # Successful call — reset the cross-run auth-failure counter so
-            # a rotated credential is recognised immediately.
-            await _reset_mcp_auth_failures(self._failure_key)
-            return ToolResult(tool_call_id=call.id, content=content, files=file_refs or None)
+            # The server says itself, by the protocol's ``isError``, that the
+            # tool failed. Its text stays as the server wrote it.
+            failed = getattr(result, "isError", False) is True
+            if not failed:
+                # Successful call — reset the cross-run auth-failure counter so
+                # a rotated credential is recognised immediately.
+                await _reset_mcp_auth_failures(self._failure_key)
+            return ToolResult(tool_call_id=call.id, content=content, files=file_refs or None, is_error=failed)
         except Exception as exc:
             if not isinstance(exc, MCPConnectionLostError):  # logged with its cause already
                 logger.exception(

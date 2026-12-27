@@ -1624,6 +1624,11 @@ class ChatMessage:
     # returned and on every other role. What usage tracking and the tool-result
     # digest read - never the text, which a tool can return verbatim.
     not_run: str | None = None
+    # Whether this TOOL call failed, as its executor said (``ToolResult.is_error``)
+    # or the loop itself (a timeout, a raise, refused arguments). Set by the loop
+    # at the append and kept by every serializer; never sent. What the
+    # tool-result digest reads before the text, whose wording is the tool's.
+    is_error: bool = False
     # A ``wait`` TOOL result cut because its worker was stopping (a rollout):
     # the pause's start (wall clock), grant, request, ``until`` ids and the
     # seconds already paused (``wait_policy.WaitResult.cut``). Kept by the turn

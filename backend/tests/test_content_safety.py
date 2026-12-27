@@ -428,7 +428,7 @@ class TestWebFetchQuarantine:
         _, executor = build_web_fetch_tool()
         handler = executor._handlers["web_fetch"]
         output = await handler(url="https://example.com")
-        assert output.startswith("Failed to fetch URL:")
+        assert str(output).startswith("Error: failed to fetch URL:")
         assert UNTRUSTED_HEADER not in output
         assert "refused this client" not in output
 
@@ -451,7 +451,7 @@ class TestWebFetchQuarantine:
         browser = SimpleNamespace(name="browser", source="builtin:web")
         with offering_tools([browser]):
             output = await handler(url="https://news.example.com/a")
-        assert output.startswith("Failed to fetch URL:")
+        assert str(output).startswith("Error: failed to fetch URL:")
         assert f"refused this client (HTTP {status})" in output
         assert "browser tool" in output
 
@@ -472,7 +472,7 @@ class TestWebFetchQuarantine:
         _, executor = build_web_fetch_tool()
         handler = executor._handlers["web_fetch"]
         output = await handler(url="https://news.example.com/a")
-        assert output.startswith("Failed to fetch URL:")
+        assert str(output).startswith("Error: failed to fetch URL:")
         assert "refused this client" not in output
 
     async def test_a_failure_names_the_url(self, monkeypatch):
@@ -482,7 +482,7 @@ class TestWebFetchQuarantine:
         _, executor = build_web_fetch_tool()
         handler = executor._handlers["web_fetch"]
         output = await handler(url="https://lab.example.internal/page")
-        assert output.startswith("Failed to fetch URL: https://lab.example.internal/page: boom")
+        assert str(output).startswith("Error: failed to fetch URL: https://lab.example.internal/page: boom")
         assert "TLS certificate" not in output
 
     async def test_a_self_signed_certificate_says_a_retry_fails_the_same_way(self, monkeypatch):

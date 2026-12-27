@@ -2816,7 +2816,7 @@ async def test_add_label_explains_a_refused_create(monkeypatch):
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
     result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "APT28"})
-    assert result.content.startswith("Failed to add label 'APT28'")
+    assert result.content.startswith("Error: failed to add label 'APT28'")
     assert "SETTINGS_SETLABELS" in result.content
     assert "apt-28" in result.content
     assert stub.sent("AddLabel") == [], "nothing may be attached after a refused create"
@@ -2908,7 +2908,7 @@ async def test_add_label_reports_a_create_that_returned_nothing(monkeypatch):
     monkeypatch.setattr(knowledge_mod, "_graphql", stub)
     executor, _ = _build(scope_headers=_DRAFT)
     result = await _run(executor, "add_opencti_label", {"entity_id": "x", "label_name": "triaged"})
-    assert result.content == "Failed to create label 'triaged'."
+    assert result.content == "Error: failed to create label 'triaged'."
     assert stub.sent("AddLabel") == []
     assert result.is_error
 
