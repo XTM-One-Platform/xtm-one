@@ -59,6 +59,8 @@ async def record_teams_channel_post(team_id: str, channel_id: str, response: dic
         await record_agent_post(_CHANNEL_PROVIDER, team_id, channel_id, response.get("id"))
 
 
-async def is_agent_teams_post(redis: Any, team_id: str, channel_id: str, message_id: str, assignment_id: object) -> bool:
+async def is_agent_teams_post(
+    redis: Any, team_id: str, channel_id: str, message_id: str, assignment_id: object
+) -> bool:
     """The lookup of the Teams channel poller."""
     return await is_agent_post(redis, _CHANNEL_PROVIDER, team_id, channel_id, message_id, assignment_id=assignment_id)

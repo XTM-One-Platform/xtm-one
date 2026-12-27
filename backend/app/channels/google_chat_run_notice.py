@@ -22,8 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
-from app.services.channel_notices import localized_reply, notice_language
-from app.services.notify import load_run_user, tell_on_web
+from app.services.channel_notices import notice_language
+from app.services.notify import load_run_user, run_text, tell_on_web
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +58,7 @@ async def notify_run(db: AsyncSession, agent: Agent, message: str, run: Assignme
     if run.status == "awaiting_human" and await _send_run_decision_card(db, run, token, space, language):
         return
     channel = GoogleChatChannel(creds["credentials_json"], space_name=space) if creds else None
-    sent = (
-        await channel.send_message(OutboundMessage(text=f"**{agent.name}**\n\n{localized_reply(message, language)}"))
-        if channel
-        else None
-    )
+    sent = await channel.send_message(OutboundMessage(text=run_text(agent, message, language))) if channel else None
     if sent:
         logger.info("Google Chat notification sent for assignment run %s", run.id)
         return
