@@ -15,11 +15,24 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.channels.profile import ChannelProfile
+
+
+async def _notify_run(*args: Any) -> None:
+    from app.channels.google_chat_run_notice import notify_run
+
+    await notify_run(*args)
+
 
 ADAPTER = ChannelProfile(
     label="Google Chat",
     bot_provider="googlechat_bot",
+    decision_card_surface="google_chat_card",
+    decision_link_surfaces=("google_chat",),
+    flow_position=6,
+    notify_run=_notify_run,
     max_chars=4096,
     reply_rules="You are responding in Google Chat. Use simple formatting:\n"
     "- Bold: *bold*\n"

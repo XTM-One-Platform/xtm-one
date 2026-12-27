@@ -20,6 +20,7 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="Telegram",
     bot_provider="telegram_bot",
+    flow_position=4,
     max_chars=4096,
     reply_rules="You are responding in Telegram. Use Telegram MarkdownV2 formatting:\n"
     "- Bold: *bold*\n"

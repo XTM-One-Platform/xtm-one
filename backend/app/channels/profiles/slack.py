@@ -58,9 +58,19 @@ async def _send_proactive(outbound: OutboundMessage) -> None:
     await send_proactive(outbound)
 
 
+async def _notify_run(*args: Any) -> None:
+    from app.channels.slack_run_notice import notify_run
+
+    await notify_run(*args)
+
+
 ADAPTER = ChannelProfile(
     label="Slack",
     bot_provider="slack_bot",
+    decision_card_surface="slack_card",
+    flow_position=1,
+    flow_delivery=True,
+    notify_run=_notify_run,
     max_chars=39000,
     reply_rules="You are responding in Slack. Use Slack mrkdwn formatting:\n"
     "- Bold: *bold* (NOT **bold**)\n"

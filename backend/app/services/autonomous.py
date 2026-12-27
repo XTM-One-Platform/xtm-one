@@ -3483,6 +3483,11 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
         except Exception as e:
             logger.error("Trace attribution backfill error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
+        # The cut runs stored at cost 0 (#6985), once: it rebuilds the rollups it
+        # corrects. Bounded, resumable, never raises.
+        from app.services.tracing.interrupted_cost_repair import run_interrupted_cost_repair
+
+        await run_interrupted_cost_repair(db)
         # The person of the ROI records written before the ledger (#12077), after the
         # traces' own stamp. Bounded, idempotent, never raises.
         try:
