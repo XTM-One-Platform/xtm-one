@@ -229,6 +229,7 @@ def parse_export_document(document: object) -> ParsedWidgets:
         widgets=unique_ids(widgets),
         report=report,
         inputs=[i for i in inputs if f"${i['token']}$" in json.dumps([w["native"] for w in widgets])],
+        source="openaev",
     )
 
 

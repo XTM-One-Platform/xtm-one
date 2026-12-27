@@ -1012,6 +1012,12 @@ _SAVED_FILTER = "query XtmOneSavedFilter($id: ID!) { savedFilter(id: $id) { filt
 _SAVED_FILTERS = (("filters_id", "filters"), ("dynamicFrom_id", "dynamicFrom"), ("dynamicTo_id", "dynamicTo"))
 
 
+def names_saved_filter(native: dict) -> bool:
+    """Whether a selection of *native* names a saved filter: an id that means something in one OpenCTI only."""
+    selections = native.get("dataSelection") or []
+    return any(isinstance(s, dict) and any(s.get(key) for key, _ in _SAVED_FILTERS) for s in selections)
+
+
 async def resolve_saved_filters(
     client, native: dict, cache: dict[str, dict] | None = None, *, keep_unreadable: bool = False
 ) -> dict:
@@ -1045,7 +1051,7 @@ async def resolve_saved_filters(
                 raise LiveError("access_denied")
             try:
                 found[saved_id] = check_filter_group(
-                    json.loads(record["filters"][:100_000]), style="opencti", operators=OPERATORS, where="savedFilter"
+                    json.loads(record["filters"][:100_000]), style="nested", operators=OPERATORS, where="savedFilter"
                 )
             except (ValueError, NativeError):
                 raise LiveError("upstream_error") from None

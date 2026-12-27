@@ -27,6 +27,9 @@ from typing import Literal, get_args
 #: The id of a product: ``Integration.provider`` and ``PlatformRegistration.platform_identifier``.
 #: The one place that spells the ids for a type checker and an API schema.
 ProductId = Literal["opencti", "openaev", "opencrq"]
+#: What a dashboard is exported to and published as in a product that can (:attr:`Can.PUBLISH_DASHBOARDS`):
+#: a dashboard of its own, or a custom view of one of its entity types.
+DashboardTarget = Literal["opencti", "opencti-custom-view", "openaev"]
 
 
 class Role(StrEnum):
