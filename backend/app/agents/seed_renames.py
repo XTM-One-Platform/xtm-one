@@ -33,8 +33,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
@@ -111,6 +112,7 @@ async def carry_over_renamed(db: AsyncSession, agent: Agent, data: dict[str, Any
             await _take_event_position(kept, heard)
 
     left: set[str] = set()
+    replaced = aliased(Assignment)
     for row in old:
         await db.execute(
             update(AssignmentRun)
@@ -118,7 +120,14 @@ async def carry_over_renamed(db: AsyncSession, agent: Agent, data: dict[str, Any
             .values(assignment_id=kept.id)
             .execution_options(synchronize_session=False)
         )
-        kept.execution_count = (kept.execution_count or 0) + (row.execution_count or 0)
+        moved = select(func.coalesce(replaced.execution_count, 0)).where(replaced.id == row.id).scalar_subquery()
+        await db.execute(
+            update(Assignment)
+            .where(Assignment.id == kept.id)
+            .values(execution_count=func.coalesce(Assignment.execution_count, 0) + moved)
+            .execution_options(synchronize_session=False)
+        )
+        await db.refresh(kept, ["execution_count"])
         kept.last_triggered_at = max(filter(None, (kept.last_triggered_at, row.last_triggered_at)), default=None)
         # Read after the move, not from *running*: a run a worker started meanwhile
         # was not moved, and deleting its row would delete it.
