@@ -18,6 +18,7 @@ import string
 import time
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -97,7 +98,8 @@ class _Session:
 
 
 async def _load(**tables) -> SlackSigningSecrets:
-    return await slack_auth.load_slack_signing_secrets(_Session(tables))
+    session: Any = _Session(tables)
+    return await slack_auth.load_slack_signing_secrets(session)
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +397,9 @@ def test_by_default_an_unproven_delivery_reaches_only_the_integrations_holding_n
 
 def test_by_default_a_delivery_with_nothing_unverifiable_to_reach_proves_no_integration(compat):
     """Accepted as before (assignments connected to no Slack integration still get it), for no integration."""
-    state = SlackSigningSecrets(apps=(SlackAppSecret("app-secret", ("a1",)),), unusable=(slack_auth.OAUTH_DEFAULT_LABEL,))
+    state = SlackSigningSecrets(
+        apps=(SlackAppSecret("app-secret", ("a1",)),), unusable=(slack_auth.OAUTH_DEFAULT_LABEL,)
+    )
     verdict = slack_auth.check_slack_delivery(state, BODY, "", "")
     assert (verdict.verified, verdict.compatible, verdict.integration_ids) == (False, True, frozenset())
 
@@ -414,7 +418,7 @@ def test_the_setting_is_read_when_the_caller_does_not_say(compat, monkeypatch):
 
 
 class _Redis:
-    def __init__(self):
+    def __init__(self) -> None:
         self.values: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
 
@@ -436,7 +440,7 @@ def test_a_new_client_state_is_secrets_grade_and_fits_graph():
 
 
 async def test_the_record_stores_the_client_state_encrypted_next_to_the_assignment():
-    redis = _Redis()
+    redis: Any = _Redis()
     assignment_id = str(uuid.uuid4())
     client_state = graph_auth.new_graph_client_state()
     await graph_auth.store_graph_subscription(redis, "sub-1", assignment_id, client_state, ttl_seconds=3600)
@@ -458,14 +462,14 @@ async def test_the_record_stores_the_client_state_encrypted_next_to_the_assignme
     ],
 )
 async def test_a_record_graph_could_not_authenticate_is_never_written(subscription_id, assignment_id, client_state):
-    redis = _Redis()
+    redis: Any = _Redis()
     with pytest.raises(ValueError):
         await graph_auth.store_graph_subscription(redis, subscription_id, assignment_id, client_state, ttl_seconds=60)
     assert redis.values == {}
 
 
 async def test_a_notification_echoing_the_stored_client_state_names_its_assignment():
-    redis = _Redis()
+    redis: Any = _Redis()
     assignment_id = str(uuid.uuid4())
     client_state = graph_auth.new_graph_client_state()
     await graph_auth.store_graph_subscription(redis, "sub-1", assignment_id, client_state, ttl_seconds=60)
@@ -485,7 +489,7 @@ async def test_a_notification_echoing_the_stored_client_state_names_its_assignme
     ],
 )
 async def test_a_notification_that_cannot_prove_its_subscription_names_nothing(notification):
-    redis = _Redis()
+    redis: Any = _Redis()
     await graph_auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
     assert await graph_auth.graph_notification_assignment(redis, notification) is None
 
@@ -501,17 +505,18 @@ async def test_a_notification_that_cannot_prove_its_subscription_names_nothing(n
     ],
 )
 async def test_a_record_without_a_usable_client_state_authenticates_nothing(raw, caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     redis.values["graph_sub:sub-1"] = raw
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         assert (
-            await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"}) is None
+            await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"})
+            is None
         )
     assert any("clientState" in record.getMessage() for record in caplog.records)
 
 
 async def test_by_default_a_legacy_record_keeps_serving_its_assignment(compat, caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     assignment_id = str(uuid.uuid4())
     redis.values["graph_sub:sub-1"] = assignment_id
     with caplog.at_level(logging.WARNING, logger=LOGGER):
@@ -530,31 +535,37 @@ async def test_by_default_a_legacy_record_keeps_serving_its_assignment(compat, c
     ],
 )
 async def test_by_default_only_the_legacy_shape_is_accepted_without_a_client_state(compat, raw):
-    redis = _Redis()
+    redis: Any = _Redis()
     redis.values["graph_sub:sub-1"] = raw
-    assert await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "x"}) is None
+    assert (
+        await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "x"}) is None
+    )
 
 
 async def test_by_default_a_client_state_mismatch_is_still_refused(compat):
-    redis = _Redis()
+    redis: Any = _Redis()
     await graph_auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
-    assert await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess"}) is None
+    assert (
+        await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess"})
+        is None
+    )
 
 
 async def test_an_undecryptable_client_state_authenticates_nothing(caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     redis.values["graph_sub:sub-1"] = json.dumps(
         {"assignment_id": str(uuid.uuid4()), "client_state": "not-a-fernet-token"}
     )
     with caplog.at_level(logging.ERROR, logger=LOGGER):
         assert (
-            await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"}) is None
+            await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"})
+            is None
         )
     assert any(record.levelno == logging.ERROR for record in caplog.records)
 
 
 async def test_a_mismatching_client_state_is_logged_without_the_value_sent(caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     await graph_auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess-123"})

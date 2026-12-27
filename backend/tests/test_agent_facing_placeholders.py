@@ -37,7 +37,7 @@ import pytest
 from tests import app_sources
 
 _BACKEND = Path(__file__).resolve().parents[1]
-_ROOTS = ("app/services", "app/tools", "app/agents", "app/integrations")
+_ROOTS = ("app/services", "app/tools", "app/agents", "app/integrations", "app/channels/profiles")
 _SEED_ROOTS = (
     "app/agents/seed_data/agent_persona",
     "app/agents/seed_data/skill_content",
@@ -155,7 +155,7 @@ _LITERAL: dict[str, dict[str, str]] = {
     "app/services/skill_source.py": {
         "A GitHub credential can only be attached to a GitHub repository file URL (github.com/<owner>/<repo>/blob/\u2026, raw.githubusercontent.com/\u2026, or the contents API). Remove the credential, or point the URL at a SKILL.md inside a GitHub repository.": "a skill-write refusal shown to the skill's author; only the REST routes bind a credential, never the agent builder",
     },
-    "app/services/output_format.py": {
+    "app/channels/profiles/slack.py": {
         "You are responding in Slack. Use Slack mrkdwn formatting:\n- Bold: *bold* (NOT **bold**)\n- Italic: _italic_ (NOT *italic*)\n- Strikethrough: ~text~\n- Code: `code` for inline, ```code``` for blocks\n- Links: <url|display text>\n- Lists: use simple bullet points with \u2022 or -\n- Blockquotes: > text\n- No headings (# is not supported in Slack)": "Slack's mrkdwn link syntax, angle brackets included",
     },
     "app/tools/agent_loop.py": {
