@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import copy
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -105,6 +104,12 @@ class Session:
     def add(self, row: object) -> None:
         self.added.append(row)
 
+    async def commit(self) -> None:
+        """#6871: the creation is committed before the tracker is called."""
+
+    async def get(self, *_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
+
     async def execute(self, statement: Any) -> Any:
         rows = [c for c in self.cases if c.state in OPEN_STATES and "ITS-1" in str(c.tickets)]
         return type("R", (), {"scalars": lambda self: type("S", (), {"all": lambda s: list(rows)})()})()
@@ -176,9 +181,10 @@ def _assert_shared(cases: list[CtemCase], adapter: Adapter) -> None:
     assert adapter.title.startswith("Patch .NET Framework on the web farm") and "and 2 more CTEM cases" in adapter.title
     for case in cases:
         assert f"{BASE}/ctem/cases/{case.id}" in adapter.body
-        assert tk.correlation_of(case) in adapter.labels
+        # #6871: no label names a case; the description does, and each case finds the ticket from it.
+        assert tk.correlation_of(case) in ownership.references_in(adapter.body)
         assert f"{tk.SHARED_SECTION_PREFIX}[{case.title}]" in adapter.body
-    assert "xtm-ctem" in adapter.labels
+    assert adapter.labels == ["xtm-ctem"]
     # Sections in creation order, the ticket's own correlation as the footer.
     assert adapter.body.index(str(a.id)) < adapter.body.index(str(b.id)) < adapter.body.index(str(c.id))
     assert adapter.body.rstrip().endswith(tk.reference_line(tk.correlation_of(b)))
@@ -333,4 +339,4 @@ def test_a_ticket_followed_by_one_case_keeps_its_own_body_and_title() -> None:
     case = _case("Patch .NET Framework on the web farm", 0)
     draft = tk.shared_draft([case], SYNC, correlation=tk.correlation_of(case), base_url=BASE, now=NOW, provider="jira")
     assert draft.title == "Patch .NET Framework on the web farm"
-    assert copy.copy(draft.labels)[-1] == tk.correlation_of(case)
+    assert draft.labels == ("xtm-ctem",) and draft.correlation == tk.correlation_of(case)

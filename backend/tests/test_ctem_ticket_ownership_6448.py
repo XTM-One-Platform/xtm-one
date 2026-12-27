@@ -62,13 +62,14 @@ class Tracker:
     def _remote(self) -> tk.RemoteTicket:
         return tk.RemoteTicket(key=KEY, url=f"https://t/{KEY}", status=self.status, external_status=self.status)
 
-    async def find(self, correlation: str) -> tk.RemoteTicket | None:
-        return self._remote() if correlation in self.labels else None
+    async def find_all(self, references: list[str], *, since: Any = None) -> list[Any]:
+        named = {*self.labels, *ownership.references_in(self.body)}
+        return [self._remote()] if named & set(references) else []
 
     async def create(self, draft: tk.TicketDraft) -> tk.RemoteTicket:
         self._check()
         self.title, self.body = draft.title, draft.description
-        self.labels = [*draft.labels, draft.correlation]
+        self.labels = list(draft.labels)
         return self._remote()
 
     async def update(self, key: str, draft: tk.TicketDraft, *, status: str | None = None) -> tk.RemoteTicket:
@@ -110,6 +111,12 @@ class Session:
 
     def add(self, _row: object) -> None:
         pass
+
+    async def commit(self) -> None:
+        """#6871: the creation is committed before the tracker is called."""
+
+    async def get(self, *_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
 
     async def execute(self, _statement: Any) -> Any:
         rows = [c for c in self.cases if c.state in OPEN_STATES and KEY in str(c.tickets)]
@@ -212,8 +219,8 @@ def _record(case: CtemCase) -> dict[str, Any]:
     return cast(dict[str, Any], ticket["sync"])
 
 
-async def _relink(case: CtemCase, tracker: Tracker) -> tk.SyncOutcome:
-    db = cast(AsyncSession, Session(case))
+async def _relink(case: CtemCase, tracker: Tracker, *others: CtemCase) -> tk.SyncOutcome:
+    db = cast(AsyncSession, Session(case, *others))
     return await tk.relink_ticket(
         db, case, cast(Any, tracker), SYNC, integration="jira", key=KEY, base_url=BASE, now=NOW, steps=STEPS
     )
@@ -345,7 +352,8 @@ async def test_nothing_is_written_when_the_owner_cannot_be_read(sync: Sync, monk
 
     monkeypatch.setattr(tracker, "read_body", _refused)
     await _relink(case, tracker)
-    assert "origin" not in _record(case)
+    # #6871: a relink says whose the ticket is; a record written before it does not, and asks the ticket.
+    assert _record(case).pop("origin") == ownership.LINKED
     await sync(case, tracker, NOW)
     case.state = "resolved"
     assert (await sync(case, tracker, NOW + timedelta(minutes=1))).error
@@ -508,7 +516,9 @@ async def test_a_second_case_on_a_created_ticket_gives_each_section_its_own_step
         # A ticket opened before #6448.
         for key in ("body_digest", "origin"):
             _record(first).pop(key)
-    await _relink(second, tracker)
+        tracker.labels.append(tk.correlation_of(first))
+    # #6871: the record of the first case says whose it is; one too old to say it lets the ticket answer.
+    await _relink(second, tracker, first)
     assert _record(second)["origin"] == ownership.CREATED
     for case in (second, first):
         await tk.sync_case(db, case, cast(Any, tracker), SYNC, integration="jira", base_url=BASE, now=NOW)
@@ -526,11 +536,11 @@ async def test_a_shared_ticket_edited_by_hand_is_left_with_one_comment() -> None
     tracker, db = Tracker(), cast(AsyncSession, Session(first, second))
     await _created(first, tracker, STEPS)
     edited = tracker.body = tracker.body + "\nThe window is Friday 22:00."
-    await _relink(second, tracker)
+    await _relink(second, tracker, first)
     for case in (second, first, second):
         await tk.sync_case(db, case, cast(Any, tracker), SYNC, integration="jira", base_url=BASE, now=NOW)
     assert tracker.body == edited and tracker.writes == [] and len(tracker.comments) == 1
-    assert tk.correlation_of(second) in tracker.labels
+    assert tracker.labels == ["xtm-ctem"]
 
 
 def test_the_steps_of_every_section_share_the_room_of_the_description() -> None:
