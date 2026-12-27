@@ -290,6 +290,8 @@ class CtemCaseEvent(Base):
     #: | covered_devices (what a signal of a closed case said at the close, written before a later sighting changes
     #:   the devices it names: evidence the record as JSON, with the names compared since, to ``compared`` when none
     #:   is left to compare, never served, #6703, #6728)
+    #: | listed_software (which source listed a product of an accepted case on its devices: evidence the entries as
+    #:   JSON, never served, #6862)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)
