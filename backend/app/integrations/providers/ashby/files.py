@@ -12,6 +12,7 @@ from app.integrations.file_delivery import (
     uploaded_file_answer,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import PROVIDER, AshbyContext, definition, id_schema
 
@@ -129,6 +130,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["candidate_id"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "upload_ashby_candidate_file",
@@ -151,5 +153,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["candidate_id", "file_id"],
             1,
+            effects=Effects.ADDS,
         ),
     ]

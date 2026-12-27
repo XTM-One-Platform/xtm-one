@@ -34,6 +34,7 @@ from typing import Any
 
 from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, QuotaPathClient, seg
 from ._payouts import describe_left_out, unresolved_payouts
@@ -607,6 +608,7 @@ def _derived_tools(
     return [
         ToolDefinition(
             name="get_quotapath_commission_totals",
+            effects=Effects.READ,
             description=(
                 "Commission totals from QuotaPath payouts, grouped by rep, team, plan, path, month or quarter, "
                 "filtered by period (payout date), reps and team: the commission burden, the accrual "
@@ -630,6 +632,7 @@ def _derived_tools(
         ),
         ToolDefinition(
             name="export_quotapath_payouts",
+            effects=Effects.READ,
             description="Export QuotaPath payouts (all, resolved or unresolved) as a CSV file of the run: the payout report.",
             input_schema={
                 "type": "object",
@@ -642,6 +645,7 @@ def _derived_tools(
         ),
         ToolDefinition(
             name="export_quotapath_deals",
+            effects=Effects.READ,
             description="Export every QuotaPath deal and its crediting as a CSV file of the run.",
             input_schema={"type": "object", "properties": {}, "additionalProperties": False},
             source=SOURCE,
@@ -664,6 +668,7 @@ def build_operation_tools(
         tools.append(
             ToolDefinition(
                 name=op.name,
+                effects=effects_of_method(op.method),
                 description=_description(op),
                 input_schema=_schema(op),
                 source=SOURCE,

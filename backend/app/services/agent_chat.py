@@ -147,6 +147,7 @@ from app.tools.base import (
     finalizing_after,
     inlined_user_message_file_ids,
 )
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
@@ -6742,6 +6743,7 @@ async def run_agent_chat(
                 ho_defs.append(
                     ToolDefinition(
                         name="consult_agent",
+                        effects=Effects.ASKS,
                         description=(
                             "Ask another specialized agent a question and receive its response. "
                             "The current conversation stays with you — use the answer to inform "
@@ -6811,6 +6813,7 @@ async def run_agent_chat(
                 ho_defs.append(
                     ToolDefinition(
                         name="transfer_to_agent",
+                        effects=Effects.CHANGES,
                         description=(
                             "Permanently transfer this conversation to another specialized agent. "
                             "The target agent will respond directly to the user and handle all "
@@ -6860,6 +6863,7 @@ async def run_agent_chat(
                 [
                     ToolDefinition(
                         name="ask_the_caller",
+                        effects=Effects.READ,
                         description=(
                             "Ask the agent that gave you this task for a "
                             "detail you need and were not given. It answers "

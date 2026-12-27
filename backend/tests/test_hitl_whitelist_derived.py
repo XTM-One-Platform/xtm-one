@@ -238,7 +238,7 @@ def test_a_failed_builder_is_not_memoised_as_a_provider_with_no_tools():
     it.PROVIDER_TOOLS["notion"] = _boom
     try:
         derived.provider_read_tools()
-        assert "notion" not in derived._PROVIDER_READS_CACHE, "a failed provider must not be cached as having no tools"
+        assert "notion" not in derived._PROVIDER_EFFECTS_CACHE, "a failed provider must not be cached as having no tools"
         assert "notion" in derived._PROVIDER_RETRY_AFTER, "it must be scheduled for retry instead"
     finally:
         it.PROVIDER_TOOLS.clear()

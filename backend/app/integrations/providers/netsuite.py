@@ -67,6 +67,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "NetSuite"
 _SOURCE = "integration:netsuite"
@@ -1427,10 +1428,17 @@ def _definitions() -> list[ToolDefinition]:
     posting = {"type": "string", "enum": sorted(set(POSTING_RECORDS.values()))}
 
     def write(
-        name: str, description: str, properties: dict, required: list[str], *, sensitive: bool = False
+        name: str,
+        description: str,
+        properties: dict,
+        required: list[str],
+        *,
+        sensitive: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -1444,9 +1452,11 @@ def _definitions() -> list[ToolDefinition]:
         required: list[str] | None = None,
         *,
         workspace_ingest: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required or []},
             source=_SOURCE,
@@ -1462,11 +1472,13 @@ def _definitions() -> list[ToolDefinition]:
             "BUILTIN.DF(field) gives a display name.",
             {"query": {"type": "string"}, "max_rows": rows},
             ["query"],
+            effects=Effects.ADDS,
         ),
         read(
             "describe_netsuite_records",
             "List NetSuite record types, or the fields of one record type, from the REST metadata catalog.",
             {"record_type": {"type": "string"}},
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_record",
@@ -1479,6 +1491,7 @@ def _definitions() -> list[ToolDefinition]:
                 "expand": {"type": "boolean", "default": False},
             },
             ["record_type", "record_id"],
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_records",
@@ -1491,17 +1504,20 @@ def _definitions() -> list[ToolDefinition]:
                 "offset": {"type": "integer", "default": 0},
             },
             ["record_type"],
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_subsidiaries",
             "List the NetSuite subsidiaries (OneWorld) with their parent, country, base currency and elimination flag.",
             {},
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_accounting_periods",
             "List NetSuite accounting periods with their dates and closed, AP locked, AR locked and all "
             "locked flags, optionally for one year.",
             {"year": {"type": "string"}, "include_adjustments": {"type": "boolean", "default": False}},
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_accounts",
@@ -1512,18 +1528,21 @@ def _definitions() -> list[ToolDefinition]:
                 "search": {"type": "string"},
                 "include_inactive": {"type": "boolean", "default": False},
             },
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_segments",
             "List NetSuite departments, classes or locations with their subsidiaries.",
             {"segment": {"type": "string", "enum": sorted(_SEGMENTS)}},
             ["segment"],
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_currencies",
             "List NetSuite currencies and the exchange rates effective on a date (default today), "
             "optionally for one base currency.",
             {"as_of": {"type": "string", "description": "YYYY-MM-DD"}, "base_currency": {"type": "string"}},
+            effects=Effects.READ,
         ),
         read(
             "search_netsuite_entities",
@@ -1535,11 +1554,13 @@ def _definitions() -> list[ToolDefinition]:
                 "max_rows": rows,
             },
             ["entity"],
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_items",
             "List NetSuite items with their type and income and expense accounts.",
             {"search": {"type": "string"}, "item_type": {"type": "string"}, "max_rows": rows},
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_transactions",
@@ -1559,6 +1580,7 @@ def _definitions() -> list[ToolDefinition]:
                 "max_rows": rows,
             },
             ["transaction_type"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_transaction",
@@ -1566,6 +1588,7 @@ def _definitions() -> list[ToolDefinition]:
             "base and transaction amounts, subsidiary, department, class and location.",
             {"transaction_id": {"type": "string"}},
             ["transaction_id"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_trial_balance",
@@ -1573,6 +1596,7 @@ def _definitions() -> list[ToolDefinition]:
             "every account with its balance in the subsidiary's currency.",
             {"subsidiary_id": sub, "period_id": period, "consolidated": consolidated},
             ["subsidiary_id", "period_id"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_income_statement",
@@ -1580,12 +1604,14 @@ def _definitions() -> list[ToolDefinition]:
             "(default the one period), by account.",
             {"subsidiary_id": sub, "period_id": period, "from_period_id": period, "consolidated": consolidated},
             ["subsidiary_id", "period_id"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_balance_sheet",
             "NetSuite balance sheet at the end of a period for a subsidiary, or consolidated, by account.",
             {"subsidiary_id": sub, "period_id": period, "consolidated": consolidated},
             ["subsidiary_id", "period_id"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_aging",
@@ -1593,6 +1619,7 @@ def _definitions() -> list[ToolDefinition]:
             "1-30, 31-60, 61-90 and 90+ days past due.",
             {"ledger": {"type": "string", "enum": ["ar", "ap"]}, "as_of": {"type": "string"}, "subsidiary_id": sub},
             ["ledger"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_intercompany_balances",
@@ -1600,6 +1627,7 @@ def _definitions() -> list[ToolDefinition]:
             "flagged for elimination, to reconcile subsidiary pairs.",
             {"period_id": period, "subsidiary_id": sub},
             ["period_id"],
+            effects=Effects.READ,
         ),
         read(
             "list_netsuite_bank_lines",
@@ -1613,6 +1641,7 @@ def _definitions() -> list[ToolDefinition]:
                 "max_rows": rows,
             },
             ["from_date", "to_date"],
+            effects=Effects.READ,
         ),
         read(
             "get_netsuite_entity_bank_details",
@@ -1623,12 +1652,14 @@ def _definitions() -> list[ToolDefinition]:
                 "parent_field": {"type": "string", "default": "custrecord_2663_parent_vendor"},
             },
             ["entity_id"],
+            effects=Effects.READ,
         ),
         read(
             "run_netsuite_saved_search",
             "Run a NetSuite saved search by id (customsearch_...) through the companion RESTlet: its columns and rows.",
             {"search_id": {"type": "string"}, "max_rows": rows},
             ["search_id"],
+            effects=Effects.ADDS,
         ),
         read(
             "download_netsuite_file",
@@ -1636,6 +1667,7 @@ def _definitions() -> list[ToolDefinition]:
             "the conversation, through the companion RESTlet.",
             {"file_id": {"type": "string"}, "transaction_id": {"type": "string"}},
             workspace_ingest=True,
+            effects=Effects.READ,
         ),
         write(
             "create_netsuite_record",
@@ -1643,12 +1675,14 @@ def _definitions() -> list[ToolDefinition]:
             "location, subsidiary, account, currency) from a JSON body of REST Record fields.",
             {"record_type": master, "body": {"type": "object"}},
             ["record_type", "body"],
+            effects=Effects.ADDS,
         ),
         write(
             "update_netsuite_record",
             "Update fields of a NetSuite master record (PATCH of the given fields).",
             {"record_type": master, "record_id": {"type": "string"}, "body": {"type": "object"}},
             ["record_type", "record_id", "body"],
+            effects=Effects.CHANGES,
         ),
         write(
             "create_netsuite_transaction",
@@ -1657,6 +1691,7 @@ def _definitions() -> list[ToolDefinition]:
             {"record_type": posting, "body": {"type": "object"}},
             ["record_type", "body"],
             sensitive=True,
+            effects=Effects.ADDS,
         ),
         write(
             "update_netsuite_transaction",
@@ -1665,6 +1700,7 @@ def _definitions() -> list[ToolDefinition]:
             {"record_type": posting, "record_id": {"type": "string"}, "body": {"type": "object"}},
             ["record_type", "record_id", "body"],
             sensitive=True,
+            effects=Effects.CHANGES,
         ),
         write(
             "set_netsuite_entity_bank_details",
@@ -1679,6 +1715,7 @@ def _definitions() -> list[ToolDefinition]:
             },
             ["entity_id", "body"],
             sensitive=True,
+            effects=Effects.CHANGES,
         ),
         write(
             "set_netsuite_period_status",
@@ -1693,15 +1730,18 @@ def _definitions() -> list[ToolDefinition]:
             },
             ["period_id"],
             sensitive=True,
+            effects=Effects.CHANGES,
         ),
         write(
             "attach_netsuite_file",
             "Attach a NetSuite file cabinet file to a record (bill, invoice, vendor...) through the companion RESTlet.",
             {"record_type": {"type": "string"}, "record_id": {"type": "string"}, "file_id": {"type": "string"}},
             ["record_type", "record_id", "file_id"],
+            effects=Effects.PRODUCES,
         ),
         ToolDefinition(
             name="call_netsuite_restlet",
+            effects=Effects.ASKS,
             description=(
                 "Call a RESTlet deployed on the NetSuite account by script and deploy id (GET reads; POST, PUT, "
                 "DELETE run whatever the script does and ask a person first). Needs the restlets scope."

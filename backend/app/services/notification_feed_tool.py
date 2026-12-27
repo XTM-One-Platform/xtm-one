@@ -29,6 +29,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ def notifications_definition() -> ToolDefinition:
     """The tool's definition, in the coordination group."""
     return ToolDefinition(
         name=TOOL_NAME,
+        effects=Effects.READ,
         description=("The bell of the person you act for: waiting decisions first, then newest. Marks nothing read."),
         input_schema={
             "type": "object",
@@ -60,6 +62,7 @@ def dismiss_definition() -> ToolDefinition:
     """The dismissal's definition, in the coordination group."""
     return ToolDefinition(
         name=DISMISS_TOOL_NAME,
+        effects=Effects.ASKS,
         description="Mark entries of that bell read by id; decisions are refused.",
         input_schema={
             "type": "object",

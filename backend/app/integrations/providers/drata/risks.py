@@ -8,6 +8,7 @@ from app.core.egress import egress_client
 from app.integrations.file_delivery import uploaded_file_answer
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -979,6 +980,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_risk_registers",
+            effects=Effects.READ,
             description="List Drata risk registers.",
             input_schema=_empty,
             source="integration:drata",
@@ -986,6 +988,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_risk_register",
+            effects=Effects.READ,
             description="Get a single Drata risk register including its owners and workspaces.",
             input_schema={
                 "type": "object",
@@ -999,6 +1002,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_risk_register",
+            effects=Effects.ADDS,
             description="Create a new Drata risk register. owner_ids / workspace_ids are CSV lists of numeric IDs.",
             input_schema={
                 "type": "object",
@@ -1021,6 +1025,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_risk_register",
+            effects=Effects.CHANGES,
             description="Update a Drata risk register. Only provided fields change; owner_ids / workspace_ids (CSV numeric IDs) REPLACE the current sets.",
             input_schema={
                 "type": "object",
@@ -1038,6 +1043,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_risk_register",
+            effects=Effects.DELETES,
             description="Delete a Drata risk register.",
             input_schema={
                 "type": "object",
@@ -1049,6 +1055,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_risk_categories",
+            effects=Effects.READ,
             description="List the risk categories used in a Drata risk register or its Risk Library, with ids for category_ids.",
             input_schema={
                 "type": "object",
@@ -1062,6 +1069,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_risk_category",
+            effects=Effects.ADDS,
             description="Not available in the Drata public API: answers how to manage risk categories.",
             input_schema={
                 "type": "object",
@@ -1076,6 +1084,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_risk_category",
+            effects=Effects.DELETES,
             description="Not available in the Drata public API: answers how to manage risk categories.",
             input_schema={
                 "type": "object",
@@ -1090,6 +1099,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_risks",
+            effects=Effects.READ,
             description="List risks from the Drata risk register with scores, treatment plans, owners, and reviewers. Filter by status, treatment plan, title, score range, or vendor_id.",
             input_schema={
                 "type": "object",
@@ -1118,6 +1128,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_risk",
+            effects=Effects.READ,
             description="Get full details of a specific Drata risk including treatment plan, owners, reviewers, linked controls, notes, and tasks.",
             input_schema={
                 "type": "object",
@@ -1132,6 +1143,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_risk",
+            effects=Effects.ADDS,
             description="Create a new risk. category_ids / owner_ids / reviewer_ids / control_ids are CSV lists of numeric Drata IDs. Dates accept YYYY-MM-DD or full ISO-8601. Treatment-only fields (treatment_details, reviewer_ids, residual scores, completion dates) are ignored while treatment_plan is UNTREATED.",
             input_schema={
                 "type": "object",
@@ -1175,6 +1187,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_risk",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing risk. Only provided fields change. Reassign "
                 "people/links with owner_ids (people responsible), reviewer_ids "
@@ -1231,6 +1244,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_risk_insights",
+            effects=Effects.READ,
             description="Risk register analytics: posture distribution, treatment overview, scoring progress, and category breakdown. Filter by owner_ids / status (CSV). Requires Risk Management Pro.",
             input_schema={
                 "type": "object",
@@ -1252,6 +1266,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_risk_library",
+            effects=Effects.READ,
             description="List standard (read-only) library risks available to copy into a register. Filter by risk_id prefix, title, or description.",
             input_schema={
                 "type": "object",
@@ -1268,6 +1283,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_risk_library_item",
+            effects=Effects.READ,
             description="Get full details of a single Risk Library item.",
             input_schema={
                 "type": "object",
@@ -1282,6 +1298,7 @@ def register(
         ),
         ToolDefinition(
             name="copy_drata_risk_library",
+            effects=Effects.ADDS,
             description=(
                 "Copy standard risks from the Risk Library into a register. Pass "
                 "risk_ids (CSV of library risk IDs like 'AA-01,AA-02') to copy "
@@ -1304,6 +1321,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_risk_notes",
+            effects=Effects.READ,
             description="List notes attached to a Drata risk.",
             input_schema={
                 "type": "object",
@@ -1318,6 +1336,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_risk_note",
+            effects=Effects.READ,
             description="Get a single risk note.",
             input_schema={
                 "type": "object",
@@ -1333,6 +1352,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_risk_note",
+            effects=Effects.ADDS,
             description="Add a note to a Drata risk.",
             input_schema={
                 "type": "object",
@@ -1348,6 +1368,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_risk_note",
+            effects=Effects.CHANGES,
             description="Update a risk note's comment.",
             input_schema={
                 "type": "object",
@@ -1364,6 +1385,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_risk_note",
+            effects=Effects.DELETES,
             description="Delete a risk note.",
             input_schema={
                 "type": "object",
@@ -1379,6 +1401,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_risk_documents",
+            effects=Effects.READ,
             description="List supporting documents attached to a Drata risk.",
             input_schema={
                 "type": "object",
@@ -1393,6 +1416,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_risk_document",
+            effects=Effects.READ,
             description="Get a risk document's metadata including its download URL.",
             input_schema={
                 "type": "object",
@@ -1408,6 +1432,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_drata_risk_document",
+            effects=Effects.ADDS,
             description=(
                 "Upload a supporting document to a risk (Risk Management Pro). "
                 "Provide ONE source: source_file_id (a file the user uploaded to "
@@ -1436,6 +1461,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_risk_document",
+            effects=Effects.DELETES,
             description="Delete a supporting document from a risk.",
             input_schema={
                 "type": "object",

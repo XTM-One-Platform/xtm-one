@@ -20,6 +20,7 @@ from typing import Any
 
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
@@ -317,6 +318,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="search_rf_cases",
+            effects=Effects.READ,
             description=(
                 "Search Recorded Future cases (the triage/investigation queue "
                 "built on classic alerts). Filter by status (New/InProgress/"
@@ -353,6 +355,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_case",
+            effects=Effects.READ,
             description=(
                 "Get one Recorded Future case by id (task:...): triage summary, "
                 "originating alert context and enriched entity, and the case "
@@ -370,6 +373,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="create_rf_case",
+            effects=Effects.ADDS,
             description=(
                 "Create a Recorded Future case around a classic alert for triage "
                 "and investigation. Requires the alert notification id and alert "
@@ -418,6 +422,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="update_rf_case",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Recorded Future case: set status (New/InProgress/"
                 "Dismissed/Resolved), priority (Informational/Moderate/High), "

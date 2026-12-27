@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import EntraClient, dt, fmt_list, safe_json, trunc
 
@@ -314,6 +315,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="get_entra_organization",
+            effects=Effects.READ,
             description="Get tenant (organization) details: name, tenant id, country, creation date, and primary domains.",
             input_schema={"type": "object", "properties": {}},
             source=src,
@@ -321,6 +323,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_domains",
+            effects=Effects.READ,
             description="List the tenant's domains with verification status and authentication type (federated vs managed).",
             input_schema={"type": "object", "properties": {}},
             source=src,
@@ -328,6 +331,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_subscribed_skus",
+            effects=Effects.READ,
             description=(
                 "List the tenant's subscribed license SKUs with assigned vs available "
                 "counts. Returns the skuId values needed by manage_entra_user "
@@ -340,6 +344,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_conditional_access_policies",
+            effects=Effects.READ,
             description=(
                 "List Conditional Access policies (name, state enabled/disabled/"
                 "report-only, and grant controls like MFA). Requires Policy.Read.All "
@@ -361,6 +366,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_deleted_users",
+            effects=Effects.READ,
             description=(
                 "List users in the directory recycle bin (soft-deleted, recoverable "
                 "for 30 days). Use manage_entra_directory restore_deleted_user to "
@@ -378,6 +384,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_password_protection",
+            effects=Effects.READ,
             description=(
                 "Get the tenant-wide password protection configuration (the Entra "
                 "'Password protection' blade): Smart Lockout threshold (failed "
@@ -396,6 +403,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="manage_entra_directory",
+            effects=Effects.CHANGES,
             description=(
                 "Consolidated directory/recycle-bin/policy sub-operations. action is "
                 "one of: 'restore_deleted_user' (recover a soft-deleted object by id), "

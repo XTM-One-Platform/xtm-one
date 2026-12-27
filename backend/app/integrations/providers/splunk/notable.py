@@ -16,6 +16,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     DEFAULT_NOTABLE_STATUSES,
@@ -264,6 +265,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
     return [
         ToolDefinition(
             name="list_splunk_es_notable_events",
+            effects=Effects.READ,
             description=(
                 "List Splunk Enterprise Security notable events (the incident queue). "
                 "Filter by status (label or id), urgency (informational/low/medium/"
@@ -294,6 +296,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="get_splunk_es_notable_event",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a single Enterprise Security notable event by "
                 "event_id (urgency, status, owner, security domain, src/dest, and the "
@@ -309,6 +312,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="update_splunk_es_notable_event",
+            effects=Effects.CHANGES,
             description=(
                 "Update / triage an Enterprise Security notable event: set status "
                 "(New, In Progress, Pending, Resolved, Closed, or a numeric id), "
@@ -336,6 +340,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="list_splunk_es_notable_statuses",
+            effects=Effects.READ,
             description=(
                 "List the Enterprise Security notable review statuses (id -> label) so "
                 "you can map a status name to the id update_splunk_es_notable_event "
@@ -347,6 +352,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="list_splunk_es_correlation_searches",
+            effects=Effects.READ,
             description=(
                 "List Enterprise Security correlation searches (the detection rules "
                 "that generate notable events), with severity and enabled state."

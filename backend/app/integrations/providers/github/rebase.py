@@ -55,6 +55,7 @@ from typing import Any, NamedTuple
 from app.core.egress import egress_client
 from app.services.sandbox_workspace import structured
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common, rebase_state
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
@@ -631,6 +632,7 @@ def register(headers: dict[str, str], executor: CallableToolExecutor, _mark_self
     return [
         ToolDefinition(
             name="rebase_github_branch",
+            effects=Effects.ASKS,
             description=(
                 "True rebase server-side: replay each commit of 'branch' (since 'upstream', default its merge base "
                 "with 'onto') onto 'onto' (default: the default branch), in order, each as a commit GitHub builds and "

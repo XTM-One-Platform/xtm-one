@@ -14,6 +14,7 @@ from typing import Any
 from app.integrations.file_delivery import read_pipe_file, uploaded_file_answer
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -719,6 +720,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_service_desks",
+            effects=Effects.READ,
             description="List Jira Service Management service desks (id, project name, project key).",
             input_schema={
                 "type": "object",
@@ -732,6 +734,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_request_types",
+            effects=Effects.READ,
             description="List the request types for a JSM service desk. Use list_jira_service_desks for desk ids.",
             input_schema={
                 "type": "object",
@@ -746,6 +749,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_request_type_fields",
+            effects=Effects.READ,
             description=(
                 "Discover the fields (incl. custom + required + valid values) for "
                 "creating a JSM request of a given request type - the JSM analogue of "
@@ -765,6 +769,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="create_jira_service_request",
+            effects=Effects.ADDS,
             description=(
                 "Create a customer request in JSM. Use list_jira_service_desks + "
                 "list_jira_request_types for ids, and get_jira_request_type_fields to "
@@ -797,6 +802,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_service_requests",
+            effects=Effects.READ,
             description=(
                 "List JSM customer requests with optional filters: request_status "
                 "(OPEN_REQUESTS/CLOSED_REQUESTS/ALL_REQUESTS), service_desk_id, "
@@ -822,6 +828,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_service_request",
+            effects=Effects.READ,
             description="Get a JSM request's full details: status, reporter, field values and comments.",
             input_schema={
                 "type": "object",
@@ -835,6 +842,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="add_jira_service_request_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add a comment to a JSM request. is_public=True is visible to the customer; False is an "
                 "internal note. file_ids attach files of this conversation under the comment, shown to the "
@@ -859,6 +867,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="transition_jira_service_request",
+            effects=Effects.CHANGES,
             description=(
                 "List or perform the customer transitions on a JSM request. Call "
                 "without transition_id to list available transitions; with one to "
@@ -878,6 +887,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_service_request",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a JSM request's participants, SLA and approvals. Actions: "
                 "'list_participants', 'add_participants'/'remove_participants' "
@@ -921,6 +931,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_service_desk_queues",
+            effects=Effects.READ,
             description="List a service desk's queues (with issue counts), or the issues in a specific queue (pass queue_id).",
             input_schema={
                 "type": "object",
@@ -936,6 +947,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_organization",
+            effects=Effects.CHANGES,
             description=(
                 "Manage JSM organizations (customer groups). Actions: 'list', 'create' "
                 "(name), 'delete' (organization_id), 'list_users' (organization_id), "
@@ -964,6 +976,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_kb_articles",
+            effects=Effects.READ,
             description="Search the knowledge base articles linked to a service desk (title + excerpt). Useful for self-service answers.",
             input_schema={
                 "type": "object",

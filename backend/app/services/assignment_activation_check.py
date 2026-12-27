@@ -101,7 +101,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from app.services.tool_classification import infer_tool_type
+from app.services.tool_effects_index import known_tool_type
 from app.tools.base import ToolCall, ToolResult
 
 #: How every skipped run's ``result_summary`` starts.
@@ -288,7 +288,7 @@ def parse_activation_check(raw: object, *, strict_placeholders: bool = True) -> 
             return None, "activation_check integration_id must be an integration's UUID.", True
     if not _TOOL_NAME.match(tool):
         return None, f"activation_check needs the name of the tool to call. {_FORMAT_HELP}", True
-    if infer_tool_type(tool) != "read":
+    if known_tool_type(tool) != "read":
         return (
             None,
             (

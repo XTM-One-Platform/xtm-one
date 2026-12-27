@@ -50,6 +50,7 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 
+from app.core.failures import FailureKind
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.agent_friction import (
     FRICTION_CLASSES,
@@ -363,12 +364,20 @@ def note_friction(
     _schedule(_record_quietly(scope, kind, tool, evidence or ""))
 
 
-def note_tool_error(tool: str, content: str | None) -> None:
+#: Opens the evidence of a tool error whose typed failure (``ToolResult.failure_kind``) is the
+#: product's own: it answered with an HTTP 5xx, a defect to surface (#5540).
+SERVER_ERROR_MARKER = "[server error]"
+
+
+def note_tool_error(tool: str, content: str | None, failure_kind: FailureKind | None = None) -> None:
     """Record a tool error returned to the model, in the background, under the bound scope.
 
-    Called by the agentic loop for every result that is an error. No scope
-    bound (a path that has not opted in) or a ledger tool: nothing happens.
+    Called by the agentic loop for every result that is an error, with what
+    stopped the call when its raiser typed it. No scope bound (a path that has
+    not opted in) or a ledger tool: nothing happens.
     """
+    if failure_kind in (FailureKind.SERVER_ERROR, FailureKind.UNAVAILABLE):
+        content = f"{SERVER_ERROR_MARKER} {content or ''}"
     note_friction("tool_error", tool, content)
 
 
@@ -1194,14 +1203,9 @@ def _refuse_hiding_an_unseen_id(row: AgentFriction, friction_class: str, disposi
         )
 
 
-#: A tool answer that names an HTTP 5xx status: "HTTP 500", "server error (502)", "status 503",
-#: "status_code: 504". The product failed, so the friction is a defect to surface (#5540).
-SERVER_ERROR_STATUS = re.compile(r"(?:\bHTTP\s*|\bserver error\s*\(\s*|\bstatus(?:[ _]code)?[\s:=]*)5\d\d\b", re.I)
-
-
 def carries_server_error(evidence: str | None) -> bool:
-    """Whether a friction's recorded evidence names an HTTP 5xx status."""
-    return bool(SERVER_ERROR_STATUS.search(evidence or ""))
+    """Whether a friction was recorded as a product's HTTP 5xx (:data:`SERVER_ERROR_MARKER`)."""
+    return SERVER_ERROR_MARKER in (evidence or "")
 
 
 def _refuse_accepting_a_server_error(row: AgentFriction, friction_class: str) -> None:
@@ -1294,7 +1298,7 @@ async def dispose_friction(
     A ``work_item`` disposition must name a work item the caller sees;
     ``accepted`` needs no ref; every other disposition needs one. A ``harness``
     friction never takes a skill or prompt edit (:data:`HARNESS_REFUSED_DISPOSITIONS`), and a
-    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_STATUS`), and
+    tool error carrying an HTTP 5xx is never ``platform_acceptable`` (:data:`SERVER_ERROR_MARKER`), and
     a call to a tool name no tool has is never ``accepted`` (``UNKNOWN_TOOL_MARKER``, #6161).
     The friction must belong to the calling agent or to the person it acts for,
     or to an agent the caller may supervise (*supervised_agent_ids*, ``None``

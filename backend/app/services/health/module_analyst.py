@@ -47,7 +47,7 @@ from typing import Any, Final, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.tool_classification import infer_tool_type
+from app.services.tool_effects_index import known_tool_type
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ MODULE_PROVIDERS: Final[tuple[str, ...]] = ("opencti", "openaev", "opencrq")
 
 #: The read tools a module checker may call, per provider (section 12.3, lock 2;
 #: the list of section 13.5). Every entry must classify as a read
-#: (``tool_classification.infer_tool_type``): ``tests/test_health_module_analyst.py``
+#: (``tool_effects_index.known_tool_type``): ``tests/test_health_module_analyst.py``
 #: fails on one that does not. Module-only (section 13.4 scope, Sam, 22 Nov 2026): no
 #: tool here reads a specific connector, feed, collector, injector, executor or
 #: third-party data source; those tools stay in their providers for other agents.
@@ -126,7 +126,7 @@ def allowed_module_tools(provider: str) -> frozenset[str]:
 def filter_module_tools(provider: str, tool_names: Iterable[str]) -> list[str]:
     """*tool_names* the member may see for *provider*: allow-listed and read, in order."""
     allowed = allowed_module_tools(provider)
-    return [name for name in tool_names if name in allowed and infer_tool_type(name) == "read"]
+    return [name for name in tool_names if name in allowed and known_tool_type(name) == "read"]
 
 
 def refuse_module_tool(provider: str, tool_name: str) -> str | None:
@@ -135,7 +135,7 @@ def refuse_module_tool(provider: str, tool_name: str) -> str | None:
     Both locks of section 12.3 are checked: the name is on the allow-list, and the
     shared classifier reads it as a read (so a mislisted write is still refused).
     """
-    if tool_name not in allowed_module_tools(provider) or infer_tool_type(tool_name) != "read":
+    if tool_name not in allowed_module_tools(provider) or known_tool_type(tool_name) != "read":
         return REFUSAL_REASON
     return None
 

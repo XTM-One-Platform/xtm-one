@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import DELEGATED_ONLY_HINT, PurviewClient, dt, fmt_list, odata_quote, trunc
 
@@ -82,6 +83,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="list_purview_subject_rights_requests",
+            effects=Effects.READ,
             description=(
                 "List Microsoft Purview Subject Rights Requests (privacy / GDPR / "
                 "DSR) - data-subject requests for access, export, deletion, or "
@@ -110,6 +112,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_subject_rights_request",
+            effects=Effects.READ,
             description=(
                 "Get one Subject Rights Request by id, including the data subject, "
                 "type, status, stages, and due date. Use "

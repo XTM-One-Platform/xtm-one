@@ -7,6 +7,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER
@@ -157,6 +158,7 @@ def register(
     return [
         ToolDefinition(
             name="search_github_code",
+            effects=Effects.READ,
             description="Search code across GitHub repositories by keyword. Optionally scope to a specific repo. Returns matching file paths with relevance scores.",
             input_schema={
                 "type": "object",
@@ -179,6 +181,7 @@ def register(
         ),
         ToolDefinition(
             name="search_github_repositories",
+            effects=Effects.READ,
             description="Search repositories with GitHub's qualifiers (e.g. 'topic:cti language:python stars:>100', 'org:OpenCTI-Platform'). Sort by stars/forks/updated.",
             input_schema={
                 "type": "object",
@@ -198,6 +201,7 @@ def register(
         ),
         ToolDefinition(
             name="search_github_users",
+            effects=Effects.READ,
             description="Search GitHub users and organizations (e.g. 'fullname:John location:Paris'). Use user_type=user|org to filter. Useful to resolve a person to their login.",
             input_schema={
                 "type": "object",
@@ -213,6 +217,7 @@ def register(
         ),
         ToolDefinition(
             name="search_github_commits",
+            effects=Effects.READ,
             description="Search commits by message or author across GitHub. Optionally scope to a repo (e.g. 'fix race condition author:octocat'). Returns short SHA, summary, and repo.",
             input_schema={
                 "type": "object",

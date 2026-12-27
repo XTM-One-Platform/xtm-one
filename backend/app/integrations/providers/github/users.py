@@ -7,6 +7,7 @@ from urllib.parse import quote as urlquote
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _json_headers, login_error
@@ -149,6 +150,7 @@ def register(
     return [
         ToolDefinition(
             name="get_github_authenticated_user",
+            effects=Effects.READ,
             description="Get the authenticated account (whoami): login, name, type, plan, and repo/follower counts. Use to confirm which account the integration acts as.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -156,6 +158,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_user",
+            effects=Effects.READ,
             description="Get a public GitHub user or organization profile by login (name, bio, company, location, repo/follower counts).",
             input_schema={
                 "type": "object",
@@ -167,6 +170,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_notifications",
+            effects=Effects.READ,
             description="List the authenticated user's notifications (unread by default). Shows the subject type/title, repository, and reason. Set all_notifications to include already-read ones.",
             input_schema={
                 "type": "object",
@@ -190,6 +194,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_notification",
+            effects=Effects.CHANGES,
             description="Mark notifications as read. action=mark_read (one thread, needs thread_id from list_github_notifications) or mark_all_read (all notifications).",
             input_schema={
                 "type": "object",

@@ -7,6 +7,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -217,6 +218,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_audits",
+            effects=Effects.READ,
             description="List compliance audits in a Drata workspace. Optionally filter by status.",
             input_schema={
                 "type": "object",
@@ -231,6 +233,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_audit",
+            effects=Effects.READ,
             description="Get details of a specific audit including auditors and linked controls.",
             input_schema={
                 "type": "object",
@@ -245,6 +248,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_audit_requests",
+            effects=Effects.READ,
             description=(
                 "List an audit's evidence requests with status and owners, optionally the auditor messages. "
                 "Drata's API cannot set a request status."
@@ -277,6 +281,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_audit_request",
+            effects=Effects.READ,
             description="Get one audit request: status, owners, description, every auditor message and mapped controls.",
             input_schema={
                 "type": "object",

@@ -21,6 +21,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "NewsAPI"
 _BASE_URL = "https://newsapi.org/v2"
@@ -185,6 +186,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="search_newsapi_articles",
+            effects=Effects.READ,
             description=(
                 "Search news articles by keyword across 100 000+ sources worldwide. "
                 "Returns articles with title, author, source, date, description, and URL. "
@@ -229,6 +231,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_newsapi_headlines",
+            effects=Effects.READ,
             description=(
                 "Get current top headlines by category and/or country. "
                 "Categories: business, entertainment, general, health, science, sports, technology. "
@@ -272,6 +275,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_newsapi_sources",
+            effects=Effects.READ,
             description=(
                 "List available news sources. Filter by category (business, technology, science, etc.), "
                 "language (en, fr, de), or country. Useful to discover which sources cover a topic."

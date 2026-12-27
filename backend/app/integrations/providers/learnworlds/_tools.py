@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._client import (
     PROVIDER,
@@ -689,6 +690,7 @@ def build_tools(client: LearnWorldsClient, executor: CallableToolExecutor) -> li
             tools.append(
                 ToolDefinition(
                     name=name,
+                    effects=Effects.CHANGES if is_write else Effects.READ,
                     description=description,
                     input_schema={
                         "type": "object",

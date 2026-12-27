@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from app.core import database
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -320,6 +321,7 @@ def _diagnosis_definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="get_quality_signals",
+            effects=Effects.READ,
             description=(
                 "Quality signals of one supervised agent over a window and the window before: runs, failure rate "
                 "and failure causes, tool calls and errors per tool, cost and tokens per run, p50/p90 latency, "
@@ -339,6 +341,7 @@ def _diagnosis_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_findings",
+            effects=Effects.READ,
             description=(
                 "Findings recorded on an agent or an assignment, latest seen first: pattern, evidence refs, "
                 "hypothesis, the experiment it calls for, status, occurrences. A finding is recorded once and "
@@ -356,6 +359,7 @@ def _diagnosis_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="record_finding",
+            effects=Effects.ASKS,
             description=(
                 "Record a pattern found on a supervised agent or assignment, with its evidence, the hypothesis "
                 "that explains it and the experiment it calls for. The same pattern (target, kind, key) is one "
@@ -386,6 +390,7 @@ def _diagnosis_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="draft_variant",
+            effects=Effects.ASKS,
             description=(
                 "Draft the variant an experiment will measure for a finding: the agent's persona, the content of a "
                 "skill it uses, or an assignment's prompt, rewritten in that text's own language with targeted "

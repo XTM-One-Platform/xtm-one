@@ -80,6 +80,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -897,6 +898,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
+            effects=Effects.READ,
             description=("Admin: CTEM purge counts, resync routes/windows, last job."),
             input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
@@ -904,6 +906,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PURGE_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Destructive: purge signals, non-manual cases. "
                 "confirm: get_ctem_signal_purge word; resync_sources {route: {enabled, window, unit}}; "
@@ -926,6 +929,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RUN_PASS_TOOL,
+            effects=Effects.ADDS,
             description=("Admin: run a CTEM pass: settings, counts or skip; reraise: delta."),
             input_schema={
                 "type": "object",
@@ -940,6 +944,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=EVALUATE_TOOL,
+            effects=Effects.ASKS,
             description=("Admin: rerun CTEM gate: signal_id or page (state, limit<=200, cursor)."),
             input_schema={
                 "type": "object",
@@ -954,6 +959,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=COUNT_TOOL,
+            effects=Effects.READ,
             description="Admin: CTEM signal counts by group_by.",
             input_schema={
                 "type": "object",
@@ -974,6 +980,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
+            effects=Effects.READ,
             description="Admin: CTEM pass outcomes; since/until history; inbox queue.",
             input_schema={
                 "type": "object",
@@ -990,6 +997,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
+            effects=Effects.CHANGES,
             description="Admin: resume cut resync/replay routes; no delete.",
             input_schema={
                 "type": "object",
@@ -1006,6 +1014,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
+            effects=Effects.ASKS,
             description="Admin: CTEM ticket priorities of one ticket behavior; priority_map sets.",
             input_schema={
                 "type": "object",
@@ -1019,6 +1028,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=REPAIR_TOOL,
+            effects=Effects.ASKS,
             description="Admin: repair; dry run by default.",
             input_schema={
                 "type": "object",
@@ -1032,6 +1042,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=FINDINGS_READER_TOOL,
+            effects=Effects.ADDS,
             description="Admin: code findings read now.",
             input_schema={
                 "type": "object",

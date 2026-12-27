@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PurviewClient, fmt_list, trunc
 
@@ -66,6 +67,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="list_purview_sensitivity_labels",
+            effects=Effects.READ,
             description=(
                 "List the Microsoft Purview Information Protection sensitivity "
                 "labels available to the tenant (e.g. Public, General, "
@@ -86,6 +88,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_sensitivity_label",
+            effects=Effects.READ,
             description=(
                 "Get one sensitivity label by id, including its description, "
                 "priority, protection settings, and sublabels. Use "

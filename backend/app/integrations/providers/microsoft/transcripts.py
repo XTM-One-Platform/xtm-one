@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from app.core.egress import egress_client
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -877,6 +878,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Meeting / Call Transcripts ──
         ToolDefinition(
             name="list_microsoft_recent_transcripts",
+            effects=Effects.READ,
             description="List recent meeting transcripts from the user's calendar. The meeting ID is derived from each event's join URL, so this works for meetings you ORGANIZED and meetings you were INVITED to (the transcript API accepts an attendee's token). Returns meeting subject, meeting ID, and transcript ID; pass meeting_id + transcript_id to get_microsoft_transcript_content to read the text. Meetings Microsoft Graph refuses (HTTP 403, a permission refusal) are counted apart from meetings with no transcript, with Graph's message; for a recorded meeting Graph lists no transcript for, get_microsoft_recording_transcript reads the transcript embedded in its recording. Meetings whose ID can't be derived (some channel meetings) are reported separately — use get_microsoft_channel_meeting_transcript for those.",
             input_schema={
                 "type": "object",
@@ -899,6 +901,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_meeting_transcripts",
+            effects=Effects.READ,
             description="List transcripts available for a specific online meeting. Works for meetings you organized or were invited to. When Microsoft Graph lists none, the answer gives Graph's reason: no transcript exposed (HTTP 404), or a permission refusal (HTTP 403) naming the permission to consent; get_microsoft_recording_transcript then reads the transcript embedded in the meeting's recording. Use list_microsoft_recent_transcripts first to find meeting IDs.",
             input_schema={
                 "type": "object",
@@ -915,6 +918,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_transcript_content",
+            effects=Effects.READ,
             description="Get the full text content of a meeting transcript. Returns the transcript as readable text with speaker names. Works for meetings you organized or were invited to. Use list_microsoft_recent_transcripts or list_microsoft_meeting_transcripts first to find the meeting_id and transcript_id.",
             input_schema={
                 "type": "object",
@@ -935,6 +939,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_meeting_transcript_by_join_url",
+            effects=Effects.READ,
             description="Get a meeting transcript directly from its Teams join URL. Derives the meeting ID from the URL and returns the latest transcript's text. Works for meetings you organized or were invited to. When Microsoft Graph lists no transcript, it reads the transcript embedded in the meeting's recording in your OneDrive Recordings folder (where an automatic recording of a meeting you organized lands) and says Graph's reason. Use when you have a join URL (from a calendar event, chat, or channel post) but not the meeting/transcript IDs.",
             input_schema={
                 "type": "object",
@@ -951,6 +956,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_channel_meeting_recordings",
+            effects=Effects.READ,
             description="List meeting recordings stored in a Teams channel's SharePoint 'Recordings' folder. Works for channel meetings you attended but did not organize (access follows your channel membership). Returns file names, sizes, modified dates, and download/web URLs. To read the transcript TEXT of a channel meeting, use get_microsoft_channel_meeting_transcript. Use list_microsoft_teams_and_channels to find team and channel names.",
             input_schema={
                 "type": "object",
@@ -976,6 +982,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_channel_meeting_transcript",
+            effects=Effects.READ,
             description="Get the transcript TEXT of recent Teams CHANNEL meeting(s). The transcript is embedded in the recording stored in the channel's SharePoint 'Recordings' folder; this finds the latest recording(s) (using your channel membership, so it works for channel meetings you attended but did NOT organize) and extracts the transcript text. Use this for channel meetings when list_microsoft_recent_transcripts couldn't resolve them. Use list_microsoft_teams_and_channels to find team and channel names.",
             input_schema={
                 "type": "object",
@@ -1001,6 +1008,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_recording_transcript",
+            effects=Effects.READ,
             description="Get the transcript TEXT embedded in a Teams meeting recording, with speaker names, without downloading the video. Pass url, the recording's OneDrive or SharePoint URL (a sharing link or its browser URL; an automatic recording lands in the Recordings folder of the OneDrive of the person who started it), or meeting_id to find the meeting's recording in your OneDrive Recordings folder. Use it when Microsoft Graph lists no transcript for a meeting that was recorded and transcribed. It reads the transcript through SharePoint, which needs the delegated 'Office 365 SharePoint Online' permission (e.g. AllSites.Read) on the app registration.",
             input_schema={
                 "type": "object",

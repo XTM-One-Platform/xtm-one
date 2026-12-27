@@ -39,6 +39,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "Mattermost"
 _SOURCE = "integration:mattermost"
@@ -450,9 +451,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     emoji_p = _s("Emoji name without colons (e.g. white_check_mark, eyes)")
     page_p = _i("Page, from the previous answer's hint (first page: 0)")
 
-    def _tool(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -469,12 +473,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "root_id": _s("Post id of the thread to reply in"),
             },
             ["channel_id", "message"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "post_mattermost_ephemeral_message",
             "Post a message in a Mattermost channel that only one user sees, until they reload.",
             {"channel_id": channel_p, "user_id": user_p, "message": _s("Message text (Markdown)")},
             ["channel_id", "user_id", "message"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "list_mattermost_channel_posts",
@@ -485,44 +491,63 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page": page_p,
             },
             ["channel_id"],
+            effects=Effects.READ,
         ),
-        _tool("delete_mattermost_post", "Delete a Mattermost post.", {"post_id": post_p}, ["post_id"]),
+        _tool(
+            "delete_mattermost_post",
+            "Delete a Mattermost post.",
+            {"post_id": post_p},
+            ["post_id"],
+            effects=Effects.DELETES,
+        ),
         _tool(
             "list_mattermost_reactions",
             "List the emoji reactions on a Mattermost post.",
             {"post_id": post_p},
             ["post_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "add_mattermost_reaction",
             "React to a Mattermost post with an emoji, as the token's user.",
             {"post_id": post_p, "emoji_name": emoji_p},
             ["post_id", "emoji_name"],
+            effects=Effects.DRAFTS,
         ),
         _tool(
             "remove_mattermost_reaction",
             "Remove the token's user's emoji reaction from a Mattermost post.",
             {"post_id": post_p, "emoji_name": emoji_p},
             ["post_id", "emoji_name"],
+            effects=Effects.UNMARKS,
         ),
-        _tool("list_mattermost_teams", "List the Mattermost teams the token's user belongs to.", {}, []),
+        _tool(
+            "list_mattermost_teams",
+            "List the Mattermost teams the token's user belongs to.",
+            {},
+            [],
+            effects=Effects.READ,
+        ),
         _tool(
             "search_mattermost_channels",
             "Find a team's public Mattermost channels by name, or list them.",
             {"team_id": team_p, "term": _s("Part of the channel name")},
             ["team_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_mattermost_channel",
             "Read a Mattermost channel: name, type, purpose, member and pinned post counts.",
             {"channel_id": channel_p},
             ["channel_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_mattermost_channel_members",
             "List the members of a Mattermost channel.",
             {"channel_id": channel_p, "limit": _i("Members per page (default 60)"), "page": page_p},
             ["channel_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_mattermost_channel",
@@ -535,38 +560,50 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "purpose": _s("Purpose"),
             },
             ["team_id", "name", "display_name"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "archive_mattermost_channel",
             "Archive a Mattermost channel (restorable).",
             {"channel_id": channel_p},
             ["channel_id"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "restore_mattermost_channel",
             "Restore an archived Mattermost channel.",
             {"channel_id": channel_p},
             ["channel_id"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "add_mattermost_channel_member",
             "Add a user to a Mattermost channel.",
             {"channel_id": channel_p, "user_id": user_p},
             ["channel_id", "user_id"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "list_mattermost_users",
             "List Mattermost users, optionally of one team.",
             {"team_id": team_p, "limit": _i("Users per page (default 60)"), "page": page_p},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_mattermost_user",
             "Read a Mattermost user by id or by email.",
             {"user_id": user_p, "email": _s("Email address")},
             [],
+            effects=Effects.READ,
         ),
-        _tool("deactivate_mattermost_user", "Deactivate a Mattermost user account.", {"user_id": user_p}, ["user_id"]),
+        _tool(
+            "deactivate_mattermost_user",
+            "Deactivate a Mattermost user account.",
+            {"user_id": user_p},
+            ["user_id"],
+            effects=Effects.CHANGES,
+        ),
         _tool(
             "invite_mattermost_users",
             "Invite people to a Mattermost team by email (at most 20 per call).",
@@ -575,5 +612,6 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "emails": {"type": "array", "items": {"type": "string"}, "description": "Email addresses"},
             },
             ["team_id", "emails"],
+            effects=Effects.ADDS,
         ),
     ]

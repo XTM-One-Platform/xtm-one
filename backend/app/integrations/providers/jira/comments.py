@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _MAX_FULL_COMMENT_CHARS,
@@ -211,6 +212,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_comments",
+            effects=Effects.READ,
             description="List comments on an issue (most recent first), with author, date and comment id.",
             input_schema={
                 "type": "object",
@@ -225,6 +227,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_comment",
+            effects=Effects.READ,
             description=(
                 "Read ONE issue comment in full. The list tools cap each comment "
                 "body and say so with a '[truncated: ...]' marker naming the "
@@ -246,6 +249,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="add_jira_comment",
+            effects=Effects.ADDS,
             description="Add a comment to an issue. Set is_internal=True for an internal note (Jira Service Management only).",
             input_schema={
                 "type": "object",
@@ -264,6 +268,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="update_jira_comment",
+            effects=Effects.CHANGES,
             description="Edit an existing comment on an issue (replaces its body). Use list_jira_comments for comment ids.",
             input_schema={
                 "type": "object",
@@ -279,6 +284,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="delete_jira_comment",
+            effects=Effects.DELETES,
             description="Delete a comment from an issue permanently. Cannot be undone.",
             input_schema={
                 "type": "object",
@@ -293,6 +299,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_worklogs",
+            effects=Effects.READ,
             description="List worklog entries (logged time) on an issue, with author, time spent, date and worklog id.",
             input_schema={
                 "type": "object",
@@ -307,6 +314,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="add_jira_worklog",
+            effects=Effects.ADDS,
             description="Log work on an issue. Time format: '1h 30m', '2d', '45m'. Optionally set a start time (ISO 8601).",
             input_schema={
                 "type": "object",
@@ -323,6 +331,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_worklog",
+            effects=Effects.CHANGES,
             description="Update or delete an existing worklog entry. Actions: 'update' (time_spent/comment/started) or 'delete'. Use list_jira_worklogs for ids.",
             input_schema={
                 "type": "object",

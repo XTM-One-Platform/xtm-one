@@ -159,7 +159,7 @@ from app.services.output_schema_validation import references_another_document
 from app.services.registered_platform_origins import registered_platforms_may_frame
 from app.services.runners import RUNNER_INLINE_TEXT_BYTES
 from app.services.schema_guard import REF_KEYWORDS
-from app.services.tool_classification import infer_tool_type
+from app.services.tool_effects_index import known_tool_type
 from app.tools.approval import platform_gates_tools
 
 logger = logging.getLogger(__name__)
@@ -2543,7 +2543,7 @@ async def _check_tool_approvals(db: AsyncSession, findings: list[AuditFinding], 
         .scalars()
         .all()
     )
-    writes = [tool for tool in additions if infer_tool_type(tool) == "write"]
+    writes = [tool for tool in additions if known_tool_type(tool) == "write"]
     if writes:
         findings.append(
             AuditFinding(

@@ -31,6 +31,7 @@ from typing import Any
 
 from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects
 
 from . import _reports as rep
 from ._client import READ_METHODS, SOURCE, OdooClient, OdooCredential, OdooError
@@ -466,11 +467,13 @@ def _definition(
     required: tuple[str, ...] = (),
     *,
     write: bool = False,
+    effects: ToolEffects | None = None,
     priority: int = 1,
     read_only_call: Callable[[Any], bool] | None = None,
 ) -> ToolDefinition:
     return ToolDefinition(
         name=name,
+        effects=(effects or Effects.CHANGES) if write else Effects.READ,
         description=(SENSITIVE + description) if write else description,
         input_schema={"type": "object", "properties": properties, "required": list(required)},
         source=SOURCE,
@@ -1518,6 +1521,7 @@ def build_operation_tools(
                 {"model": model_schema, "ids": _IDS, "company_ids": _COMPANIES},
                 ("model", "ids"),
                 write=True,
+                effects=Effects.DELETES,
             ),
             delete_odoo_records,
         ),

@@ -42,6 +42,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1027,6 +1028,7 @@ def build_tools(
         # ── 0. Detection alerts ───────────────────────────────────────────
         ToolDefinition(
             name="list_elastic_alerts",
+            effects=Effects.READ,
             description=(
                 "List Elastic Security detection alerts. Filter by status (open, "
                 "acknowledged, closed), severity (low, medium, high, critical), a "
@@ -1048,6 +1050,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_elastic_alert",
+            effects=Effects.READ,
             description=(
                 "Get full details of a detection alert by its alert UUID: rule, "
                 "severity, risk score, status, host/user, reason, and process."
@@ -1062,6 +1065,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_elastic_alert_status",
+            effects=Effects.CHANGES,
             description=(
                 "Set the workflow status of a detection alert: open, "
                 "acknowledged, or closed. Optional reason when closing "
@@ -1081,6 +1085,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="tag_elastic_alert",
+            effects=Effects.DRAFTS,
             description=("Add and/or remove workflow tags on a detection alert (comma-separated tag lists)."),
             input_schema={
                 "type": "object",
@@ -1096,6 +1101,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="assign_elastic_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Assign or unassign users on a detection alert by user profile "
                 "UID (comma-separated). Profile UIDs, not emails."
@@ -1115,6 +1121,7 @@ def build_tools(
         # ── 1. Detection rules ────────────────────────────────────────────
         ToolDefinition(
             name="list_elastic_rules",
+            effects=Effects.READ,
             description=(
                 "List Elastic Security detection rules. Optional KQL query "
                 "filter and enabled_only flag. Returns name, enabled state, "
@@ -1134,6 +1141,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_elastic_rule",
+            effects=Effects.READ,
             description="Get full details of a detection rule by its object ID.",
             input_schema={
                 "type": "object",
@@ -1145,6 +1153,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="toggle_elastic_rule",
+            effects=Effects.CHANGES,
             description="Enable or disable a detection rule by its object ID.",
             input_schema={
                 "type": "object",
@@ -1160,6 +1169,7 @@ def build_tools(
         # ── 2. Cases ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_elastic_cases",
+            effects=Effects.READ,
             description=(
                 "List Elastic Security cases. Filter by search text, status (open, in-progress, closed), and severity."
             ),
@@ -1178,6 +1188,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_elastic_case",
+            effects=Effects.READ,
             description="Get full details of a case by ID.",
             input_schema={
                 "type": "object",
@@ -1189,6 +1200,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_elastic_case",
+            effects=Effects.ADDS,
             description=(
                 "Create a new Elastic Security case. severity: low, medium, "
                 "high, critical. tags is a comma-separated list."
@@ -1208,6 +1220,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="comment_elastic_case",
+            effects=Effects.ASKS,
             description="Add a user comment to a case.",
             input_schema={
                 "type": "object",
@@ -1222,6 +1235,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_elastic_case_status",
+            effects=Effects.CHANGES,
             description="Update a case status: open, in-progress, or closed.",
             input_schema={
                 "type": "object",
@@ -1237,6 +1251,7 @@ def build_tools(
         # ── 3. Exception lists + value lists ───────────────────────────────
         ToolDefinition(
             name="list_elastic_exception_lists",
+            effects=Effects.READ,
             description=(
                 "List exception list containers, including endpoint artifact "
                 "lists (trusted apps, event filters, host isolation exceptions, "
@@ -1252,6 +1267,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_elastic_exception_items",
+            effects=Effects.READ,
             description=(
                 "List the items within an exception list by its list_id. "
                 "namespace_type is 'single' (space-aware) or 'agnostic'."
@@ -1270,6 +1286,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_elastic_value_lists",
+            effects=Effects.READ,
             description=(
                 "List value lists (collections of IPs / hashes / domains used by detection rules for IOC matching)."
             ),
@@ -1283,6 +1300,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_elastic_value_list_item",
+            effects=Effects.ADDS,
             description=(
                 "Add a value (IP, hash, domain, …) to an existing value list for "
                 "IOC enforcement — future matches generate alerts. The value's "
@@ -1302,6 +1320,7 @@ def build_tools(
         # ── 4. Endpoint response actions ──────────────────────────────────
         ToolDefinition(
             name="list_elastic_endpoints",
+            effects=Effects.READ,
             description=(
                 "List Elastic Defend endpoints (hosts) with host status, OS, IP, "
                 "and the endpoint_id (agent.id) used for response actions. "
@@ -1320,6 +1339,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="isolate_elastic_endpoint",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Network-isolate an Elastic Defend endpoint (by agent.id) to "
                 "contain an active threat. Optional comment."
@@ -1337,6 +1357,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="release_elastic_endpoint",
+            effects=Effects.CHANGES,
             description="Release (un-isolate) an Elastic Defend endpoint (by agent.id).",
             input_schema={
                 "type": "object",
@@ -1351,6 +1372,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_elastic_endpoint_processes",
+            effects=Effects.ADDS,
             description=(
                 "Request the running-processes list from an Elastic Defend "
                 "endpoint (async). Returns an action ID — fetch results with "
@@ -1369,6 +1391,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_elastic_endpoint_actions",
+            effects=Effects.READ,
             description="List recent Elastic Defend response actions (history).",
             input_schema={
                 "type": "object",
@@ -1380,6 +1403,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_elastic_endpoint_action",
+            effects=Effects.READ,
             description=(
                 "Get an endpoint response action's status and outputs by action "
                 "ID (e.g. to read running-processes results)."
@@ -1395,6 +1419,7 @@ def build_tools(
         # ── 5. Hunting (Elasticsearch) ────────────────────────────────────
         ToolDefinition(
             name="run_elastic_esql_query",
+            effects=Effects.ADDS,
             description=(
                 "Run an ES|QL query against Elasticsearch for threat hunting "
                 '(e.g. \'FROM logs-* | WHERE event.category == "process" | '
@@ -1412,6 +1437,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_elastic_eql_query",
+            effects=Effects.ADDS,
             description=(
                 "Run an EQL query against an index/data stream for event-based "
                 "hunting (e.g. 'process where process.name == \"regsvr32.exe\"'). "
@@ -1436,6 +1462,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_elastic",
+            effects=Effects.READ,
             description=(
                 "Run a raw Elasticsearch _search over an index/data stream. "
                 "query is a Query DSL JSON object (string); empty matches all. "

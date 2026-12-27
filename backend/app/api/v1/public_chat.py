@@ -57,6 +57,7 @@ from app.services.branding import get_cached_branding
 from app.services.chat_turn_stream import slim_frame
 from app.services.content_safety import wrap_memory
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT, scan_user_input
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.models.mcp_server import MCPServer
@@ -2242,6 +2243,7 @@ async def _run_public_agent_turn(
             [
                 ToolDefinition(
                     name="search_knowledge",
+                    effects=Effects.READ,
                     description="Search the knowledge bases for relevant information.",
                     input_schema={
                         "type": "object",

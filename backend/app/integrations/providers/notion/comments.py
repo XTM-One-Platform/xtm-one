@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlparse
 
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -428,6 +429,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ── Comments ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_notion_comments",
+            effects=Effects.READ,
             description=(
                 "Read page-level discussion comments and inline block comments "
                 "from a Notion page or block. Returns author names, timestamps, "
@@ -449,6 +451,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="add_notion_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add a comment to Notion. Provide text plus EITHER page_id (a new "
                 "page-level comment) OR discussion_id (reply into an existing "

@@ -56,6 +56,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1408,6 +1409,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="create_docusign_envelope",
+            effects=Effects.ADDS,
             description=(
                 "Send one to ten PDF or Word files of the conversation (their file_ids, forwarded byte for "
                 "byte) to named signers for e-signature as one DocuSign envelope, with an email subject and "
@@ -1445,6 +1447,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="send_docusign_envelope",
+            effects=Effects.SENDS,
             description=(
                 "Send a DocuSign envelope created as a draft (status 'created'): the signers receive the signing email."
             ),
@@ -1457,6 +1460,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_docusign_envelope",
+            effects=Effects.READ,
             description=(
                 "Read a DocuSign envelope: status (created, sent, delivered, completed, declined, voided), its "
                 "created, sent and completed times, every recipient with their status and times, and its "
@@ -1472,6 +1476,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_docusign_envelopes",
+            effects=Effects.READ,
             description=(
                 "List DocuSign envelopes changed since from_date (ISO 8601; default the last 30 days), newest "
                 "first, optionally until to_date, with a status filter (sent, delivered, completed, declined, "
@@ -1503,6 +1508,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_docusign_document",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a document of a DocuSign envelope as PDF into the conversation, byte for byte: "
@@ -1524,6 +1530,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="void_docusign_envelope",
+            effects=Effects.ASKS,
             description="Void a sent DocuSign envelope with a reason; the recipients can no longer sign it.",
             input_schema={
                 "type": "object",
@@ -1534,6 +1541,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="resend_docusign_envelope",
+            effects=Effects.ASKS,
             description=(
                 "Resend the DocuSign signing notification to the signers of an envelope who have not completed it."
             ),
@@ -1546,6 +1554,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_docusign_templates",
+            effects=Effects.READ,
             description=(
                 "List the DocuSign templates of the account with their ids, roles and descriptions, "
                 "optionally filtered by a search text."
@@ -1561,6 +1570,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_docusign_envelope_from_template",
+            effects=Effects.ADDS,
             description=(
                 "Create and send (or keep as a draft) a DocuSign envelope from a template, filling each "
                 "template role with a signer {role_name, name, email}; the template's documents and fields "
@@ -1593,6 +1603,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_docusign_user",
+            effects=Effects.READ,
             description=(
                 "Read who the DocuSign connection acts as: the signed-in user (name, email, user id), the "
                 "account used (name, id, environment, base URI), the auth mode and the user's other accounts."

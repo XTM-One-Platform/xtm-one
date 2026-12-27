@@ -29,6 +29,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -416,6 +417,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
     definitions = [
         ToolDefinition(
             name=SIGNALS_SETTINGS_TOOL,
+            effects=Effects.READ,
             description=(
                 "The CTEM signals settings: signal sources, attack surface pass, evidence health, owned "
                 "domains, address ranges, and the intelligence policy (PIRs with their bars)."
@@ -424,6 +426,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ),
         ToolDefinition(
             name=CASES_SETTINGS_TOOL,
+            effects=Effects.READ,
             description=(
                 "The CTEM cases settings: prioritization policy (rules, exclusions, accepted risks), case "
                 "attention weights, default owner, recompute, ticket behaviors, validation groups, reachability "
@@ -433,6 +436,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ),
         ToolDefinition(
             name=SIGNALS_SETTINGS_UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Change CTEM signals settings (administrators): owned domains, address ranges, attack surface "
                 "pass, evidence health pass. Send each field's whole new value."
@@ -441,6 +445,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ),
         ToolDefinition(
             name=CASES_SETTINGS_UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Change CTEM cases settings (administrators): the prioritization policy rules "
                 "(prioritization_policy.cvss_min and the other dotted rules) and validation_sample_groups."
@@ -449,6 +454,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ),
         ToolDefinition(
             name=TICKET_BEHAVIORS_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "CTEM ticket behaviors: one Default (never deleted; empty opens no ticket) and one per team. "
                 "list; create/update/delete (administrators) with fields {name, owner_group_id, integration, "
@@ -467,6 +473,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ),
         ToolDefinition(
             name=INVENTORY_SUMMARY_TOOL,
+            effects=Effects.READ,
             description=(
                 "The inventory in numbers: assets, groups and software, assets by category, criticality "
                 "and internet exposure, and each inventory sync with its last run."

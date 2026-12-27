@@ -84,6 +84,7 @@ from app.services.dashboard_platform import (
     platform_list,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 from app.tools.tool_events import DASHBOARD_SAVED_EVENT, emit_tool_event
 
 from ._shared import logger
@@ -911,6 +912,7 @@ def build_custom_dashboard_tools(
     definitions = [
         ToolDefinition(
             name="build_dashboard",
+            effects=Effects.PRODUCES,
             description=(
                 "Build a CUSTOM DASHBOARD the user opens in the web app (and on their phone): a page of live-looking "
                 "widgets you compose from data you gathered with your other tools - a morning brief, an exposure "
@@ -1003,6 +1005,7 @@ def build_custom_dashboard_tools(
         ),
         ToolDefinition(
             name="edit_dashboard",
+            effects=Effects.CHANGES,
             description=(
                 "Change an existing dashboard widget by widget: refresh a figure, add a widget, drop one, reorder. "
                 "operations run in order and are saved together or not at all:\n"
@@ -1068,6 +1071,7 @@ def build_custom_dashboard_tools(
         ),
         ToolDefinition(
             name="get_dashboard",
+            effects=Effects.READ,
             description=(
                 "Read a dashboard's current widgets (with their ids), definition and revision, before editing it; "
                 "'part' reads one element of a long definition (layout, dataSources, visualizations.ID, ...)."
@@ -1081,6 +1085,7 @@ def build_custom_dashboard_tools(
         ),
         ToolDefinition(
             name="list_dashboards",
+            effects=Effects.READ,
             description="List the user's dashboards (id, title, revision), most recently updated first.",
             input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
@@ -1090,6 +1095,7 @@ def build_custom_dashboard_tools(
         definitions += [
             ToolDefinition(
                 name="list_platform_integrations",
+                effects=Effects.READ,
                 description=(
                     f"List the {platform_list(last='and')} integrations the user can read a live 'platform' "
                     "dashboard widget through, with their integration_id."
@@ -1099,6 +1105,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="preview_platform_widget",
+                effects=Effects.READ,
                 description=(
                     "Draw a live 'platform' widget before saving it, with the user's own access: returns the "
                     "figures it shows, or why it cannot be drawn. Use it to check a native configuration."
@@ -1118,6 +1125,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="list_widget_packs",
+                effects=Effects.READ,
                 description=(
                     "List the widget packs the user can use - ready-made dashboard widgets, built-in or imported - "
                     "optionally only those reading one platform."
@@ -1130,6 +1138,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="get_widget_pack",
+                effects=Effects.READ,
                 description="Read a widget pack's widgets (their ids, kinds and configuration).",
                 input_schema={
                     "type": "object",
@@ -1140,6 +1149,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="insert_widgets_from_pack",
+                effects=Effects.ASKS,
                 description=(
                     "Insert a widget pack's widgets (all, or widget_ids) into a dashboard the user can edit. Each live "
                     "platform widget reads through the integration named in bindings for its platform, else the only "
@@ -1167,6 +1177,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="save_dashboard_as_pack",
+                effects=Effects.ASKS,
                 description="Save a dashboard's widgets (all, or widget_ids) as a new private widget pack.",
                 input_schema={
                     "type": "object",
@@ -1182,6 +1193,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="import_widget_pack",
+                effects=Effects.ADDS,
                 description=(
                     f"Import a widget pack from a file of the conversation: {IMPORT_FORMS}. Returns the pack id and what the "
                     "conversion changed."
@@ -1195,6 +1207,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="publish_dashboard",
+                effects=Effects.ADDS,
                 description=(
                     f"Publish a dashboard to {platform_list(PUBLISH_TARGETS)} as one of their own dashboards, through "
                     "one of the user's integrations (list_platform_integrations), with the user's own rights there. "
@@ -1214,6 +1227,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="export_dashboard",
+                effects=Effects.READ,
                 description=(
                     "Render a dashboard as a PDF (a page per tab) or a PNG, with the user's own access, and keep it as "
                     "a file: the answer's [[FILE:...]] can be attached to a message or posted to a channel."
@@ -1235,6 +1249,7 @@ def build_custom_dashboard_tools(
             ),
             ToolDefinition(
                 name="send_dashboard_export",
+                effects=Effects.ADDS,
                 description=(
                     "Email a dashboard as a PDF or a PNG through the platform's email. Recipients are people with an "
                     "account who can open the dashboard; each receives it rendered with their own access. Any other "

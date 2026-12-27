@@ -64,6 +64,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1714,6 +1715,7 @@ def build_tools(
         # ── 0. Detections / Alerts ────────────────────────────────────────
         ToolDefinition(
             name="list_crowdstrike_alerts",
+            effects=Effects.READ,
             description=(
                 "List CrowdStrike Falcon detections/alerts. Filter by status "
                 "(new, in_progress, reopened, closed), severity_name "
@@ -1745,6 +1747,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_alert",
+            effects=Effects.READ,
             description=(
                 "Get full details of a Falcon alert by its composite ID: "
                 "severity, status, tactic/technique, host, file/command line, "
@@ -1760,6 +1763,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_crowdstrike_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Triage a Falcon alert: set status (new, in_progress, reopened, "
                 "closed), assign to an analyst (user ID/email), append a "
@@ -1785,6 +1789,7 @@ def build_tools(
         # ── 1. Incidents ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_crowdstrike_incidents",
+            effects=Effects.READ,
             description=(
                 "List CrowdScore incidents. Filter by status (new, reopened, "
                 "in_progress, closed) or a raw FQL filter. Returns CrowdScore "
@@ -1804,6 +1809,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_incident",
+            effects=Effects.READ,
             description=(
                 "Get full details of a CrowdScore incident, including affected "
                 "hosts, tactics, techniques, objectives, and tags."
@@ -1818,6 +1824,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_crowdstrike_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Update a CrowdScore incident: set status (new, reopened, "
                 "in_progress, closed), add a tag, rename, or set the description."
@@ -1838,6 +1845,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_crowdscore",
+            effects=Effects.READ,
             description=(
                 "Get the environment-wide CrowdScore — CrowdStrike's real-time "
                 "aggregate security risk score for the tenant."
@@ -1848,6 +1856,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_behaviors",
+            effects=Effects.READ,
             description=(
                 "List incident behaviors (detected TTP events) with tactic, "
                 "technique, host, and command line. Supports a raw FQL filter."
@@ -1866,6 +1875,7 @@ def build_tools(
         # ── 2. Hosts / Devices ────────────────────────────────────────────
         ToolDefinition(
             name="list_crowdstrike_hosts",
+            effects=Effects.READ,
             description=(
                 "List managed hosts (devices). Filter by hostname substring, "
                 "platform (Windows, Mac, Linux), or a raw FQL filter. Returns "
@@ -1886,6 +1896,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_host",
+            effects=Effects.READ,
             description=(
                 "Get full details of a managed host by device ID (AID): "
                 "platform, OS, containment status, IPs/MAC, agent version, "
@@ -1901,6 +1912,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="contain_crowdstrike_host",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Network-contain a host — isolate it from the network while "
                 "keeping the CrowdStrike connection, to stop an active threat."
@@ -1915,6 +1927,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lift_crowdstrike_host_containment",
+            effects=Effects.CHANGES,
             description="Lift network containment on a host (restore connectivity).",
             input_schema={
                 "type": "object",
@@ -1926,6 +1939,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_host_groups",
+            effects=Effects.READ,
             description="List host groups (dynamic/static) defined in the Falcon tenant.",
             input_schema={
                 "type": "object",
@@ -1938,6 +1952,7 @@ def build_tools(
         # ── 3. Vulnerabilities (Spotlight) ────────────────────────────────
         ToolDefinition(
             name="list_crowdstrike_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "List Spotlight vulnerabilities with CVE and host context "
                 "(defaults to open). Pass a raw FQL filter to scope, e.g. "
@@ -1957,6 +1972,7 @@ def build_tools(
         # ── 4. Custom IOC management ───────────────────────────────────────
         ToolDefinition(
             name="list_crowdstrike_iocs",
+            effects=Effects.READ,
             description=(
                 "List custom IOCs (indicators) configured in the tenant. Filter "
                 "by type (sha256, sha1, md5, domain, ipv4, ipv6), value, or a "
@@ -1977,6 +1993,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_crowdstrike_ioc",
+            effects=Effects.ADDS,
             description=(
                 "Create a custom IOC to detect or prevent on endpoints. "
                 "ioc_type: sha256, sha1, md5, domain, ipv4, ipv6. action: "
@@ -2006,6 +2023,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_crowdstrike_ioc",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing custom IOC by ID. Only provided fields "
                 "(action, severity, description, expiration) are changed."
@@ -2026,6 +2044,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_crowdstrike_ioc",
+            effects=Effects.DELETES,
             description="Delete a custom IOC (indicator) by ID.",
             input_schema={
                 "type": "object",
@@ -2041,6 +2060,7 @@ def build_tools(
         # ── 5. Threat Intelligence ────────────────────────────────────────
         ToolDefinition(
             name="list_crowdstrike_actors",
+            effects=Effects.READ,
             description=(
                 "List CrowdStrike threat actors (adversaries) from Falcon "
                 "Intelligence. Supports a free-text query and a raw FQL filter "
@@ -2060,6 +2080,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_actor",
+            effects=Effects.READ,
             description=(
                 "Get full details of a threat actor by numeric ID or slug: "
                 "origins, capability, motivations, targeting, and description."
@@ -2074,6 +2095,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_intel_indicators",
+            effects=Effects.READ,
             description=(
                 "List Falcon Intelligence indicators (published threat IOCs) "
                 "with malicious confidence, associated actors, and malware "
@@ -2092,6 +2114,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_intel_reports",
+            effects=Effects.READ,
             description=(
                 "List Falcon Intelligence finished intelligence reports with "
                 "their id and web link. Supports a free-text query and a raw FQL "
@@ -2111,6 +2134,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_crowdstrike_intel_report",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store the PDF of a Falcon Intelligence report as a file of the "
@@ -2129,6 +2153,7 @@ def build_tools(
         # ── 6. Falcon Intelligence Sandbox ────────────────────────────────
         ToolDefinition(
             name="submit_crowdstrike_sandbox_analysis",
+            effects=Effects.ADDS,
             description=(
                 "Submit exactly one of a URL, an existing sample (by SHA256) or a "
                 "file of the conversation (file_id - uploaded to the sample store "
@@ -2155,6 +2180,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_crowdstrike_sandbox_report",
+            effects=Effects.READ,
             description=(
                 "Get the sandbox report (verdict, threat score, "
                 "classifications) for a submission/report ID, with its "
@@ -2171,6 +2197,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_crowdstrike_sandbox_artifact",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store one artifact of a Falcon Sandbox report as a file of the "
@@ -2196,6 +2223,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_crowdstrike_sample",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a sample of the Falcon sandbox store (a submitted or "
@@ -2215,6 +2243,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_crowdstrike_sandbox_reports",
+            effects=Effects.READ,
             description="List sandbox report IDs matching an optional FQL filter.",
             input_schema={
                 "type": "object",
@@ -2230,6 +2259,7 @@ def build_tools(
         # ── 7. Real Time Response (read-only) ─────────────────────────────
         ToolDefinition(
             name="run_crowdstrike_rtr_command",
+            effects=Effects.ADDS,
             description=(
                 "Run a read-only Real Time Response command on a host for live "
                 "triage (e.g. 'ls C:\\\\Windows', 'ps', 'netstat', 'ipconfig', "

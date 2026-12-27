@@ -44,6 +44,7 @@ from app.tools.base import (
     ToolDefinition,
     ToolResult,
 )
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -2174,6 +2175,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_openaev_simulation",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV simulations (exercises - the actual runs). Actions: "
                 "'list' (last updated first; status keeps the simulations in that status, "
@@ -2233,6 +2235,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_scenario",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV scenario lifecycle (create/update/delete are separate "
                 "create_openaev_scenario / update_openaev_scenario / "
@@ -2307,6 +2310,7 @@ def register(
         ),
         ToolDefinition(
             name="export_openaev_scenario",
+            effects=Effects.READ,
             description=(
                 "Export an OpenAEV scenario to a portable archive (a .zip containing "
                 "the scenario JSON) - the artifact a user imports on another platform. "
@@ -2340,6 +2344,7 @@ def register(
         ),
         ToolDefinition(
             name="import_openaev_scenario",
+            effects=Effects.ADDS,
             description=(
                 "Import an OpenAEV scenario from an export archive (.zip) attached to "
                 "this conversation. Args: file_id (the attached export file, required). "

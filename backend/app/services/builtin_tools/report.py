@@ -67,6 +67,7 @@ from app.services.report_spec import (
     ReportSpecError,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._shared import TurnExport, export_result, logger
 
@@ -496,6 +497,7 @@ def build_report_tools(
     definitions = [
         ToolDefinition(
             name="generate_report",
+            effects=Effects.PRODUCES,
             description=(
                 "Build a STRUCTURED, printable report the user can read in the web "
                 "app and export to PDF. Use it whenever the user asks for a "
@@ -728,6 +730,7 @@ def build_report_tools(
         ),
         ToolDefinition(
             name="get_report",
+            effects=Effects.READ,
             description=(
                 "Read back the full block spec of a report you generated earlier, "
                 "so you can revise, add or reorder its sections in a later turn. "
@@ -748,6 +751,7 @@ def build_report_tools(
         ),
         ToolDefinition(
             name="export_report",
+            effects=Effects.READ,
             description=(
                 "Export a report you generated to a PDF file, rendered "
                 "server-side exactly as it prints from the report's viewer (A4, "

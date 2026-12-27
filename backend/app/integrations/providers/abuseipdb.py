@@ -46,6 +46,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "AbuseIPDB"
 _SOURCE = "integration:abuseipdb"
@@ -659,6 +660,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="check_abuseipdb_ip",
+            effects=Effects.READ,
             description=(
                 "Check a single IP address's abuse reputation on AbuseIPDB: abuse "
                 "confidence score (0-100), country, ISP, domain, usage type, Tor "
@@ -692,6 +694,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abuseipdb_ip_reports",
+            effects=Effects.READ,
             description=(
                 "Page through the individual abuse reports filed against an IP "
                 "address (report date, reporter country, categories, comment). "
@@ -724,6 +727,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="check_abuseipdb_network",
+            effects=Effects.READ,
             description=(
                 "Assess an entire CIDR subnet on AbuseIPDB: netmask, address "
                 "range, address-space description, and the reported member IPs "
@@ -759,6 +763,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_abuseipdb_blacklist",
+            effects=Effects.READ,
             description=(
                 "Get AbuseIPDB's blacklist - the most-reported IP addresses, "
                 "ordered by abuse confidence score (highest first). Use for "
@@ -806,6 +811,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_abuseipdb_categories",
+            effects=Effects.READ,
             description=(
                 "List the 23 official AbuseIPDB abuse categories (id, name, "
                 "description). Local reference - costs no API quota. Use to "
@@ -818,6 +824,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="report_abuseipdb_ip",
+            effects=Effects.ASKS,
             description=(
                 "Report an abusive IP address to AbuseIPDB (WRITE - the report is "
                 "public and affects the IP's community abuse score). Requires at "
@@ -859,6 +866,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="bulk_report_abuseipdb_ips",
+            effects=Effects.ASKS,
             description=(
                 "Report many abusive IPs to AbuseIPDB in one shot from CSV "
                 "content (WRITE - reports are public). The CSV must start with "
@@ -887,6 +895,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="clear_abuseipdb_address",
+            effects=Effects.ASKS,
             description=(
                 "DESTRUCTIVE: permanently delete ALL abuse reports that THIS "
                 "account previously submitted for an IP address (e.g. to retract "

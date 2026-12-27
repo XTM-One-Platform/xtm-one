@@ -14,6 +14,7 @@ import logging
 import re
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, _search_body
 
@@ -356,6 +357,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_tag",
+            effects=Effects.MARKS,
             description=(
                 "Manage OpenAEV tags. Actions: 'list' (search), 'create' (name + color "
                 "hex), 'update' (tag_id + name/color), 'upsert' (name + color), "
@@ -377,6 +379,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_kill_chain_phase",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Manage OpenAEV kill chain phases. Actions: 'list' (search), 'create' "
                 "(kill_chain_name + name + shortname, optional external_id/description/"
@@ -402,6 +405,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_attack_pattern",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV MITRE ATT&CK patterns. Actions: 'list' (search), "
                 "'create' (name + external_id e.g. T1059, optional description/"
@@ -428,6 +432,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_variable",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV variables on a scenario or simulation. scope: "
                 "'scenario' or 'exercise'/'simulation'; parent_id is the scenario_id or "

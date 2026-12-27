@@ -14,6 +14,7 @@ import logging
 import uuid
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     OFFSET_PROP,
@@ -346,6 +347,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_compliance_assessments",
+            effects=Effects.READ,
             description=(
                 "List the compliance assessments of an OpenCRQ tenant with "
                 "their framework, draft or published status, how many "
@@ -357,6 +359,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_compliance_assessment",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ compliance assessment's detail. Set "
                 "include_requirements=true to list every requirement with "
@@ -392,6 +395,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_compliance_assessment",
+            effects=Effects.ADDS,
             description=(
                 "Create a new draft compliance assessment of an OpenCRQ "
                 "tenant against an assessment-catalog framework. Confirm "
@@ -416,6 +420,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencrq_compliance_assessment",
+            effects=Effects.CHANGES,
             description=(
                 "Rename a draft OpenCRQ compliance assessment, publish it "
                 "(its answers can no longer change and feed the control "
@@ -445,6 +450,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_requirement_answer",
+            effects=Effects.CHANGES,
             description=(
                 "Answer one requirement of a draft OpenCRQ compliance "
                 "assessment: a level from 0 to 5, or not applicable, with "

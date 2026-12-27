@@ -59,6 +59,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -819,9 +820,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     }
     alert_ids = {"alert_ids": {"type": "string", "description": "Comma list of alert ids, e.g. P-123456,P-123457."}}
 
-    def _read(name: str, description: str, properties: dict[str, Any], required: list[str]) -> ToolDefinition:
+    def _read(
+        name: str, description: str, properties: dict[str, Any], required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -829,10 +833,17 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
 
     def _write(
-        name: str, description: str, properties: dict[str, Any], required: list[str], *, always_ask: bool = False
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str],
+        *,
+        always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -862,12 +873,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page_token": {"type": "string", "description": "Token of the next page, from the previous answer."},
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_prisma_cloud_alert",
             "Read one Prisma Cloud alert: its policy, recommendation, resource and status history.",
             {"alert_id": {"type": "string", "description": "Alert id, e.g. P-123456."}},
             ["alert_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_prisma_cloud_policies",
@@ -886,12 +899,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "count": {"type": "integer", "description": "Policies shown, 1 to 100 (default 50)."},
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_prisma_cloud_policy",
             "Read one Prisma Cloud policy: rule, recommendation, remediation CLI template and compliance standards.",
             {"policy_id": {"type": "string", "description": "Policy id (UUID)."}},
             ["policy_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_prisma_cloud_accounts",
@@ -901,6 +916,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "only_active": {"type": "boolean", "description": "Only enabled accounts (default true)."},
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_prisma_cloud_compliance_posture",
@@ -911,6 +927,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 **window,
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_prisma_cloud_inventory",
@@ -925,6 +942,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 **window,
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "search_prisma_cloud_resources",
@@ -938,6 +956,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page_token": {"type": "string", "description": "Token of the next page, from the previous answer."},
             },
             ["query"],
+            effects=Effects.READ,
         ),
         _read(
             "search_prisma_cloud_vulnerabilities",
@@ -951,12 +970,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "page_token": {"type": "string", "description": "Token of the next page, from the previous answer."},
             },
             ["query"],
+            effects=Effects.READ,
         ),
         _read(
             "get_prisma_cloud_remediation_commands",
             "The CLI commands Prisma Cloud proposes to remediate alerts, with their impact. Runs nothing.",
             alert_ids,
             ["alert_ids"],
+            effects=Effects.READ,
         ),
     ]
     writes = [
@@ -970,12 +991,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "snooze_unit": {"type": "string", "description": "hour, day (default), week, month or year."},
             },
             ["alert_ids", "note"],
+            effects=Effects.ASKS,
         ),
         _write(
             "reopen_prisma_cloud_alerts",
             "Reopen dismissed or snoozed Prisma Cloud alerts.",
             alert_ids,
             ["alert_ids"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "remediate_prisma_cloud_alert",
@@ -984,6 +1007,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {"alert_id": {"type": "string", "description": "Alert id of a remediable policy."}},
             ["alert_id"],
             always_ask=True,
+            effects=Effects.ASKS,
         ),
         _write(
             "set_prisma_cloud_policy_enabled",
@@ -993,6 +1017,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "enabled": {"type": "boolean", "description": "true to enable, false to disable."},
             },
             ["policy_id", "enabled"],
+            effects=Effects.CHANGES,
         ),
     ]
     return reads + writes

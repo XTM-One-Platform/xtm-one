@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition, register_fetched_file
+from app.tools.effects import Effects
 
 from ._shared import format_file_size, logger, persist_tool_artifact
 
@@ -545,6 +546,7 @@ def build_web_fetch_tool(
 
     definition = ToolDefinition(
         name="web_fetch",
+        effects=Effects.READ,
         description=(
             "Fetch and read the content of a public web page or document. "
             "Returns the main text content of a page with navigation, ads, and "
@@ -1390,6 +1392,7 @@ def build_browser_tool(
         }
     definition = ToolDefinition(
         name="browser",
+        effects=Effects.ASKS,
         description=description,
         input_schema={
             "type": "object",

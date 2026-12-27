@@ -60,6 +60,7 @@ from urllib.parse import urljoin, urlparse
 
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._shared import format_file_size, logger, persist_tool_artifact
 
@@ -662,6 +663,7 @@ def build_fetch_image_asset_tool(
 
     definition = ToolDefinition(
         name="fetch_image_asset",
+        effects=Effects.READ,
         description=(
             "Download a public image (PNG, JPEG, WebP, GIF, SVG; ICO as PNG; up to 5 MB) "
             "from a URL and store it as a file of this conversation in ONE call - a logo, "

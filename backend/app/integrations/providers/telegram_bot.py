@@ -34,6 +34,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -425,6 +426,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="send_telegram_bot_message",
+            effects=Effects.ADDS,
             description="Send a text message to a Telegram chat as the bot. The chat_id can be a numeric user/group chat ID or a @channel username for public channels. Long messages are automatically split.",
             input_schema={
                 "type": "object",
@@ -451,6 +453,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_telegram_bot_photo",
+            effects=Effects.ADDS,
             description=(
                 "Send a photo to a Telegram chat by URL, or an image of this conversation "
                 "by file_id (uploaded byte-for-byte, up to 10 MB), with an optional caption."
@@ -483,6 +486,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_telegram_bot_document",
+            effects=Effects.ADDS,
             description=(
                 "Send a file to a Telegram chat as the bot: any file of this conversation "
                 "by file_id (a PDF, a spreadsheet, an archive... uploaded byte-for-byte, up "
@@ -512,6 +516,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="edit_telegram_bot_message",
+            effects=Effects.CHANGES,
             description="Edit a previously sent message in a Telegram chat. Only messages sent by the bot can be edited.",
             input_schema={
                 "type": "object",
@@ -536,6 +541,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_telegram_bot_chat_info",
+            effects=Effects.READ,
             description="Get information about a Telegram chat, group, or channel. Returns type, title, username, description, and member count.",
             input_schema={
                 "type": "object",
@@ -552,6 +558,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="pin_telegram_bot_message",
+            effects=Effects.CHANGES,
             description="Pin a message in a Telegram chat. The bot must be an admin in the chat to pin messages.",
             input_schema={
                 "type": "object",
@@ -569,6 +576,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unpin_telegram_bot_message",
+            effects=Effects.CHANGES,
             description="Unpin a previously pinned message in a Telegram chat.",
             input_schema={
                 "type": "object",
@@ -586,6 +594,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="forward_telegram_bot_message",
+            effects=Effects.CHANGES,
             description="Forward a message from one Telegram chat to another.",
             input_schema={
                 "type": "object",
@@ -607,6 +616,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_telegram_bot_message",
+            effects=Effects.DELETES,
             description="Delete a message from a Telegram chat. The bot can only delete its own messages, or messages in groups/channels where it has admin rights.",
             input_schema={
                 "type": "object",
@@ -624,6 +634,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_telegram_bot_poll",
+            effects=Effects.ADDS,
             description="Create a poll in a Telegram chat. Provide 2-10 answer options as a comma-separated string.",
             input_schema={
                 "type": "object",

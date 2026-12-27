@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     MAX_RESULTS,
@@ -179,6 +180,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
     return [
         ToolDefinition(
             name="list_splunk_es_threat_intel",
+            effects=Effects.READ,
             description=(
                 "List indicators (IOCs) in a Splunk Enterprise Security threat-intel "
                 "collection. Collections and their key fields: " + _collections_desc + ". "
@@ -200,6 +202,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="add_splunk_es_threat_intel",
+            effects=Effects.ADDS,
             description=(
                 "Add an indicator (IOC) to a Splunk Enterprise Security threat-intel "
                 "collection so ES correlation searches match on it (creating "
@@ -228,6 +231,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="manage_splunk_es_threat_intel",
+            effects=Effects.CHANGES,
             description=(
                 "Update or delete an existing ES threat-intel indicator. "
                 "action='update' replaces fields (needs item_key + item); "

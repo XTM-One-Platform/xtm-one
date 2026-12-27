@@ -37,6 +37,7 @@ from app.integrations.providers.whatsapp_gateway import build_tools as gateway_b
 from app.integrations.providers.whatsapp_gateway import gateway_only_definitions, is_gateway_token
 from app.services.outbound_links import markdown_links_as_plain_urls
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -583,6 +584,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         *introspection,
         ToolDefinition(
             name="get_whatsapp_business_number",
+            effects=Effects.READ,
             description="Read the WhatsApp business phone number this integration operates: display number, verified name, quality rating.",
             input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
@@ -590,6 +592,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="list_whatsapp_groups",
+            effects=Effects.READ,
             description=(
                 "List the active WhatsApp groups of the business number (id, subject, creation time). "
                 "Groups are created by the business; members join by an invite link."
@@ -606,6 +609,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="get_whatsapp_group",
+            effects=Effects.READ,
             description="Read one WhatsApp group: subject, description, participants, join approval mode.",
             input_schema={
                 "type": "object",
@@ -617,6 +621,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="download_whatsapp_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a received WhatsApp media by its media id into the conversation: a download "
@@ -635,6 +640,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="list_whatsapp_conversations",
+            effects=Effects.READ,
             description=(
                 "List the WhatsApp conversations (a phone number or a group id) the business number received "
                 "messages in, newest first, with the last message. Messages are kept for the integration's "
@@ -649,6 +655,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="read_whatsapp_messages",
+            effects=Effects.READ,
             description=(
                 "Read the latest received messages of one WhatsApp conversation, oldest first: sender, time, "
                 "message id (for react / mark read) and text; a media shows its media id for "
@@ -670,6 +677,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="send_whatsapp_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a text (up to 4096 characters) to a WhatsApp number or group as the business number. "
                 "Free-form text needs an open 24-hour window (the recipient or a group member wrote in the "
@@ -685,6 +693,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="send_whatsapp_template",
+            effects=Effects.ADDS,
             description=(
                 "Send a pre-approved WhatsApp template to a number or group: the only message that opens a "
                 "conversation outside the 24-hour window. Templates are managed in WhatsApp Manager."
@@ -712,6 +721,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="send_whatsapp_media",
+            effects=Effects.ADDS,
             description=(
                 "Send a file of this conversation to a WhatsApp number or group: JPEG / PNG as an image, MP4 "
                 "as a video, audio as audio, anything else as a document, with an optional caption. The "
@@ -732,6 +742,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="send_whatsapp_interactive",
+            effects=Effects.ADDS,
             description=(
                 "Send a question with reply buttons (up to 3) or a list (up to 10 rows) to a WhatsApp number, "
                 "1:1 only: WhatsApp refuses interactive messages in groups. The closest substitute for a "
@@ -765,6 +776,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="react_whatsapp_message",
+            effects=Effects.MARKS,
             description="React to a WhatsApp message with one emoji (an empty emoji removes the reaction).",
             input_schema={
                 "type": "object",
@@ -780,6 +792,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="mark_whatsapp_message_read",
+            effects=Effects.MARKS,
             description="Mark a received WhatsApp message as read (blue check marks for the sender).",
             input_schema={
                 "type": "object",

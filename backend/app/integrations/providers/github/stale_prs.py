@@ -48,6 +48,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common, checks, pr_states
 from ._common import login_error, one_line, parse_repo
@@ -314,6 +315,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_prs_needing_update",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(

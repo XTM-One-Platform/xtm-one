@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import EntraClient, dt, fmt_list, odata_quote, trunc
 
@@ -191,6 +192,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_signin_logs",
+            effects=Effects.READ,
             description=(
                 "Query Entra ID sign-in logs for an identity investigation. Filter by "
                 "user (UPN), application, and outcome (status='failure' surfaces "
@@ -230,6 +232,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_audit_logs",
+            effects=Effects.READ,
             description=(
                 "Query the Entra ID directory audit log - the change history of the "
                 "tenant (user/group/role/app changes, who did what). Filter by "

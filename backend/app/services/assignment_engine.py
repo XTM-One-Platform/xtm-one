@@ -172,6 +172,7 @@ from app.services.orchestration_engine import (
 )
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
 from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor
+from app.tools.effects import Effects
 from app.tools.wait_policy import WaitPolicy
 
 if TYPE_CHECKING:
@@ -6853,6 +6854,7 @@ async def execute_assignment_run(
                 hitl_executor.register("request_human_input", _request_human_input)
                 hitl_def = ToolDefinition(
                     name="request_human_input",
+                    effects=Effects.ADDS,
                     description=(
                         "Pause the assignment and ask a person a decision, approval or clarification. "
                         "Give a one-sentence question in plain words (no ids, keys or timestamps), "
@@ -7945,6 +7947,7 @@ async def execute_assignment_run(
                                 _ho_defs.append(
                                     ToolDefinition(
                                         name="consult_agent",
+                                        effects=Effects.ASKS,
                                         description=(
                                             "Ask another specialized agent a question and receive its response. "
                                             "You stay in control — use the answer to inform your own work. "
@@ -8078,6 +8081,7 @@ async def execute_assignment_run(
                                 _ho_defs.append(
                                     ToolDefinition(
                                         name="transfer_to_agent",
+                                        effects=Effects.CHANGES,
                                         description=(
                                             "Transfer the remaining work to another specialized agent. "
                                             "The target agent will process the message and its response "

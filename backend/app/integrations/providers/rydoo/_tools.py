@@ -41,6 +41,7 @@ from typing import Any
 
 from app.integrations.file_delivery import deliver_file, read_pipe_file
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, RydooClient, Upload, seg
 
@@ -251,6 +252,17 @@ def build_operation_tools(
     return tools
 
 
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS: dict[str, ToolEffects] = {
+    "remove_rydoo_list_item_all_users": Effects.REMOVES,
+    "remove_rydoo_list_item_user": Effects.REMOVES,
+    "remove_rydoo_user_role": Effects.REMOVES,
+    "mark_rydoo_expense_reported": Effects.MARKS,
+    "mark_rydoo_expense_unreported": Effects.MARKS,
+    "mark_rydoo_expenses_reimbursed": Effects.MARKS,
+}
+
+
 def _build_one(
     op: Operation, client: RydooClient, executor: CallableToolExecutor, persist_file_fn: Any
 ) -> ToolDefinition:
@@ -261,6 +273,7 @@ def _build_one(
     executor.register(op.name, handler)
     return ToolDefinition(
         name=op.name,
+        effects=_EFFECTS.get(op.name, effects_of_method(op.method)),
         description=_description(op),
         input_schema=_schema(op),
         source=SOURCE,

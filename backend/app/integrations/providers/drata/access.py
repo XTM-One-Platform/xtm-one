@@ -7,6 +7,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -130,6 +131,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_users",
+            effects=Effects.READ,
             description=(
                 "List Drata user accounts. Pass email to resolve one account by "
                 "exact address; use first_name / last_name for server-side prefix "
@@ -158,6 +160,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_user",
+            effects=Effects.READ,
             description="Get details for a specific Drata user including roles and job title.",
             input_schema={
                 "type": "object",
@@ -171,6 +174,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_roles",
+            effects=Effects.READ,
             description="List available Drata user roles.",
             input_schema=_empty,
             source="integration:drata",

@@ -44,6 +44,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -349,6 +350,7 @@ def build_ctem_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinitio
 
     triage = ToolDefinition(
         name=TRIAGE_TOOL,
+        effects=Effects.ASKS,
         description=(
             "Dismiss, restore or re-check CTEM signals by ids or filter (case-opening ones skipped); "
             "dry_run previews. Paged by next_cursor."

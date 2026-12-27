@@ -56,6 +56,7 @@ from app.integrations.http import (
 )
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -775,6 +776,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_xsoar_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Cortex XSOAR connection and report the number of "
                 "accessible incidents. Use first if other XSOAR tools fail."
@@ -786,6 +788,7 @@ def build_tools(
         # ── 1. Incidents ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_xsoar_incidents",
+            effects=Effects.READ,
             description=(
                 "Search Cortex XSOAR incidents (gathering incidents). Provide a "
                 "Lucene `query` (e.g. 'type:Phishing and -status:closed') OR the "
@@ -816,6 +819,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xsoar_incident",
+            effects=Effects.READ,
             description="Get full details of a Cortex XSOAR incident by id (fields, labels, playbook, timeline).",
             input_schema={
                 "type": "object",
@@ -827,6 +831,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_xsoar_incident",
+            effects=Effects.ADDS,
             description=(
                 "Create a Cortex XSOAR incident. Set create_investigation=true to "
                 "automatically start the investigation and run the incident type's "
@@ -859,6 +864,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_xsoar_incident",
+            effects=Effects.CHANGES,
             description="Update fields on an existing Cortex XSOAR incident (name, severity, type, owner, details). Only provided fields change.",
             input_schema={
                 "type": "object",
@@ -880,6 +886,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="close_xsoar_incident",
+            effects=Effects.CHANGES,
             description="Close a Cortex XSOAR incident with a close reason and optional notes.",
             input_schema={
                 "type": "object",
@@ -896,6 +903,7 @@ def build_tools(
         # ── 2. War Room / orchestration ────────────────────────────────────
         ToolDefinition(
             name="add_xsoar_incident_entry",
+            effects=Effects.ADDS,
             description="Add a note (markdown) to an incident's War Room for the investigation trail.",
             input_schema={
                 "type": "object",
@@ -913,6 +921,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xsoar_incident_war_room",
+            effects=Effects.READ,
             description="Read recent War Room entries for an incident investigation (notes, command outputs, playbook steps).",
             input_schema={
                 "type": "object",
@@ -927,6 +936,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_xsoar_command",
+            effects=Effects.ADDS,
             description=(
                 "Run ANY Cortex XSOAR command or automation and return its output "
                 "(threat hunting, enrichment, response). Use War Room syntax, e.g. "
@@ -955,6 +965,7 @@ def build_tools(
         # ── 3. Playbooks ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_xsoar_playbooks",
+            effects=Effects.READ,
             description="List/search Cortex XSOAR playbooks. Run a playbook by creating an incident with create_investigation=true and its playbook_id.",
             input_schema={
                 "type": "object",
@@ -970,6 +981,7 @@ def build_tools(
         # ── 4. Threat Intelligence ─────────────────────────────────────────
         ToolDefinition(
             name="list_xsoar_indicators",
+            effects=Effects.READ,
             description=(
                 "Search Cortex XSOAR threat-intel indicators with a Lucene `query` "
                 "(e.g. 'type:IP and score:3' for malicious IPs). Returns value, "
@@ -988,6 +1000,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xsoar_indicator",
+            effects=Effects.READ,
             description="Look up a single indicator by its exact value and return its verdict, sources, and timeline.",
             input_schema={
                 "type": "object",
@@ -999,6 +1012,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_xsoar_indicator",
+            effects=Effects.ADDS,
             description=(
                 "Create a Cortex XSOAR threat-intel indicator (CREATING "
                 "INTELLIGENCE). Provide the value and XSOAR indicator_type "
@@ -1026,6 +1040,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="exclude_xsoar_indicator",
+            effects=Effects.CHANGES,
             description="Whitelist (exclude) or delete a Cortex XSOAR indicator by value. action='whitelist' excludes it; action='delete' removes it.",
             input_schema={
                 "type": "object",
@@ -1046,6 +1061,7 @@ def build_tools(
         # ── 5. Content & RBAC ──────────────────────────────────────────────
         ToolDefinition(
             name="list_xsoar_lists",
+            effects=Effects.READ,
             description="List Cortex XSOAR lists (reusable content referenced by playbooks).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -1053,6 +1069,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_xsoar_users",
+            effects=Effects.READ,
             description="List Cortex XSOAR users and their roles (for incident assignment).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,

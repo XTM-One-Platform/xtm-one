@@ -43,6 +43,7 @@ from app.services.agent_posts import (
     record_teams_channel_post,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._cards import build_chat_message
 from ._common import (
@@ -1562,6 +1563,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── OneDrive / Files ──
         ToolDefinition(
             name="list_microsoft_drive_files",
+            effects=Effects.READ,
             description="List files in OneDrive or a specific folder.",
             input_schema={
                 "type": "object",
@@ -1584,6 +1586,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_file_content",
+            effects=Effects.READ,
             description=(
                 "Read the content of a file in OneDrive. Text files (txt, csv, md, "
                 "json, xml, html) are returned inline; Excel workbooks (.xlsx/.xlsm) "
@@ -1633,6 +1636,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_file_by_url",
+            effects=Effects.READ,
             description="Read a file from OneDrive or ANY SharePoint site by its URL. Accepts a 'Copy link' sharing URL or the plain browser address-bar URL of an Office document (Word, Excel, PowerPoint, PDF, text). Resolves the URL via Microsoft Graph /shares, so it works for files in any SharePoint site the user can access — not just personal OneDrive. Text files are returned inline, Excel workbooks (.xlsx/.xlsm) are read cell-by-cell, Word / PowerPoint / PDF documents have their text extracted, other files point at download_microsoft_file. Use this when the user pastes a SharePoint/OneDrive link to a file; for a link to a folder use list_microsoft_folder_by_url (given a folder, this tool lists its first items and downloads nothing).",
             input_schema={
                 "type": "object",
@@ -1649,6 +1653,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_folder_by_url",
+            effects=Effects.READ,
             description=(
                 "List the files and subfolders of a OneDrive / SharePoint folder by its URL: a "
                 "'Copy link' sharing link or the folder's browser URL. Use it FIRST whenever you "
@@ -1687,6 +1692,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="download_microsoft_file",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -1721,6 +1727,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="download_microsoft_chat_message_image",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -1754,6 +1761,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="download_microsoft_channel_message_image",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -1796,6 +1804,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="upload_microsoft_drive_file",
+            effects=Effects.ADDS,
             description=(
                 "Upload a REAL file (attached to or generated in this "
                 "conversation — pass its file_id, or workspace_path for a "
@@ -1841,6 +1850,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="add_microsoft_document_comments",
+            effects=Effects.ADDS,
             description=(
                 "Add native Word review comments to an existing .docx in OneDrive or "
                 "SharePoint, in place, as the connected account: each comment is anchored "
@@ -1911,6 +1921,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_document_comments",
+            effects=Effects.READ,
             description=(
                 "List the native Word comments of a .docx in OneDrive or SharePoint: one "
                 "line per comment with its id, author, date, the passage it is on (first 80 "
@@ -1947,6 +1958,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_document_comments",
+            effects=Effects.DELETES,
             description=(
                 "Delete native Word comments from a .docx in OneDrive or SharePoint, in "
                 "place, by their ids (as list_microsoft_document_comments shows them) or "
@@ -2003,6 +2015,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="send_microsoft_chat_file",
+            effects=Effects.ADDS,
             description=(
                 "Send a REAL file into a Microsoft Teams chat (1:1 or group) as "
                 "the signed-in user — the file is uploaded to their OneDrive "
@@ -2041,6 +2054,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="send_microsoft_channel_file",
+            effects=Effects.ADDS,
             description=(
                 "Send a REAL file into a Microsoft Teams channel as the "
                 "signed-in user — the file is uploaded to the channel's Files "
@@ -2080,6 +2094,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="search_microsoft_files",
+            effects=Effects.READ,
             description="Search for files across OneDrive AND every SharePoint site the user can access (Microsoft Graph unified search). Returns file names, sizes, modification dates, and web URLs. Pass a result's URL to get_microsoft_file_by_url to read its content. The search index lags behind newly shared files: to see what a folder you hold a link to contains, use list_microsoft_folder_by_url instead.",
             input_schema={
                 "type": "object",

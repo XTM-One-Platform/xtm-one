@@ -56,6 +56,7 @@ from collections.abc import Awaitable, Callable
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.tools.base import ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -825,6 +826,7 @@ def build_dashboard_studio_tools(
     definitions = [
         ToolDefinition(
             name="dashboard_catalog",
+            effects=Effects.ASKS,
             description=(
                 "The visualizations a data source can be drawn with, and the data shapes each draws "
                 "(number, series, distribution, rows, geo, graph, events, tree, text, outcomes). With shape: only "
@@ -836,6 +838,7 @@ def build_dashboard_studio_tools(
         ),
         ToolDefinition(
             name="find_dashboard_data",
+            effects=Effects.READ,
             description=(
                 "Find the data an integration or knowledge source reads, with the user's access: kind integrations "
                 "(the integrations, with their integration_id; with integration_id, its tools that only read and "
@@ -857,6 +860,7 @@ def build_dashboard_studio_tools(
         ),
         ToolDefinition(
             name="describe_platform_widget",
+            effects=Effects.READ,
             description=(
                 f"What a live widget of {platform_list()} can be: its widget types, or (widget_type) one type's example "
                 "configuration that the platform accepts, and the rules its configuration follows. Read it before "
@@ -875,6 +879,7 @@ def build_dashboard_studio_tools(
         ),
         ToolDefinition(
             name="lookup_platform_values",
+            effects=Effects.READ,
             description=(
                 "Read from a platform, with the user's access, what fills a widget's configuration: kind "
                 "entity_types, filter_keys (for a perspective / the types), attributes (of the types), values (of a "
@@ -899,6 +904,7 @@ def build_dashboard_studio_tools(
         ),
         ToolDefinition(
             name="preview_source",
+            effects=Effects.READ,
             description=(
                 f"Read a data source before saving it, as the user sees it: its shape and a sample, empty, or the "
                 f"error and what to do. A source is {{type, name?, options}}; its options by type: platform {{source: "
@@ -927,6 +933,7 @@ def build_dashboard_studio_tools(
         ),
         ToolDefinition(
             name="add_widget",
+            effects=Effects.ADDS,
             description=(
                 "Add a widget to a dashboard in one step: a new data source (source) or one of the dashboard's "
                 "(source_id), the visualization drawing it, and its place (below the others when omitted). Returns "
@@ -963,6 +970,7 @@ def build_dashboard_studio_tools(
         ),
         ToolDefinition(
             name="check_dashboard",
+            effects=Effects.READ,
             description=(
                 "Check a dashboard as the user will see it: for each visualization drawing data, ok, empty, waiting "
                 "on an input, or the error and its remedy. capture=true also renders the tab (tab: its layout id) "
@@ -984,6 +992,7 @@ def build_dashboard_studio_tools(
     definitions.append(
         ToolDefinition(
             name="create_feed",
+            effects=Effects.ADDS,
             description=(
                 "Create a feed for a dashboard: an assignment on an agent (agent_id) that gathers and consolidates "
                 "data with its own tools - integrations, knowledge bases - on a trigger, and answers JSON a new "

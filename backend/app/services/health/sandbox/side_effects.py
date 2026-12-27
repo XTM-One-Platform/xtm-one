@@ -40,7 +40,7 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.tool_classification import infer_tool_type
+from app.services.tool_effects_index import known_tool_type
 
 CallEffect = Literal["read", "write"]
 NodeEffect = Literal["none", "nested", "read", "write"]
@@ -95,7 +95,7 @@ def tool_call_effect(name: str, *, base_name: str | None = None, vouched: bool, 
         return "write"
     if read_only:
         return "read"
-    return "read" if infer_tool_type(base_name or name) == "read" else "write"
+    return "read" if known_tool_type(base_name or name) == "read" else "write"
 
 
 def node_tool_name(kind: str, config: dict[str, Any]) -> str | None:

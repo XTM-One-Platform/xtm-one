@@ -17,6 +17,7 @@ import httpx
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_int, login_error, parse_repo
@@ -501,6 +502,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_projects",
+            effects=Effects.READ,
             description=(
                 "List GitHub Projects v2 (the new project boards that hold the product backlog) for an org/user login, "
                 "or for a repository (repo='owner/name'). Returns each project's number, title, open/closed state, item "
@@ -524,6 +526,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_project",
+            effects=Effects.READ,
             description=(
                 "Get a Project v2's custom fields with their options and iterations - the Status/Priority/etc. columns "
                 "and their allowed values. Call this before set_github_project_field so you know the valid field names "
@@ -535,6 +538,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_project_items",
+            effects=Effects.READ,
             description=(
                 "List a Project v2's items - the backlog cards - with their linked issue/PR (or draft) and ALL custom "
                 "field values (Status, Priority, Iteration, etc.). This is how you read 'where the backlog is and what "
@@ -558,6 +562,7 @@ def register(
         ),
         ToolDefinition(
             name="add_github_project_item",
+            effects=Effects.ADDS,
             description="Add an existing issue or pull request (repo + number) to a Project v2 board. Use set_github_project_field afterwards to set its Status/Priority.",
             input_schema={
                 "type": "object",
@@ -573,6 +578,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_project_draft",
+            effects=Effects.DRAFTS,
             description="Create a draft issue directly on a Project v2 board (a backlog card that is not yet a repository issue).",
             input_schema={
                 "type": "object",
@@ -588,6 +594,7 @@ def register(
         ),
         ToolDefinition(
             name="set_github_project_field",
+            effects=Effects.CHANGES,
             description=(
                 "Set a project item's custom field by NAME (e.g. move a card by setting Status='In Progress', or set "
                 "Priority='P1', a date, a number, or an iteration by its title). Pass the item_id from "
@@ -619,6 +626,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_project_item",
+            effects=Effects.CHANGES,
             description=(
                 "Archive, unarchive, or delete a Project v2 item (card). action=archive|unarchive|delete. Delete removes "
                 "the card from the board but does NOT delete the underlying issue/PR."

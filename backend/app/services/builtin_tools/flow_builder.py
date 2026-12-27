@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.health.sandbox.guards import guard_flow_builder, in_health_run
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -785,6 +786,7 @@ def build_flow_builder_tool(
     definitions = [
         ToolDefinition(
             name="get_node_catalog",
+            effects=Effects.READ,
             description=(
                 "The flow node library: every node kind with its ports, "
                 "config fields, published output variables ({{refs}}), plus "
@@ -807,6 +809,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="list_flows",
+            effects=Effects.READ,
             description="List the flows visible to the user (id, name, status).",
             input_schema={
                 "type": "object",
@@ -817,6 +820,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="get_flow",
+            effects=Effects.READ,
             description="Fetch one flow with its full graph JSON.",
             input_schema={
                 "type": "object",
@@ -827,6 +831,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="get_flow_examples",
+            effects=Effects.READ,
             description=(
                 "Seeded educational example flows. Without `name`: the list. "
                 "With `name`: that example's full graph — a few-shot template "
@@ -841,6 +846,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="validate_flow_graph",
+            effects=Effects.READ,
             description=(
                 "Dry-run validation of a graph — nothing is saved. Errors "
                 "block saving; warnings ride along. Fix errors, then "
@@ -851,6 +857,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="create_flow",
+            effects=Effects.ADDS,
             description=(
                 "Create a flow from a graph. Nodes without position are "
                 "auto-laid-out. Validation errors refuse the save and are "
@@ -869,6 +876,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="update_flow_graph",
+            effects=Effects.CHANGES,
             description=("Replace a flow's graph (bumps its version). Same validation/auto-layout as create_flow."),
             input_schema={
                 "type": "object",
@@ -882,6 +890,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="create_flow_event_type",
+            effects=Effects.ADDS,
             description=(
                 "Declare a typed event signature for Emit / On event / Wait "
                 "nodes. fields: JSON list of "
@@ -900,12 +909,14 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="list_flow_event_types",
+            effects=Effects.READ,
             description="List declared event types (id, name, fields).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="builtin:platform",
         ),
         ToolDefinition(
             name="run_flow",
+            effects=Effects.ADDS,
             description=(
                 "Run a flow now (drafts too — this is the test button). "
                 "parameters: JSON object matching the manual trigger's "
@@ -926,6 +937,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="get_flow_run",
+            effects=Effects.READ,
             description=(
                 "A run's status and step journal (per-node status, outputs, "
                 "errors) — read it to verify the flow and self-correct."
@@ -939,6 +951,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="activate_flow",
+            effects=Effects.CHANGES,
             description="Activate a flow (its triggers go live).",
             input_schema={
                 "type": "object",
@@ -949,6 +962,7 @@ def build_flow_builder_tool(
         ),
         ToolDefinition(
             name="deactivate_flow",
+            effects=Effects.CHANGES,
             description="Deactivate a flow back to draft.",
             input_schema={
                 "type": "object",

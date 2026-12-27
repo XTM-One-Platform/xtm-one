@@ -60,6 +60,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1515,6 +1516,7 @@ def build_tools(
         # ── 1. Threat data (reads) ───────────────────────────────────────
         ToolDefinition(
             name="search_cyware_threat_data",
+            effects=Effects.READ,
             description=(
                 "Search threat data objects in Cyware Intel Exchange (CTIX) "
                 "with a CQL query — the primary IOC lookup and hunting tool. "
@@ -1555,6 +1557,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cyware_object",
+            effects=Effects.READ,
             description=(
                 "Get the full correlated detail of one threat data object by "
                 "type + UUID: risk/analyst scores, TLP, severity, "
@@ -1583,6 +1586,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cyware_object_relations",
+            effects=Effects.READ,
             description=(
                 "List the related threat data objects of one object (e.g. "
                 "which malware, threat actors, and campaigns an indicator is "
@@ -1612,6 +1616,7 @@ def build_tools(
         # ── 2. Context (reads) ───────────────────────────────────────────
         ToolDefinition(
             name="list_cyware_tags",
+            effects=Effects.READ,
             description=(
                 "List tags in Intel Exchange with their IDs and types. Tags "
                 "can scope CQL searches in search_cyware_threat_data (e.g. "
@@ -1636,6 +1641,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_sources",
+            effects=Effects.READ,
             description=(
                 "List the threat intel feed sources configured in Intel "
                 "Exchange (STIX/TAXII, API feeds, email, RSS, web scraper). "
@@ -1661,6 +1667,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_collections",
+            effects=Effects.READ,
             description=(
                 "List the STIX collections intel is published to in Intel "
                 "Exchange, with their IDs and active state. Collection "
@@ -1684,6 +1691,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_subscribers",
+            effects=Effects.READ,
             description=(
                 "List the subscribers (member organizations/entities) that "
                 "intel is shared with from this Intel Exchange instance, "
@@ -1707,6 +1715,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_saved_searches",
+            effects=Effects.READ,
             description=(
                 "List saved threat data searches (reusable CQL queries "
                 "analysts have pinned). Run one by passing its query text to "
@@ -1723,6 +1732,7 @@ def build_tools(
         # ── 3. Intel production (writes) ─────────────────────────────────
         ToolDefinition(
             name="create_cyware_intel",
+            effects=Effects.ADDS,
             description=(
                 "Create intel in Intel Exchange (quick add): pass IOCs and/or "
                 "STIX Domain Objects and they are ingested as threat data "
@@ -1793,6 +1803,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="parse_cyware_iocs",
+            effects=Effects.READ,
             description=(
                 "Extract IOCs (IPs, domains, URLs, hashes, emails, CVEs, "
                 "registry keys, file paths) from free text or a web page "
@@ -1827,6 +1838,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_cyware_tags",
+            effects=Effects.ADDS,
             description=(
                 "Create tags in Intel Exchange (max 15 per request). New "
                 "tags can then be applied to threat data with "
@@ -1854,6 +1866,7 @@ def build_tools(
         # ── 4. IOC curation (writes) ─────────────────────────────────────
         ToolDefinition(
             name="tag_cyware_objects",
+            effects=Effects.DRAFTS,
             description=(
                 "Add or remove tags on up to 100 threat data objects in one "
                 "request. Get object UUIDs from search_cyware_threat_data "
@@ -1886,6 +1899,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_cyware_threat_data",
+            effects=Effects.CHANGES,
             description=(
                 "Run a curation bulk action on up to 100 threat data objects "
                 "(same object_type). Actions: false_positive / "
@@ -1931,6 +1945,7 @@ def build_tools(
         # ── 5. Knowledge (reads) ─────────────────────────────────────────
         ToolDefinition(
             name="list_cyware_threat_bulletins",
+            effects=Effects.READ,
             description=(
                 "List threat bulletins (finished intelligence reports "
                 "authored or ingested in Intel Exchange) with their state "
@@ -1953,6 +1968,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cyware_threat_bulletin",
+            effects=Effects.READ,
             description=(
                 "Get one threat bulletin's full detail: title, state, TLP, "
                 "author, timestamps, content, and attachment count."
@@ -1972,6 +1988,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_notes",
+            effects=Effects.READ,
             description=(
                 "List analyst notes — global notes, or the notes on one "
                 "threat data object when object_id is set. Returns note IDs "
@@ -1999,6 +2016,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_tasks",
+            effects=Effects.READ,
             description=("List analyst tasks tracked in Intel Exchange with status, due date, and assignee."),
             input_schema={
                 "type": "object",
@@ -2010,6 +2028,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_rules",
+            effects=Effects.READ,
             description=(
                 "List the automation rules configured in Intel Exchange, or "
                 "get one rule's detail (actions, active state) by rule_id. "
@@ -2037,6 +2056,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_allowed_indicators",
+            effects=Effects.READ,
             description=(
                 "List the Allowed Indicators (benign IOCs excluded from "
                 "threat data). Add/remove entries in bulk with "
@@ -2061,6 +2081,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_watchlist",
+            effects=Effects.READ,
             description=(
                 "List the watchlist keywords monitored in Intel Exchange. "
                 "Put objects on/off a watchlist with "
@@ -2079,6 +2100,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_cyware_enrichment",
+            effects=Effects.READ,
             description=(
                 "Get a third-party enrichment verdict (VirusTotal, "
                 "AlienVault, etc.) for one threat data object through Intel "
@@ -2121,6 +2143,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_cyware_attack_techniques",
+            effects=Effects.READ,
             description=(
                 "List MITRE ATT&CK techniques from the Intel Exchange "
                 "navigator (with their tactics and related-APT counts), or "
@@ -2155,6 +2178,7 @@ def build_tools(
         # ── 6. Long tail ─────────────────────────────────────────────────
         ToolDefinition(
             name="manage_cyware_admin",
+            effects=Effects.CHANGES,
             description=(
                 "Read Intel Exchange administration context (consolidated "
                 "long tail). area: heartbeat (service health), tenant_config, "
@@ -2186,6 +2210,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_cyware_object",
+            effects=Effects.DELETES,
             description=(
                 "Delete a platform object by kind + ID. Permanent, cannot be "
                 "undone. kind: note, task, saved_search, allowed_indicator, "

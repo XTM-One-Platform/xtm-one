@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -347,6 +348,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="get_gti_file_assessment",
+            effects=Effects.READ,
             description=(
                 "Enrich a file hash (MD5, SHA-1, or SHA-256) with Google "
                 "Threat Intelligence: the curated GTI assessment (verdict, "
@@ -371,6 +373,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_url_assessment",
+            effects=Effects.READ,
             description=(
                 "Enrich a URL with Google Threat Intelligence: the curated "
                 "GTI assessment (verdict, threat score, severity), "
@@ -393,6 +396,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_domain_assessment",
+            effects=Effects.READ,
             description=(
                 "Enrich a domain with Google Threat Intelligence: the curated "
                 "GTI assessment (verdict, threat score, severity), "
@@ -414,6 +418,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_ip_assessment",
+            effects=Effects.READ,
             description=(
                 "Enrich an IP address with Google Threat Intelligence: the "
                 "curated GTI assessment (verdict, threat score, severity), "
@@ -435,6 +440,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_ioc_summaries",
+            effects=Effects.READ,
             description=(
                 "Batch-enrich up to 100 mixed IoCs (file hashes, URLs, "
                 "domains, IP addresses) in a single Google Threat "
@@ -462,6 +468,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="analyse_gti_code",
+            effects=Effects.ASKS,
             description=(
                 "Analyse a disassembled or decompiled code block with Google "
                 "Threat Intelligence Code Insight (Gemini-powered): returns a "

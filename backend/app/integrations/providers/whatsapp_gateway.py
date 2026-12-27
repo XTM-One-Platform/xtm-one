@@ -48,6 +48,7 @@ from app.integrations.file_delivery import deliver_file, read_pipe_file
 from app.integrations.http import bearer_auth_headers, parse_compound_token, safe_request
 from app.services.outbound_links import markdown_links_as_plain_urls
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -813,6 +814,7 @@ def _definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="get_whatsapp_pairing_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -825,6 +827,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_whatsapp_pairing_qr",
+            effects=Effects.READ,
             description=(
                 "Linked-device gateway backend: the QR code to scan from WhatsApp > Linked devices on the "
                 "phone, as an image file of the conversation. Empty when the number is already paired."
@@ -835,6 +838,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="send_whatsapp_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a text (up to 4096 characters) to a WhatsApp number or group. Answers the sent message id "
                 "(for edit_whatsapp_message or delete_whatsapp_message)."
@@ -849,6 +853,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="send_whatsapp_media",
+            effects=Effects.ADDS,
             description=(
                 "Send a file of this conversation to a WhatsApp number or group: an image, a video, audio or "
                 "a document, with an optional caption."
@@ -868,6 +873,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="react_whatsapp_message",
+            effects=Effects.MARKS,
             description="React to a WhatsApp message with one emoji (an empty emoji removes the reaction).",
             input_schema={
                 "type": "object",
@@ -883,6 +889,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="edit_whatsapp_message",
+            effects=Effects.CHANGES,
             description=(
                 "Linked-device gateway backend: replace the text of a text message this number sent, in place "
                 "(the recipient sees it marked Edited). WhatsApp allows it within 15 minutes of sending; past "
@@ -907,6 +914,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_whatsapp_message",
+            effects=Effects.DELETES,
             description=(
                 "Linked-device gateway backend: delete a message for everyone in its chat (the chat shows "
                 "'This message was deleted')."
@@ -929,6 +937,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="send_whatsapp_poll",
+            effects=Effects.ADDS,
             description=(
                 "Linked-device gateway backend: send a WhatsApp poll (2 to 12 distinct options) to a number or "
                 "a group, single choice by default. Read the votes with get_whatsapp_poll_results."
@@ -958,6 +967,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_whatsapp_poll_results",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -974,6 +984,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_whatsapp_groups",
+            effects=Effects.READ,
             description="List the WhatsApp groups the number is in (id ending in @g.us, subject, participants).",
             input_schema={
                 "type": "object",
@@ -987,6 +998,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_whatsapp_group",
+            effects=Effects.READ,
             description="Read one WhatsApp group: subject and participants with their role.",
             input_schema={
                 "type": "object",
@@ -998,6 +1010,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="download_whatsapp_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a received WhatsApp media by its media id into the conversation: a download card "
@@ -1017,6 +1030,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_whatsapp_conversations",
+            effects=Effects.READ,
             description=(
                 "List the WhatsApp conversations (a phone number or a group id) the paired number received "
                 "messages in, newest first, with the last message (polls and group events included). "
@@ -1031,6 +1045,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="read_whatsapp_messages",
+            effects=Effects.READ,
             description=(
                 "Read the latest received messages of one WhatsApp conversation, oldest first: sender, time, "
                 "message id (for react, or get_whatsapp_poll_results on a poll) and text; on the linked-device "

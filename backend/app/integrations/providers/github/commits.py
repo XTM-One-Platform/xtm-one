@@ -7,6 +7,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _enc, _json_headers, _login, parse_repo
@@ -570,6 +571,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_commits",
+            effects=Effects.READ,
             description=(
                 "List commits on a repository. Filter by branch (sha), file path (commits touching that file), "
                 "author (login), and date range (since/until, ISO 8601). Returns short SHA, summary, author, and date."
@@ -617,6 +619,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_commit",
+            effects=Effects.READ,
             description="Get a single commit's details: message, author, addition/deletion stats, and the list of changed files. ref is a SHA, branch, or tag.",
             input_schema={
                 "type": "object",
@@ -632,6 +635,7 @@ def register(
         ),
         ToolDefinition(
             name="compare_github_commits",
+            effects=Effects.COMPARES,
             description=(
                 "Compare two refs (base...head) — branches, tags, or SHAs. Returns ahead/behind counts, the list of "
                 "commits between them, and the changed files (50 at a time: 'N of M shown' and file_offset for the "
@@ -658,6 +662,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_blame",
+            effects=Effects.READ,
             description=(
                 "Blame a file: for each range of lines, the commit that last changed it (short SHA, author, date, "
                 "subject), read server-side, so a checkout without history still answers who changed a line and "
@@ -688,6 +693,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_commit_comment",
+            effects=Effects.ADDS,
             description="Add a comment to a commit. Optionally anchor it to a file 'path' and 'line' for inline review feedback on a commit.",
             input_schema={
                 "type": "object",

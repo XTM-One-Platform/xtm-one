@@ -32,6 +32,7 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import (
     catalog,
@@ -162,6 +163,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
     tools: list[ToolDefinition] = [
         ToolDefinition(
             name="get_servicenow_status",
+            effects=Effects.READ,
             description=(
                 "Validate the ServiceNow connection (cheap authenticated probe). "
                 "Use first if other ServiceNow tools fail."

@@ -32,6 +32,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "GIPHY"
 _SOURCE = "integration:giphy"
@@ -280,6 +281,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="search_giphy_gifs",
+            effects=Effects.READ,
             description=(
                 "Search GIPHY for GIFs or stickers matching words ('celebrate', 'facepalm', 'deploy friday'): "
                 "title, rating, size and page of each." + answer_note
@@ -304,6 +306,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_giphy_reaction_gif",
+            effects=Effects.READ,
             description=(
                 "The single GIF GIPHY finds best for a phrase or a feeling ('well done', 'mind blown'): the "
                 "quickest way to react with one GIF." + answer_note
@@ -322,6 +325,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_random_giphy_gif",
+            effects=Effects.READ,
             description="One random GIF from GIPHY, for a tag when one is given ('cat', 'coffee')." + answer_note,
             input_schema={
                 "type": "object",
@@ -336,6 +340,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_trending_giphy_gifs",
+            effects=Effects.READ,
             description="The GIFs trending on GIPHY right now." + answer_note,
             input_schema={
                 "type": "object",

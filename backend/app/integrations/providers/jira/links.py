@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, jira_request, text_to_adf
 
@@ -153,6 +154,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="link_jira_issues",
+            effects=Effects.ADDS,
             description=(
                 "Link two issues. Common types: Blocks, Clones, Duplicate, Relates, "
                 "Causes. Example: link_jira_issues('PROJ-1', 'PROJ-2', 'Blocks') means "
@@ -174,6 +176,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_issue_links",
+            effects=Effects.READ,
             description="List the issue links on an issue - link id, type, direction, target key, status and summary.",
             input_schema={
                 "type": "object",
@@ -187,6 +190,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="delete_jira_issue_link",
+            effects=Effects.DELETES,
             description="Delete an issue link by its id (from list_jira_issue_links). Cannot be undone.",
             input_schema={
                 "type": "object",
@@ -200,6 +204,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_remote_links",
+            effects=Effects.CHANGES,
             description=(
                 "Manage an issue's remote (web) links to external resources (e.g. a "
                 "GitHub PR, a Confluence page). Actions: 'list' (issue_key), 'create' "

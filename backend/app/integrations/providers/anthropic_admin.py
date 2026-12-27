@@ -27,6 +27,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Anthropic Admin"
 _SOURCE = "integration:anthropic_admin"
@@ -413,6 +414,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="get_anthropic_cost_report",
+            effects=Effects.READ,
             description=(
                 "Read the Anthropic organization's daily cost in USD (Claude API, Claude Code and "
                 "claude.ai usage; not seat fees), optionally by description (model and token type) "
@@ -436,6 +438,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_anthropic_cost_by_dimension",
+            effects=Effects.READ,
             description=(
                 "Read the Anthropic organization's cost in USD by product (claude_code, chat, "
                 "messages_api...), model, actor, cost type or workspace over at most 31 days, "
@@ -469,6 +472,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_anthropic_messages_usage",
+            effects=Effects.READ,
             description=(
                 "Read the Anthropic organization's Messages API token usage per time bucket, "
                 "optionally by model, workspace, API key or account."
@@ -493,6 +497,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_anthropic_claude_code_usage",
+            effects=Effects.READ,
             description=(
                 "Read one UTC day of Claude Code usage per user or API key: sessions, lines, "
                 "commits, pull requests and the estimated cost by model."

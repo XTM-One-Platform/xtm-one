@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -307,6 +308,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_vt_collections",
+            effects=Effects.READ,
             description=(
                 "List VirusTotal IOC collections visible to your account "
                 "(your own and, with a premium key, threat-actor/campaign "
@@ -341,6 +343,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_collection",
+            effects=Effects.READ,
             description=(
                 "Read a collection's metadata: name, description, IOC "
                 "counters, and dates. Browse its contents with "
@@ -362,6 +365,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="create_vt_collection",
+            effects=Effects.ADDS,
             description=(
                 "Create a VirusTotal IOC collection for campaign tracking or "
                 "report sharing. Pass the IOCs as free text in raw_items - "
@@ -391,6 +395,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="manage_vt_collection",
+            effects=Effects.CHANGES,
             description=(
                 "Manage an existing collection: 'update' name/description, "
                 "'add_items' or 'remove_items' (specify relationship = files "

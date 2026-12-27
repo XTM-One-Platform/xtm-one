@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _UUID,
@@ -278,6 +279,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_mitre_tactics",
+            effects=Effects.READ,
             description=(
                 "List the MITRE ATT&CK tactics known to OpenCRQ. Set "
                 "include_matrix=true for the full tactic -> technique "
@@ -298,6 +300,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="search_opencrq_mitre_techniques",
+            effects=Effects.READ,
             description=("Search the MITRE ATT&CK techniques known to OpenCRQ by name or ATT&CK ID (e.g. T1566)."),
             input_schema={
                 "type": "object",
@@ -314,6 +317,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_mitre_technique",
+            effects=Effects.READ,
             description=(
                 "Get a MITRE ATT&CK technique's detail from OpenCRQ: "
                 "tactics, sub-techniques, and mitigations. Accepts the "
@@ -334,6 +338,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_mitre_mitigations",
+            effects=Effects.READ,
             description=(
                 "List or search the MITRE ATT&CK mitigations known to "
                 "OpenCRQ. Pass mitigation_id for one mitigation's detail "

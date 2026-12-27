@@ -24,6 +24,7 @@ from typing import Any
 from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -812,6 +813,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_interview",
@@ -823,6 +825,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"interview_id": {"type": "string", "description": "Interview event, schedule or interview id"}},
             ["interview_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "schedule_ashby_interview",
@@ -853,6 +856,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "manage_ashby_interview_schedule",
@@ -880,6 +884,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["action", "interview_schedule_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "list_ashby_interview_config",
@@ -899,6 +904,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_take_home_assignments",
@@ -912,6 +918,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "download_ashby_interview_transcript",
@@ -922,5 +929,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"notetaker_transcript_id": id_schema("notetaker transcript")},
             ["notetaker_transcript_id"],
             1,
+            effects=Effects.READ,
         ),
     ]

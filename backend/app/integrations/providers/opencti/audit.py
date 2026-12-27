@@ -19,6 +19,7 @@ import logging
 from typing import Any, Final
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 
@@ -288,6 +289,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="query_opencti_activity",
+            effects=Effects.READ,
             description=(
                 "Query the OpenCTI platform audit log (read-only). stream='History' "
                 "(knowledge/entity change history) or stream='Activity' (security "

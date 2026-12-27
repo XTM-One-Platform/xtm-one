@@ -283,14 +283,9 @@ _NODE_SCRIPTS = (
     ("build", ("build",)),
 )
 #: ``package.json`` scripts offered as checks of their own (``node-<script>``) whatever the workflows
-#: call, at the lock and in every workspace member: a namespaced script (``a:b``) one of whose
-#: segments is a generator verb (``generate:icons``, ``i18n:extract``) or a gate verb
-#: (``check:bundle-size``, ``i18n:check``) is otherwise met in CI only. The words of
-#: :data:`_SCRIPT_SKIP` leave a script out.
-_NODE_SCRIPT_VERBS = frozenset({"generate", "extract", "compile", "check", "test", "validate", "verify"})
-#: A hyphenated script name (``i18n-checker``, ``generate-i18n-checker-constant``, ``check-licenses``)
-#: is read the same way, its segments split on ``-`` too, a gate noun counting as its verb.
-_NODE_SCRIPT_NOUNS = frozenset({"checker", "validator", "verifier"})
+#: call, at the lock and in every workspace member: a script with a name of several segments
+#: (``generate:icons``, ``i18n:check``, ``check-licenses``) is a command the repository declares and is
+#: otherwise met in CI only. The words of :data:`_SCRIPT_SKIP` leave a script out.
 _NODE_SCRIPT_SPLIT = re.compile(r"[:-]")
 #: A script that reaches a URL (``swagger-typescript-api --path=http://localhost:8080``) needs a
 #: service the sandbox does not run: it is not offered.
@@ -2693,7 +2688,7 @@ def _mapping(value: object) -> dict[str, object]:
 def _node_named_scripts(
     collector: _Collector, directory: str, path: str, manager: str, scripts: dict, used: set[str]
 ) -> None:
-    """The namespaced or hyphenated generator and gate scripts of a manifest (:data:`_NODE_SCRIPT_VERBS`), one check each.
+    """The namespaced or hyphenated scripts of a manifest (:data:`_NODE_SCRIPT_SPLIT`), one check each.
 
     A script that runs a code generator (:data:`_NODE_CODEGEN`) is one too, namespaced or not.
 
@@ -2708,11 +2703,9 @@ def _node_named_scripts(
     for script in sorted(scripts):
         body = scripts[script]
         lowered = script.lower()
-        segments = set(_NODE_SCRIPT_SPLIT.split(lowered))
         if script in used or not isinstance(body, str):
             continue
-        codegen = bool(_NODE_CODEGEN.search(body))
-        if not codegen and (len(segments) < 2 or not (_NODE_SCRIPT_VERBS | _NODE_SCRIPT_NOUNS) & segments):
+        if not _NODE_SCRIPT_SPLIT.search(script) and not _NODE_CODEGEN.search(body):
             continue
         if (
             any(word in lowered for word in _SCRIPT_SKIP)

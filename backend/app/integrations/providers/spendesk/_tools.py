@@ -39,6 +39,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, SpendeskClient, seg
 
@@ -132,6 +133,16 @@ def render(title: str, data: Any) -> str:
             "or page / pageSize]"
         )
     return f"{title}\n{body}"
+
+
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS: dict[str, ToolEffects] = {
+    "search_spendesk_creditor_account_assignments": Effects.READ,
+    "search_spendesk_payables": Effects.READ,
+    "export_spendesk_payables_snapshot": Effects.READ,
+    "create_spendesk_payable_mark_as_ready": Effects.DRAFTS,
+    "deactivate_spendesk_user": Effects.CHANGES,
+}
 
 
 def is_write(op: dict[str, Any]) -> bool:
@@ -481,6 +492,7 @@ def _download_tools(
         tools.append(
             ToolDefinition(
                 name=name,
+                effects=Effects.READ,
                 description=description,
                 input_schema={
                     "type": "object",
@@ -513,6 +525,7 @@ def build_operation_tools(
         tools.append(
             ToolDefinition(
                 name=op["name"],
+                effects=_EFFECTS.get(op["name"], effects_of_method(op["method"])),
                 description=_description(op),
                 input_schema=schema,
                 source=SOURCE,

@@ -30,6 +30,7 @@ from app.core.utils import format_exception_message, safe_uuid
 from app.services import docx_render, pdf_render
 from app.tools.artifact_stream import report_artifact_edit_ended, report_artifact_saved
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, register_produced_file
+from app.tools.effects import Effects
 
 from ._shared import (
     EMBED_FILE_REF_RE as _EMBED_FILE_REF_RE,
@@ -965,6 +966,7 @@ def build_code_interpreter_tool(
 
     definition = ToolDefinition(
         name="code_interpreter",
+        effects=Effects.ASKS,
         description=code_interpreter_description(workspace),
         input_schema={"type": "object", "properties": properties, "required": ["code"]},
         source="builtin:code_interpreter",
@@ -1333,6 +1335,7 @@ async def build_image_generation_tool(
         drawn_from += "."
     definition = ToolDefinition(
         name="generate_image",
+        effects=Effects.PRODUCES,
         description=(
             "Generate an image from a text description using AI. Use this when "
             "the user asks you to create, draw, or generate an image, "
@@ -2533,6 +2536,7 @@ def build_generate_file_tool(
 
     read_definition = ToolDefinition(
         name="read_file_content",
+        effects=Effects.READ,
         # The loop sends the one its surface calls for; a catalog
         # lists the tool as it reads with the code interpreter alongside.
         description=_read_description(True),
@@ -2584,6 +2588,7 @@ def build_generate_file_tool(
 
     query_json_definition = ToolDefinition(
         name="query_file_json",
+        effects=Effects.READ,
         description=(
             "Read one part of the JSON an attached file carries: the data "
             "blocks of an HTML file (its JSON <script> elements and JavaScript "
@@ -2628,6 +2633,7 @@ def build_generate_file_tool(
 
     edit_definition = ToolDefinition(
         name="edit_file_content",
+        effects=Effects.CHANGES,
         description=(
             "Change an existing text file (HTML, Markdown, CSV, JSON, YAML, code, "
             "...) attached to this conversation with exact find/replace edits "
@@ -2686,6 +2692,7 @@ def build_generate_file_tool(
 
     annotate_definition = ToolDefinition(
         name="annotate_file",
+        effects=Effects.ASKS,
         description=(
             "Save 1-3 lines describing what a file attached to this conversation "
             "shows - call it right after read_file_content shows you an image "
@@ -2719,6 +2726,7 @@ def build_generate_file_tool(
 
     delete_definition = ToolDefinition(
         name="delete_conversation_file",
+        effects=Effects.DELETES,
         description=(
             "Delete a conversation file this agent's own runs or conversations stored "
             "(row and stored object), read back. Any other file answers not found."
@@ -2733,6 +2741,7 @@ def build_generate_file_tool(
 
     definition = ToolDefinition(
         name="generate_file",
+        effects=Effects.PRODUCES,
         description=(
             "Generate a NEW downloadable file artifact from provided content and "
             "return a [[FILE:id]] marker. Use it for large outputs (CSV, JSON, "

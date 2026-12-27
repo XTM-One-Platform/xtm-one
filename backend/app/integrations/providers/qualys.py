@@ -50,6 +50,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -812,6 +813,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_qualys_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Qualys VMDR connection (HTTP Basic auth + the "
                 "required X-Requested-With header) and confirm the API POD is "
@@ -824,6 +826,7 @@ def build_tools(
         # ── 1. Host detections + KnowledgeBase ─────────────────────────────
         ToolDefinition(
             name="list_qualys_host_detections",
+            effects=Effects.READ,
             description=(
                 "List vulnerabilities detected on hosts - the core Qualys VMDR "
                 "finding stream (Host List VM Detection). Filter by severities "
@@ -854,6 +857,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qualys_vulnerability",
+            effects=Effects.READ,
             description=(
                 "Get full Qualys KnowledgeBase detail for a vulnerability by its "
                 "QID: title, severity, CVSS v2/v3 base scores, CVE list, "
@@ -870,6 +874,7 @@ def build_tools(
         # ── 2. Assets ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_qualys_hosts",
+            effects=Effects.READ,
             description=(
                 "List hosts/assets in the Qualys subscription (identity, OS, "
                 "tracking method, last scan time). Optionally filter by ips "
@@ -888,6 +893,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qualys_host",
+            effects=Effects.READ,
             description=(
                 "Get a single host's detail by its Qualys host ID (IP, DNS, "
                 "NetBIOS, OS, tracking method, last scan times, and asset tags)."
@@ -903,6 +909,7 @@ def build_tools(
         # ── 3. Scans ───────────────────────────────────────────────────────
         ToolDefinition(
             name="list_qualys_scans",
+            effects=Effects.READ,
             description=(
                 "List VM scans with their reference (scan/ID), title, state, "
                 "launch time, owner, and target. Optionally filter by state "
@@ -924,6 +931,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qualys_scan_results",
+            effects=Effects.READ,
             description=(
                 "Fetch the per-host vulnerability findings of a finished VM scan "
                 "by its scan reference (e.g. 'scan/1234567890.12345', from "
@@ -943,6 +951,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="launch_qualys_scan",
+            effects=Effects.ADDS,
             description=(
                 "Launch a new VM scan. Requires an option profile (option_id or "
                 "option_title) and a target (ip - comma-separated IPs/ranges - or "
@@ -973,6 +982,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_qualys_scan",
+            effects=Effects.CHANGES,
             description=(
                 "Control a VM scan by reference: pause, resume, cancel, or "
                 "delete it. 'delete' permanently removes the scan and its results "
@@ -992,6 +1002,7 @@ def build_tools(
         # ── 4. Context ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_qualys_asset_groups",
+            effects=Effects.READ,
             description=(
                 "List asset groups (named host collections, with their IDs, used "
                 "to scope scans and reports via asset_group_ids)."
@@ -1006,6 +1017,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qualys_scanner_appliances",
+            effects=Effects.READ,
             description=(
                 "List scanner appliances (their names are used as iscanner_name "
                 "when launching internal scans) with status and software version."
@@ -1020,6 +1032,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qualys_reports",
+            effects=Effects.READ,
             description=(
                 "List generated reports (ID, title, type, output format, state, "
                 "launch time). Requires the Qualys report share feature to be "

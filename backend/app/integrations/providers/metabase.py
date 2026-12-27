@@ -48,6 +48,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 _PROVIDER = "Metabase"
@@ -2722,6 +2723,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Schema Introspection --
         ToolDefinition(
             name="get_metabase_database_metadata",
+            effects=Effects.READ,
             description="Get full metadata for a Metabase database including all tables and their fields with types. Essential for understanding the schema before writing SQL queries.",
             input_schema={
                 "type": "object",
@@ -2738,6 +2740,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_metabase_database_schemas",
+            effects=Effects.READ,
             description="List schema names in a Metabase database.",
             input_schema={
                 "type": "object",
@@ -2751,6 +2754,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_metabase_schema_tables",
+            effects=Effects.READ,
             description="List tables in a specific schema of a Metabase database.",
             input_schema={
                 "type": "object",
@@ -2769,6 +2773,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_metabase_table_metadata",
+            effects=Effects.READ,
             description="Get detailed metadata for a table: field IDs, names, data types, base types, foreign keys, and semantic types. "
             "Each field shows its Metabase field ID and base_type — use these to construct template-tag dimension references "
             'for field filters: ["field", FIELD_ID, {"base-type": "BASE_TYPE"}]. '
@@ -2794,6 +2799,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Questions / Cards --
         ToolDefinition(
             name="list_metabase_questions",
+            effects=Effects.READ,
             description="List saved questions (cards) in Metabase.",
             input_schema={
                 "type": "object",
@@ -2824,6 +2830,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_metabase_question",
+            effects=Effects.READ,
             description=(
                 "Read a question's full configuration including its query, "
                 "template tags, display type, visualization settings (number "
@@ -2850,6 +2857,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_metabase_question_raw",
+            effects=Effects.READ,
             description="Read a question's raw dataset_query and visualization_settings JSON. "
             "Use this to inspect exactly what Metabase has stored — essential for debugging field filter, "
             "template tag, and number formatting issues. Returns the raw JSON of id, name, dataset_query, "
@@ -2866,6 +2874,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="run_metabase_question",
+            effects=Effects.READ,
             description=(
                 "Run a saved question (a dashboard card runs by its Card ID) and return tabular "
                 "results (a preview of the first rows; export_metabase_question stores every row "
@@ -2895,6 +2904,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="export_metabase_question",
+            effects=Effects.READ,
             description=(
                 "Export a saved question's full results (every row, not the run preview) as a "
                 "CSV, XLSX or JSON file into the conversation: a download card, the question's "
@@ -2934,6 +2944,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_metabase_question",
+            effects=Effects.ADDS,
             description=(
                 "Create a new saved Metabase question. Two query languages are "
                 "supported, mirroring Metabase's GUI:\n"
@@ -3054,6 +3065,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_metabase_question",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing Metabase question in-place. ALWAYS prefer "
                 "this over deleting + recreating — it preserves the card ID, "
@@ -3187,6 +3199,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_metabase_question",
+            effects=Effects.DELETES,
             description="Permanently delete a saved question. WARNING: this breaks dashboard references and alerts. Use update_metabase_question instead if you just need to modify the question.",
             input_schema={
                 "type": "object",
@@ -3203,6 +3216,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="copy_metabase_question",
+            effects=Effects.ADDS,
             description="Duplicate a saved question, optionally into a different collection.",
             input_schema={
                 "type": "object",
@@ -3224,6 +3238,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_metabase_question_dashboards",
+            effects=Effects.READ,
             description="List all dashboards that contain a given question.",
             input_schema={
                 "type": "object",
@@ -3238,6 +3253,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Dashboards --
         ToolDefinition(
             name="list_metabase_dashboards",
+            effects=Effects.READ,
             description="List dashboards in Metabase.",
             input_schema={
                 "type": "object",
@@ -3255,6 +3271,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_metabase_dashboard",
+            effects=Effects.READ,
             description="Read a dashboard's details including all its cards/questions with their positions and sizes.",
             input_schema={
                 "type": "object",
@@ -3268,6 +3285,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_metabase_dashboard",
+            effects=Effects.ADDS,
             description="Create a new empty dashboard in Metabase.",
             input_schema={
                 "type": "object",
@@ -3291,6 +3309,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_metabase_dashboard",
+            effects=Effects.CHANGES,
             description="Update a dashboard's name, description, collection, layout width, or cache TTL.",
             input_schema={
                 "type": "object",
@@ -3338,6 +3357,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_metabase_dashboard",
+            effects=Effects.DELETES,
             description="Permanently delete a dashboard.",
             input_schema={
                 "type": "object",
@@ -3354,6 +3374,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_card_to_metabase_dashboard",
+            effects=Effects.ADDS,
             description="Add a saved question (card) to a dashboard at a specific position and size. IMPORTANT: call this tool ONE AT A TIME per dashboard (not in parallel) because each call reads and rewrites the full card list. Use read_metabase_dashboard first to see existing card positions.",
             input_schema={
                 "type": "object",
@@ -3396,6 +3417,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="copy_metabase_dashboard",
+            effects=Effects.ADDS,
             description="Duplicate a dashboard. deep_copy=True also copies the underlying questions.",
             input_schema={
                 "type": "object",
@@ -3427,6 +3449,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="remove_card_from_metabase_dashboard",
+            effects=Effects.REMOVES,
             description="Remove a card from a dashboard by its dashcard ID. IMPORTANT: call this tool ONE AT A TIME per dashboard (not in parallel) because each call reads and rewrites the full card list. Use read_metabase_dashboard to find dashcard IDs.",
             input_schema={
                 "type": "object",
@@ -3447,6 +3470,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_metabase_dashboard_filter",
+            effects=Effects.ADDS,
             description="Add a filter parameter to a dashboard. This creates the filter definition itself. After creating the filter, use map_metabase_dashboard_filter to wire it to specific cards. IMPORTANT: call ONE AT A TIME per dashboard.",
             input_schema={
                 "type": "object",
@@ -3480,6 +3504,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="map_metabase_dashboard_filter",
+            effects=Effects.CHANGES,
             description="Connect a dashboard-level filter (parameter) to a specific card on that dashboard. This wires the filter so it actually affects the card's query results. IMPORTANT: call this tool ONE AT A TIME per dashboard (not in parallel) because each call reads and rewrites the full card list. Use read_metabase_dashboard first to find parameter IDs and dashcard IDs, then get_metabase_table_metadata to find the target field ID.",
             input_schema={
                 "type": "object",
@@ -3525,6 +3550,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Collections --
         ToolDefinition(
             name="list_metabase_collections",
+            effects=Effects.READ,
             description="List collections (folders) in Metabase. Set tree=True for a hierarchical view.",
             input_schema={
                 "type": "object",
@@ -3547,6 +3573,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_metabase_collection_items",
+            effects=Effects.READ,
             description="Browse items inside a collection (questions, dashboards, sub-collections). Use collection_id=0 for the root collection.",
             input_schema={
                 "type": "object",
@@ -3574,6 +3601,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_metabase_collection",
+            effects=Effects.ADDS,
             description="Create a new collection (folder) in Metabase.",
             input_schema={
                 "type": "object",
@@ -3597,6 +3625,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_metabase_collection",
+            effects=Effects.CHANGES,
             description="Update a collection's name, description, or parent.",
             input_schema={
                 "type": "object",
@@ -3634,6 +3663,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Data Querying --
         ToolDefinition(
             name="run_metabase_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a native SQL query against a Metabase database. Use "
                 "get_metabase_table_metadata or get_metabase_database_metadata first "
@@ -3691,6 +3721,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="run_metabase_mbql_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a structured **MBQL** query (Metabase Query Language) against a "
                 "Metabase database — the same query format the GUI builder produces "
@@ -3753,6 +3784,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="validate_metabase_native_query",
+            effects=Effects.READ,
             description=(
                 "Dry-run a native SQL query against a Metabase database without "
                 "persisting it as a question. Use this BEFORE create_metabase_question "
@@ -3792,6 +3824,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Metrics & Segments (MBQL building blocks) --
         ToolDefinition(
             name="list_metabase_metrics",
+            effects=Effects.READ,
             description=(
                 "List Metabase **Metrics** — reusable, named aggregations (e.g. "
                 "'Total Revenue', 'Active Users') that can be referenced from MBQL "
@@ -3821,6 +3854,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_metabase_metric",
+            effects=Effects.READ,
             description=(
                 "Read a Metabase **Metric**'s full configuration including its MBQL "
                 "aggregation definition and table/dimension references. Use this to "
@@ -3842,6 +3876,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_metabase_segments",
+            effects=Effects.READ,
             description=(
                 "List Metabase **Segments** — reusable, named filter conditions "
                 "(e.g. 'Active Users', 'EU Customers') that can be applied to MBQL "
@@ -3857,6 +3892,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="read_metabase_segment",
+            effects=Effects.READ,
             description=("Read a Metabase **Segment**'s full configuration including its MBQL filter definition."),
             input_schema={
                 "type": "object",
@@ -3874,6 +3910,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Alerts --
         ToolDefinition(
             name="list_metabase_alerts",
+            effects=Effects.READ,
             description="List alerts the current API key user has created or will receive.",
             input_schema={
                 "type": "object",
@@ -3885,6 +3922,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_metabase_alert",
+            effects=Effects.ADDS,
             description="Create an alert on a saved question. Triggers when the question returns results ('rows') or meets a goal ('goal').",
             input_schema={
                 "type": "object",
@@ -3929,6 +3967,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # -- Search & Discovery --
         ToolDefinition(
             name="search_metabase",
+            effects=Effects.READ,
             description="Search across all Metabase content (dashboards, questions, collections, tables, models, metrics).",
             input_schema={
                 "type": "object",
@@ -3967,6 +4006,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_metabase_databases",
+            effects=Effects.READ,
             description="List databases configured in Metabase.",
             input_schema={
                 "type": "object",

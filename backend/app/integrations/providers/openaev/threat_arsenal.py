@@ -31,6 +31,7 @@ import re
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     COMMAND_EXECUTORS,
@@ -2213,6 +2214,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_openaev_threat_arsenal",
+            effects=Effects.CHANGES,
             description=(
                 "Manage the OpenAEV Threat Arsenal - the catalogue of ACTIONS "
                 "(an injector contract plus its payload) that simulations and "

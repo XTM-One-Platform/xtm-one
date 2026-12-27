@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _MAX_BODY_CHARS,
@@ -212,6 +213,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_servicenow_changes",
+            effects=Effects.READ,
             description=(
                 "List/search ServiceNow change requests (newest-first) by state, "
                 "type (normal/standard/emergency), assignment_group, assigned_to, "
@@ -237,6 +239,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_change",
+            effects=Effects.READ,
             description="Get full detail of one change request by number (CHG...) or sys_id.",
             input_schema={
                 "type": "object",
@@ -248,6 +251,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="create_servicenow_change",
+            effects=Effects.CHANGES,
             description=(
                 "Create a ServiceNow change request. short_description required; "
                 f"type one of {_TYPES}; reference fields take a sys_id. Use "
@@ -280,6 +284,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="update_servicenow_change",
+            effects=Effects.CHANGES,
             description=(
                 "Update a change request by number or sys_id (the way to drive "
                 f"state transitions). state is numeric ({_STATES}). work_notes "

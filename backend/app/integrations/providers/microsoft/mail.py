@@ -43,6 +43,7 @@ from app.services.email_signatures import (
     signature_text,
 )
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteReadBack
+from app.tools.effects import Effects
 
 from . import _send_confirm as send_confirm
 from . import _signature_images as _sig_images
@@ -2821,6 +2822,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Email Read ──
         ToolDefinition(
             name="list_microsoft_emails",
+            effects=Effects.READ,
             description="List recent emails from an Outlook mail folder. Returns ID, subject, sender, date, conversation ID, preview, and flag status. include_preview=false returns one compact line per message (id, sender, subject, received date, conversation id, read/flag/importance state) for large reads. folder takes a well-known name ('inbox' default, 'sentitems', 'drafts', 'deleteditems', 'junkemail', 'archive'), a custom folder's display name or path ('Inbox/Contracts'), or a folder id from list_microsoft_mail_folders. Use the returned ID with get_microsoft_email, flag_microsoft_email, or create_microsoft_draft_reply.",
             input_schema={
                 "type": "object",
@@ -2857,6 +2859,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_email",
+            effects=Effects.READ,
             description="Get full content of a specific Outlook email by message ID. Returns complete body, all recipients (To/CC/BCC), the email's Outlook web link, each attachment with its attachment_id (read or save one with get_microsoft_attachment), and conversation thread ID. Use this before drafting a reply to understand the full context.",
             input_schema={
                 "type": "object",
@@ -2894,6 +2897,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_attachment",
+            effects=Effects.READ,
             description="Read an attachment of an Outlook email (message_id) or calendar event (event_id) and keep it as a file in the conversation. Returns the file's [[FILE:...]] marker and file_id (forward it to any tool that takes a file_id, e.g. send_microsoft_email or upload_microsoft_drive_file), the text of a readable file inline (text, Word, PowerPoint, PDF, Excel, an attached email), and the email's or event's Outlook web link. Find attachment ids with get_microsoft_email or get_microsoft_calendar_event.",
             input_schema={
                 "type": "object",
@@ -2930,6 +2934,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="export_microsoft_email_mime",
+            effects=Effects.READ,
             description=(
                 "Export an Outlook email's raw MIME as a .eml file kept in the conversation "
                 "(file_id and [[FILE:...]] marker), and return its header section whole, "
@@ -2957,6 +2962,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="search_microsoft_emails",
+            effects=Effects.READ,
             description="Search Outlook mail by keyword, across every folder or in one folder. Returns matching emails with subject, sender, date, and preview. Pass folder to keep the matches of one folder (same forms as list_microsoft_emails: well-known name, display name or path, folder id); use list_microsoft_emails for browsing a folder.",
             input_schema={
                 "type": "object",
@@ -2980,6 +2986,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_mail_folders",
+            effects=Effects.READ,
             description="List the mail folders of the Outlook mailbox, every level (custom folders included): one line per folder with its path ('Inbox/Contracts'), id, child folder count, item and unread counts. Pass parent to list only the folders under one folder. Read a folder with list_microsoft_emails(folder=PATH_OR_ID) or search it with search_microsoft_emails(folder=...).",
             input_schema={
                 "type": "object",
@@ -2997,6 +3004,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_flagged_emails",
+            effects=Effects.READ,
             description="List all Outlook emails flagged for follow-up. Returns email IDs, senders, subjects, dates, conversation IDs and previews, sorted oldest first. include_preview=false returns one compact line per flag (id, sender address, subject, received date, conversation id) for large sweeps. The triage assignment flags emails needing a reply; the drafting assignment processes them. Use get_microsoft_email for full body before drafting. Supports automatic pagination.",
             input_schema={
                 "type": "object",
@@ -3020,6 +3028,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Email Write ──
         ToolDefinition(
             name="flag_microsoft_email",
+            effects=Effects.MARKS,
             description="Flag an email in Outlook for follow-up. Used by the triage assignment to mark emails needing a reply — the drafting assignment picks them up via list_microsoft_flagged_emails. Also works for manually queuing emails for reply drafting.",
             input_schema={
                 "type": "object",
@@ -3036,6 +3045,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="unflag_microsoft_email",
+            effects=Effects.MARKS,
             description="Remove the follow-up flag from an email after a draft reply has been created. Call this after successfully creating a draft reply so the email exits the flagged queue.",
             input_schema={
                 "type": "object",
@@ -3052,6 +3062,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="mark_microsoft_email_read",
+            effects=Effects.MARKS,
             description="Mark an email as read in Outlook.",
             input_schema={
                 "type": "object",
@@ -3068,6 +3079,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_draft_reply",
+            effects=Effects.DRAFTS,
             description=f"Create a draft reply to an email. Preserves the full conversation thread (like replying in Outlook). Uses the proper two-step approach (createReply + PATCH) matching Outlook's native reply HTML structure. The body is rendered according to content_type: 'text' (default) is sent as plain text, so HTML passed with content_type='text' shows its raw tags; 'html' renders headings, tables and links, and 'markdown' is converted to HTML, as send_microsoft_email does. Example: content_type='html', body='<h3>Status</h3><table><tr><th>Item</th><th>State</th></tr><tr><td>Patch</td><td>Done</td></tr></table>'. The draft is saved in Drafts folder — NOT sent. The user reviews and sends manually. Supports reply-all and attaching files of this conversation (attachment_file_ids). Made on the newest message of the thread, own sent replies included.{reply_signature}",
             input_schema={
                 "type": "object",
@@ -3105,6 +3117,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="forward_microsoft_email",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Forward an email, with an optional comment above it, and send it at once. The forward carries "
                 "the whole original (body, inline images, attachments) and its thread, so the mailbox it "
@@ -3141,6 +3154,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="reply_microsoft_email_in_thread",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Reply from this mailbox in the thread of a message it holds, typically a message someone "
                 "forwarded to it: the reply goes to the ORIGINAL correspondents (the forwarded message's "
@@ -3194,6 +3208,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_email_signature",
+            effects=Effects.READ,
             description=signature_lookup,
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:microsoft",
@@ -3202,6 +3217,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Email Send ──
         ToolDefinition(
             name="send_microsoft_email",
+            effects=Effects.SENDS,
             description=f"Compose and send a new email through Outlook immediately. Attach files of this conversation with attachment_file_ids. For composing a draft to review before sending, use create_draft_email. For replying to an existing email, use create_draft_reply.{new_email_signature}{send_guard_note}",
             input_schema={
                 "type": "object",
@@ -3255,6 +3271,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_draft_email",
+            effects=Effects.DRAFTS,
             description=f"Create a new draft email in Outlook (not a reply). Saved in Drafts folder for the user to review and send manually. Attach files of this conversation with attachment_file_ids. Use send_draft to send it programmatically, or the user can open and send it from Outlook.{new_email_signature}",
             input_schema={
                 "type": "object",
@@ -3304,6 +3321,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="send_microsoft_draft",
+            effects=Effects.SENDS,
             description=f"Send an existing draft email from the Drafts folder. Use after create_draft_email or create_draft_reply to send the draft without user intervention.{draft_signature}{send_guard_note}",
             input_schema={
                 "type": "object",
@@ -3324,6 +3342,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_draft",
+            effects=Effects.UNMARKS,
             description=(
                 "Delete a draft email from the Outlook Drafts folder (e.g. an obsolete draft replaced by a new one). "
                 "Drafts only: a message that is not a draft (received or sent) is refused and left untouched. "

@@ -33,6 +33,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Brave Search"
 #: A decoded JSON object of a Brave response.
@@ -794,6 +795,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     definitions = [
         ToolDefinition(
             name="search_brave_web",
+            effects=Effects.READ,
             aliases=("search_google_web",),
             description=(
                 "Search the web with Brave Search (independent index). Returns titles, source, age, snippets, "
@@ -840,6 +842,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_brave_news",
+            effects=Effects.READ,
             description=(
                 "Search recent news articles with Brave News Search: title, outlet, age, snippet and URL, breaking "
                 "news flagged. Use it for current events, incidents, breaches, vendor announcements; narrow with "
@@ -875,6 +878,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_brave_images",
+            effects=Effects.READ,
             aliases=("search_google_images",),
             description=(
                 "Search images with Brave Image Search. Returns inline thumbnail previews, the full-size image URL, "
@@ -904,6 +908,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_brave_videos",
+            effects=Effects.READ,
             description=(
                 "Search videos with Brave Video Search: thumbnail, title, creator, duration, views, age and URL. "
                 "Use it for talks, demos, tutorials and conference recordings."
@@ -932,6 +937,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_brave_suggestions",
+            effects=Effects.READ,
             description=(
                 "Autocomplete suggestions for a partial query from Brave Search (Suggest plan). Use it to expand "
                 "or disambiguate a search before running it; rich=true marks the entities."
@@ -956,6 +962,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="check_brave_spelling",
+            effects=Effects.READ,
             description="Spelling correction of a search query from Brave Search (Spellcheck plan).",
             input_schema={
                 "type": "object",
@@ -972,6 +979,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_brave_llm_context",
+            effects=Effects.READ,
             description=(
                 "Pre-extracted web page content for grounding an answer: the most relevant text chunks of up to "
                 "50 pages, with their URLs, in one call (Brave LLM Context, AI plans). Prefer it to search plus "
@@ -1010,6 +1018,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="ask_brave_answer",
+            effects=Effects.READ,
             description=(
                 "A cited answer written by Brave's own model from live search results (Brave Answers, AI plans). "
                 "Use it for a quick factual answer with sources; use get_brave_llm_context to reason over the pages "
@@ -1030,6 +1039,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_brave_places",
+            effects=Effects.READ,
             description=(
                 "Details of places (address, rating, phone, categories, description) by the POI ids that a "
                 "search_brave_web 'Places' section lists (up to 20 ids; ids expire after about 8 hours)."

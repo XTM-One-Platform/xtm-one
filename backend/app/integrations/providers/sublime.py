@@ -64,6 +64,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1725,6 +1726,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_sublime_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Sublime Security connection and API key. Use "
                 "first if other Sublime tools fail with authentication errors."
@@ -1735,6 +1737,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_message_groups",
+            effects=Effects.READ,
             description=(
                 "List Sublime Security message groups (the email triage queue) "
                 "with filters: flagged (matched a detection rule), reviewed, "
@@ -1805,6 +1808,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_sublime_message_groups",
+            effects=Effects.READ,
             description=(
                 "Search all Sublime message groups by free text (query searches "
                 "every field), attachment hash (MD5 32 chars / SHA256 64 "
@@ -1851,6 +1855,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_message_group",
+            effects=Effects.READ,
             description=(
                 "Get one Sublime message group by canonical id: state, "
                 "classification, review status, flagged rules with tags, all "
@@ -1872,6 +1877,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="review_sublime_message_groups",
+            effects=Effects.ASKS,
             description=(
                 "Review one or more Sublime message groups in bulk: set the "
                 "classification (malicious, benign, spam, graymail, "
@@ -1911,6 +1917,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_sublime_message_group",
+            effects=Effects.CHANGES,
             description=(
                 "Apply a remediation to ONE Sublime message group: 'trash' "
                 "(O365 -> Recoverable Items, Google -> Trash label; also "
@@ -1954,6 +1961,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_message",
+            effects=Effects.READ,
             description=(
                 "Get one Sublime message's metadata by message id: subject, "
                 "sender, recipients, mailbox, canonical group id, spam "
@@ -1971,6 +1979,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_message_eml",
+            effects=Effects.READ,
             description=(
                 "Fetch the raw EML (full headers + body) of a Sublime message "
                 "for phishing analysis - header inspection, URL extraction, "
@@ -1993,6 +2002,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_message_attack_score",
+            effects=Effects.READ,
             description=(
                 "Get Sublime's AI verdict for a message: Attack Score (0-100, "
                 "higher = more likely an attack), graymail score, the top "
@@ -2012,6 +2022,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="act_on_sublime_message",
+            effects=Effects.ASKS,
             description=(
                 "Apply a response action to ONE individual Sublime message "
                 "(not the whole group): trash, quarantine, restore, "
@@ -2040,6 +2051,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_task",
+            effects=Effects.READ,
             description=(
                 "Check an asynchronous Sublime action task by id (returned by "
                 "review/trash/quarantine/message actions). States: pending, "
@@ -2057,6 +2069,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="start_sublime_hunt",
+            effects=Effects.ADDS,
             description=(
                 "Start a Sublime hunt job: run an MQL (Message Query Language) "
                 "query against all processed mail in a UTC time range, e.g. "
@@ -2105,6 +2118,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_hunt_results",
+            effects=Effects.READ,
             description=(
                 "Get a Sublime hunt job's status (IN_PROGRESS / COMPLETED / "
                 "FAILED / CANCELED) and, once completed, its matching message "
@@ -2124,6 +2138,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_rules",
+            effects=Effects.READ,
             description=(
                 "List Sublime detection/triage rules with a case-insensitive "
                 "substring search across rule name, description, and MQL "
@@ -2151,6 +2166,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_rule",
+            effects=Effects.READ,
             description=(
                 "Get one Sublime rule by id: full MQL source, active/passive "
                 "state, severity, type (detection/dlp/triage), tags, attack "
@@ -2168,6 +2184,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="validate_sublime_rule",
+            effects=Effects.READ,
             description=(
                 "Validate MQL and rule fields WITHOUT saving anything. Returns "
                 "the validation error if invalid, plus the functions and lists "
@@ -2196,6 +2213,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_sublime_rule",
+            effects=Effects.ADDS,
             description=(
                 "Create a Sublime rule from MQL. Types: 'detection' (flags "
                 "matching inbound mail), 'dlp', or 'triage'. Rules are "
@@ -2237,6 +2255,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sublime_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Sublime rule to a new definition (full replace - "
                 "name and source are required; fetch the current values with "
@@ -2269,6 +2288,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_sublime_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Rule lifecycle: 'activate' (starts flagging matching "
                 "messages), 'deactivate' (stops flagging), or 'delete' "
@@ -2291,6 +2311,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_lists",
+            effects=Effects.READ,
             description=(
                 "List Sublime lists by entry type. 'string' lists hold "
                 "threat-intel values referenced from MQL (e.g. malicious "
@@ -2315,6 +2336,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sublime_list",
+            effects=Effects.READ,
             description=("Get one Sublime list by id with its metadata and entries (capped at max_entries)."),
             input_schema={
                 "type": "object",
@@ -2333,6 +2355,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_sublime_list",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Sublime threat-intel lists (referenced from MQL by "
                 "name). Actions: 'create' (name + description required), "
@@ -2378,6 +2401,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_user_reports",
+            effects=Effects.READ,
             description=(
                 "List user phishing reports: reporter, channel, time, and the "
                 "canonical id of the reported message group (feed into "
@@ -2403,6 +2427,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_mailboxes",
+            effects=Effects.READ,
             description=(
                 "List the mailboxes Sublime protects, with active state and "
                 "provider-subscription errors. Search across names and email "
@@ -2429,6 +2454,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_email_bombs",
+            effects=Effects.READ,
             description=(
                 "List detected email bombs (mailbox flooding campaigns used to "
                 "bury fraud confirmations): target mailbox, message count, "
@@ -2455,6 +2481,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="dismiss_sublime_email_bomb",
+            effects=Effects.ASKS,
             description=(
                 "Dismiss a Sublime email bomb, marking it as reviewed by an "
                 "analyst. Optionally record a comment explaining the "
@@ -2476,6 +2503,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sublime_audit_events",
+            effects=Effects.READ,
             description=(
                 "List Sublime platform audit log events: event type, actor, "
                 "time, and originating API request. Use to answer 'who "
@@ -2504,6 +2532,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="analyze_sublime_link",
+            effects=Effects.CHANGES,
             description=(
                 "Analyze a URL with Sublime's ml.link_analysis enrichment: "
                 "follows rewrites/redirects to the effective URL and detects "

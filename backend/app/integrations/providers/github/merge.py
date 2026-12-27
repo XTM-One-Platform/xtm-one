@@ -29,6 +29,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, _enc, _json_headers, parse_repo
@@ -525,6 +526,7 @@ def register(
     return [
         ToolDefinition(
             name="merge_github_branch",
+            effects=Effects.CHANGES,
             description=(
                 "Merge a ref into a branch server-side with GitHub's Merges API: 'from_ref' (default: the "
                 "repository's default branch) into 'branch', one merge commit built by GitHub, the branch moved "

@@ -59,6 +59,7 @@ from app.services.coordination_scope import SCOPE_SCHEMA
 from app.services.decision_ask import MAX_CONTEXT_CHARS, MAX_EFFECT_CHARS, MAX_LABEL_CHARS, MAX_QUESTION_CHARS
 from app.services.work_item_fleet_impact import FLEET_IMPACT_KINDS
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult, WriteReadBack
+from app.tools.effects import Effects
 
 from ._shared import list_available_files, logger
 from .paging import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, answer_budget, page_bounds, page_line, rows_that_fit
@@ -2403,6 +2404,7 @@ def build_work_item_tools(
     definitions = [
         ToolDefinition(
             name="create_work_item",
+            effects=Effects.ADDS,
             description=(
                 "Create a DURABLE work item in a claimable agent-to-agent queue "
                 "(not a human to-do list) to hand tracked follow-up work to an "
@@ -2493,6 +2495,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="update_work_item",
+            effects=Effects.CHANGES,
             description=(
                 "Update a work item's status, priority, owner, dates, text or files. "
                 "To finish: complete_work_item or status done/cancelled; the title is "
@@ -2567,6 +2570,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="list_work_items",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -2667,6 +2671,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="get_work_item",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -2703,6 +2708,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="claim_work_item",
+            effects=Effects.ASKS,
             description=(
                 "Atomically CLAIM an open work item before working on it: one agent "
                 "wins. A failed claim means it is taken - pick another. On an item "
@@ -2720,6 +2726,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="complete_work_item",
+            effects=Effects.CHANGES,
             description=(
                 "Complete a work item (terminal): this or update_work_item's status "
                 "is the ONLY way to finish one, never a title rename. Record what "
@@ -2754,6 +2761,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="delegate_to_assignment",
+            effects=Effects.ASKS,
             description=(
                 "Start a tracked run of one assignment with your task and files "
                 "as input: own status, retries, completion, a run id to follow."
@@ -2775,6 +2783,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="list_programs",
+            effects=Effects.READ,
             description=(
                 "List programs: a work item keyed program:NAME is a root (payload.program: "
                 "owner, target_date, exit_criterion, next_owed_to_user); children (keys "
@@ -2792,6 +2801,7 @@ def build_work_item_tools(
         ),
         ToolDefinition(
             name="get_program_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(

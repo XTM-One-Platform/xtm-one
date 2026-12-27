@@ -54,6 +54,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +353,7 @@ _REFS = {
 DEFINITIONS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="list_improvements",
+        effects=Effects.READ,
         source=_SOURCE,
         description=(
             "List improvement proposals: their type, target, status, the verdict of the experiment they "
@@ -371,6 +373,7 @@ DEFINITIONS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="propose_improvement",
+        effects=Effects.PRODUCES,
         source=_SOURCE,
         description=(
             "File an unmeasured improvement proposal for the target's managers to approve: the change "

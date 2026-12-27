@@ -47,6 +47,7 @@ from app.integrations.connectivity import ProbeContext, ProbeResult, register_co
 from app.integrations.http import bearer_auth_headers, safe_request
 from app.services.email_signatures import EmailSignature, SignatureUnavailableError, register_signature_source
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -421,6 +422,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="get_letsignit_signature",
+            effects=Effects.READ,
             description=(
                 "Read the email signature Letsignit composes for a person now (their highest-priority "
                 "signature with the current banner), and its variant for replies when there is one. "
@@ -442,6 +444,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_letsignit_user",
+            effects=Effects.READ,
             description=(
                 "Read a Letsignit user by email: type, roles, subsidiary, and the variables their "
                 "signature is composed from (name, job title, phones, address, custom variables). "
@@ -453,6 +456,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_letsignit_user",
+            effects=Effects.ADDS,
             description=(
                 "Add a person to Letsignit (a user the directory sync did not bring), with the variables "
                 "their signature is composed from. Refused when a user with that email exists: use "
@@ -469,6 +473,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_letsignit_user_variables",
+            effects=Effects.CHANGES,
             description=(
                 "Set signature variables of a Letsignit user (job title, phone, address, custom "
                 "variables...). Only the variables given change; their signature shows the new values "
@@ -485,6 +490,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_letsignit_user",
+            effects=Effects.DELETES,
             description=(
                 "Delete a Letsignit user: they no longer get a signature from Letsignit. Permanent, "
                 "cannot be undone (create_letsignit_user adds them again, without their history)."

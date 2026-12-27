@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -515,6 +516,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
     definitions = [
         ToolDefinition(
             name=LIST_TOOL,
+            effects=Effects.READ,
             description=(
                 "Risks people accepted (ledger), first to end first: what, where, whose words, until when. Precedents "
                 "to read before asking a person. hidden: entries of cases you do not see."
@@ -537,6 +539,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         ),
         ToolDefinition(
             name=GET_TOOL,
+            effects=Effects.READ,
             description="One accepted risk whole: what it covers where, the person's words, case, history, signals held.",
             input_schema={
                 "type": "object",
@@ -547,6 +550,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         ),
         ToolDefinition(
             name=RECORD_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Record a risk a person accepted outside a case, from their answered decision; administrators only. On "
                 "a case, use update_ctem_case. A product or a finding covers its future flaws too."
@@ -570,6 +574,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         ),
         ToolDefinition(
             name=UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Correct or end an accepted risk. Alone, with your reason: end, remove, an earlier date, the owner. "
                 "add, a later date or no end date need decision_item_id, a person's answered accept. Ending reopens "
