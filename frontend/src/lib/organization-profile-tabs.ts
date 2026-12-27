@@ -43,9 +43,13 @@ export const CASES_RESPONSE_PATH = `${CASES_CONFIGURATION_PATH}/response`;
  */
 export const RISK_TAB_CARDS = ["risk_appetite"] as const satisfies readonly ProfileCard[];
 
-/** The link to the Accepted risks card (#5511): no profile field since #6744, the card reads the ledger. */
+/** CTEM > Cases > Accepted risks (#6744), and the `?card=` of the card it replaced: a link kept from it opens the page. */
+export const ACCEPTED_RISKS_PATH = "/ctem/cases/accepted-risks";
 export const ACCEPTED_RISKS_CARD = "accepted_risks";
-export const ACCEPTED_RISKS_PATH = `${CASES_VALIDATION_RISK_PATH}?card=${ACCEPTED_RISKS_CARD}`;
+
+export function acceptedRiskPath(id: string): string {
+  return `${ACCEPTED_RISKS_PATH}/${encodeURIComponent(id)}`;
+}
 
 /**
  * The cards of the Response tab of CTEM > Cases > Configuration (#5151, #5258): the ticket behaviours, one per team

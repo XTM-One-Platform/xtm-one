@@ -39,3 +39,8 @@ export function acceptsRisk(key: string | null | undefined, label?: string | nul
 export function isRemediationDecision(correlationKey: string | null | undefined): boolean {
   return (correlationKey ?? "").startsWith("ctem:remediation:");
 }
+
+/** The case a remediation decision is about, from its key; null when the key names none. */
+export function remediationCaseId(correlationKey: string | null | undefined): string | null {
+  return (correlationKey ?? "").match(/^ctem:remediation:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i)?.[1] ?? null;
+}

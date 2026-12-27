@@ -99,8 +99,8 @@ describe("organization profile tabs", () => {
     expect(profileFieldHref("primary_assets")).toBe("/ctem/inventory/business?card=primary_assets");
     // The technology and exposure cards live on CTEM > Inventory (#1178).
     expect(profileFieldHref("prioritization_policy")).toBe("/ctem/cases/configuration?card=prioritization_policy");
-    // The accepted risks are no profile field (#6744): their card keeps its link.
-    expect(ACCEPTED_RISKS_PATH).toBe("/ctem/cases/configuration/validation-risk?card=accepted_risks");
+    // The accepted risks are no profile field (#6744): they have their own page.
+    expect(ACCEPTED_RISKS_PATH).toBe("/ctem/cases/accepted-risks");
     expect(profileFieldHref("assets_exposure")).toBe("/ctem/inventory?card=assets_exposure");
     expect(profileFieldHref("software")).toBe("/ctem/inventory/software?card=software");
     expect(profileFieldHref("tracked_organizations")).toBe("/ctem/inventory/business?card=tracked_organizations");

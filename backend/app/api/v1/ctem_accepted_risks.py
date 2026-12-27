@@ -47,6 +47,15 @@ class CoveredItem(BaseModel):
     places: list[str] = Field(default_factory=list, max_length=2000)
 
 
+class RemovedItem(BaseModel):
+    """What it no longer covers: only *what* is everywhere, only *places* is every flaw there."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    what: list[str] = Field(default_factory=list, max_length=500)
+    places: list[str] = Field(default_factory=list, max_length=2000)
+
+
 class RiskChange(BaseModel):
     """A field left out is kept."""
 
@@ -59,6 +68,9 @@ class RiskChange(BaseModel):
     #: The person says it has no end date; never with ``expires_at``.
     no_end_date: bool = False
     covers: list[CoveredItem] | None = Field(default=None, min_length=1, max_length=200)
+    #: Instead of ``covers``: what to take out of it and what to add, the rest kept as it is.
+    remove: RemovedItem | None = None
+    add: list[CoveredItem] = Field(default_factory=list, max_length=200)
     end: bool = False
 
 
@@ -158,14 +170,26 @@ def _items(covers: list[CoveredItem] | None) -> tuple[ledger.Item, ...] | None:
     return tuple(ledger.named_item(what, [] if i.everywhere else i.places) for i in covers for what in i.what)
 
 
-def _change(body: RiskChange) -> edits.Change:
+def _changed_items(entry: CtemAcceptedRisk, body: RiskChange) -> tuple[ledger.Item, ...] | None:
+    if body.covers is not None or not (body.remove or body.add):
+        return _items(body.covers)
+    held = tuple(ledger.item_of(raw) for raw in entry.covers or [])
+    if body.remove and (body.remove.what or body.remove.places):
+        try:
+            held = edits.without(held, body.remove.what, body.remove.places)
+        except edits.RiskChangeError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+    return (*held, *(_items(body.add) or ()))
+
+
+def _change(entry: CtemAcceptedRisk, body: RiskChange) -> edits.Change:
     owned = body.owner_user_id is not None or body.owner_group_id is not None
     return edits.Change(
         reason=body.reason,
         owner=(body.owner_user_id, None if body.owner_user_id else body.owner_group_id, "") if owned else None,
         expires_at=rules.as_utc(body.expires_at),
         no_end_date=body.no_end_date,
-        items=_items(body.covers),
+        items=_changed_items(entry, body),
         end=body.end,
     )
 
@@ -388,7 +412,7 @@ async def read_impact(
 ) -> ImpactResponse:
     """What a change will do; nothing is written."""
     entry = await _found(db, risk_id, user)
-    change = _change(body)
+    change = _change(entry, body)
     try:
         edits.check(entry, change, revision=None, now=datetime.now(UTC))
     except edits.RiskChangeError as exc:
@@ -449,7 +473,7 @@ async def change_accepted_risk(
 ) -> dict[str, Any]:
     """Correct or end an accepted risk: 422 when it is refused, 409 when it changed since it was read."""
     entry = await _found(db, risk_id, user, lock=True)
-    read = await _change_entry(db, user, entry, _change(body), why=body.why, revision=body.revision)
+    read = await _change_entry(db, user, entry, _change(entry, body), why=body.why, revision=body.revision)
     await db.refresh(entry)
     return {**await _answer(db, entry, user), "impact": _impact(read).model_dump()}
 

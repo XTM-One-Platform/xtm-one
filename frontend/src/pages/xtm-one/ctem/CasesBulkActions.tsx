@@ -19,6 +19,7 @@
  * A person without the CTEM decide right (a CTEM viewer) gets none of them (#5130).
  */
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Icon, Textarea } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { TOOLBAR_CONTROL_HEIGHT } from "@/components/ui/data-table";
@@ -41,6 +42,7 @@ import {
 } from "@/hooks/api/useCtemCasesApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useFormatter } from "@/i18n";
+import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
 import type { Group, UserDirectoryItem } from "@/types";
 import { acceptanceMaxDay } from "./case-acceptance";
 import { BULK_CASE_ACTIONS, caseActionDef, type CaseActionId } from "./case-actions";
@@ -80,7 +82,7 @@ const OPTION_CLASS =
  * Teams come first, then people, each under its labelled group (UX r1 B1 on #5250: the few
  * teams stay visible above a long people list); every cut name carries its tooltip (B2).
  */
-function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
+export function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
   const { data: people } = useUserDirectory(query);
@@ -186,6 +188,7 @@ export function useCaseActionDialogs({
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
+  const navigate = useNavigate();
   const { data: me } = useMe();
   const bulk = useBulkUpdateCtemCases();
   const merge = useMergeCtemCases();
@@ -212,7 +215,12 @@ export function useCaseActionDialogs({
   // none, so it gets the same lines as an error toast and keeps the selection.
   const report = (result: CtemCaseBulkResult, fromDialog = true) => {
     if (result.failed.length === 0) {
-      toast({ title: t_i18n("{count, plural, one {# case updated} other {# cases updated}}", { count: result.updated.length }), variant: "success" });
+      toast({
+        title: t_i18n("{count, plural, one {# case updated} other {# cases updated}}", { count: result.updated.length }),
+        // An acceptance is found again in the ledger (#6744).
+        action: fromDialog && dialog === "accept" ? { label: t_i18n("Open the accepted risks"), onClick: () => navigate(ACCEPTED_RISKS_PATH) } : undefined,
+        variant: "success",
+      });
       setDialog(null);
       onDone();
       return;

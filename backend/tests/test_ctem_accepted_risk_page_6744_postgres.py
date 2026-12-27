@@ -166,6 +166,20 @@ def test_a_change_of_several_is_one_change(change: dict[str, Any]) -> None:
         api.BulkChange(ids=[uuid.uuid4()], **change)
 
 
+async def test_what_it_covers_narrows_and_widens_with_the_rest_kept(world: Any, page: _Page) -> None:
+    entry = await _direct(world, ledger.named_item(A, ["srv-a", "lap-b"]))
+    taken = api.RiskChangeRequest(remove=api.RemovedItem(places=["lap-b"]), why="replaced")
+    added = api.RiskChangeRequest(add=[api.CoveredItem(what=[B], places=["lap-c"])], why="same reason")
+    assert not (await page.call(api.read_impact, entry, taken)).widens
+    assert (await page.call(api.read_impact, entry, added)).widens
+    for body in (taken, added):
+        one = await page.call(api.change_accepted_risk, entry, body)
+    assert one["cves"] == sorted([A, B]) and set(one["covers"]["names"]) == {"srv-a", "lap-c"}
+    with pytest.raises(HTTPException) as refused:
+        await page.call(api.read_impact, entry, api.RiskChange(remove=api.RemovedItem(what=["CVE-1999-0001"])))
+    assert refused.value.status_code == 422
+
+
 async def test_a_stale_read_saves_nothing(world: Any, page: _Page) -> None:
     entry = await _direct(world, ledger.named_item(A, ["srv-a"]))
     body = api.RiskChangeRequest(reason="new words", why="x", revision="earlier")

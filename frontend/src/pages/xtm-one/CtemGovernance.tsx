@@ -11,7 +11,7 @@
  * missing value draws the dashed not-configured state with one way to fill it.
  */
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -29,7 +29,7 @@ import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api
 import { useFormatter } from "@/i18n";
 import { CTEM_BAND_CONFIG, CTEM_PRODUCT_INFO } from "@/lib/constants";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
-import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
+import { ACCEPTED_RISKS_PATH, acceptedRiskPath } from "@/lib/organization-profile-tabs";
 import { safeExternalUrl } from "@/lib/utils";
 import type { CtemVertical } from "@/types";
 import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
@@ -149,7 +149,7 @@ function PostureVsTarget({
 }
 
 /** The accepted risks on one strip, by days until expiry; the expired ones first, in red. */
-function RiskStrip({ risks }: { risks: RiskOnStrip[] }) {
+function RiskStrip({ risks }: { risks: (RiskOnStrip & { id: string })[] }) {
   const { t_i18n } = useFormatter();
   const roving = useRovingMarks(risks.length);
   const dayLabel = (r: RiskOnStrip) =>
@@ -192,11 +192,14 @@ function RiskStrip({ risks }: { risks: RiskOnStrip[] }) {
       <ul className="space-y-1.5" data-testid="ctem-governance-risk-list">
         {risks.slice(0, 5).map((r, i) => (
           <li key={`${r.subject}-${i}`} className="flex items-baseline justify-between gap-3 content-compact">
-            <span className="truncate font-medium" title={r.subject}>{r.subject}</span>
+            <Link to={acceptedRiskPath(r.id)} className="truncate font-medium text-accent hover:underline" title={r.subject}>{r.subject}</Link>
             <span className={r.expired ? "shrink-0 text-feedback-error-primary" : "shrink-0 text-default-secondary"}>{dayLabel(r)}</span>
           </li>
         ))}
       </ul>
+      <Link to={ACCEPTED_RISKS_PATH} className="inline-block content-compact text-accent hover:underline" data-testid="ctem-governance-open-risks">
+        {t_i18n("Open the accepted risks")}
+      </Link>
     </div>
   );
 }
@@ -347,7 +350,7 @@ export default function CtemGovernance() {
   const days = history.map((h) => ({ label: formatTrendDay(intl, h.date), score: h.posture_score }));
   const recordedDays = days.filter((d) => d.score != null).length;
   const risks = risksByExpiry(
-    (acceptedRisks.data?.items ?? []).map((risk) => ({ subject: risk.title, owner: risk.owner?.name ?? "", expires_on: risk.expires_at ?? "" })),
+    (acceptedRisks.data?.items ?? []).map((risk) => ({ id: risk.id, subject: risk.title, owner: risk.owner?.name ?? "", expires_on: risk.expires_at ?? "" })),
     today,
   );
   const crq = posture?.products?.opencrq;

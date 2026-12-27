@@ -23,6 +23,7 @@ import {
   addCaseSavedView,
   applyCaseView,
   caseViewQuery,
+  keptParam,
   readCaseSavedViews,
   removeCaseSavedView,
   type CaseSavedView,
@@ -31,32 +32,37 @@ import {
 /** The pill's glyph, from the design system. */
 const ViewsGlyph = ({ className }: { className?: string }) => <Icon name="eye" size={16} className={className ?? "size-3"} />;
 
-function loadViews(): CaseSavedView[] {
+function loadViews(storageKey: string): CaseSavedView[] {
   try {
-    return readCaseSavedViews(window.localStorage.getItem(CASE_SAVED_VIEWS_STORAGE_KEY));
+    return readCaseSavedViews(window.localStorage.getItem(storageKey));
   } catch {
     return [];
   }
 }
 
-function storeViews(views: CaseSavedView[]) {
+function storeViews(storageKey: string, views: CaseSavedView[]) {
   try {
-    window.localStorage.setItem(CASE_SAVED_VIEWS_STORAGE_KEY, JSON.stringify(views));
+    window.localStorage.setItem(storageKey, JSON.stringify(views));
   } catch {
     // Storage full or disabled: the views stay for this page only.
   }
 }
 
 export function CasesViewsPill() {
+  return <ListViewsPill storageKey={CASE_SAVED_VIEWS_STORAGE_KEY} keeps={keptParam} pageParam="c_page" testId="ctem-cases-view" />;
+}
+
+/** The pill of any list whose state is in the URL: `keeps` names the parameters a view holds, `pageParam` the page number it resets. */
+export function ListViewsPill({ storageKey, keeps, pageParam, testId }: { storageKey: string; keeps: (key: string) => boolean; pageParam: string; testId: string }) {
   const { t_i18n } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [open, setOpen] = useState(false);
-  const [views, setViews] = useState<CaseSavedView[]>(loadViews);
+  const [views, setViews] = useState<CaseSavedView[]>(() => loadViews(storageKey));
   const [name, setName] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   useFilterPopover(ref, open, setOpen);
 
-  const query = caseViewQuery(searchParams);
+  const query = caseViewQuery(searchParams, keeps);
   const active = activeCaseView(views, query);
   const label = t_i18n("Views");
   // Under 1280 px an active view is the glyph and an accent dot, its name in the
@@ -67,7 +73,7 @@ export function CasesViewsPill() {
   const pillText = active ? t_i18n("View: {name}", { name: active.name }) : label;
   const update = (next: CaseSavedView[]) => {
     setViews(next);
-    storeViews(next);
+    storeViews(storageKey, next);
   };
   const save = () => {
     if (!name.trim()) return;
@@ -76,17 +82,17 @@ export function CasesViewsPill() {
   };
 
   return (
-    <div ref={ref} className="relative" data-testid="ctem-cases-views">
+    <div ref={ref} className="relative" data-testid={`${testId}s`}>
       <FilterPillTrigger
         icon={ViewsGlyph}
         label={
           active ? (
             <>
-              <span className="inline-flex items-center min-[1280px]:hidden" data-testid="ctem-cases-view-pill-dot">
+              <span className="inline-flex items-center min-[1280px]:hidden" data-testid={`${testId}-pill-dot`}>
                 <span className="size-1.5 rounded-full bg-accent" aria-hidden />
                 <span className="sr-only">{pillText}</span>
               </span>
-              <span className="hidden max-w-28 truncate min-[1280px]:inline min-[1728px]:hidden" data-testid="ctem-cases-view-pill-short">
+              <span className="hidden max-w-28 truncate min-[1280px]:inline min-[1728px]:hidden" data-testid={`${testId}-pill-short`}>
                 {active.name}
               </span>
               <span className="hidden max-w-48 truncate min-[1728px]:inline">{pillText}</span>
@@ -113,10 +119,10 @@ export function CasesViewsPill() {
                 <li key={v.id} className="flex items-center gap-1">
                   <button
                     type="button"
-                    data-testid="ctem-cases-view"
+                    data-testid={testId}
                     aria-current={v.id === active?.id ? "true" : undefined}
                     onClick={() => {
-                      setSearchParams(applyCaseView(searchParams, v.query), { replace: true });
+                      setSearchParams(applyCaseView(searchParams, v.query, keeps, pageParam), { replace: true });
                       setOpen(false);
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2.5 py-1.5 text-left content-compact hover:bg-elevation-hover"
@@ -144,9 +150,9 @@ export function CasesViewsPill() {
               aria-label={t_i18n("Name of the view")}
               placeholder={t_i18n("Name of the view")}
               onChange={(e) => setName(e.target.value)}
-              data-testid="ctem-cases-view-name"
+              data-testid={`${testId}-name`}
             />
-            <Button type="submit" variant="outline" className="shrink-0" disabled={!name.trim()} data-testid="ctem-cases-view-save">
+            <Button type="submit" variant="outline" className="shrink-0" disabled={!name.trim()} data-testid={`${testId}-save`}>
               {t_i18n("Save view")}
             </Button>
           </form>

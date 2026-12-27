@@ -57,9 +57,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * first). A risk with no date or an unreadable one is left out, never placed
  * at a guessed day.
  */
-export function risksByExpiry(risks: readonly AcceptedRiskLike[], today: Date): RiskOnStrip[] {
+export function risksByExpiry<T extends AcceptedRiskLike>(risks: readonly T[], today: Date): (T & RiskOnStrip)[] {
   const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  const placed: RiskOnStrip[] = [];
+  const placed: (T & RiskOnStrip)[] = [];
   for (const risk of risks) {
     if (!risk.subject.trim()) continue;
     const at = Date.parse(`${risk.expires_on.slice(0, 10)}T00:00:00Z`);

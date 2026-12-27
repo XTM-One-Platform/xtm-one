@@ -26,25 +26,25 @@ const CASE_SAVED_VIEW_NAME_MAX = 60;
  * The parameters a view keeps: the state tab and the table's own (`c_`), the page number aside,
  * and never the hidden demo route (`c_demo`, #3549): no saved view carries a demo state.
  */
-function keptParam(key: string): boolean {
+export function keptParam(key: string): boolean {
   return key === "state" || (key.startsWith("c_") && key !== "c_page" && key !== CASES_DEMO_PARAM);
 }
 
-/** The parameters a view replaces when it opens: its own, and the page number (back to page 1). */
-function listParam(key: string): boolean {
-  return keptParam(key) || key === "c_page";
-}
-
 /** The query of the list as shown, kept parameters only, in a stable order. */
-export function caseViewQuery(params: URLSearchParams): string {
-  const kept = [...params.entries()].filter(([key]) => keptParam(key));
+export function caseViewQuery(params: URLSearchParams, keeps: (key: string) => boolean = keptParam): string {
+  const kept = [...params.entries()].filter(([key]) => keeps(key));
   kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return new URLSearchParams(kept).toString();
 }
 
-/** The URL parameters a view opens: the current ones without the list's, then the view's. */
-export function applyCaseView(current: URLSearchParams, query: string): URLSearchParams {
-  const next = new URLSearchParams([...current.entries()].filter(([key]) => !listParam(key)));
+/** The URL parameters a view opens: the current ones without the list's (its page number too: back to page 1), then the view's. */
+export function applyCaseView(
+  current: URLSearchParams,
+  query: string,
+  keeps: (key: string) => boolean = keptParam,
+  pageParam = "c_page",
+): URLSearchParams {
+  const next = new URLSearchParams([...current.entries()].filter(([key]) => !keeps(key) && key !== pageParam));
   for (const [key, value] of new URLSearchParams(query)) next.append(key, value);
   return next;
 }
