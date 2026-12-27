@@ -6173,6 +6173,7 @@ async def run_agent_chat(
                 _consult_sem = asyncio.Semaphore(max(1, _app_settings.max_concurrent_sub_agent_tasks_per_run))
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
+                from app.core.failures import failure
                 from app.services.consult_partner_tasks import ConsultPartnerTasks
                 from app.services.consult_watchdog import (
                     ConsultBudgetCutError,
@@ -6678,7 +6679,7 @@ async def run_agent_chat(
                                         consult_db,
                                         _consult_run_id,
                                         "failed",
-                                        error=str(e)[:TRUNCATE_ERROR],
+                                        error=failure(str(e)[:TRUNCATE_ERROR], e),
                                         messages=_consult_msgs or None,
                                     )
                                 except Exception as _ur_err:
@@ -6697,7 +6698,7 @@ async def run_agent_chat(
                                     target_agent_id=_target_id,
                                     description=question[:TRUNCATE_QUESTION],
                                     status="failed",
-                                    error=str(e)[:TRUNCATE_ERROR],
+                                    error=failure(str(e)[:TRUNCATE_ERROR], e),
                                     conversation_id=_consult_conversation_id,
                                     duration_ms=elapsed,
                                     metadata={

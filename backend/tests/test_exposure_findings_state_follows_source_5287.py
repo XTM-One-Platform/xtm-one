@@ -33,7 +33,7 @@ class _Db:
 
     async def execute(self, statement: Any) -> Any:
         self.statements.append(statement)
-        return type("R", (), {"rowcount": 1})()
+        return type("R", (), {"rowcount": 1, "all": lambda _self: []})()
 
 
 def _sql(statement: Any) -> str:
@@ -69,7 +69,7 @@ async def _record(db: _Db, monkeypatch: Any, **kwargs: Any) -> ef.RecordResult:
 async def test_a_finding_reported_again_is_open_again_with_its_fixed_date_cleared(monkeypatch: Any) -> None:
     db = _Db()
     await _record(db, monkeypatch, rows={"srv-1": [_row("CVE-2026-0001")]})
-    stmt = db.statements[0]
+    stmt = db.statements[1]  # after the read of the asset's stored issues (#6859)
     upsert = _shape(stmt)
     assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding DO UPDATE" in upsert
     conflict_set = upsert.split("DO UPDATE SET", 1)[1]
@@ -86,7 +86,7 @@ async def test_a_finding_reported_again_is_open_again_with_its_fixed_date_cleare
 async def test_a_complete_read_fixes_the_findings_it_no_longer_lists(monkeypatch: Any) -> None:
     db = _Db()
     result = await _record(db, monkeypatch, rows={"srv-1": [_row("CVE-2026-0001")]})
-    close = _sql(db.statements[1])
+    close = _sql(db.statements[2])
     assert close.startswith("UPDATE exposure_findings SET state='fixed', fixed_at=")
     assert "exposure_findings.state = 'open'" in close
     assert "exposure_findings.asset_key = 'srv-1'" in close

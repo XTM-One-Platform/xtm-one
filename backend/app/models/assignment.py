@@ -34,10 +34,11 @@ from sqlalchemy import (
 )
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.database import Base
+from app.core.failures import is_interruption
 from app.core.security_options import security_option
 
 #: The ``trigger_config`` key an integration-event trigger names its event in.
@@ -729,6 +730,11 @@ class AssignmentRun(Base):
 
     # Error details (if failed)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Whether the platform wrote ``error`` because it ended the run itself (a
+    # rollout, a restart, a worker lost, a caller gone first). Set with the
+    # error, from the kind it carries (``_mark_interruption``), and read by
+    # ``run_outcome``: such a run is no failure of its agent.
+    interrupted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     # --- Structured failure attribution ---
     # ``error`` is the free text a human reads; these two are what a query
@@ -827,6 +833,12 @@ class AssignmentRun(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+    @validates("error")
+    def _mark_interruption(self, _key: str, error: str | None) -> str | None:
+        """``interrupted`` follows every error written, so a later failure never keeps an earlier mark."""
+        self.interrupted = is_interruption(error)
+        return error
 
 
 class AssignmentRunConversationNotice(Base):

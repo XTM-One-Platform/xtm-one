@@ -108,7 +108,7 @@ async def test_scanner_findings_reach_opencti_and_opencrq_and_the_loop_counts_gi
         assert sorted((r["source_provider"], r["finding_key"]) for r in stored) == [
             ("defender", "CVE-2026-2222"),
             ("github", "CVE-2026-1111"),
-            ("github", "code:lodash@package-lock.json"),
+            ("github", "code:GHSA-jfh8-c2jp-5v3q/lodash@package-lock.json"),
         ]
         assert await ef.open_by_provider(db, org.id) == {"github": 2, "defender": 1}
 

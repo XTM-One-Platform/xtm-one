@@ -259,7 +259,13 @@ def test_only_a_missing_credential_pauses_and_only_what_passes_is_tried_again(ki
     error = FailureText("any words", kind)
     assert osync._pausing(error) is (kind is FailureKind.NO_CREDENTIAL)
     assert osync.is_transient(error) is (kind in PASSING)
-    waits = {FailureKind.REFUSED, FailureKind.CREDENTIAL_REFUSED, FailureKind.SERVER_ERROR, FailureKind.NO_CREDENTIAL}
+    waits = {
+        FailureKind.REFUSED,
+        FailureKind.CREDENTIAL_REFUSED,
+        FailureKind.SERVER_ERROR,
+        FailureKind.NO_CREDENTIAL,
+        FailureKind.INTERRUPTED,
+    }
     assert (kind in PASSING) is (kind not in waits)
 
 
