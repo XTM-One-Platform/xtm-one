@@ -33,9 +33,10 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy import func, select
@@ -57,7 +58,8 @@ PAGE_SIZE = 5000
 _SLOT_KEY = "ctem:inventory-staleness:pass"
 _LAST_KEY = "ctem:inventory-staleness:last"
 _SLOT_SECONDS = 24 * 3600
-#: #3578: where a run cut by its deadline stops (organization, ``at``, last record id, counts so far).
+#: #3578: where a run cut by its deadline stops (organization, ``at``, last record id, counts so far); #6834: and,
+#: once the inventory is read, where its final part is (``final``: the ended steps, the position of the current one).
 _CURSOR_KEY = "ctem:inventory-staleness:cursor"
 #: Records recorded and committed together; the deadline is checked between two batches.
 BATCH_SIZE = 100
@@ -325,21 +327,44 @@ def _past(deadline: float | None) -> bool:
     return deadline is not None and _clock() >= deadline
 
 
+def _final_part(value: Any) -> dict[str, Any] | None:
+    """The ``final`` of a cursor (#6834), checked, or ``None`` when it has none; raises on an unreadable one."""
+    if value is None:
+        return None
+    position = value["position"]
+    if position is not None:
+        position = {"after": str(uuid.UUID(position["after"])), "counts": dict(position["counts"])}
+    return {
+        "inventory_read": bool(value["inventory_read"]),
+        "truncated": int(value["truncated"]),
+        "results": dict(value["results"]),
+        "position": position,
+    }
+
+
 def _resumed_from(resume: Any, organization_id: uuid.UUID) -> dict[str, Any] | None:
-    """The cursor *resume* as typed values, or ``None`` when absent, unreadable or of another organization."""
+    """The cursor *resume* as typed values, or ``None`` when absent, unreadable or of another organization.
+
+    Only a cursor in the final part (#6834) may have no last record: path 6 excluded, or an empty inventory.
+    """
     if not isinstance(resume, dict) or resume.get("organization_id") != str(organization_id):
         return None
     try:
+        final = _final_part(resume.get("final"))
         at = datetime.fromisoformat(str(resume["at"]))
-        after = uuid.UUID(str(resume["after"]))
+        after = None if final is not None and resume["after"] is None else uuid.UUID(str(resume["after"]))
         counts = {key: int(resume["counts"].get(key, 0)) for key in _COUNT_KEYS}
+        inputs = resume.get("inputs")
+        if final is not None and not {"stale_after_days", "failed_syncs"} <= set(inputs or ()):
+            return None
         return {
             "at": at,
             "after": after,
             "counts": counts,
             "recorded": int(resume.get("recorded", 0)),
             "resumed": int(resume.get("resumed", 0)),
-            "inputs": resume.get("inputs"),
+            "inputs": inputs,
+            "final": final,
         }
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
@@ -375,6 +400,9 @@ async def evaluate(
     ``time.monotonic()`` value) the evaluation stops at the first batch past it and answers ``complete``
     False; *resume*, the cursor a cut run kept, makes the next run go on from there with the same ``at``
     and counts. Without a deadline the whole inventory is evaluated.
+
+    #6834: the final part (:func:`_coverage_passes`) honours the same deadline and keeps its position in the
+    same cursor, under ``final``.
     """
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
     from app.services.ctem_signal_sources import excluded_for, is_excluded
@@ -382,32 +410,48 @@ async def evaluate(
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
     started = _resumed_from(resume, organization_id)
-    at: datetime = started["at"] if started else (now or datetime.now(UTC))
-    if is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND):
-        # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it,
-        # nor the #4216 re-scope of the blind_spot cases that coverage raises.
-        return {
-            "at": at.isoformat(),
-            "stale_after_days": stale_days,
-            "recorded": 0,
-            "skipped": "excluded",
-            "complete": True,
-            **await _coverage_passes(
-                db, organization_id=organization_id, profile=profile, stale_days=stale_days, at=at
-            ),
-        }
-    syncs = await _read_syncs(db)
-    inputs = _inputs(stale_days, syncs)
-    if started and started["inputs"] != inputs:
-        # The threshold, the syncs or the failed syncs changed since the cut: restart from the first record.
+    # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it, nor the #4216
+    # re-scope of the blind_spot cases that coverage raises: only the inventory read is left out.
+    excluded = is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND)
+    final: dict[str, Any] | None = started["final"] if started else None
+    syncs: list[Any] = []
+    if started and final is not None:
+        # #6834: the final part uses the threshold alone, so a sync that failed or recovered since never sends it
+        # back to the first record. Path 6 included again after an evaluation that left the inventory out does.
+        inputs = started["inputs"]
+        if inputs["stale_after_days"] != stale_days or not (final["inventory_read"] or excluded):
+            started = final = None
+    if final is None and excluded:
         started = None
-        at = now or datetime.now(UTC)
+        inputs = {"stale_after_days": stale_days, "failed_syncs": []}
+    elif final is None:
+        syncs = await _read_syncs(db)
+        inputs = _inputs(stale_days, syncs)
+        if started and started["inputs"] != inputs:
+            # The threshold, the syncs or the failed syncs changed since the cut: restart from the first record.
+            started = None
+    at: datetime = started["at"] if started else (now or datetime.now(UTC))
     counts: dict[str, int] = dict(started["counts"]) if started else dict.fromkeys(_COUNT_KEYS, 0)
     recorded: int = started["recorded"] if started else 0
     after: uuid.UUID | None = started["after"] if started else None
     resumed: int = started["resumed"] + 1 if started else 0
-    complete = False
-    while True:
+
+    async def _keep_position(final_part: dict[str, Any] | None = None) -> None:
+        await _save_cursor(
+            {
+                "organization_id": str(organization_id),
+                "at": at.isoformat(),
+                "after": str(after) if after is not None else None,
+                "counts": counts,
+                "recorded": recorded,
+                "resumed": resumed,
+                "inputs": inputs,
+                **({"final": final_part} if final_part is not None else {}),
+            }
+        )
+
+    complete = excluded or final is not None
+    while not complete:
         if counts["evaluated"] >= MAX_RECORDS:
             complete = True
             break
@@ -459,17 +503,7 @@ async def evaluate(
             after = batch[-1].id
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
-            await _save_cursor(
-                {
-                    "organization_id": str(organization_id),
-                    "at": at.isoformat(),
-                    "after": str(after),
-                    "counts": counts,
-                    "recorded": recorded,
-                    "resumed": resumed,
-                    "inputs": inputs,
-                }
-            )
+            await _keep_position()
             if start + BATCH_SIZE < len(page) and _past(deadline):
                 stopped = True
                 break
@@ -481,52 +515,117 @@ async def evaluate(
     out: dict[str, Any] = {
         "at": at.isoformat(),
         "stale_after_days": stale_days,
-        "recorded": recorded,
-        **counts,
-        "failed_syncs": sum(1 for s in syncs if _failed(s)),
+        "recorded": 0 if excluded else recorded,
+        **({"skipped": "excluded"} if excluded else {**counts, "failed_syncs": len(inputs["failed_syncs"])}),
         "complete": complete,
         "resumed": resumed,
     }
-    if complete:
-        out["truncated"] = max(0, await _count(db, organization_id) - counts["evaluated"])
-        # #3927 slice 4b: once the inventory was read whole, its devices no EDR sensor reports (path 12).
-        out.update(
-            await _coverage_passes(db, organization_id=organization_id, profile=profile, stale_days=stale_days, at=at)
+    if not complete:
+        return out
+    if final is None:
+        final = {"inventory_read": not excluded, "truncated": 0, "results": {}, "position": None}
+        if not excluded:
+            final["truncated"] = max(0, await _count(db, organization_id) - counts["evaluated"])
+        await _keep_position(final)
+    if not excluded:
+        out["truncated"] = final["truncated"]
+    kept = final
+
+    async def _reached(state: dict[str, Any]) -> None:
+        await _keep_position({**kept, **state})
+
+    # #3927 slice 4b: once the inventory was read whole, its devices no EDR sensor reports (path 12).
+    out.update(
+        await _coverage_passes(
+            db,
+            organization_id=organization_id,
+            profile=profile,
+            stale_days=stale_days,
+            at=at,
+            deadline=deadline,
+            resume=final,
+            keep=_reached,
         )
+    )
     return out
 
 
 async def _coverage_passes(
-    db: AsyncSession, *, organization_id: uuid.UUID, profile: Any, stale_days: int, at: datetime
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    profile: Any,
+    stale_days: int,
+    at: datetime,
+    deadline: float | None = None,
+    resume: dict[str, Any] | None = None,
+    keep: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Path 12's device coverage, the #4216 re-scope of the open blind_spot cases (EDR sensor or agent), their titles.
 
-    Run on both branches of :func:`evaluate`: path 6 excluded or the inventory read whole.
+    Run on both branches of :func:`evaluate`: path 6 excluded or the inventory read whole. #6834: the steps share
+    *deadline*; one that stops at it answers ``complete`` False and so does this. *keep* is given ``results`` (the
+    ended steps) and ``position`` (where the current one is) after each commit; *resume* is what it was last given.
     """
     from app.services import ctem_case_rescope, ctem_sensor_coverage
 
-    coverage = await ctem_sensor_coverage.evaluate(
-        db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
+    results: dict[str, Any] = dict(resume["results"]) if resume else {}
+    position: dict[str, Any] | None = resume["position"] if resume else None
+
+    async def _reached(reached: dict[str, Any] | None) -> None:
+        if keep is not None:
+            await keep({"results": results, "position": reached})
+
+    steps: tuple[tuple[str, Callable[..., Awaitable[dict[str, Any]]]], ...] = (
+        ("sensor_coverage", partial(ctem_sensor_coverage.evaluate, profile=profile, stale_days=stale_days)),
+        ("blind_spot_rescope", partial(ctem_case_rescope.daily_blind_spot_pass, clock=_clock)),
+        ("coverage_cases", _settle_coverage_cases),
     )
-    rescoped = await ctem_case_rescope.daily_blind_spot_pass(db, organization_id=organization_id, now=at)
-    settled = await _settle_coverage_cases(db, organization_id=organization_id, at=at)
-    return {"sensor_coverage": coverage, "blind_spot_rescope": rescoped, "coverage_cases": settled}
+    for name, step in steps:
+        if name in results:
+            continue
+        out = await step(db, organization_id=organization_id, now=at, deadline=deadline, resume=position, keep=_reached)
+        if out.get("complete") is False:
+            return {**results, name: out, "complete": False}
+        results[name] = out
+        position = None
+        await _reached(None)
+    return {**results, "complete": True}
 
 
-async def _settle_coverage_cases(db: AsyncSession, *, organization_id: uuid.UUID, at: datetime) -> dict[str, Any]:
-    """#6682: the sensor-coverage cases settled and counted, with no new signal, committed here.
+async def _settle_coverage_cases(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    now: datetime,
+    deadline: float | None = None,
+    resume: dict[str, Any] | None = None,
+    keep: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
+    """#6682: the sensor-coverage cases settled and counted, with no new signal, committed here case by case (#6834).
 
     Only a joining or closing signal retitled them, so a case that counted signals kept its number. A failure is
     logged and answered, never raised into the evaluation: the next one settles them.
     """
     from app.services import ctem_case_loop, ctem_sensor_coverage
 
-    pending = ctem_case_loop.PendingEvents()
+    replaced = int(resume["counts"]["replaced"]) if resume else 0
     try:
-        replaced = await ctem_case_loop.settle_coverage_members(
-            db, organization_id=organization_id, provider=ctem_sensor_coverage.PROVIDER, events=pending, now=at
+        waiting = await ctem_case_loop.coverage_case_ids(
+            db,
+            organization_id=organization_id,
+            provider=ctem_sensor_coverage.PROVIDER,
+            after=uuid.UUID(resume["after"]) if resume else None,
         )
-        await db.commit()
+        for case_id in waiting:
+            if _past(deadline):
+                return {"replaced": replaced, "complete": False}
+            pending = ctem_case_loop.PendingEvents()
+            replaced += await ctem_case_loop.settle_coverage_member(db, case_id, events=pending, now=now)
+            await db.commit()
+            await ctem_case_loop.publish_pending(pending)
+            if keep is not None:
+                await keep({"after": str(case_id), "counts": {"replaced": replaced}})
     except Exception:
         logger.warning("CTEM coverage cases of %s not settled; the next pass retries", organization_id, exc_info=True)
         try:
@@ -534,7 +633,6 @@ async def _settle_coverage_cases(db: AsyncSession, *, organization_id: uuid.UUID
         except Exception:
             logger.debug("CTEM coverage cases: rollback after the failed pass failed too", exc_info=True)
         return {"failed": True}
-    await ctem_case_loop.publish_pending(pending)
     return {"replaced": replaced}
 
 
@@ -637,25 +735,28 @@ async def _run_due_pass(
 ) -> dict[str, Any]:
     """The evaluation once its slot is taken: evaluate (committed batch by batch), keep the outcome.
 
-    #3578: the daily slot stays taken only once the evaluation reached the end of the inventory. A run
-    stopped at its *deadline*, failed, or cancelled past its budget (``asyncio.CancelledError`` is a
-    ``BaseException``) gives the slot back, so the next tick goes on from the kept cursor instead of a
-    day with no evaluation. Without a deadline (the purge resync, ``run_ctem_pass``) the evaluation
-    starts from the first record and runs to the end.
+    #3578: the daily slot stays taken only once the evaluation reached the end of the inventory and of its
+    final part (#6834). A run stopped at its *deadline*, failed, or cancelled past its budget
+    (``asyncio.CancelledError`` is a ``BaseException``) gives the slot back, so the next tick goes on from
+    the kept cursor instead of a day with no evaluation. Without a deadline (the purge resync,
+    ``run_ctem_pass``) the evaluation starts from the first record and runs to the end.
     """
     completed = False
     try:
         resume = await _load_cursor() if deadline is not None else None
         result = await evaluate(db, organization_id=organization_id, profile=profile, deadline=deadline, resume=resume)
         await db.commit()
-        completed = bool(result.get("complete", True))
+        if result.get("complete", True):
+            # #6834: kept before the slot is, so a cancellation from here on never leaves a day with no outcome.
+            await _keep(result)
+            await _clear_cursor()
+            completed = True
     finally:
         if not completed:
             await release_pass_slot()
     if not completed:
         # Stopped at the deadline: the cursor stays for the next tick; the kept outcome is the last whole run's.
         return {**result, "deferred": True}
-    await _clear_cursor()
     result["code_repository_cases_closed"] = await close_observed_code_repositories(
         db, organization_id=organization_id, deadline=deadline
     )
