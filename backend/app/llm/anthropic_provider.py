@@ -757,6 +757,11 @@ class AnthropicProvider(BaseLLMProvider):
     # overrides for fallback calls that arrive with model=None.
     default_model = "claude-sonnet-5"
     model_id_prefixes = ("claude-",)
+    transport_errors = (anthropic.APIConnectionError,)
+    outage_error_codes = ("overloaded_error", "timeout_error")
+    # The request-wide PDF cap ("A maximum of 600 PDF pages may be provided"):
+    # the attachments of the conversation, not one file, are too large.
+    size_refusal_wordings = ("pdf pages may be provided",)
     context_window = 1_000_000
     max_output_tokens = 8_192
     # Anthropic has no hard tool-count limit; the constraint is context-window

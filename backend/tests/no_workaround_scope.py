@@ -404,6 +404,9 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
     "the names of the operating systems a device reports, written once: every system then follows one rule": {
         "services/inventory/systems.py": frozenset({"SYSTEMS"}),
     },
+    "parts of a model id, read only for an id the model catalog does not list: a fact it holds wins": {
+        "llm/router.py": frozenset({"_NON_CHAT_MODEL_MARKERS"}),
+    },
     "the syntax of a published format, protocol or command-line tool": {
         "core/index_maintenance.py": frozenset({"_CREATE_INDEX_RE"}),
         "integrations/ci_logs.py": frozenset({"_CUE", "_GIT_HEADER"}),

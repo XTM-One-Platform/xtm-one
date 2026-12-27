@@ -42,6 +42,7 @@ from datetime import UTC, datetime
 from functools import lru_cache, partial
 from typing import Any, ClassVar
 
+import httpx
 import openai
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,11 +83,12 @@ from app.llm.mistral_provider import MistralProvider
 from app.llm.model_capabilities import decline_fallback_models
 from app.llm.model_limits import resolve_provider_max_output_tokens
 from app.llm.ollama_provider import OllamaProvider
-from app.llm.openai_compat import gateway_upstream_refusal
+from app.llm.openai_compat import gateway_upstream_refusal, gateway_upstream_status
 from app.llm.openai_provider import OpenAIProvider
 from app.llm.openrouter_provider import OpenRouterProvider
 from app.llm.ovhcloud_ai_endpoints_provider import OVHcloudAIEndpointsProvider
 from app.llm.provider_access import (
+    NoProviderToCallError,
     ProviderNotUsableError,
     ProviderRouting,
     bind_acting_user,
@@ -97,14 +99,14 @@ from app.llm.provider_access import (
     provider_routing,
     usable_model_ids,
 )
-from app.llm.provider_errors import error_body, error_status
+from app.llm.provider_errors import error_body, error_status, quota_exceeded
 from app.llm.runway_provider import RunwayProvider
 from app.llm.seedance_provider import SeedanceProvider
 from app.llm.tei_embedding_provider import TEIEmbeddingProvider
 from app.llm.vertex_ai_provider import VertexAIProvider
 from app.llm.xai_provider import XAIProvider
 from app.models.llm_config import LLMProviderConfig
-from app.services.failure_causes import ACCOUNT_EXHAUSTED_KEYWORDS, exception_status_code
+from app.services.failure_causes import exception_status_code
 from app.services.vault import get_resolver, reveal_field, stored_reference_providers
 from app.tools.base import tool_retention_key
 
@@ -372,34 +374,6 @@ def _should_warn_fallback_model(model_id: str) -> bool:
         _warned_fallback_model.add(model_id)
         return True
 
-
-# Lowercased substrings identifying a request-size / payload error — an HTTP
-# 413 ``request_too_large`` from Anthropic, Gemini's 400 "Request payload size
-# exceeds the limit: NNN bytes", a generic gateway "payload too large" /
-# "request entity too large", or a provider content-size limit. A 413 whose
-# ``error.code`` is ``request_too_large`` counts whatever its wording.
-# Read only through :func:`is_request_too_large_error`, shared by
-# :meth:`FailoverLLMProvider._is_non_failoverable` (an oversized payload
-# reproduces on every provider, so failing over just burns the whole chain)
-# and :func:`is_request_too_large_error` (the graceful-handling
-# predicate used by ``agent_chat`` / ``general_chat`` / ``public_chat`` /
-# ``assignment_engine`` and the chat error mapper
-# ``api/v1/chat._friendly_error_message``) so failover classification and
-# user-facing messages can never drift. A provider's own body cap
-# (``body_cap_error_code``) still fails over to other providers.
-REQUEST_TOO_LARGE_KEYWORDS: tuple[str, ...] = (
-    "request_too_large",
-    "request exceeds the maximum size",
-    "content size limit",
-    "payload too large",
-    "request entity too large",
-    "payload size exceeds the limit",
-    # Anthropic's request-wide PDF cap ("A maximum of 600 PDF pages may be
-    # provided"): the attachments of the conversation, not one file, are what
-    # is too large - the same shape as a 413 for the user, the classifier and
-    # the failover chain alike.
-    "pdf pages may be provided",
-)
 
 # User-facing message for HTTP 413 / payload-size errors in the streaming chat
 # loop.  Streamed directly to the user (mirrors ContextOverflowError handling
@@ -791,13 +765,50 @@ def _code_of_413(exc: BaseException) -> str | None:
     return code if isinstance(code, str) else None
 
 
+def _error_codes(exc: BaseException) -> frozenset[str]:
+    """Every machine code *exc* carries, lower-cased: the SDK error's, its body's, botocore's ``Error.Code``."""
+    body = gateway_error_envelope(error_body(exc))
+    response = getattr(exc, "response", None)
+    aws = response.get("Error") if isinstance(response, Mapping) else None
+    values = (
+        getattr(exc, "code", None),
+        getattr(exc, "type", None),
+        body.get("code"),
+        body.get("type"),
+        aws.get("Code") if isinstance(aws, Mapping) else None,
+    )
+    return frozenset(value.lower() for value in values if isinstance(value, str))
+
+
+def _answered_status(exc: BaseException) -> int | None:
+    """The HTTP status the model's provider answered with, ``None`` when it answered nothing.
+
+    The upstream's own when the gateway relays it, and a proxy's when its stream
+    says it as the error's code (``502``, ``"503"``).
+    """
+    status = gateway_upstream_status(exc) or error_status(exc) or exception_status_code(exc)
+    if status is not None:
+        return status
+    return next((int(code) for code in _error_codes(exc) if re.fullmatch(r"[1-5]\d\d", code)), None)
+
+
+#: A request over the size a provider takes, as its code: Anthropic's and the AI Gateway's.
+_SIZE_CODE = "request_too_large"
+#: A rate limit whatever its status: Groq answers its tokens-per-minute limit with a 413.
+_RATE_LIMIT_CODE = "rate_limit_exceeded"
+
+
 def _is_size_error(exc: BaseException) -> bool:
-    # The code, so detection does not hang on the SDK's rendering of the body; a
-    # 413 with another code (Groq's tokens-per-minute limit) is not a size error.
-    if _code_of_413(exc) == "request_too_large":
+    """A 413, the size code (also relayed inside a proxy's message), or a 400 in the words a provider
+    declares for a size it gives no code (``size_refusal_wordings``)."""
+    codes = _error_codes(exc)
+    text = str(exc).lower()
+    if _SIZE_CODE in codes or _SIZE_CODE in text:
         return True
-    msg = str(exc).lower()
-    return any(kw in msg for kw in REQUEST_TOO_LARGE_KEYWORDS)
+    status = _answered_status(exc)
+    if status == 413:
+        return _RATE_LIMIT_CODE not in codes
+    return status in _REFUSED_REQUEST_STATUSES and any(wording in text for wording in _SIZE_REFUSAL_WORDINGS)
 
 
 def _is_own_body_cap(exc: BaseException, provider: object) -> bool:
@@ -805,101 +816,9 @@ def _is_own_body_cap(exc: BaseException, provider: object) -> bool:
     return code is not None and _code_of_413(exc) == code
 
 
-# Lowercased substrings identifying a provider that could not serve the call at
-# all: the platform could not reach a model. Sibling of
-# ``REQUEST_TOO_LARGE_KEYWORDS`` and used the same way — keyword matching rather
-# than SDK ``isinstance`` checks, because the same condition arrives as a
-# different exception class from each of the six provider SDKs and importing all
-# of them here to classify one failure is worse than matching the text they all
-# put in the message.
-#
-# This list gates the FREE, UNBOUNDED, non-flag-gated credit-back, so its only
-# admissible members are conditions where no model answered. Everything a
-# provider REPLIES — a 401, a 403, an exhausted account, a rate limit — is
-# excluded on purpose, however much it looks like "not the user's fault":
-# those are persistent and indefinitely reproducible, so forgiving them without
-# a bound would stop the action quota metering entirely for as long as they
-# last. That is the free-unlimited-retries outcome the pool's bound exists to
-# prevent. Such failures are still credited back — out of the bounded pool,
-# which is what "bounded" is for.
-_PROVIDER_UNAVAILABLE_KEYWORDS: tuple[str, ...] = (
-    # Transport: nothing answered.
-    "connection error",
-    "connection refused",
-    "connection reset",
-    "cannot connect",
-    "could not connect",
-    "connection aborted",
-    # Envoy / gateway phrasing in front of a provider that is down.
-    "upstream connect error",
-    "disconnect/reset before headers",
-    "name or service not known",
-    "temporary failure in name resolution",
-    # Timeouts, in their provider-shaped phrasings only. A bare "timeout"
-    # substring matches any exception whose message happens to contain the
-    # word — including a tool crash — and would hand it the unbounded path.
-    "request timed out",
-    "read timeout",
-    "connect timeout",
-    "connection timed out",
-    "deadline exceeded",
-    # Provider down / overloaded (502/503/504, Anthropic's 529). No 500: a
-    # provider 500 is real, but "internal server error" is also what a
-    # PLATFORM bug stringifies to, and the two are indistinguishable here.
-    "service unavailable",
-    "serviceunavailable",
-    "temporarily unavailable",
-    "overloaded",
-    "bad gateway",
-    "gateway timeout",
-    "status code: 502",
-    "status code: 503",
-    "status code: 504",
-    "status code: 529",
-    "error code: 502",
-    "error code: 503",
-    "error code: 504",
-    "error code: 529",
-    # Nothing to call at all — an administrator's problem, and no model was
-    # reached. Distinct from a provider that answered "no".
-    "no llm provider",
-    "no provider configured",
-    "not configured",
-)
-
-# Substrings that mean "the provider IS reachable and did answer — it just
-# refused THIS traffic or THIS account". Checked first, so none of them can
-# reach the unbounded path: a rate limit tracks how much the caller is asking
-# for, and an exhausted account or a rejected credential is a persistent state
-# that would otherwise un-meter the quota for as long as it lasts. All of them
-# are still forgiven, through the bounded pool.
-#
-# No bare "429": it matches "...4290 tokens". That one failed safe (pool-funded)
-# but was matching the wrong thing.
-_PROVIDER_REFUSED_KEYWORDS: tuple[str, ...] = (
-    # Throttling
-    "rate limit",
-    "rate_limit",
-    "too many requests",
-    "status code: 429",
-    "error code: 429",
-    # Credential / authorisation rejected
-    "invalid api key",
-    "invalid_api_key",
-    "authentication_error",
-    "authentication error",
-    "invalid authentication",
-    "unauthorized",
-    "permission_denied",
-    "status code: 401",
-    "error code: 401",
-    # The account behind the credential has run dry. Persistent and
-    # self-inflicted: every run fails the same way until someone tops it up.
-    *ACCOUNT_EXHAUSTED_KEYWORDS,
-    # Only where the status already says the account refused: in a 4xx's
-    # message it may be a name the provider echoes back (``get_billing_info``).
-    "billing",
-)
+#: No model answered: unreachable behind a proxy, overloaded, or out of time. No
+#: 500, which a provider also answers for a request it could not handle.
+_OUTAGE_STATUSES = frozenset({408, 502, 503, 504, 529})
 
 
 def is_provider_unavailable_error(exc: BaseException) -> bool:
@@ -931,13 +850,10 @@ def is_provider_unavailable_error(exc: BaseException) -> bool:
     getting it wrong the other way — charging a user for an outage they could
     not see — is worse than occasionally forgiving a partially-completed run.
 
-    Keyword matching is also why this predicate is a floor, not a taxonomy: it
-    reads ``str(exc)`` because six provider SDKs raise six different classes,
-    but those exceptions carry ``.status_code`` / ``.type`` that we throw away
-    by stringifying. Structural classification of failure causes — and
-    persisting them, so an install can be asked what is actually failing — lives
-    in ``services/failure_causes.py``, which decides no charge; this function
-    stays the coarse billing floor.
+    Read from the error's type, HTTP status and code, never from its words: an
+    error that carries none of them did not come from a provider. What one
+    provider's SDK or API says its own way, its class declares
+    (``transport_errors``, ``outage_error_codes``).
     """
     # A model refused the input: it answered, even as the gateway's 502.
     if input_rejection(exc) is not None:
@@ -950,16 +866,20 @@ def is_provider_unavailable_error(exc: BaseException) -> bool:
         if exc.failures:
             return is_provider_unavailable_error(exc.failures[-1][1])
         return True
-    if is_request_too_large_error(exc) if isinstance(exc, Exception) else False:
-        return False
-    msg = str(exc).lower()
-    if any(kw in msg for kw in _PROVIDER_REFUSED_KEYWORDS):
-        return False
-    if any(kw in msg for kw in _PROVIDER_UNAVAILABLE_KEYWORDS):
+    if isinstance(exc, NoProviderToCallError):
         return True
-    # Transport errors whose message can be empty (a bare ``TimeoutError``
-    # carries no text at all, so the keyword pass above sees nothing).
-    return isinstance(exc, ConnectionError | TimeoutError | asyncio.TimeoutError | OSError)
+    if _is_size_error(exc) or quota_exceeded(exc):
+        return False
+    codes = _error_codes(exc)
+    if _RATE_LIMIT_CODE in codes:
+        return False
+    # Before the status: a stream's error event carries the stream's own 200.
+    if codes & _OUTAGE_ERROR_CODES:
+        return True
+    status = _answered_status(exc)
+    if status is not None:
+        return status in _OUTAGE_STATUSES
+    return isinstance(exc, (ConnectionError, TimeoutError, OSError, httpx.TransportError, *_TRANSPORT_ERRORS))
 
 
 class EmbeddingConfigurationError(ValueError):
@@ -1015,6 +935,18 @@ EMBEDDING_ONLY_PROVIDERS: frozenset[str] = frozenset(
     name for name, cls in PROVIDER_MAP.items() if getattr(cls, "only_capability", None) == "embedding"
 )
 
+#: What each provider's errors say its own way, as its class declares it: read by
+#: :func:`is_provider_unavailable_error` and :func:`is_request_too_large_error`.
+_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = tuple(
+    {error for cls in PROVIDER_MAP.values() for error in cls.transport_errors}
+)
+_OUTAGE_ERROR_CODES: frozenset[str] = frozenset(
+    code.lower() for cls in PROVIDER_MAP.values() for code in cls.outage_error_codes
+)
+_SIZE_REFUSAL_WORDINGS: frozenset[str] = frozenset(
+    wording.lower() for cls in PROVIDER_MAP.values() for wording in cls.size_refusal_wordings
+)
+
 #: How each provider's model ids start, as its class declares it (``model_id_prefixes``).
 MODEL_ID_PREFIXES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
     (cls.model_id_prefixes, name) for name, cls in PROVIDER_MAP.items() if cls.model_id_prefixes
@@ -1034,7 +966,8 @@ def _infer_provider_from_model(model_id: str) -> str | None:
 # returns a 500/400) and surfaces as the confusing "my default model is an
 # image model" symptom on installs whose only configured OpenAI model is the
 # image model used for the Image Generation / Embeddings sections.
-# Matched case-insensitively as substrings of the model id.
+# Read only for an id the catalog does not list: the catalog's ``mode`` decides
+# first. Matched case-insensitively as substrings of the model id.
 _NON_CHAT_MODEL_MARKERS: tuple[str, ...] = (
     "image",  # gpt-image-1, gpt-image-2, *-image-* (also catches "imagen")
     "dall-e",  # dall-e-2 / dall-e-3
@@ -1859,7 +1792,7 @@ async def get_llm_provider(
         loaded = list(result.scalars().all())
         routing = await provider_routing(db, user_id, loaded)
         if routing.audience.ai_disabled or (loaded and not routing.usable):
-            raise ProviderNotUsableError(routing.no_usable_message())
+            raise routing.no_usable_error()
         configs = routing.team_first
 
     config: LLMProviderConfig | None = None
@@ -1881,7 +1814,7 @@ async def get_llm_provider(
         config = implicit_chat_config(configs)
 
     if not config:
-        raise ValueError(
+        raise NoProviderToCallError(
             "No LLM provider configured. An admin must add an API key in Settings > AI and models > Models."
         )
 
@@ -1963,7 +1896,7 @@ async def get_llm_for_user(
     # A person whose group switches AI off gets no model even where no provider
     # is configured here and an environment fallback would answer.
     if routing.audience.ai_disabled or (loaded_configs and not routing.usable):
-        raise ProviderNotUsableError(routing.no_usable_message())
+        raise routing.no_usable_error()
     all_configs = routing.usable
 
     ps = await get_platform_settings(db)
@@ -2790,8 +2723,8 @@ class FailoverLLMProvider(BaseLLMProvider):
                 "context_length_exceeded",
                 # Request-content 400s reproduce on every provider — fail
                 # fast. The PDF page cap ("A maximum of 600 PDF
-                # pages may be provided") is a REQUEST_TOO_LARGE_KEYWORDS entry
-                # and is caught by ``is_request_too_large_error`` above.
+                # pages may be provided") is one of the size refusals Anthropic
+                # declares, caught by ``is_request_too_large_error`` above.
                 "at least one message is required",
                 "messages: at least one",
                 "empty messages",
@@ -3424,7 +3357,7 @@ async def resolve_provider_for_model(
     result = await db.execute(select_provider_configs())
     routing = await provider_routing(db, user_id, result.scalars().all())
     if routing.audience.ai_disabled or (routing.configs and not routing.usable):
-        raise ProviderNotUsableError(routing.no_usable_message())
+        raise routing.no_usable_error()
     owner = routing.owner_for(model_id)
     if owner is not None:
         return await _cached_provider(owner), model_id

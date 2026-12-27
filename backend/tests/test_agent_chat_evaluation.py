@@ -23,6 +23,7 @@ import pytest
 import app.services.agent_chat as agent_chat_mod
 from app.llm.base import ChatMessage
 from app.tools.base import ToolDefinition, ToolResult
+from tests.provider_sdk_errors import openai_page_error
 
 # Shared with main's own tests, which keep these helpers in test_agent_chat_smoke.py.
 from tests.test_agent_chat_smoke import USER_ID, _agent, _FakeRedis, _pipeline_exec, _traced_agent
@@ -444,7 +445,7 @@ async def test_a_413_is_recorded_as_the_failed_call_it_was():
     async def _loop(**kwargs):
         await _one_tool_step(kwargs["on_event"])
         await kwargs["on_event"]({"status": "thinking", "iteration": 2})
-        raise RuntimeError("Error code: 413 - request entity too large")
+        raise openai_page_error(413, "<html>413 Request Entity Too Large</html>")
 
     text, eval_out = await _run_eval_turn(_loop)
 

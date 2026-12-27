@@ -77,6 +77,14 @@ _BEDROCK_DOC_FORMATS: dict[str, str] = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
 }
 
+try:
+    from botocore.exceptions import ConnectionError as _BotoConnectionError  # type: ignore[import-untyped]
+    from botocore.exceptions import HTTPClientError as _BotoHTTPClientError
+
+    _TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (_BotoConnectionError, _BotoHTTPClientError)
+except ImportError:  # boto3 is needed to use the provider only (``BedrockProvider.__init__``).
+    _TRANSPORT_ERRORS = ()
+
 _DOCUMENT_NAME_ID_RE = re.compile(r"[^A-Za-z0-9-]+")
 
 
@@ -266,6 +274,9 @@ class BedrockProvider(BaseLLMProvider):
     # Bedrock names a model ``vendor.model``.
     model_id_prefixes = ("anthropic.", "meta.", "mistral.", "amazon.", "cohere.")
     default_embedding_model = "amazon.titan-embed-text-v2:0"
+    transport_errors = _TRANSPORT_ERRORS
+    # An error event of a Converse stream has these and no true status.
+    outage_error_codes = ("ServiceUnavailableException", "ModelTimeoutException")
     context_window = 1_000_000
     max_output_tokens = 8_192
     # Bedrock hosts models from multiple vendors (Anthropic Claude, Amazon

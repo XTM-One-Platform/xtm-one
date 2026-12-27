@@ -16,6 +16,7 @@ from app.llm.file_resolver import (
     resolve_file,
 )
 from app.llm.router import FailoverLLMProvider
+from tests.provider_sdk_errors import anthropic_error
 
 _PDF_BYTES = b"%PDF-1.4 fake"
 
@@ -88,9 +89,9 @@ async def test_pdf_for_openai_compat_still_uses_text_fallback(monkeypatch):
 
 
 def test_pdf_page_limit_error_is_non_failoverable():
-    exc = Exception(
-        "Error code: 400 - {'type': 'error', 'error': {'type': "
-        "'invalid_request_error', 'message': 'messages.16.content.0.pdf."
-        "source.base64.data: A maximum of 600 PDF pages may be provided.'}}"
+    exc = anthropic_error(
+        400,
+        "invalid_request_error",
+        "messages.16.content.0.pdf.source.base64.data: A maximum of 600 PDF pages may be provided.",
     )
     assert FailoverLLMProvider._is_non_failoverable(exc)

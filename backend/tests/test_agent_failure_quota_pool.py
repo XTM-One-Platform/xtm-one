@@ -50,6 +50,7 @@ from app.services.quota import (
     refund_agentic_usage_for_failure,
     refund_agentic_usage_for_provider_outage,
 )
+from tests import provider_sdk_errors
 from tests.quota_redis_scripts import RedisHashes, run_quota_script
 
 
@@ -899,22 +900,7 @@ async def test_free_tally_is_a_separate_usage_type(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        "APIConnectionError: Connection error.",
-        "anthropic.InternalServerError: Overloaded",
-        "Error code: 503 - {'error': 'service unavailable'}",
-        "Error code: 529 - overloaded_error",
-        "upstream connect error or disconnect/reset before headers",
-        "No LLM provider configured for this platform",
-        "Request timed out.",
-    ],
-)
-def test_unreachable_provider_is_free(message):
-    assert is_provider_unavailable_error(Exception(message)) is True
-
-
+# Each provider's own errors: tests/test_provider_error_reading.py.
 @pytest.mark.parametrize(
     "message",
     [
@@ -939,11 +925,12 @@ def test_exhausted_failover_chain_is_classified_on_its_last_failure():
     classifying on the wrapper would make every failover an outage."""
     from app.llm.router import AllProvidersFailedError
 
-    outage = AllProvidersFailedError(
-        [("anthropic", Exception("Overloaded")), ("openai", Exception("Connection error."))]
-    )
-    size = AllProvidersFailedError([("anthropic", Exception("Overloaded")), ("openai", Exception("request_too_large"))])
-    throttled = AllProvidersFailedError([("anthropic", Exception("rate limit"))])
+    overloaded = provider_sdk_errors.anthropic_error(529, "overloaded_error", "Overloaded")
+    too_large = provider_sdk_errors.anthropic_error(413, "request_too_large", "Request exceeds the maximum size")
+    rate_limited = provider_sdk_errors.anthropic_error(429, "rate_limit_error", "rate limit")
+    outage = AllProvidersFailedError([("anthropic", overloaded), ("openai", provider_sdk_errors.openai_unreachable())])
+    size = AllProvidersFailedError([("openai", overloaded), ("anthropic", too_large)])
+    throttled = AllProvidersFailedError([("openai", overloaded), ("anthropic", rate_limited)])
 
     assert is_provider_unavailable_error(outage) is True
     assert is_provider_unavailable_error(size) is False
@@ -951,8 +938,7 @@ def test_exhausted_failover_chain_is_classified_on_its_last_failure():
 
 
 def test_bare_transport_exceptions_are_free():
-    """A bare ``TimeoutError`` carries no message at all, so keyword matching
-    alone would miss it."""
+    """A bare ``TimeoutError`` carries no message at all."""
     assert is_provider_unavailable_error(TimeoutError()) is True
     assert is_provider_unavailable_error(ConnectionError()) is True
 
@@ -1296,20 +1282,6 @@ def test_a_provider_that_answered_is_never_free(message):
 )
 def test_broad_substrings_no_longer_reach_the_free_path(message):
     assert is_provider_unavailable_error(Exception(message)) is False
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Request timed out.",
-        "httpx.ReadTimeout: read timeout",
-        "connect timeout after 10s",
-        "Deadline exceeded",
-    ],
-)
-def test_provider_shaped_timeouts_are_still_free(message):
-    """Dropping the bare token must not lose the real case."""
-    assert is_provider_unavailable_error(Exception(message)) is True
 
 
 async def test_a_dry_provider_account_stops_being_forgiven(monkeypatch):

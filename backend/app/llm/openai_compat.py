@@ -191,10 +191,22 @@ def gateway_upstream_refusal(exc: BaseException) -> tuple[int, str | None] | Non
 
     The message is ``None`` from an older gateway or one that withheld it; ``None`` for any other error.
     """
-    if not (isinstance(exc, openai.APIStatusError) and exc.status_code == 502 and marked_not_retryable(exc.body)):
+    match = _gateway_upstream_answer(exc)
+    if match is None or not marked_not_retryable(getattr(exc, "body", None)):
         return None
-    match = _GATEWAY_UPSTREAM_REFUSAL.search(_error_message(exc))
-    return (int(match.group(1)), match.group(2)) if match else None
+    return int(match.group(1)), match.group(2)
+
+
+def gateway_upstream_status(exc: BaseException) -> int | None:
+    """The upstream's 4xx behind the gateway's 502, one worth retrying (a 429) included; ``None`` for any other error."""
+    match = _gateway_upstream_answer(exc)
+    return int(match.group(1)) if match else None
+
+
+def _gateway_upstream_answer(exc: BaseException) -> re.Match[str] | None:
+    if not (isinstance(exc, openai.APIStatusError) and exc.status_code == 502):
+        return None
+    return _GATEWAY_UPSTREAM_REFUSAL.search(_error_message(exc))
 
 
 def _refusal_message(exc: openai.APIStatusError) -> str | None:

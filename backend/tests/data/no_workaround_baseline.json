@@ -739,15 +739,7 @@
         "gemini": 1,
         "mistral": 1,
         "openai": 2
-      },
-      "phrase_lists": [
-        "REQUEST_TOO_LARGE_KEYWORDS",
-        "_PROVIDER_REFUSED_KEYWORDS",
-        "_PROVIDER_UNAVAILABLE_KEYWORDS"
-      ],
-      "word_lists": [
-        "_NON_CHAT_MODEL_MARKERS"
-      ]
+      }
     },
     "llm/transcription.py": {
       "family": "model_providers",

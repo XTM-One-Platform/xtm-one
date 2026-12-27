@@ -2317,6 +2317,19 @@ class BaseLLMProvider(ABC):
     # False for a provider serving typed ids no listing reports (OpenRouter).
     lists_decision_models: bool = False
 
+    # How this provider's errors say what the HTTP status does not. The router
+    # reads the three on every error, whichever provider raised it: a gateway or
+    # a proxy relays another provider's.
+    #
+    # The SDK's errors for a call that got no answer (no connection, a timeout).
+    transport_errors: tuple[type[BaseException], ...] = ()
+    # The API's error codes for a call no model served (overloaded, out of
+    # time), where its SDK gives no usable status: an error event mid-stream.
+    outage_error_codes: tuple[str, ...] = ()
+    # The words of a 400 that refuses the request for its size, when the API
+    # gives that refusal no code of its own.
+    size_refusal_wordings: tuple[str, ...] = ()
+
     # How this provider's own model ids start: a model no provider lists is
     # taken to be of the one whose names it follows (``router.MODEL_ID_PREFIXES``).
     # Empty for a provider that serves other vendors' models under their names.
