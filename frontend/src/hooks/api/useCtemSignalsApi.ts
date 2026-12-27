@@ -996,8 +996,6 @@ export interface ExposureFindingRow {
   state: string;
   /** When its source stopped reporting it (#5287); null while open. */
   fixed_at: string | null;
-  /** When it left the open state, whatever it ended in (#6858). */
-  ended_at?: string | null;
   title: string | null;
   source_link: string | null;
   trigger_path: string | null;
@@ -1144,10 +1142,6 @@ export interface CtemAddedSource {
   assets_from_findings?: AssetsFromFindings;
   /** #5219: its provider has a findings reader of its own, apart from every inventory sync (the option applies). */
   findings_reader?: boolean;
-  /** #6858: how its findings close: a read of them all, an hourly check of each at the source, or never; empty: not said. */
-  findings_close?: "read" | "check" | "none" | "";
-  /** #6858: the last hourly check of its findings; null when none ran. */
-  last_check?: { finished_at: string; error: string } | null;
 }
 
 /** #5219: a source's "Assets from findings" option. */
@@ -1346,6 +1340,24 @@ export function useChangeCtemRoutes() {
       return { removed, added };
     },
     onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/**
+ * Use a source on one trigger path, or take it off (#6987). The answer's `used` is the state the server read back, not
+ * the one asked for. Settles once the paths are read again, so the switch and the message agree.
+ */
+export function useSetCtemSourceUse() {
+  const qc = useQueryClient();
+  return useMutation<{ used: boolean }, Error, { trigger_path: string; source_key: string; used: boolean }>({
+    mutationFn: (body) => api.post("/ctem-signals/routes/use", body),
+    onSettled: async () => {
+      // The profile too: its lists may have changed, and a later save must not send the older ones back.
+      void qc.invalidateQueries({ queryKey: ["organization"], exact: true });
+      invalidateSources(qc);
+      await qc.refetchQueries({ queryKey: ["ctem-signals", "paths"], type: "active" });
+    },
     meta: { suppressGlobalErrorToast: true },
   });
 }
