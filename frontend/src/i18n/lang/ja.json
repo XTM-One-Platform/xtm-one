@@ -25476,7 +25476,6 @@
   "Read only: an administrator can change it.": "閲覧のみ: 管理者が変更できます。",
   "The decision": "決定",
   "What it covers": "対象範囲",
-  "Signals held now ({count, number})": "現在保留中のシグナル ({count, number})",
   "No signal is held now.": "現在保留中のシグナルはありません。",
   "What is accepted": "受容の対象",
   "Accepted risk not found": "受容したリスクが見つかりません",
@@ -25488,7 +25487,6 @@
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "開いている間に別の人がこの受容したリスクを変更しました。何も保存されていません。このウィンドウを閉じて読み直してください。",
   "It never ends by itself: a person ends it.": "自動では終了しません。担当者が終了します。",
   "On {date} their cases reopen as New and the signals held are judged again.": "{date}に各ケースは新規として再開され、保留中のシグナルは再評価されます。",
-  "{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}": "{count, plural, =0 {現在保留中のシグナルはありません。} other {保留中のシグナル # 件が再評価されます。別のケースが開く可能性があります。}}",
   "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}": "{count, plural, =0 {現在該当するシグナルはありません。} other {現在のシグナル # 件が該当します。}}",
   "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}": "{count, plural, other {該当する未完了のケース # 件は、開いたままです。}}",
   "It applies to what arrives from now on.": "今後届くものに適用されます。",
@@ -25497,7 +25495,6 @@
   "Nothing reopens now.": "今すぐ再開されるものはありません。",
   "No signal held is judged again.": "再評価される保留中のシグナルはありません。",
   "Signals and cases do not change.": "シグナルとケースは変わりません。",
-  "There are more signals than were compared: these figures are minimums.": "比較した以上のシグナルがあります。これらの数値は最小値です。",
   "What this does": "この操作の影響",
   "Flaws, products or findings": "脆弱性、製品、検出事項",
   "A CVE id, or a name exactly as your sources write it. Press Enter after each.": "CVE ID、またはソースの表記どおりの名前。1 件ごとに Enter を押してください。",
@@ -25561,5 +25558,12 @@
   "In the last 30 days": "過去 30 日間",
   "In the last 90 days": "過去 90 日間",
   "More than 90 days ago": "90 日より前",
-  "The risk is accepted until {date}.": "リスクは {date} まで受容されます。"
+  "The risk is accepted until {date}.": "リスクは {date} まで受容されます。",
+  "Signals held now ({count})": "現在保留中のシグナル ({count})",
+  "Too many signals are held to compare them all: some may be judged again.": "保留中のシグナルが多すぎるため、すべてを比較できません。一部が再評価される可能性があります。",
+  "{count, plural, one {{shown} signal held is judged again: another case may open.} other {{shown} signals held are judged again: other cases may open.}}": "{count, plural, other {保留中のシグナル {shown} 件が再評価されます。別のケースが開く可能性があります。}}",
+  "{count, plural, one {At least {shown} signal held is judged again: another case may open.} other {At least {shown} signals held are judged again: other cases may open.}}": "{count, plural, other {保留中のシグナル少なくとも {shown} 件が再評価されます。別のケースが開く可能性があります。}}",
+  "{count, plural, one {At least # current signal is concerned.} other {At least # current signals are concerned.}}": "{count, plural, other {現在のシグナル少なくとも # 件が該当します。}}",
+  "There are too many current signals to compare them all: some may be concerned.": "現在のシグナルが多すぎるため、すべてを比較できません。一部が該当する可能性があります。",
+  "{count, plural, one {At least # open case holds them: it stays open.} other {At least # open cases hold them: they stay open.}}": "{count, plural, other {該当する未完了のケース少なくとも # 件は、開いたままです。}}"
 }
