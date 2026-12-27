@@ -39,7 +39,7 @@ dependencies = [
   "boto3>=1.35.0",  # AWS Bedrock (optional — only needed for bedrock provider)
 
   # MCP (Model Context Protocol) – tool calling support
-  "mcp==1.30.0",
+  "mcp==2.4.1",
 
   # Auth & security
   "pyjwt==2.15.1",
