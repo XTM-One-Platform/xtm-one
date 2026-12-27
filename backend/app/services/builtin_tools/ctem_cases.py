@@ -1184,8 +1184,18 @@ async def case_read_extra(
         if signal:
             history = (running or {}).get("history")
             running = {**signal, "history": history} if history is not None else signal
+    from app.services import ctem_case_asset_table
+
+    # #6307: one row per asset with the live state per source, and the signals per source, folded as
+    # the case page folds them; ``issues`` and ``assets`` stay served (additive) for the existing readers.
+    folded = await ctem_case_asset_table.agent_read(db, case, rendered)
     # The running versions a conclusive check read on the hosts (#2980): served and matched.
-    running = matching.with_validated_versions(running, getattr(case, "validations", None))
+    running = matching.with_validated_versions(
+        running,
+        getattr(case, "validations", None),
+        remediation_kind=getattr(case, "remediation_kind", None),
+        table=folded.get("asset_table"),
+    )
     match = (
         matching.version_match(
             running,
@@ -1231,11 +1241,7 @@ async def case_read_extra(
     follow_up = await _ticket_follow_up(db, case)
     if follow_up is not None:
         extra["ticket_follow_up"] = follow_up
-    from app.services import ctem_case_asset_table
-
-    # #6307: one row per asset with the live state per source, and the signals per source, folded as
-    # the case page folds them; ``issues`` and ``assets`` stay served (additive) for the existing readers.
-    extra.update(await ctem_case_asset_table.agent_read(db, case, rendered))
+    extra.update(folded)
     return extra
 
 
