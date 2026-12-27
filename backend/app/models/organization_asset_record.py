@@ -200,10 +200,6 @@ class OrganizationAssetGroupMember(Base):
     )
 
 
-#: Where a primary-asset link comes from (#1591): a person, the OpenCRQ link sync, or a rule.
-LINK_SOURCES: tuple[str, ...] = ("manual", "opencrq", "rule")
-
-
 class OrganizationPrimaryAssetLink(Base):
     """A primary asset (primary asset, by its name, lower-cased) a record or a group supports.
 

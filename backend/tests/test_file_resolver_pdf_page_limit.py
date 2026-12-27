@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 from app.llm.base import FileRef
 from app.llm.file_resolver import (
-    PROVIDER_PDF_PAGE_LIMITS,
     FallbackText,
     NativeFile,
+    native_files,
     resolve_file,
 )
 from app.llm.router import FailoverLLMProvider
@@ -36,7 +36,7 @@ def _pdf_ref() -> FileRef:
 
 
 async def test_pdf_over_anthropic_limit_falls_back_to_text(monkeypatch):
-    _install_fake_pypdf(monkeypatch, PROVIDER_PDF_PAGE_LIMITS["anthropic"] + 1)
+    _install_fake_pypdf(monkeypatch, (native_files("anthropic").pdf_pages or 0) + 1)
 
     resolved = await resolve_file(_pdf_ref(), "anthropic")
 
@@ -46,7 +46,7 @@ async def test_pdf_over_anthropic_limit_falls_back_to_text(monkeypatch):
 
 
 async def test_pdf_at_anthropic_limit_stays_native(monkeypatch):
-    _install_fake_pypdf(monkeypatch, PROVIDER_PDF_PAGE_LIMITS["anthropic"])
+    _install_fake_pypdf(monkeypatch, (native_files("anthropic").pdf_pages or 0))
 
     resolved = await resolve_file(_pdf_ref(), "anthropic")
 
@@ -56,7 +56,7 @@ async def test_pdf_at_anthropic_limit_stays_native(monkeypatch):
 
 
 async def test_pdf_over_gemini_limit_falls_back_to_text(monkeypatch):
-    _install_fake_pypdf(monkeypatch, PROVIDER_PDF_PAGE_LIMITS["gemini"] + 1)
+    _install_fake_pypdf(monkeypatch, (native_files("gemini").pdf_pages or 0) + 1)
 
     resolved = await resolve_file(_pdf_ref(), "gemini")
 

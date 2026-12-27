@@ -271,7 +271,7 @@ async def estimate_runs(
 
     since = ((now or datetime.now(UTC)) - timedelta(days=ESTIMATE_DAYS)).isoformat()
     cap = int(getattr(organization, "daily_run_cap", None) or DEFAULT_DAILY_RUN_CAP)
-    identity = getattr(organization, "opencti_organization_id", None)
+    identity = organization.opencti_organization_id
     query = select(Assignment).where(Assignment.enabled.is_(True))
     if agent_ids is not None:
         query = query.where(Assignment.agent_id.in_(agent_ids))

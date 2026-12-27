@@ -41,6 +41,7 @@ import json
 import typing
 from typing import Any
 
+from app.core.suite_products import Role, product_for
 from app.services.presentation_markup import MARKUP_SUMMARY
 from app.services.presentation_notes import WORDS_PER_MINUTE
 from app.services.presentation_spec import (
@@ -460,7 +461,14 @@ BLOCK_EXAMPLES: dict[str, dict[str, Any]] = {
                 "col": 1,
                 "col_span": 3,
             },
-            {"id": "cti", "label": "OpenCTI", "icon": "brain", "color": "brand_2", "row": 2, "col": 2},
+            {
+                "id": "cti",
+                "label": product_for(Role.THREAT_INTELLIGENCE).name,
+                "icon": "brain",
+                "color": "brand_2",
+                "row": 2,
+                "col": 2,
+            },
             {
                 "id": "core",
                 "label": "XTM One",
@@ -472,8 +480,22 @@ BLOCK_EXAMPLES: dict[str, dict[str, Any]] = {
                 "row": 3,
                 "col": 2,
             },
-            {"id": "crq", "label": "OpenCRQ", "icon": "chart-line", "color": "brand_4", "row": 4, "col": 1},
-            {"id": "aev", "label": "OpenAEV", "icon": "crosshair", "color": "brand_3", "row": 4, "col": 3},
+            {
+                "id": "crq",
+                "label": product_for(Role.RISK_QUANTIFICATION).name,
+                "icon": "chart-line",
+                "color": "brand_4",
+                "row": 4,
+                "col": 1,
+            },
+            {
+                "id": "aev",
+                "label": product_for(Role.EXPOSURE_VALIDATION).name,
+                "icon": "crosshair",
+                "color": "brand_3",
+                "row": 4,
+                "col": 3,
+            },
         ],
         "edges": [
             {"source": "hub", "target": "cti", "label": "Onboarding"},

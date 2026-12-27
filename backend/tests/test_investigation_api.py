@@ -957,9 +957,12 @@ def test_the_untranslatable_failures_carry_no_code():
     quietly ignored.
     """
 
-    from app.services import investigation_queriers as queriers
+    from app.services import investigation_opencti_querier, investigation_passive_dns, investigation_queriers
 
-    source = Path(queriers.__file__).read_text()
+    source = "".join(
+        Path(module.__file__).read_text()
+        for module in (investigation_queriers, investigation_passive_dns, investigation_opencti_querier)
+    )
     raw = re.findall(r"SourceOutcome\([^)]*detail=str\(exc\)[^)]*\)", source)
     assert len(raw) == 3, (
         f"expected the 3 known untranslatable paths, found {len(raw)} — a new one needs a decision, not a default"

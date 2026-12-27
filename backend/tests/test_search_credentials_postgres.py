@@ -144,7 +144,7 @@ async def test_no_configured_provider_is_reported_as_none():
 
 @pytest.mark.asyncio
 async def test_the_provider_order_decides_then_the_admin_marked_default():
-    from app.services.web_search import SEARCH_PROVIDERS
+    from app.services.web_search_providers import SEARCH_PROVIDERS
 
     async with _temp_database() as sessionmaker, sessionmaker() as session:
         admin = await _seed_user(session, "admin@example.test")

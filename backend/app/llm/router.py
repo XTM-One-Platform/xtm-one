@@ -3797,8 +3797,9 @@ async def get_embedding_provider(
             await ensure_not_excluded(db, config, "Embedding", user_id)
             return _with_embedding_dimensions(await _cached_provider(config)), adopted[1], config.id
 
+    embedding = ", ".join(PROVIDER_MAP[name].display_name or name for name in EMBEDDING_DEFAULTS)
     raise EmbeddingConfigurationError(
-        "An embedding-capable provider is required (OpenAI, Gemini, Azure OpenAI, Mistral, Bedrock, Ollama, "
+        f"An embedding-capable provider is required ({embedding}, "
         "a Custom OpenAI-compatible endpoint, or a /embed-compatible embedding server). "
         "An admin must configure a provider in Settings. For a Custom OpenAI-compatible endpoint, "
         "they must explicitly set embedding_provider=custom_openai and embedding_model, because "

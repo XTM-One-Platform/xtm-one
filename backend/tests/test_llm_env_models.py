@@ -203,6 +203,14 @@ def _seed_loop_source() -> str:
     return "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
 
 
+def test_the_providers_whose_server_a_default_base_url_names() -> None:
+    """``DEFAULT_*_PROVIDER_BASE_URL`` reaches these three only: LM Studio, built on the custom provider, is not one."""
+    from app.llm.router import PROVIDER_MAP
+
+    named = {name for name, cls in PROVIDER_MAP.items() if cls.base_url_from_env_default}
+    assert named == {"custom_openai", "litellm", "tei"}
+
+
 def test_seed_uses_the_shared_env_models_helpers():
     """The seed must read ``*_MODELS`` and merge through ``app.llm.env_models``
     (never an inline ``split(",")``), so it can't drift from the API's lock

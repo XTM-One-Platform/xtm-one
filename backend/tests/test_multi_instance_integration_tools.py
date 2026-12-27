@@ -30,9 +30,9 @@ from app.services.builtin_tools.filtering import (
     filter_integration_tools,
     instance_base_tool_name,
     instance_scope_key,
-    is_openaev_write_tool,
+    is_product_write_tool,
     narrow_orchestrator_arsenal_tools,
-    strip_openaev_write_tools,
+    strip_product_write_tools,
 )
 from app.services.integration_tools import (
     InstanceSlugBudgetError,
@@ -582,9 +582,9 @@ def _arsenal_def(name: str) -> ToolDefinition:
 
 
 def test_is_openaev_write_tool_matches_suffixed_variants():
-    assert is_openaev_write_tool("set_openaev_run_scope__acme")
-    assert is_openaev_write_tool("manage_openaev_asset__acme")
-    assert not is_openaev_write_tool("search_openaev_assets__acme")
+    assert is_product_write_tool("set_openaev_run_scope__acme")
+    assert is_product_write_tool("manage_openaev_asset__acme")
+    assert not is_product_write_tool("search_openaev_assets__acme")
 
 
 def test_strip_openaev_write_tools_strips_suffixed_run_scoped_writes():
@@ -596,7 +596,7 @@ def test_strip_openaev_write_tools_strips_suffixed_run_scoped_writes():
         _def("search_openaev_assets__acme", source="integration:openaev"),
         _arsenal_def("manage_openaev_threat_arsenal__acme"),
     ]
-    kept = strip_openaev_write_tools(defs, allow_arsenal=True)
+    kept = strip_product_write_tools(defs, allow_arsenal=True)
     names = [d.name for d in kept]
     assert "set_openaev_run_scope__acme" not in names
     assert "search_openaev_assets__acme" in names

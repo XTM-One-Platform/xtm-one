@@ -75,6 +75,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import PRODUCT_IDS
 from app.models.agent import Agent
 from app.models.fleet import Fleet, FleetMember
 from app.services.fleet_doc_findings import (
@@ -121,9 +122,7 @@ HISTORY_KEPT = 10
 
 #: The modules that are not an integration provider; the page draws an icon for each.
 BASE_MODULES: tuple[str, ...] = (
-    "opencti",
-    "openaev",
-    "opencrq",
+    *PRODUCT_IDS,
     "schedule",
     "work_item",
     "platform",
@@ -159,9 +158,7 @@ DocModule = Annotated[str, AfterValidator(_module)]
 #: The prerequisite checks :func:`app.services.fleet_about.evaluate_prerequisites` knows; besides them,
 #: ``integration:<provider>`` for every integration provider of the catalog (:func:`prerequisite_check_known`).
 PREREQUISITE_CHECKS: tuple[str, ...] = (
-    "integration:opencti",
-    "integration:openaev",
-    "integration:opencrq",
+    *(f"integration:{product}" for product in PRODUCT_IDS),
     "profile:sector",
     "profile:regions",
     "profile:primary_assets",

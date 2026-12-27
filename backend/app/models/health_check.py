@@ -28,9 +28,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.core.suite_products import PRODUCT_IDS
 
 #: The modules a check reports on (section 3, "Finding").
-MODULES = ("agents", "fleets", "xtm_one", "opencti", "openaev", "opencrq")
+MODULES = ("agents", "fleets", "xtm_one", *PRODUCT_IDS)
 CATEGORIES = (
     "availability",
     "performance",

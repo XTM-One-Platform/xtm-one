@@ -164,10 +164,10 @@ test("an unregistered platform is not connected, whatever its heartbeat says", (
   );
 });
 
-test("the connected products are the backend's product platform identifiers", () => {
-  const backend = readFileSync(new URL("../../../backend/app/api/v1/platform.py", import.meta.url), "utf8");
-  const block = /PRODUCT_PLATFORM_IDENTIFIERS = frozenset\(\s*\{([^}]*)\}/.exec(backend);
-  assert.ok(block, "PRODUCT_PLATFORM_IDENTIFIERS must stay a frozenset literal in platform.py");
+test("the connected products are the products of the backend's suite registry", () => {
+  const backend = readFileSync(new URL("../../../backend/app/core/suite_products.py", import.meta.url), "utf8");
+  const block = /^ProductId = Literal\[([^\]]*)\]/m.exec(backend);
+  assert.ok(block, "ProductId must stay a Literal of the product ids in suite_products.py");
   const backendIds = [...block[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
   // Neither side lists a former identifier (#5257).
   assert.deepEqual([...CONNECTED_PRODUCT_IDENTIFIERS].sort(), [...backendIds].sort());

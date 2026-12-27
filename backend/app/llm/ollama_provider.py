@@ -32,6 +32,7 @@ class OllamaProvider(OpenAICompatibleProvider):
     """Ollama — self-hosted local models with OpenAI-compatible API."""
 
     provider_name = "ollama"
+    display_name = "Ollama"
     max_output_tokens = 4_096
     # Local models typically have smaller context windows; keep a
     # conservative tool cap to avoid degraded tool selection quality.

@@ -36,6 +36,7 @@ from app.api.deps import get_current_user
 from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
 from app.core.feature_flags import require_feature_or_404
+from app.core.suite_products import ProductId
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.custom_dashboard_spec import DashboardSpecError
@@ -92,7 +93,7 @@ class PackInsert(BaseModel):
     revision: Annotated[int, Field(ge=1)]
     widget_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]] | None, Field(max_length=64)] = None
     #: The integration each platform reads through (``{"opencti": "<id>"}``); one only: implied.
-    bindings: dict[Literal["opencti", "openaev", "opencrq"], str] | None = None
+    bindings: dict[ProductId, str] | None = None
     after: Annotated[str | None, Field(default=None, min_length=1, max_length=40)] = None
 
 
@@ -114,7 +115,7 @@ async def _pack(db: AsyncSession, user: User, pack_id: str, *, need: Literal["re
 @router.get("")
 async def list_widget_packs(
     scope: Literal["all", "mine", "shared", "company", "builtin"] = Query(default="all"),
-    source: Literal["opencti", "openaev", "opencrq"] | None = Query(default=None),
+    source: ProductId | None = Query(default=None),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):

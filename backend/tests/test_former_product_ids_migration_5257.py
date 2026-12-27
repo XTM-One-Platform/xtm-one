@@ -88,8 +88,11 @@ def test_a_table_without_an_id_is_bounded_by_its_row_address() -> None:
 def test_no_reader_accepts_a_former_product_id():
     import re
 
-    pattern = re.compile(r"[\"'](openbas|opengrc|obas)[\"']")
+    # The registry declares them once, so a reader is whoever spells one or reads the declaration.
+    pattern = re.compile(r"[\"'](openbas|opengrc|obas)[\"']|\bformer_ids\b")
     allowed = {
+        # The declaration.
+        "app/core/suite_products.py",
         # The refusal of a registration under a former id (#5257 S2).
         "app/api/v1/platform.py",
         # Licence-format compatibility, not a legacy alias (#6194): certificates

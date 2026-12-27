@@ -13,10 +13,10 @@
 
 """Provider web search, normalised into text plus span-level citations.
 
-Anthropic, OpenAI and Mistral all expose a server-side web search that returns
-a written answer WITH the passages it drew on. The platform already calls two
-of them (`app/integrations/providers/*.py`), and both formatters throw the
-useful half away:
+Several providers expose a server-side web search that returns a written answer
+WITH the passages it drew on. The platform already calls two of them
+(`app/integrations/providers/*.py`), and both formatters throw the useful half
+away:
 
     for cite in block.get("citations") or []:
         sources.setdefault(cite["url"], cite.get("title") or cite["url"])
@@ -24,8 +24,7 @@ useful half away:
     answer += "\\n\\nSources:\\n" + ...
 
 What survives is a flat list of URLs appended to the end. What is discarded is
-which SPAN of the answer each URL supports — `cited_text` on Anthropic,
-`start_index`/`end_index` on OpenAI. That is precisely the material an inline
+which SPAN of the answer each URL supports. That is precisely the material an inline
 citation is made of, and without it a reader cannot tell which sentence a
 source backs, only that the search touched it.
 
@@ -34,22 +33,19 @@ to read. This module exists for the other consumer — an investigation that has
 to show a reader where a claim came from — so it returns structure and lets the
 caller decide how to render it.
 
-The two providers describe the same thing in different shapes:
-
-    Anthropic   content[].citations[] -> {url, title, cited_text}
-    OpenAI      output[].content[].annotations[] -> {url, title,
-                                                     start_index, end_index}
-
-Anthropic hands over the quote; OpenAI hands over offsets into its own text
-block. Normalising both to `(quote, start, end)` against ONE accumulated answer
-is what lets the rest of the feature stop caring which provider ran.
+Providers describe the same thing in different shapes: one hands over the
+quote, another offsets into its own text block. Each adapter of
+`app.services.web_search_providers` asks its own API and normalises its answer
+to `(quote, start, end)` against ONE accumulated text, which is what lets the
+rest of the feature stop caring which provider ran.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from app.core.redaction import redact_secrets
 
@@ -60,8 +56,6 @@ logger = logging.getLogger(__name__)
 #: not to reproduce the source.
 MAX_QUOTE_CHARS = 400
 
-SEARCH_PROVIDERS = ("anthropic", "openai")
-
 
 @dataclass(frozen=True)
 class SearchCitation:
@@ -70,7 +64,7 @@ class SearchCitation:
     url: str
     title: str
     #: The cited passage, verbatim from the source where the provider gives it
-    #: (Anthropic) or sliced out of the answer where it gives offsets (OpenAI).
+    #: or sliced out of the answer where it gives offsets.
     #: Empty when the provider offered neither — a citation with no quote is
     #: still worth keeping, because the URL is real; it just cannot be shown
     #: as a quotation.
@@ -250,159 +244,43 @@ def _anchor(raw: str, citations: list[SearchCitation]) -> tuple[str, tuple[Searc
     return text, tuple(anchored)
 
 
-def parse_anthropic(data: dict) -> SearchAnswer:
-    """Normalise a Claude Messages response that used the web_search tool.
-
-    Citations hang off each `text` block, so a block's offset inside the
-    assembled answer has to be tracked as the blocks are concatenated —
-    otherwise every citation in the second and later blocks would point into
-    the first one.
-    """
-    parts: list[str] = []
-    citations: list[SearchCitation] = []
-    cursor = 0
-
-    for block in data.get("content") or []:
-        if not isinstance(block, dict) or block.get("type") != "text":
-            continue
-        text = block.get("text")
-        if not isinstance(text, str) or not text:
-            continue
-        parts.append(text)
-        span_start, span_end = cursor, cursor + len(text)
-        cursor = span_end
-
-        for cite in block.get("citations") or []:
-            if not isinstance(cite, dict):
-                continue
-            url = _clean(cite.get("url"))
-            if not url or not _linkable(url):
-                continue
-            citations.append(
-                SearchCitation(
-                    url=url,
-                    title=_title(cite.get("title")) or url,
-                    quote=_quote(cite.get("cited_text")),
-                    # Anthropic attaches a citation to the whole block, not to
-                    # a character range inside it, so the block IS the span.
-                    start=span_start,
-                    end=span_end,
-                )
-            )
-
-    text, anchored = _anchor("".join(parts), citations)
-    return SearchAnswer(
-        text=text,
-        citations=anchored,
-        provider="anthropic",
-        model=_clean(data.get("model")) or None,
-    )
-
-
-def parse_openai(data: dict) -> SearchAnswer:
-    """Normalise an OpenAI Responses payload that used the web_search tool.
-
-    `url_citation` annotations carry offsets into their own `output_text`
-    block, which have to be shifted by everything already accumulated and then
-    bounds-checked: a malformed or stale index would otherwise slice an
-    unrelated part of the answer and present it as a quotation.
-    """
-    parts: list[str] = []
-    citations: list[SearchCitation] = []
-    cursor = 0
-
-    for item in data.get("output") or []:
-        if not isinstance(item, dict) or item.get("type") != "message":
-            continue
-        for block in item.get("content") or []:
-            if not isinstance(block, dict) or block.get("type") != "output_text":
-                continue
-            text = block.get("text")
-            if not isinstance(text, str) or not text:
-                continue
-            parts.append(text)
-            base = cursor
-            cursor += len(text)
-
-            for ann in block.get("annotations") or []:
-                if not isinstance(ann, dict) or ann.get("type") != "url_citation":
-                    continue
-                url = _clean(ann.get("url"))
-                if not url or not _linkable(url):
-                    continue
-                start, end = ann.get("start_index"), ann.get("end_index")
-                quote, abs_start, abs_end = "", None, None
-                if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(text):
-                    quote = _quote(text[start:end])
-                    abs_start, abs_end = base + start, base + end
-                else:
-                    if start is not None or end is not None:
-                        # Keep the source, drop the span: a citation that
-                        # cannot be placed must not be placed at a guess.
-                        logger.debug(
-                            "discarding unusable citation offsets %r/%r for %s",
-                            start,
-                            end,
-                            url,
-                        )
-                citations.append(
-                    SearchCitation(
-                        url=url,
-                        title=_title(ann.get("title")) or url,
-                        quote=quote,
-                        start=abs_start,
-                        end=abs_end,
-                    )
-                )
-
-    text, anchored = _anchor("".join(parts), citations)
-    return SearchAnswer(
-        text=text,
-        citations=anchored,
-        provider="openai",
-        model=_clean(data.get("model")) or None,
-    )
-
-
-PARSERS = {"anthropic": parse_anthropic, "openai": parse_openai}
-
-
-def parse(provider: str, data: dict) -> SearchAnswer:
-    """Normalise a raw provider payload, by provider name."""
-    try:
-        parser = PARSERS[provider]
-    except KeyError as exc:
-        raise ValueError(f"no web-search parser for provider {provider!r}; known: {sorted(PARSERS)}") from exc
-    return parser(data)
-
-
 # ── Calling a provider ──────────────────────────────────────────────────────
 #
-# Deliberately separate from the parsers above, which stay pure: a payload can
-# be normalised without a key, a network, or a database, and that is what makes
+# Deliberately separate from the parsers, which stay pure: a payload can be
+# normalised without a key, a network, or a database, and that is what makes
 # the span logic cheap to pin down.
-
-ANTHROPIC_BASE = "https://api.anthropic.com/v1"
-ANTHROPIC_VERSION = "2023-06-01"
-ANTHROPIC_SEARCH_TOOL = "web_search_20250305"
-ANTHROPIC_DEFAULT_MODEL = "claude-sonnet-5"
-OPENAI_BASE = "https://api.openai.com/v1"
-OPENAI_DEFAULT_MODEL = "gpt-4o"
 
 SEARCH_TIMEOUT = 120.0
 #: Ceiling on the searches one query may trigger. The provider decides how many
 #: it actually needs; this bounds the cost of a single investigation step.
 #:
-#: **Anthropic only.** The Responses API exposes no per-request search ceiling,
-#: so on OpenAI this is not sent and the provider decides alone. Said here
-#: rather than left implied: the constant read as a guarantee across both
-#: paths, and `max_output_tokens` below is the only bound that path has.
+#: A provider whose API takes no such ceiling decides alone: `MAX_ANSWER_TOKENS`
+#: is then the only bound. Said here rather than left implied: the constant read
+#: as a guarantee across every path.
 MAX_SEARCHES = 5
-#: Cap on the answer itself, sent on BOTH paths. On OpenAI it is the only cost
-#: bound there is, and it is also what keeps an answer inside
-#: `MAX_ANSWER_CHARS` — without it an unbounded response made a citation
+#: Cap on the answer itself, sent on EVERY path: it is also what keeps an answer
+#: inside `MAX_ANSWER_CHARS` — without it an unbounded response made a citation
 #: anchored past that cap reachable rather than theoretical.
 MAX_ANSWER_TOKENS = 2048
+
+
+@dataclass(frozen=True)
+class SearchRequest:
+    """One search as a provider's API takes it."""
+
+    url: str
+    headers: dict[str, str]
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class SearchApi:
+    """One provider's web search: how it is asked, and how its answer reads."""
+
+    provider: str
+    #: ``(api_key, query, model, max_searches)``; no model: the adapter's own.
+    request: Callable[[str, str, str | None, int], SearchRequest]
+    parse: Callable[[dict[str, Any]], SearchAnswer]
 
 
 class SearchError(Exception):
@@ -460,7 +338,10 @@ async def search(
     """
     import httpx
 
-    if provider not in PARSERS:
+    from app.services.web_search_providers import SEARCH_APIS
+
+    api = SEARCH_APIS.get(provider)
+    if api is None:
         raise SearchError("invalid_response", f"{provider!r} has no web search this code can read")
     cleaned = (query or "").strip()
     if not cleaned:
@@ -468,41 +349,11 @@ async def search(
     if not (api_key or "").strip():
         raise SearchError("auth_error", f"no API key configured for {provider}")
 
-    if provider == "anthropic":
-        url = f"{ANTHROPIC_BASE}/messages"
-        headers = {
-            "x-api-key": api_key.strip(),
-            "anthropic-version": ANTHROPIC_VERSION,
-            "content-type": "application/json",
-        }
-        payload: dict = {
-            "model": model or ANTHROPIC_DEFAULT_MODEL,
-            "max_tokens": MAX_ANSWER_TOKENS,
-            "messages": [{"role": "user", "content": cleaned}],
-            "tools": [
-                {
-                    "type": ANTHROPIC_SEARCH_TOOL,
-                    "name": "web_search",
-                    "max_uses": max(1, min(int(max_searches), 10)),
-                }
-            ],
-        }
-    else:
-        url = f"{OPENAI_BASE}/responses"
-        headers = {
-            "Authorization": f"Bearer {api_key.strip()}",
-            "content-type": "application/json",
-        }
-        payload = {
-            "model": model or OPENAI_DEFAULT_MODEL,
-            "input": cleaned,
-            "tools": [{"type": "web_search"}],
-            "max_output_tokens": MAX_ANSWER_TOKENS,
-        }
+    request = api.request(api_key.strip(), cleaned, model, max_searches)
 
     try:
         async with httpx.AsyncClient(timeout=SEARCH_TIMEOUT) as client:
-            response = await client.post(url, headers=headers, json=payload)
+            response = await client.post(request.url, headers=request.headers, json=request.payload)
     except httpx.TimeoutException as exc:
         raise SearchError("timeout", f"the search provider did not answer in time: {exc}") from exc
     except httpx.HTTPError as exc:
@@ -518,4 +369,4 @@ async def search(
     if not isinstance(data, dict):
         raise SearchError("invalid_response", "the search provider returned an unexpected shape")
 
-    return parse(provider, data)
+    return api.parse(data)

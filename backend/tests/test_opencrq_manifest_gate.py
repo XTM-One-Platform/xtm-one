@@ -22,7 +22,9 @@ import pytest
 
 import app.integrations.providers.opencrq as opencrq
 import app.services.integration_tools as integration_tools
+from app.core import procedure_manifest as manifest_document
 from app.core.egress import current_route
+from app.core.procedure_manifest import reduce_schema
 from app.integrations.providers.opencrq import admin as opencrq_admin
 from app.integrations.providers.opencrq import procedure_manifest as pm
 from app.integrations.providers.opencrq.procedure_manifest import (
@@ -35,7 +37,6 @@ from app.integrations.providers.opencrq.procedure_manifest import (
     load_tool_procedures,
     parse_manifest,
     read_manifest,
-    reduce_schema,
 )
 from app.services.integration_read_only import withhold_write_tools
 from app.services.integration_tools import BindingBasis, ToolBindings
@@ -168,7 +169,7 @@ def test_an_entry_of_a_type_xtm_one_never_calls_is_skipped_and_logged_once(caplo
             {"path": "things.stream", "type": "stream", "input": {"type": "object"}},
         ]
     )
-    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+    with caplog.at_level(logging.INFO, logger=manifest_document.logger.name):
         manifest = parse_manifest(document)
     assert manifest is not None and manifest.fingerprint == FINGERPRINT
     assert set(manifest.procedures) == {"things.make", "things.list"}
@@ -186,7 +187,7 @@ def test_a_manifest_with_a_subscription_hides_no_tool_it_serves():
 
 
 def test_a_document_with_too_many_procedures_is_no_manifest(monkeypatch):
-    monkeypatch.setattr(pm, "_MAX_PROCEDURES", 2)
+    monkeypatch.setattr(manifest_document, "_MAX_PROCEDURES", 2)
     entries = [{"path": f"a.p{i}", "type": "query"} for i in range(3)]
     assert parse_manifest({"formatVersion": 1, "procedures": entries}) is None
     assert parse_manifest({"formatVersion": 1, "procedures": entries[:2]}) is not None
@@ -194,7 +195,7 @@ def test_a_document_with_too_many_procedures_is_no_manifest(monkeypatch):
 
 def test_an_input_nested_past_the_limit_rejects_the_document():
     deep: dict = {"type": "string"}
-    for _ in range(pm._MAX_SCHEMA_DEPTH + 2):
+    for _ in range(manifest_document._MAX_SCHEMA_DEPTH + 2):
         deep = {"type": "array", "items": deep}
     assert parse_manifest({"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query", "input": deep}]}) is None
 
@@ -212,7 +213,7 @@ def test_a_keyword_the_input_check_does_not_read_is_kept_and_logged_once(caplog)
             {"path": "a.c", "type": "query", "input": schema},
         ],
     }
-    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+    with caplog.at_level(logging.INFO, logger=manifest_document.logger.name):
         manifest = parse_manifest(document)
     assert manifest is not None
     assert manifest.procedures["a.b"]["input"] == schema
@@ -221,7 +222,7 @@ def test_a_keyword_the_input_check_does_not_read_is_kept_and_logged_once(caplog)
 
 
 def test_a_manifest_that_uses_only_the_keywords_the_check_reads_logs_nothing(caplog):
-    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+    with caplog.at_level(logging.INFO, logger=manifest_document.logger.name):
         assert parse_manifest(_document()) is not None
     assert not caplog.records
 

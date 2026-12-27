@@ -14,6 +14,7 @@ CTEM routing (``/ctem-signals/sources``) is unchanged and separate. The design:
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, Literal
 
@@ -382,9 +383,12 @@ async def list_opencti_destination_markings(
     """The OpenCTI marking definitions the run-as user reaches: what the Enable dialog offers to set (#4944)."""
     _require_xtm_one()
     from app.services import exposure_destinations as dest
+    from app.services import exposure_distribution as distribution
 
     async def go() -> dict[str, Any]:
-        run_as = await _run_as(db, user, "opencti", run_as_user_id)
+        # The destination whose push carries markings: the filters its Enable dialog writes say which.
+        module = next(m for m in distribution.DESTINATIONS if dest.MARKINGS_KEY in dest.filter_keys(m))
+        run_as = await _run_as(db, user, module, run_as_user_id)
         return {"markings": await dest.opencti_markings(db, run_as)}
 
     out: dict[str, Any] = await _module_call(go)
@@ -582,6 +586,25 @@ async def restore_exposure_source(
     return distribution.destination_view(row)
 
 
+async def _opencrq_page(db: AsyncSession, found: dict[str, Any], _viewer: User) -> str | None:
+    from app.services.exposure_finding_opencrq_link import opencrq_finding_url
+
+    return await opencrq_finding_url(db, found)
+
+
+async def _openaev_page(db: AsyncSession, found: dict[str, Any], viewer: User) -> str | None:
+    from app.services.exposure_finding_openaev_link import openaev_finding_url
+
+    return await openaev_finding_url(db, found, str(viewer.id)) if viewer is not None else None
+
+
+#: Product -> the page of a finding there, as the viewer reaches it: one field of ``GET /{finding_id}`` each.
+FINDING_PAGES: dict[str, Callable[[AsyncSession, dict[str, Any], User], Awaitable[str | None]]] = {
+    "opencrq": _opencrq_page,
+    "openaev": _openaev_page,
+}
+
+
 # Declared last: a static path above (``/intake``, ``/destinations``) is never read as a finding id.
 @router.get("/{finding_id}")
 async def get_exposure_finding(
@@ -594,17 +617,12 @@ async def get_exposure_finding(
     there (``opencrq``: ``{url}`` or ``None``) and, when OpenAEV holds the same CVE finding on the same asset, its
     page there read as the viewer (``openaev``: ``{url}`` or ``None``). Read by every CTEM right,
     organization-scoped."""
-    from app.services.exposure_finding_openaev_link import openaev_finding_url
-    from app.services.exposure_finding_opencrq_link import opencrq_finding_url
-
     primary = await get_primary(db)
     found = await findings.get_finding(db, primary.id, finding_id) if primary is not None else None
     if found is None:
         raise HTTPException(status_code=404, detail="Finding not found")
-    url = await opencrq_finding_url(db, found)
-    aev_url = await openaev_finding_url(db, found, str(user.id)) if user is not None else None
-    return {
-        **found,
-        "opencrq": {"url": url} if url else None,
-        "openaev": {"url": aev_url} if aev_url else None,
-    }
+    pages: dict[str, dict[str, str] | None] = {}
+    for product, page_of in FINDING_PAGES.items():
+        url = await page_of(db, found, user)
+        pages[product] = {"url": url} if url else None
+    return {**found, **pages}

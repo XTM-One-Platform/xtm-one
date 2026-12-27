@@ -78,6 +78,8 @@ METRICS: dict[str, Metric] = {
 
 DEFAULT_WINDOW_DAYS = 90
 
+NATIVE_FORM = f"an OpenCRQ metric {{metric, organization_id?, window_days?}} with metric one of {', '.join(METRICS)}"
+
 
 def procedure_input(native: dict) -> dict:
     """The input sent to the metric's procedure, built from the stored configuration only."""

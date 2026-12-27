@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlparse
 
 from app.core.config import settings
+from app.core.suite_products import PRODUCT_IDS, Can, products_with
 from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
@@ -280,7 +281,7 @@ _CASE_PAGE_RE = re.compile(r"/ctem/cases/[0-9a-f]{8}", re.IGNORECASE)
 # Integration providers whose configured base URL points at a platform
 # UI whose route structure is guarded here (``/dashboard/`` for OpenCTI,
 # ``/admin/`` for OpenAEV).
-PLATFORM_URL_PROVIDERS: tuple[str, ...] = ("opencti", "openaev")
+PLATFORM_URL_PROVIDERS: tuple[str, ...] = products_with(Can.OPEN_LINKS)
 
 # UUID (any version) — OpenCTI internal ids are UUIDs.
 _UUID_RE = re.compile(
@@ -498,9 +499,9 @@ class PlatformLinkBases:
 
 
 # The platforms whose integrations a registration creates. A link on one's
-# internal URL is shown on its registered URL; only the first two have routes
-# the guard validates.
-_REGISTERED_PLATFORM_PROVIDERS: tuple[str, ...] = (*PLATFORM_URL_PROVIDERS, "opencrq")
+# internal URL is shown on its registered URL; only those of
+# ``PLATFORM_URL_PROVIDERS`` have routes the guard validates.
+_REGISTERED_PLATFORM_PROVIDERS: tuple[str, ...] = PRODUCT_IDS
 
 
 async def collect_platform_link_bases(db: AsyncSession, integration_bindings: dict | None) -> PlatformLinkBases:

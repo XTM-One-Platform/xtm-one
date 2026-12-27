@@ -44,10 +44,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-#: Providers whose per-user connection a fleet automation's run-as must hold.
-MODULE_PROVIDERS: tuple[str, ...] = ("opencti", "openaev", "opencrq")
+from app.core.suite_products import PRODUCT_IDS, product_name
 
-_PROVIDER_LABELS = {"opencti": "OpenCTI", "openaev": "OpenAEV", "opencrq": "OpenCRQ"}
+#: Providers whose per-user connection a fleet automation's run-as must hold.
+MODULE_PROVIDERS: tuple[str, ...] = PRODUCT_IDS
 
 #: Provisioning state error of a fleet automation with no run-as user.
 NO_RUN_AS_REASON = (
@@ -93,7 +93,7 @@ async def missing_providers(db: AsyncSession, user_id: uuid.UUID, providers: lis
 
 
 def missing_refusal(missing: list[str]) -> str:
-    names = ", ".join(_PROVIDER_LABELS.get(p, p) for p in missing)
+    names = ", ".join(product_name(p) for p in missing)
     return (
         f"The run-as user has no connected {names} integration: a fleet automation runs as that user. "
         f"Connect {names} for that user, or pick a run-as user who has it."

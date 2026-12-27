@@ -35,16 +35,18 @@ Dashboards, versions and widget packs stored before D8 hold rows of 36 px
 
 from __future__ import annotations
 
+from app.services.dashboard_platform import manifest_source, native_dashboard
+
 GRID_COLUMNS = 12
 #: The tallest a widget may be, in rows (the frontend's ``MAX_WIDGET_HEIGHT``).
 MAX_ROWS = 40
 
-#: Pixels from one grid row to the next: the row height plus the gap. XTM One's grid is OpenCTI's.
-ROW_PITCH = {"xtm": 82, "opencti": 82, "openaev": 70}
+#: Marks a stored form whose rows are today's (``dashboard_native``, widget packs): the platform whose grid they are.
+GRID_UNIT = manifest_source()
+#: Pixels from one grid row to the next: that platform's.
+ROW_PITCH = native_dashboard(GRID_UNIT).row_pitch
 #: The row pitch of the grid custom dashboards had before D8 (20 px rows, 16 px gaps).
 LEGACY_ROW_PITCH = 36
-#: Marks a stored form whose rows are today's (``dashboard_native``, widget packs).
-GRID_UNIT = "opencti"
 
 _WIDTH_COLUMNS = {"full": 12, "half": 6, "third": 4}
 
@@ -176,8 +178,8 @@ def legacy_rows(y: int, h: int) -> tuple[int, int]:
     The top and the bottom are converted, not the height: two widgets that
     touched still touch, and none overlaps the next.
     """
-    top = round(y * LEGACY_ROW_PITCH / ROW_PITCH["xtm"])
-    bottom_row = round((y + h) * LEGACY_ROW_PITCH / ROW_PITCH["xtm"])
+    top = round(y * LEGACY_ROW_PITCH / ROW_PITCH)
+    bottom_row = round((y + h) * LEGACY_ROW_PITCH / ROW_PITCH)
     return top, min(max(bottom_row - top, 1), MAX_ROWS)
 
 
@@ -193,12 +195,12 @@ def legacy_layout(layout: object) -> object:
 
 def rows_from_platform(rows: int, platform: str) -> int:
     """*rows* of *platform*'s grid as XTM One rows."""
-    return max(1, round(rows * ROW_PITCH[platform] / ROW_PITCH["xtm"]))
+    return max(1, round(rows * native_dashboard(platform).row_pitch / ROW_PITCH))
 
 
 def rows_to_platform(rows: int, platform: str) -> int:
     """XTM One *rows* as rows of *platform*'s grid."""
-    return max(1, round(rows * ROW_PITCH["xtm"] / ROW_PITCH[platform]))
+    return max(1, round(rows * ROW_PITCH / native_dashboard(platform).row_pitch))
 
 
 def layout_from_platform(x: object, y: object, w: object, h: object, platform: str) -> dict | None:
