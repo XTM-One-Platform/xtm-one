@@ -8,8 +8,9 @@ their state at the source, a pass of its own that reads its closed ones, or noth
 hourly pass) and the Sources page read these declarations and name no source.
 
 Light on purpose (no service import): the module is named, and only imported when the pass reads. It holds one
-coroutine, ``read_states(integration_id, held, *, after, limit) -> StateRead`` (and ``listed_after`` when it answers one), which reads with the credential of
-*integration_id* and no other. :func:`compare` is its body once the open findings are listed.
+coroutine, ``read_states(integration_id, held, *, after, limit) -> StateRead`` (and ``listed_after`` when it answers
+one), which reads with the credential of *integration_id* and no other. :func:`compare` is its body once the open
+findings are listed.
 
 A reader that lists the open findings can hand them over too (:class:`ListedFinding`, #6867), each as the delivery its
 webhook would have made: one read then says what ended, what is still listed and what the platform never stored.
