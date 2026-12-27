@@ -824,24 +824,24 @@ async def _with_context(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     """The posture with its qualitative scores and the organization context state.
 
     Applied on every read, never cached: a context saved in Settings shows on
-    the next load without a posture rebuild. The organization context of
-    Settings is the only company context read (#11464). Its software is the
+    the next load without a posture rebuild. The organization context is the
+    only company context read (#11464). Its software is the
     Software entities' (#1495): a synced inventory fills the field with no
     profile row typed. Read without building the profile (#3164,
     ``context_missing_fields``): the asset records and the software matcher
-    rebuilt on every load were most of the posture's response time.
+    rebuilt on every load were most of the posture's response time. Whether a
+    source feeds the inventory is read only while no software is there (#6843).
     """
+    from app.services.inventory.sync import inventory_fed
     from app.services.organization import profile as org_context
 
-    has_profile = False
-    missing: list[str] = []
     try:
-        row, missing = await org_context.context_missing_fields(db)
-        has_profile = row is not None
-    except Exception as exc:  # an unreadable profile reads as missing, never a 500
+        missing = await org_context.context_missing_fields(db)
+        fed = "software" not in missing or await inventory_fed(db)
+    except Exception as exc:  # an unreadable context is unknown, never "everything is missing" nor a 500
         logger.info("CTEM organization context unreadable: %s", format_exception_message(exc))
-        has_profile = False
-    return with_context_scores(payload, has_profile=has_profile, missing_fields=missing)
+        return with_context_scores(payload, missing_fields=None)
+    return with_context_scores(payload, missing_fields=missing, inventory_fed=fed)
 
 
 @router.get("/posture/history")

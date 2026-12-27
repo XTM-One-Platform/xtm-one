@@ -163,8 +163,8 @@ describe("CaseRelevancePanel (#5355)", () => {
     expect((es as Record<string, string>)[sum]).not.toContain("hacia arriba a");
     const ja_ = ja as Record<string, string>;
     for (const key of [
-      "The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.",
-      "An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.",
+      "The intelligence requirement {name} has no {fields}: its score is less reliable.",
+      "An intelligence requirement has no {fields}: its score is less reliable.",
     ]) {
       expect(ja_[key]).not.toMatch(/ \{fields\}|\{fields\} | \{name\}|\{name\} /);
     }

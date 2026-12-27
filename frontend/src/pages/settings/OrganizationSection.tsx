@@ -241,7 +241,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const [focusAfter, setFocusAfter] = useState<{ targets: (() => HTMLElement | null | undefined)[] } | null>(null);
   // The list cards folded away in read mode (#12256 slice 2): a long page reads as its headers and counts.
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  // "Set up organization context" lands here with ?setup=1: the form opens on the first field not filled.
+  // A link with ?setup=1 opens the form on the first field not filled.
   const [searchParams, setSearchParams] = useSearchParams();
   const setupRequested = searchParams.get("setup") === "1";
   // The active tab is a segment of the path (#12329, path routes #10203): a link opens it, Back

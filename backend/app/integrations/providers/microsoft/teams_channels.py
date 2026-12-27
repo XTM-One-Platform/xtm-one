@@ -6,6 +6,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
+from app.core.failures import failure
 from app.integrations.http import AutoRefreshClient
 from app.services import chat_reply_guard
 from app.services.agent_posts import (
@@ -621,7 +622,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     text=message,
                     error=err,
                 )
-                return err + refused_note(sent)
+                return failure(err + refused_note(sent), err)
             msg = resp.json()
             await record_teams_channel_post(team_id, channel_id, msg)
             sent_id = str(msg.get("id") or "") if isinstance(msg, dict) else ""
@@ -699,7 +700,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 json=payload,
             )
             if err:
-                return err + refused_note(sent)
+                return failure(err + refused_note(sent), err)
             # Graph answers an edit with 204 No Content: there is no message to read.
             msg = resp.json() if resp is not None and resp.status_code != 204 else {}
             return (
@@ -859,7 +860,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     text=message,
                     error=err,
                 )
-                return err + refused_note(sent)
+                return failure(err + refused_note(sent), err)
             reply = resp.json()
             await guard.confirm()
             await ctx.log_account_send(

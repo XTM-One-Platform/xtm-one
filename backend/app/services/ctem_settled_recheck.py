@@ -97,6 +97,10 @@ async def _read_again(db: AsyncSession, row: CtemSignal, at: datetime) -> str:
         decided.write_decided(row, decision, at)
         return "held"
     if (row.decision or {}).get("reason_code") in _ACCEPTED_CODES:
+        from app.services.ctem_accepted_risk_fixed import still_fixed
+
+        if await still_fixed(db, row):
+            return "held"  # #6841: fixed at its source; it is read again when the source lists it again.
         return "new device"  # Nothing holds it any more: its accepted risk ended, or covers less.
     return "new device" if acceptance.new_device or decision.new_device else "held"
 

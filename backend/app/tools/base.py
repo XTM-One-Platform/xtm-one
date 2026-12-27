@@ -21,6 +21,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from app.core.failures import FailureKind, kind_of
+
 if TYPE_CHECKING:
     from app.llm.base import FileRef
 
@@ -1584,6 +1586,9 @@ class ToolResult:
             (``integration_auth_failures`` and the coverage notice), as
             ``"<integration> <status>"``. The loop records its friction
             already disposed of (#2204). Empty: not such a result.
+        failure_kind: What stopped the call (:class:`FailureKind`), when the
+            tool's error carries it: a caller that decides on a retry reads
+            it here, never in the words of *content*. ``None``: not known.
         attachment_sentence: The sentence of *content*, exactly as written
             there, that says a file of *files* is attached to the result.
             True only while the model is sent the file: the loop cuts it when
@@ -1610,6 +1615,7 @@ class ToolResult:
     # its tool surface when that agent is the one the run serves.
     agent_tool_scope: str | None = None
     auth_failure_recorded: str = ""
+    failure_kind: FailureKind | None = None
     attachment_sentence: str = ""
 
 
@@ -3128,13 +3134,14 @@ class CallableToolExecutor:
                 content=content,
                 is_error=returned_error,
                 error_returned=returned_error,
+                failure_kind=kind_of(raw) if returned_error else None,
                 agent_tool_scope=getattr(raw, "tool_scope_agent_id", None),
             )
         except HumanInputRequestedError:
             raise  # Let HITL signal propagate to the assignment engine
         except Exception as exc:
             logger.exception("Tool %s execution failed", call.name)
-            return ToolResult(tool_call_id=call.id, content=str(exc), is_error=True)
+            return ToolResult(tool_call_id=call.id, content=str(exc), is_error=True, failure_kind=kind_of(exc))
 
 
 # ---------------------------------------------------------------------------

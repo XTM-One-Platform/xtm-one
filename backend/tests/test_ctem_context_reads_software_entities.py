@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from app.api.v1 import ctem_metrics
+from app.services import organizations
+from app.services.inventory import sync as inventory_sync
 from app.services.organization import pirs as organization_pirs
 from app.services.organization import profile as oc
 
@@ -64,8 +66,8 @@ async def test_synced_software_fills_the_context_field(monkeypatch):
 async def test_typed_software_fills_the_field_without_a_store_read(monkeypatch):
     _patch_profile(monkeypatch, {"name": "Acme", "software": [{"product": "Edge", "vendor": "Microsoft"}]})
     db = _FakeDb(has_software=False)
-    row, missing = await oc.context_missing_fields(db)
-    assert row is not None and "software" not in missing
+    missing = await oc.context_missing_fields(db)
+    assert "software" not in missing
     assert db.reads == 0
 
 
@@ -75,19 +77,82 @@ async def test_no_software_at_all_is_still_missing(monkeypatch):
     assert "software" in out["context"]["missing_fields"]
 
 
-async def test_no_saved_profile_reads_missing(monkeypatch):
+def _patch_primary(monkeypatch):
+    async def _primary(_db):
+        return ORG
+
+    monkeypatch.setattr(organizations, "primary_organization_id", _primary)
+
+
+async def test_settings_never_saved_counts_the_software_of_the_inventory(monkeypatch):
+    """#6843: an asset or software sync saves no profile, so what it filled is not reported missing."""
     _patch_profile(monkeypatch, None)
-    out = await ctem_metrics._with_context(_FakeDb(has_software=True), {"stages": []})
+    _patch_primary(monkeypatch)
+    payload = {"stages": [{"key": "validation", "score": 80}]}
+    out = await ctem_metrics._with_context(_FakeDb(has_software=True), payload)
+    assert out["context"]["state"] == "partial"
+    assert "software" not in out["context"]["missing_fields"]
+    assert out["context"]["gaps"] == ["primary_assets"]
+    assert out["stages"][0]["qualitative_score"] == 56, "half of what Validation reads is there"
+
+
+async def test_nothing_saved_and_nothing_synced_reads_missing(monkeypatch):
+    _patch_profile(monkeypatch, None)
+    _patch_primary(monkeypatch)
+    out = await ctem_metrics._with_context(_FakeDb(has_software=False), {"stages": []})
     assert out["context"]["state"] == "missing"
+    assert out["context"]["inventory_fed"] is False
+
+
+async def test_an_unreadable_context_is_unknown_never_missing(monkeypatch):
+    async def _fails(_db, _org=None):
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(oc, "current_version", _fails)
+    out = await ctem_metrics._with_context(_FakeDb(has_software=True), {"stages": [{"key": "scoping", "score": 80}]})
+    assert out["context"]["state"] == "unknown"
+    assert out["context"]["gaps"] == []
+
+
+async def test_the_sources_are_read_only_while_no_software_is_there(monkeypatch):
+    """#3164: a filled inventory costs no extra read; an empty one says whether a source feeds it."""
+    _patch_profile(monkeypatch, {"name": "Acme", "software": []})
+    reads = []
+
+    async def _fed(_db):
+        reads.append(1)
+        return True
+
+    monkeypatch.setattr(inventory_sync, "inventory_fed", _fed)
+    filled = await ctem_metrics._with_context(_FakeDb(has_software=True), {"stages": []})
+    assert reads == [] and filled["context"]["inventory_fed"] is True
+    empty = await ctem_metrics._with_context(_FakeDb(has_software=False), {"stages": []})
+    assert reads == [1] and empty["context"]["inventory_fed"] is True
+
+
+async def test_only_a_running_inbound_inventory_sync_feeds_it():
+    statements = []
+
+    class _Db:
+        async def execute(self, statement):
+            statements.append(str(statement.compile(compile_kwargs={"literal_binds": True})))
+            return _Result(None)
+
+    assert await inventory_sync.inventory_fed(cast(Any, _Db())) is False
+    where = statements[0].split("WHERE", 1)[1]
+    assert "section IN ('assets', 'software')" in where
+    assert "direction = 'inbound'" in where
+    assert "enabled IS true" in where
+    assert "paused_reason = ''" in where
 
 
 async def test_same_missing_fields_as_the_built_profile_plus_the_software(monkeypatch: Any) -> None:
     """The read answers missing_fields of the built profile (#3164), plus the software the posture reads (#5929)."""
     raw = {"name": "Acme", "sector": "Finance", "regions": ["FR"], "software": []}
     _patch_profile(monkeypatch, raw)
-    _row, missing = await oc.context_missing_fields(_FakeDb(has_software=False))
+    missing = await oc.context_missing_fields(_FakeDb(has_software=False))
     assert "software" not in oc.missing_fields(oc.parse_profile(raw))
     assert [path for path in missing if path != "software"] == oc.missing_fields(oc.parse_profile(raw))
     assert "software" in missing
-    _row, held = await oc.context_missing_fields(cast(Any, _FakeDb(has_software=True)))
+    held = await oc.context_missing_fields(cast(Any, _FakeDb(has_software=True)))
     assert held == oc.missing_fields(oc.parse_profile(raw))

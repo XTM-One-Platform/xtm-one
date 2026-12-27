@@ -1073,6 +1073,13 @@ def _passing_kind(errors: list[Any]) -> FailureKind | None:
     return FailureKind.UNAVAILABLE if codes and all(code in _PASSING_CODES for code in codes) else None
 
 
+def _answer_kind(errors: list[Any], status: int | None, draft_id: str | None) -> FailureKind | None:
+    """What stopped a request OpenCTI answered with GraphQL ``errors``: its token, or a failure that passes."""
+    if _is_request_auth_failure(errors, status, draft_id):
+        return FailureKind.CREDENTIAL_REFUSED
+    return _passing_kind(errors)
+
+
 def _errors_text(errors: list[Any]) -> str:
     """Lowercased messages + codes of a GraphQL ``errors`` array."""
     parts: list[str] = []
@@ -1466,7 +1473,7 @@ async def _graphql(
             logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
             return await _graphql(client, base_url, headers, older, variables, live=configuration)
         logger.warning("OpenCTI %s | query preview: %.120s", message, query.strip()[:120])
-        return {}, failure(message, _passing_kind(errors))
+        return {}, failure(message, _answer_kind(errors, status, draft_id))
     # OpenCTI may answer a validation failure with an HTTP 400 rather than a 200.
     if err and (older := _drop_refused_selection(base_url, query, err)) is not None:
         logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
@@ -1556,7 +1563,7 @@ async def _graphql_upload(
             identity_refused=reminted,
         )
         logger.warning("OpenCTI %s", message)
-        return {}, message
+        return {}, failure(message, _answer_kind(errors, status, draft_id))
     return data, err
 
 

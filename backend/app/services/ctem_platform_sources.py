@@ -915,8 +915,8 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
         "route": "/ctem/signals",
     },
     "organization_context_missing": {
-        "action": "Fill the missing fields in Settings > Organization.",
-        "route": "/settings/organization",
+        "action": "Fill the missing fields: the PIRs in CTEM > Cases > Configuration, the others in Settings > Organization.",
+        "route": "/settings/organization?card=identity",
     },
     "objects_not_removed": {
         "action": "The next check removes them again; remove them by hand in the source platform if it keeps failing.",
@@ -933,10 +933,22 @@ FIX_ACTIONS: dict[str, dict[str, str]] = {
 }
 
 
+#: The page that chooses the PIRs the platform follows (frontend ``profileFieldHref("pir_ids")``).
+_PIRS_ROUTE = "/ctem/cases/configuration?card=intelligence_policy"
+
+
+def fix_of(code: str | None, params: dict[str, str]) -> dict[str, str]:
+    """What fixes a reason and where: a missing context field opens the page that edits it (#6843)."""
+    fix = FIX_ACTIONS.get(code or "provider_error", FIX_ACTIONS["provider_error"])
+    if code == "organization_context_missing" and "pir_ids" in params.get("fields", ""):
+        return {**fix, "route": _PIRS_ROUTE}
+    return fix
+
+
 def error_detail(integration_id: str, reason: str | None, state: Any, *, enabled: bool) -> dict[str, Any]:
     """One source in error on one integration, as data (#2637): its reason, code, last attempt and fix."""
     code, params = reason_code(reason)
-    fix = FIX_ACTIONS.get(code or "provider_error", FIX_ACTIONS["provider_error"])
+    fix = fix_of(code, params)
     return {
         "integration_id": integration_id,
         "enabled": enabled,
@@ -1086,8 +1098,8 @@ def to_dict(row: Any) -> dict[str, Any]:
         "reason_params": params,
         "checked_at": (row.state or {}).get("checked_at"),
         # What fixes the reason (#2637), null when there is none.
-        "fix": FIX_ACTIONS.get(code, FIX_ACTIONS["provider_error"])["action"] if code else None,
-        "fix_route": FIX_ACTIONS.get(code, FIX_ACTIONS["provider_error"])["route"] if code else None,
+        "fix": fix_of(code, params)["action"] if code else None,
+        "fix_route": fix_of(code, params)["route"] if code else None,
         "objects": owned_objects(row.state, OBJECT_FLEET),
         "feeds": fed_paths(row.provider, row.kind),
     }

@@ -27,9 +27,27 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 
 ## An entry and its case
 
-- Accepting a risk on a case writes the entry with what the case holds then. Accepting it again, or correcting its reason, date or owner, corrects the entry. Reopening the case ends it.
+- Accepting a risk on a case writes the entry with what the case holds then. Accepting it again, or correcting its reason, date or owner, corrects the entry. Reopening the case ends it, and so does the proof that all it covers is fixed (below).
 - A merge into an accepted case is never refused: what its entry does not cover, a flaw or a device, goes back to the scope gate, and the answer names it (`not_covered`, on the page and in `merge_ctem_cases`). A merged case the entry does not cover whole gives it no priority, and a pin a merge brought is no acceptance (#6726). The entry of an accepted case that is merged or deleted stays in force with no case.
 - An accepted case takes no flaw its entry does not cover (`takes`, #6726).
+
+## When the flaw is fixed (#6841)
+
+`ctem_accepted_risk_fixed`. When everything an entry covers is proven fixed, the system resolves the case and ends the entry in the same transaction, with the reason `fixed: <evidence>`. No card and no person. The entry stays in the history.
+
+The closes that resolve an open case do it (a source close, the source recompute, a conclusive check, a covered blind spot, the unaffected pass), with the proof they already ask. `accepted_risk` is not in `OPEN_STATES`. An acceptance asks more than an open case:
+
+- **Nothing it covers is open at its source**: the findings of the case, and the signals the entry holds off every case. A held signal with no finding to read counts as open.
+- **Each closed member was closed by a proof** (`is_proof`): its source, or the version the inventory runs. An archived asset, a rescope, a stale device and a person's close are none.
+- **A read that fails holds the close** (`source_close_hold(strict=True)`), where it holds nothing for an open case.
+- **No source finding** (a case opened from the software inventory): every device read whole after the acceptance, seen by a source since, and without the product or on the fix (`_accepted_hold` of `ctem_case_unaffected_close`). One missing read keeps the case.
+- **A check** must be conclusive, no older than the acceptance, and never overrides a finding its source still lists.
+
+A part fixed changes nothing: the case and its entry stay. At the end date a case with nothing left open resolves instead of returning to `new`.
+
+**The flaw comes back before the end date** (a source that lists nothing for a day or two): the same entry is restored with its end date and the case returns to `accepted_risk`, with a history line and no card (`restore`, `restore_for`). Only when the system ended it as fixed, the case has not moved since, and the signal brings no fact the entry did not weigh. Otherwise the case reopens as any other. A stored `kev` of false may mean nobody read it, so a flaw already known exploited when it was accepted can reopen: one question too many, never a hidden exploitation.
+
+**The case sweep** (`close_fixed_acceptances`) reads the state as it is, so it also resolves the cases whose members closed earlier, and those back in `new` by their expiry alone. A case a person or an agent touched since is left alone. A second run changes nothing. It also has the signals such an entry held read again once their source lists them again (`wake_returned`); until then they stay aside.
 
 ## Changing an entry
 

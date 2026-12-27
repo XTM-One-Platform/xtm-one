@@ -1,12 +1,16 @@
 // "How the Exposure Posture is computed" (#11689): both readings per stage
 // and both totals, straight from the payload, never recomputed.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemPosture, CtemStage } from "@/types";
 import { PostureExplainDialog } from "./PostureExplainDialog";
+
+const auth = vi.hoisted(() => ({ isAdmin: true }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: auth.isAdmin }) }));
 
 function stage(key: string, over: Partial<CtemStage> = {}): CtemStage {
   return {
@@ -53,11 +57,24 @@ describe("PostureExplainDialog", () => {
   });
 
   it("asks for the organization context when the posture has no context reading", () => {
-    renderWithProviders(
-      <PostureExplainDialog open onOpenChange={() => undefined} posture={posture({ qualitative_score: null, qualitative_band: "unknown", context: { state: "missing", missing_fields: [] } })} />,
-    );
+    const context = { state: "missing" as const, missing_fields: ["primary_assets", "sector"], gaps: ["primary_assets", "sector"], inventory_fed: false };
+    const dialog = () =>
+      renderWithProviders(
+        <MemoryRouter>
+          <PostureExplainDialog open onOpenChange={() => undefined} posture={posture({ qualitative_score: null, qualitative_band: "unknown", context })} />
+        </MemoryRouter>,
+      );
+    const admin = dialog();
     const total = screen.getByTestId("ctem-posture-explain-total");
     expect(within(total).getAllByRole("cell")[2]?.textContent).toBe("--");
     expect(screen.getByTestId("ctem-posture-explain-no-context")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Add primary assets" }).getAttribute("href")).toBe("/ctem/inventory/business?card=primary_assets");
+    expect(screen.getByRole("link", { name: "Set your sector" }).getAttribute("href")).toBe("/settings/organization?card=identity");
+    admin.unmount();
+    auth.isAdmin = false;
+    dialog();
+    expect(screen.getByTestId("ctem-posture-explain-no-context")).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    auth.isAdmin = true;
   });
 });
