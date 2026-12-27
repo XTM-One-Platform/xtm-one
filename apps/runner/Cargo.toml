@@ -93,7 +93,7 @@ thiserror = "2"
 clap = { version = "4", features = ["derive", "env"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-directories = "5"
+directories = "6"
 url = "2"
 hostname = "0.4"
 sysinfo = "0.33"
