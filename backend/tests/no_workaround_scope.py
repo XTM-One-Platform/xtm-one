@@ -117,7 +117,12 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/teams_format.py",
         "services/teams_link_cards.py",
     ),
+    "adapter: one directory's group names at sign-in, reached through services.sign_in_directory": (
+        "services/sign_in_directories/*.py",
+    ),
     "adapter: one vendor's console, pairing or credentials": (
+        # The counterpart of google_federation.py for the tokens a Microsoft Entra tenant signs.
+        "a2a/federation.py",
         "a2a/google_federation.py",
         "api/v1/abliteration.py",
         "api/v1/lmstudio.py",
@@ -187,6 +192,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "models/xtm_hub_registration.py",
     ),
     "catalog: vendors, their limits or their settings described as data, read generically": (
+        # The A2A mechanisms: their provider keys and client prefixes, as stored and sent by the API.
+        "a2a/mechanisms.py",
         "api/v1/integration_catalog.py",
         # The keys of the channels, as stored and sent by the API.
         "channels/types.py",
@@ -197,6 +204,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/hitl_whitelist_platform.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
+        # The vault types, as stored and sent by the API, and the settings of each.
+        "services/vault/provider_types.py",
     ),
     "seeded data: the agents, fleets, skills, templates and examples the platform ships": (
         "core/migration_builtin_fold.py",
@@ -383,6 +392,9 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
     # Who publishes an operating system, in the inventory's table of their names.
     "services/inventory/systems.py": frozenset({"google", "microsoft"}),
+    # The name the OIDC sign-in button has until an administrator writes another: the default the
+    # column has always stored and the API has always answered (its published schema included).
+    "models/sso_config.py": frozenset({"Microsoft"}),
     # The claim URIs of the SAML and WS-Federation profile.
     "api/auth_sso.py": frozenset(
         {

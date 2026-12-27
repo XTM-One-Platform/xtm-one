@@ -419,6 +419,8 @@ ee:
   - backend/app/api/auth_sso.py
   - backend/app/api/v1/settings_sso.py
   - backend/app/core/sso_helpers.py
+  - backend/app/services/sign_in_directory.py
+  - backend/app/services/sign_in_directories/**
   - frontend/src/pages/settings/SSOConfigSection.tsx
   - frontend/src/pages/settings/sso-required-fields*.ts
   - backend/app/api/v1/schemas/sso.py

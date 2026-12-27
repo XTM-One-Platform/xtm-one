@@ -304,4 +304,3 @@ def test_an_integration_event_assignment_answers_its_own_webhook_url() -> None:
     assert response.webhook_url == (
         f"{settings.base_url}/api/hooks/integrations/{integration_id}/assignments/{assignment.id}"
     )
-    assert "learnworlds" in assignments_api._PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS

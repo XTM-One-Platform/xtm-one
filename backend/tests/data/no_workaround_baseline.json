@@ -40,10 +40,6 @@
       "what": "a vendor is named where any integration is connected, scoped or refreshed",
       "replaced_by": "a field of its catalog entry or a hook its adapter registers"
     },
-    "single_sign_on": {
-      "what": "one identity provider is named in the sign-in of any provider",
-      "replaced_by": "a field of the SSO configuration"
-    },
     "inventory_sources": {
       "what": "an inventory source or a product is named where any source is read or matched",
       "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
@@ -54,28 +50,6 @@
     }
   },
   "modules": {
-    "a2a/client/registration.py": {
-      "family": "integration_connection",
-      "literals": {
-        "entra_a2a": 1
-      }
-    },
-    "a2a/federation.py": {
-      "family": "integration_connection",
-      "literals": {
-        "https://graph.microsoft.com": 1
-      }
-    },
-    "a2a/providers.py": {
-      "family": "integration_connection",
-      "literals": {
-        "a2a-entra-": 1,
-        "a2a-google-": 1,
-        "entra_a2a": 1,
-        "google_a2a": 1,
-        "oauth_a2a": 1
-      }
-    },
     "agents/fleet_opt_in.py": {
       "family": "suite_products",
       "literals": {
@@ -93,15 +67,6 @@
         "anthropic": 1,
         "openaev-assistant": 1,
         "opencti-assistant": 1
-      }
-    },
-    "api/auth_sso.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups": 1,
-        "https://graph.microsoft.com/.default": 1,
-        "https://graph.microsoft.com/v1.0": 1,
-        "microsoft": 1
       }
     },
     "api/oauth_callbacks.py": {
@@ -139,19 +104,6 @@
         "slack": 1,
         "teams": 1,
         "whatsapp": 1
-      }
-    },
-    "api/v1/assignments.py": {
-      "family": "integration_events",
-      "literals": {
-        "aikido": 1,
-        "airwallex": 1,
-        "github": 1,
-        "hubspot": 1,
-        "learnworlds": 1,
-        "openapi": 3,
-        "opencti": 1,
-        "perk": 1
       }
     },
     "api/v1/channel_bots.py": {
@@ -469,18 +421,6 @@
         "opencti-custom-view": 1
       }
     },
-    "api/v1/schemas/sso.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 2
-      }
-    },
-    "api/v1/secret_vaults.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 1
-      }
-    },
     "api/v1/security_audit.py": {
       "family": "integration_connection",
       "literals": {
@@ -511,18 +451,6 @@
       "imports": [
         "app.channels.teams"
       ]
-    },
-    "api/v1/settings_sso.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 2
-      }
-    },
-    "api/v1/users.py": {
-      "family": "integration_connection",
-      "literals": {
-        "linkedin": 1
-      }
     },
     "api/v1/webhooks.py": {
       "family": "integration_events",
@@ -604,12 +532,6 @@
       "imports": [
         "app.integrations.providers.opencrq"
       ]
-    },
-    "core/sso_helpers.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 2
-      }
     },
     "core/utils.py": {
       "family": "content_sources",
@@ -798,12 +720,6 @@
       "family": "suite_products",
       "literals": {
         "opencrq": 1
-      }
-    },
-    "models/sso_config.py": {
-      "family": "single_sign_on",
-      "literals": {
-        "Microsoft": 1
       }
     },
     "services/_sandbox_utils.py": {
@@ -2322,24 +2238,6 @@
         "opencrq": 1,
         "opencti": 1,
         "teams": 1
-      }
-    },
-    "services/vault/config.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 4
-      }
-    },
-    "services/vault/destinations.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 1
-      }
-    },
-    "services/vault/resolver.py": {
-      "family": "integration_connection",
-      "literals": {
-        "onepassword": 1
       }
     },
     "services/video_studio/templates.py": {
