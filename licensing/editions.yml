@@ -588,6 +588,8 @@ ee:
   - backend/app/api/v1/schemas/custom_dashboard.py
   - backend/app/services/organization/profile_changes.py  # the agent field changes of the organization_context group (#5187)
   - backend/app/services/organization/agent_tools.py  # the profile's platform tools of the organization_context group
+  - backend/app/services/organization/opencrq_agent_tool.py
+  - backend/app/services/organization/opencti_agent_tool.py
   - backend/app/services/organization/categories.py  # the organization context in each agent's prompt
   - backend/app/services/organization/injection.py
   - frontend/src/components/organization-context-*-select.tsx
@@ -797,6 +799,7 @@ ce:
   - backend/app/integrations/providers/workramp  # a connector
   - backend/app/services/inventory/connectors  # the inventory sources, one module per platform (#5251)
   - backend/app/services/vault
+  - backend/app/services/xtm_one_authorship
   - backend/app/static
   - frontend/src/assets
   - frontend/src/components/api-keys

@@ -2256,6 +2256,11 @@ class BaseLLMProvider(ABC):
     #: config's id (``router.provider_instance``) to read the integration through it.
     integration_fed_only: bool = False
 
+    #: Whether ``DEFAULT_EMBEDDING_PROVIDER_BASE_URL`` and ``DEFAULT_IMAGE_PROVIDER_BASE_URL``
+    #: name this provider's server: the boot seed then writes the URL into its stored
+    #: ``key||url`` credential (``main._sync_compound_provider_base_url``).
+    base_url_from_env_default: bool = False
+
     #: The provider's name as a person reads it, where a message names it.
     display_name: str = ""
 
