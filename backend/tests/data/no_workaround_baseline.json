@@ -735,6 +735,11 @@
     },
     "llm/router.py": {
       "family": "model_providers",
+      "literals": {
+        "gemini": 1,
+        "mistral": 1,
+        "openai": 2
+      },
       "phrase_lists": [
         "REQUEST_TOO_LARGE_KEYWORDS",
         "_PROVIDER_REFUSED_KEYWORDS",
