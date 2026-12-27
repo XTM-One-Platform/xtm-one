@@ -34,10 +34,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
+from app.channels.profile import channel_profiles
+from app.channels.types import ChannelType as ChannelType
 from app.core.security import secret_key_is_guessable
 
 # Defined in core (core never imports from channels), re-exported for the adapters.
@@ -54,26 +55,10 @@ from app.services.markdown_guards import fence_blocks, pipe_tables
 logger = logging.getLogger(__name__)
 
 
-class ChannelType(StrEnum):
-    WEB = "web"
-    WEB_EMBED = "web_embed"
-    SLACK = "slack"
-    TEAMS = "teams"
-    WHATSAPP = "whatsapp"
-    TELEGRAM = "telegram"
-    DISCORD = "discord"
-    GOOGLE_CHAT = "google_chat"
-
-
 # Mapping from channel type (channel_config key) to bot provider key.
 # Shared by agents.py (validation) and integration_tools.py (tool building).
 CHANNEL_TO_BOT_PROVIDER: dict[str, str] = {
-    "slack": "slack_bot",
-    "teams": "teams_bot",
-    "whatsapp": "whatsapp_bot",
-    "telegram": "telegram_bot",
-    "discord": "discord_bot",
-    "google_chat": "googlechat_bot",
+    channel: profile.bot_provider for channel, profile in channel_profiles().items()
 }
 
 
@@ -476,18 +461,9 @@ def log_id(channel: str, value: str | None) -> str:
 
 # ── Message chunking ─────────────────────────────────────────────────────────
 
-CHANNEL_MAX_CHARS: dict[str, int] = {
-    "whatsapp": 4096,
-    "telegram": 4096,
-    "slack": 39000,
-    # The Bot Framework cap is ~28 KB of serialized payload BYTES, not
-    # characters — non-ASCII text (accents, emoji, CJK) encodes to multiple
-    # bytes each, so the character budget stays well below 28 000 to leave
-    # headroom for the JSON envelope and multi-byte characters.
-    "teams": 20000,
-    "discord": 2000,
-    "google_chat": 4096,
-    "web": 100000,
+#: The longest message of each channel: its own (``ChannelProfile.max_chars``), and the web chat's.
+CHANNEL_MAX_CHARS: dict[str, int] = {channel: profile.max_chars for channel, profile in channel_profiles().items()} | {
+    ChannelType.WEB.value: 100000
 }
 
 

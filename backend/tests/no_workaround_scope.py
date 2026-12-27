@@ -29,6 +29,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
     "adapter: one messaging vendor's channel, reached through channels.router": (
         "channels/discord.py",
         "channels/google_chat.py",
+        "channels/profiles/*.py",
         "channels/slack.py",
         "channels/teams.py",
         "channels/teams_graph_verdict.py",
@@ -187,6 +188,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
     ),
     "catalog: vendors, their limits or their settings described as data, read generically": (
         "api/v1/integration_catalog.py",
+        # The keys of the channels, as stored and sent by the API.
+        "channels/types.py",
         "core/config.py",
         "core/security_controls.py",
         "llm/model_limits.py",

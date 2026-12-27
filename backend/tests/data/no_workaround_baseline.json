@@ -577,19 +577,6 @@
     },
     "channels/base.py": {
       "family": "messaging_channels",
-      "literals": {
-        "discord": 3,
-        "discord_bot": 1,
-        "google_chat": 3,
-        "slack": 3,
-        "slack_bot": 1,
-        "teams": 3,
-        "teams_bot": 1,
-        "telegram": 3,
-        "telegram_bot": 1,
-        "whatsapp": 3,
-        "whatsapp_bot": 1
-      },
       "imports": [
         "app.integrations.providers.social_media"
       ]
