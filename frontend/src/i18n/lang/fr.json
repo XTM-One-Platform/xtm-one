@@ -25621,5 +25621,11 @@
   "The NodeZero read finds a weakness with proof of exploitation on an asset": "La lecture NodeZero trouve une faiblesse avec preuve d’exploitation sur un actif",
   "The NodeZero read finds a weakness without proof of exploitation on an asset": "La lecture NodeZero trouve une faiblesse sans preuve d’exploitation sur un actif",
   "The Picus read finds a simulated attack that reached its objective on an asset": "La lecture Picus trouve une attaque simulée qui a atteint son objectif sur un actif",
-  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "La lecture Picus trouve une attaque qui était arrêtée et ne l’est plus, ou un score de prévention qui a baissé"
+  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "La lecture Picus trouve une attaque qui était arrêtée et ne l’est plus, ou un score de prévention qui a baissé",
+  "Re-test result received": "Résultat du nouveau test reçu",
+  "Start not confirmed": "Démarrage non confirmé",
+  "{count, plural, =0 {Planned on no asset ({where})} one {Planned on # asset ({where})} other {Planned on # assets ({where})}}": "{count, plural, =0 {Prévu sur aucun actif ({where})} one {Prévu sur # actif ({where})} other {Prévu sur # actifs ({where})}}",
+  "{count, plural, =0 {Planned on no asset} one {Planned on # asset} other {Planned on # assets}}": "{count, plural, =0 {Prévu sur aucun actif} one {Prévu sur # actif} other {Prévu sur # actifs}}",
+  "{count, plural, =0 {Runs on no asset ({where})} one {Runs on # asset ({where})} other {Runs on # assets ({where})}}": "{count, plural, =0 {En cours sur aucun actif ({where})} one {En cours sur # actif ({where})} other {En cours sur # actifs ({where})}}",
+  "{count, plural, =0 {Runs on no asset} one {Runs on # asset} other {Runs on # assets}}": "{count, plural, =0 {En cours sur aucun actif} one {En cours sur # actif} other {En cours sur # actifs}}"
 }
