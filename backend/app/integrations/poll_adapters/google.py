@@ -19,6 +19,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 from email.utils import getaddresses
+from typing import Any
 
 import httpx
 from redis.asyncio import Redis
@@ -233,7 +234,7 @@ async def _poll_google_emails(
     return events
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_google_emails(request.credential, request.assignment, request.redis, request.http)
 
 

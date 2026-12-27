@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.integrations.poll_adapter import PollAdapter, PollRequest
 from app.services import graph_event_polls as graph
 from app.services.integration_event_filters import trigger_filter
@@ -22,13 +24,13 @@ from app.services.integration_event_filters import trigger_filter
 _TEAMS_EVENTS = ("new_teams_message", "new_teams_reply", "new_teams_chat_message")
 
 
-async def _poll_mail(request: PollRequest) -> list[dict]:
+async def _poll_mail(request: PollRequest) -> list[dict[str, Any]]:
     return await graph.poll_emails(
         request.credential, request.assignment, request.redis, request.http, integration_id=request.integration_id
     )
 
 
-async def _poll_channels(request: PollRequest) -> list[dict]:
+async def _poll_channels(request: PollRequest) -> list[dict[str, Any]]:
     filter_config = (request.assignment.trigger_config or {}).get("filter") or {}
     scope = filter_config.get("scope") or {}
     channels = scope.get("teams_channel") or filter_config.get("channels", [])
@@ -36,22 +38,22 @@ async def _poll_channels(request: PollRequest) -> list[dict]:
     return await poll(request.credential, channels, request.assignment, request.redis, request.http)
 
 
-async def _poll_chats(request: PollRequest) -> list[dict]:
+async def _poll_chats(request: PollRequest) -> list[dict[str, Any]]:
     chat_ids = trigger_filter(getattr(request.assignment, "trigger_config", None)).get("chat_ids") or []
     return await graph.poll_chat_messages(request.credential, chat_ids, request.assignment, request.redis, request.http)
 
 
-async def _poll_calendar(request: PollRequest) -> list[dict]:
+async def _poll_calendar(request: PollRequest) -> list[dict[str, Any]]:
     return await graph.poll_calendar_changes(request.credential, request.assignment, request.redis, request.http)
 
 
-async def _poll_flags(request: PollRequest) -> list[dict]:
+async def _poll_flags(request: PollRequest) -> list[dict[str, Any]]:
     return await graph.poll_flag_changes(
         request.credential, request.assignment, request.redis, request.http, integration_id=request.integration_id
     )
 
 
-async def _poll_tasks(request: PollRequest) -> list[dict]:
+async def _poll_tasks(request: PollRequest) -> list[dict[str, Any]]:
     return await graph.poll_todo_changes(request.credential, request.assignment, request.redis, request.http)
 
 

@@ -116,7 +116,7 @@ async def _poll_jira_issues(
     return kept
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_jira_issues(
         request.credential, request.event, request.assignment, request.redis, integration_id=request.integration_id
     )

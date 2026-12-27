@@ -75,7 +75,7 @@ async def _poll_docusign_envelopes(token: str, event_type: str, wf: Assignment, 
     return events
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_docusign_envelopes(request.credential, request.event, request.assignment, request.redis)
 
 

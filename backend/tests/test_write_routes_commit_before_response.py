@@ -267,11 +267,16 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"session captured by ProbeContext\(\) in app\.api\.v1\.integration_testing\.test_provider_connectivity": (
         "connectivity probes read the integration's own state and never write"
     ),
-    r"passes the session to _module\(provider\)\.deprovision\(\) in "
+    r"passes the session to module\.deprovision\(\) in "
     r"app\.services\.trigger_provisioning\.deprovision_assignment": (
         "a provider's deprovision (#8991) reads the agent and integration rows and "
         "removes objects in the source platform; its only caller, delete_assignment, "
         "deletes the assignment and commits right after it"
+    ),
+    r"passes the session to directory\.resolve_group_names\(\) in "
+    r"app\.services\.sign_in_directory\.resolve_group_names": (
+        "the group names of a sign-in directory (#6761; Microsoft Entra's today): one SELECT of the integrations "
+        "whose credentials it may borrow, then requests to the directory; nothing written through the session"
     ),
     r"passes the session to trace_store\.\w+\(\) in app\.api\.v1\.traces\.\w+": (
         "the trace store's reads; its two writes, create_trace_score and "

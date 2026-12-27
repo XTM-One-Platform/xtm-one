@@ -47,7 +47,7 @@ async def _poll_dealhub_quotes(credential: str, event_type: str, wf: Assignment,
     return events
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_dealhub_quotes(request.credential, request.event, request.assignment, request.redis)
 
 

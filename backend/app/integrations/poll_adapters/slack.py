@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from redis.asyncio import Redis
@@ -208,7 +209,7 @@ async def _poll_slack_messages(
             await client.aclose()
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     channels = assignment_slack_channels(request.assignment.trigger_config)
     return await _poll_slack_messages(request.credential, channels, request.assignment, request.redis, request.http)
 

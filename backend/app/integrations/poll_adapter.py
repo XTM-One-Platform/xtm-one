@@ -66,7 +66,7 @@ class CredentialRequest:
 
 
 #: Reads one page of new events, oldest first.
-Poll = Callable[[PollRequest], Awaitable[list[dict]]]
+Poll = Callable[[PollRequest], Awaitable[list[dict[str, Any]]]]
 #: ``(event, payload, filter)`` -> why the filter drops the event, ``None`` when it passes.
 EventFilter = Callable[[str, Mapping[str, Any], Mapping[str, Any]], str | None]
 

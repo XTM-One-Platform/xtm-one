@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from typing import Any
 
 from redis.asyncio import Redis
 
@@ -82,7 +83,7 @@ async def _poll_opencrq_job_runs(credential: str, event_type: str, wf: Assignmen
     return opencrq_job_events.coalesce_events(fresh, event_type, base_url=base_url, tenant_id=tenant)
 
 
-async def _poll(request: PollRequest) -> list[dict]:
+async def _poll(request: PollRequest) -> list[dict[str, Any]]:
     return await _poll_opencrq_job_runs(request.credential, request.event, request.assignment, request.redis)
 
 

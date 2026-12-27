@@ -4694,7 +4694,10 @@ async def _assert_channel_override_additions(
 
 def _has_assignment_webhook(provider: object) -> bool:
     """Whether *provider* delivers to a dedicated URL per assignment (``supports_assignment_webhooks``)."""
-    return isinstance(provider, str) and bool(PROVIDER_CATALOG.get(provider, {}).get("supports_assignment_webhooks"))
+    if not isinstance(provider, str):
+        return False
+    entry: dict[str, Any] = PROVIDER_CATALOG.get(provider) or {}
+    return bool(entry.get("supports_assignment_webhooks"))
 
 
 async def _checked_tool_scopes(db: AsyncSession, allowed: Any, bindings: Any) -> Any:
