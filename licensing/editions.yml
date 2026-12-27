@@ -475,8 +475,6 @@ ee:
   - backend/app/services/access_requests.py
   - backend/app/services/push_action_tokens.py
   - backend/app/services/teams_chat_posts.py
-  - backend/app/services/slack_posts.py
-  - backend/app/services/microsoft_posts.py
   - backend/app/services/slack_conversations.py
   - backend/app/core/turn_writer.py
   - backend/app/core/scopes.py
@@ -508,6 +506,8 @@ ee:
   - backend/app/llm/agent_model.py
   - backend/app/llm/gateway_embedding_default.py
   - backend/app/integrations/node_registry.py
+  - backend/app/integrations/webhook_adapter.py  # the rules of api/v1/webhooks.py, one module per provider
+  - backend/app/integrations/webhook_adapters/**
   # Frontend: fleets, work items, concierge, agent graph
   - frontend/src/hooks/api/useFleetApi.ts
   - frontend/src/hooks/api/useHealth*.ts
