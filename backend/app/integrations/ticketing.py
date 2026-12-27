@@ -14,6 +14,10 @@ Light on purpose (no service import): the module is named, and only imported by
 
 from __future__ import annotations
 
+#: The fix code of a target whose account may not open a ticket there, whatever the system: stored on the
+#: cases and worded by the UI, so its value never changes.
+CREATE_PERMISSION_CODE = "grant_jira_create_permission"
+
 _MODULES: dict[str, str] = {}
 
 

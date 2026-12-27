@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     DEFAULT_SEARCH_EARLIEST,
@@ -333,6 +334,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
     return [
         ToolDefinition(
             name="get_splunk_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Splunk connection and report the version and whether "
                 "Enterprise Security is installed. Use first if other Splunk tools fail."
@@ -343,6 +345,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="run_splunk_search",
+            effects=Effects.ADDS,
             description=(
                 "Run an SPL (Search Processing Language) search against Splunk for "
                 "threat hunting and wait for the results (asynchronous Search Job API: "
@@ -375,6 +378,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="get_splunk_search_results",
+            effects=Effects.READ,
             description=(
                 "Fetch results for an existing Splunk search job by its sid (use when "
                 "run_splunk_search reported the job was still running)."
@@ -392,6 +396,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="list_splunk_saved_searches",
+            effects=Effects.READ,
             description=(
                 "List saved searches. These include Enterprise Security correlation "
                 "searches (detection rules) — set correlation_only=true to list only "
@@ -411,6 +416,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="get_splunk_saved_search",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a saved search by name: the SPL, schedule, dispatch "
                 "time range, alert actions, and correlation-search metadata."
@@ -425,6 +431,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="run_splunk_saved_search",
+            effects=Effects.ADDS,
             description=(
                 "Dispatch (run) a saved or correlation search and return its results. "
                 "Set trigger_actions=true to also fire the search's alert actions (e.g. "
@@ -444,6 +451,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="manage_splunk_saved_search",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update, enable, disable, or delete a saved search "
                 "(consolidated long-tail management). action='create' needs name + "
@@ -468,6 +476,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="list_splunk_indexes",
+            effects=Effects.READ,
             description=(
                 "List Splunk indexes with event counts, sizes, and time coverage — use "
                 "to discover where data lives before hunting."
@@ -482,6 +491,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="list_splunk_fired_alerts",
+            effects=Effects.READ,
             description=(
                 "List recently fired alerts (triggered scheduled searches) — the core "
                 "Splunk alerting surface for deployments without Enterprise Security."

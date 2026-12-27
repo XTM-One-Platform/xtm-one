@@ -52,6 +52,7 @@ from datetime import UTC, datetime
 from itertools import islice, pairwise
 from typing import Any
 
+from app.services.inventory.source_catalog import BARE_REPOSITORY_HOST, BY_KEY, INVENTORY_SOURCES
 from app.services.organization.profile import HAND_SOURCES, PLATFORM_SOURCES
 
 # ── Identifiers ───────────────────────────────────────────────────────
@@ -206,7 +207,7 @@ def _hostname(value: str) -> str:
 
 
 #: The host a bare ``owner/repo`` path names: the only one guessed, and only for two segments.
-DEFAULT_REPOSITORY_HOST = "github.com"
+DEFAULT_REPOSITORY_HOST = BARE_REPOSITORY_HOST
 _REPO_SEGMENT = re.compile(r"^[a-z0-9_.][a-z0-9_.-]{0,254}$")
 _SSH_REMOTE = re.compile(r"^[a-z0-9_.-]+@([a-z0-9.-]+):(.+)$")
 
@@ -435,6 +436,12 @@ def is_edr(source: str) -> bool:
     return source in EDR_SOURCES
 
 
+def _references_edr_records(source: str) -> bool:
+    """Whether an asset of *source* names the EDR record of its machine, as the source catalog declares."""
+    entry = BY_KEY.get(source)
+    return entry is not None and entry.references_edr_records
+
+
 def replacement_chain(records: Sequence[SourceRecord]) -> bool:
     """Whether *records*, all of one EDR and one device id, are one computer recorded again and again (#6627, pure).
 
@@ -466,7 +473,7 @@ def replaced_refs(records: Sequence[SourceRecord]) -> set[RecordRef]:
     if not out:
         return out
     gone = {normalize_identifier(EDR_REFERENCE, ref.external_id) for ref in out}
-    return out | {r.ref for r in records if r.source == "openaev" and r.keys(EDR_REFERENCE) & gone}
+    return out | {r.ref for r in records if _references_edr_records(r.source) and r.keys(EDR_REFERENCE) & gone}
 
 
 def canonical_id(refs: Iterable[RecordRef]) -> str:
@@ -516,7 +523,7 @@ def _chains(records: Sequence[SourceRecord], ordered: Sequence[int]) -> list[tup
     for i in ordered:
         for value in records[i].keys("device_id"):
             holders.setdefault(value, []).append(i)
-        if records[i].source == "openaev":
+        if _references_edr_records(records[i].source):
             for value in records[i].keys(EDR_REFERENCE):
                 linked.setdefault(value, []).append(i)
     out: list[tuple[str, list[int], dict[int, str]]] = []
@@ -709,62 +716,50 @@ def match_records(
 HAND_CLASS = "hand"
 AGENT_CLASS = "agent"
 OTHER_CLASS = "other"
-#: Default precedence per field, by source class then source name; ``*`` is any other source.
-#: ``mdm`` and ``edr`` are the classes an endpoint manager or an EDR source is registered under.
-DEFAULT_PRECEDENCE: dict[str, tuple[str, ...]] = {
-    "os_family": ("mdm", "edr", "openaev", HAND_CLASS, "*"),
-    "os_version": ("mdm", "edr", "openaev", HAND_CLASS, "*"),
-    "os_build": ("mdm", "edr", "openaev", HAND_CLASS, "*"),
-    "software": ("mdm", "edr", "openaev", "*"),
-    "criticality": ("opencrq", HAND_CLASS, "openaev", "opencti", "*"),
-    "internet_facing": ("openaev", "opencrq", HAND_CLASS, "*"),
-    "category": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
-    "subcategory": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
+#: Any source an order does not name; the place it holds is always the last.
+_ANY = "*"
+#: Field -> the place of each class among those whose value wins, 1 the most trusted. ``mdm`` and ``edr`` are the
+#: classes an endpoint manager or an EDR source is registered under. A source ranked under its own key declares its
+#: places in the source catalog (``InventorySource.ranks``), between these.
+CLASS_RANKS: dict[str, dict[str, int]] = {
+    "os_family": {"mdm": 1, "edr": 2, HAND_CLASS: 4},
+    "os_version": {"mdm": 1, "edr": 2, HAND_CLASS: 4},
+    "os_build": {"mdm": 1, "edr": 2, HAND_CLASS: 4},
+    "software": {"mdm": 1, "edr": 2},
+    "criticality": {HAND_CLASS: 2},
+    "internet_facing": {HAND_CLASS: 3},
+    "category": {HAND_CLASS: 1, "mdm": 5, "edr": 6},
+    "subcategory": {HAND_CLASS: 1, "mdm": 5, "edr": 6},
     #: The asset owner (#5583): the accountable person or group, informational (routing reads the CTEM owner).
-    "asset_owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*"),
+    "asset_owner": {HAND_CLASS: 1},
     #: The device user (#5583): an endpoint manager's primary user before the account an EDR saw logged on (#4911).
-    "device_user": ("mdm", "edr", "*"),
+    "device_user": {"mdm": 1, "edr": 2},
+}
+#: The same by subcategory (#2703): the source control system is the authority on a code repository's visibility
+#: and archival, so its public or archived wins over a scan's "no".
+SUBCATEGORY_CLASS_RANKS: dict[str, dict[str, dict[str, int]]] = {
+    "code_repository": {"internet_facing": {"scm": 1, HAND_CLASS: 2}, "status": {"scm": 1, HAND_CLASS: 2}},
+}
+
+
+def _precedence(field_key: str, classes: Mapping[str, int]) -> tuple[str, ...]:
+    """The order of *field_key*: its *classes* and the sources the catalog ranks for it, then any other source."""
+    ranks = {**classes, **{s.key: s.ranks[field_key] for s in INVENTORY_SOURCES if field_key in s.ranks}}
+    return (*sorted(ranks, key=ranks.__getitem__), _ANY)
+
+
+#: Default precedence per field, by source class then source name; ``*`` is any other source.
+DEFAULT_PRECEDENCE: dict[str, tuple[str, ...]] = {
+    name: _precedence(name, classes) for name, classes in CLASS_RANKS.items()
 }
 #: The class each endpoint source is registered under (#1251): what ``DEFAULT_PRECEDENCE`` ranks.
-BUILTIN_SOURCE_CLASSES: dict[str, str] = {
-    "intune": "mdm",
-    "tanium": "mdm",
-    "defender": "edr",
-    "crowdstrike": "edr",
-    "servicenow": "cmdb",
-    "github": "scm",
-    "gitlab": "scm",
-    "wiz": "cspm",
-    "aws": "cspm",
-    "azure": "cspm",
-    #: Asset discovery (#3929): an agentless inventory of the network, ranked as a CMDB.
-    "runzero": "cmdb",
-    "gcp": "cspm",
-    "tenable": "vm",
-    "qualys": "vm",
-    "rapid7": "vm",
-    #: The cluster's own view of its nodes and workloads (#3928 S3), ranked with the cloud inventories.
-    "kubernetes": "cspm",
-    #: The identity provider's directory (#3928 S4): users, service principals, apps and groups.
-    "entra": "idp",
-    #: The Okta org's directory (#3929), ranked with the other identity provider.
-    "okta": "idp",
-    #: The cloud resources a CSPM scans (#3929), ranked as the other cloud posture sources.
-    "prisma_cloud": "cspm",
-    #: The third EDR of the trio with Defender and CrowdStrike (#3928 S5).
-    "sentinelone": "edr",
-    #: The repositories and images Snyk monitors (#3929), ranked with the code hosts.
-    "snyk": "scm",
-}
+BUILTIN_SOURCE_CLASSES: dict[str, str] = {s.key: s.source_class for s in INVENTORY_SOURCES if s.source_class}
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
-FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")
-#: Default precedence by subcategory, over :data:`DEFAULT_PRECEDENCE` (#2703): the source control system is the
-#: authority on a code repository's visibility and archival, so its public or archived wins over a scan's "no".
+FALLBACK_PRECEDENCE: tuple[str, ...] = _precedence(_ANY, {HAND_CLASS: 1})
+#: Default precedence by subcategory, over :data:`DEFAULT_PRECEDENCE` (#2703).
 SUBCATEGORY_PRECEDENCE: dict[str, dict[str, tuple[str, ...]]] = {
-    "code_repository": {
-        "internet_facing": ("scm", HAND_CLASS, "openaev", "opencrq", "*"),
-        "status": ("scm", HAND_CLASS, "openaev", "opencrq", "opencti", "*"),
-    },
+    kind: {name: _precedence(f"{kind}/{name}", classes) for name, classes in fields.items()}
+    for kind, fields in SUBCATEGORY_CLASS_RANKS.items()
 }
 #: Fields a person sets on a synced thing (local enrichment, #1134): a hand record's value wins; without one, the
 #: value kept on the synced record is shown (#1367: the person's edit of a synced asset lives there).

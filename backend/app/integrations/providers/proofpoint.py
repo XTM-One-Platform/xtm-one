@@ -54,6 +54,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "Proofpoint TAP"
 _BASE_URL = "https://tap-api-v2.proofpoint.com/v2"
@@ -810,9 +811,11 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
         description: str,
         properties: dict[str, Any],
         required: list[str],
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={
                 "type": "object",
@@ -875,6 +878,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "list_proofpoint_campaigns",
@@ -899,6 +903,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "page": {"type": "integer", "default": 1},
             },
             ["interval"],
+            effects=Effects.READ,
         ),
         _td(
             "get_proofpoint_campaign",
@@ -914,6 +919,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
             },
             ["campaign_id"],
+            effects=Effects.READ,
         ),
         _td(
             "get_proofpoint_forensics",
@@ -948,6 +954,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "get_proofpoint_threat",
@@ -964,6 +971,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
             },
             ["threat_id"],
+            effects=Effects.READ,
         ),
         _td(
             "list_proofpoint_vap",
@@ -986,6 +994,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "page": {"type": "integer", "default": 1},
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "list_proofpoint_top_clickers",
@@ -1007,6 +1016,7 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 "page": {"type": "integer", "default": 1},
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "decode_proofpoint_urls",
@@ -1027,5 +1037,6 @@ def _build_definitions(src: str) -> list[ToolDefinition]:
                 },
             },
             ["urls"],
+            effects=Effects.ASKS,
         ),
     ]

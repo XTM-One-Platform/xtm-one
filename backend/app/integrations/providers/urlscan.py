@@ -56,6 +56,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "urlscan.io"
 _SOURCE = "integration:urlscan"
@@ -644,6 +645,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="search_urlscan_scans",
+            effects=Effects.READ,
             description=(
                 "Search urlscan.io's corpus of historical website scans using "
                 "Elasticsearch query-string syntax. Use this FIRST when "
@@ -691,6 +693,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_urlscan_result",
+            effects=Effects.READ,
             description=(
                 "Retrieve the full result of a finished urlscan.io scan by its "
                 "UUID: security verdicts (overall score, malicious flag, "
@@ -717,6 +720,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_urlscan_dom",
+            effects=Effects.READ,
             description=(
                 "Download the recorded DOM snapshot (rendered HTML) of a "
                 "finished urlscan.io scan for content inspection - e.g. to "
@@ -745,6 +749,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="find_urlscan_similar_scans",
+            effects=Effects.READ,
             description=(
                 "urlscan Pro structure search: find scans that are "
                 "STRUCTURALLY similar to a reference scan - pages built from "
@@ -788,6 +793,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="submit_urlscan_scan",
+            effects=Effects.ADDS,
             description=(
                 "Submit a URL to urlscan.io for sandboxed scanning (WRITE - "
                 "consumes scan quota; the sandbox will visit the URL). "
@@ -847,6 +853,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_urlscan_quotas",
+            effects=Effects.READ,
             description=(
                 "Validate the urlscan.io connection and report the per-action "
                 "quotas and current usage (searches, public/unlisted/private "

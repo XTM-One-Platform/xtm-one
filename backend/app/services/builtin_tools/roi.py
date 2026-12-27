@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 from app.core import database
 from app.core.utils import safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import agent_builder as _builder
 from ._shared import logger
@@ -733,18 +734,21 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
     definitions = [
         ToolDefinition(
             name="list_roi_units",
+            effects=Effects.READ,
             description="List the ROI units of work (key, rate role, minutes, source).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_source(),
         ),
         ToolDefinition(
             name="get_roi_declarations",
+            effects=Effects.READ,
             description="Read the ROI unit an agent, assignment or fleet counts.",
             input_schema={"type": "object", "properties": subject, "required": ["subject_type", "subject_id"]},
             source=_source(),
         ),
         ToolDefinition(
             name="set_roi_declaration",
+            effects=Effects.CHANGES,
             description=(
                 "Declare the unit (from list_roi_units) an agent, assignment or fleet counts. "
                 "Past runs and done items are backfilled; dry_run saves nothing."
@@ -772,12 +776,14 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="delete_roi_declaration",
+            effects=Effects.DELETES,
             description="Remove the declaration of an agent, assignment or fleet.",
             input_schema={"type": "object", "properties": subject, "required": ["subject_type", "subject_id"]},
             source=_source(),
         ),
         ToolDefinition(
             name="get_roi_report",
+            effects=Effects.READ,
             description=(
                 "ROI report. mine/platform: totals, rows paged by value, idle agents counted "
                 "unless include_idle; detail: scope agent/fleet."
@@ -798,6 +804,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="list_roi_records",
+            effects=Effects.READ,
             description='List ROI records, newest first; "unreviewed" is the review queue.',
             input_schema={
                 "type": "object",
@@ -814,6 +821,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="get_roi_chat_series",
+            effects=Effects.READ,
             description=(
                 'ROI "From chat, estimated": decks, reports, videos, documents built in chat, '
                 "low estimate per line, separate from automation."
@@ -832,6 +840,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="adjust_roi_chat_line",
+            effects=Effects.ASKS,
             description="Correct one chat ROI line in minutes; empty minutes returns it to the estimate.",
             input_schema={
                 "type": "object",
@@ -845,6 +854,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="create_roi_unit",
+            effects=Effects.ADDS,
             description="Admin: add a custom ROI unit when no seeded unit of list_roi_units fits the work.",
             input_schema={
                 "type": "object",
@@ -862,6 +872,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="update_roi_unit",
+            effects=Effects.CHANGES,
             description="Admin: change a custom unit, or set the organization's minutes of a seeded unit.",
             input_schema={
                 "type": "object",
@@ -879,6 +890,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ),
         ToolDefinition(
             name="archive_roi_unit",
+            effects=Effects.CHANGES,
             description="Admin: archive a custom ROI unit; its past records keep counting.",
             input_schema={"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
             source=_source(),

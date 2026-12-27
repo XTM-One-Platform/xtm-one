@@ -13,6 +13,7 @@ from app.integrations.file_content import (
 )
 from app.integrations.file_delivery import FetchError, fetch_file
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -380,6 +381,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Online Meetings ──
         ToolDefinition(
             name="list_microsoft_online_meetings",
+            effects=Effects.READ,
             description="List recent online meetings (Teams) from the user's calendar. Returns meeting IDs, subject, date, organizer, attendees, and join URL. Use the meeting_id with get_microsoft_meeting_attendance, list_microsoft_meeting_recordings, get_microsoft_meeting_ai_insights, or list_microsoft_meeting_transcripts.",
             input_schema={
                 "type": "object",
@@ -402,6 +404,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_meeting_attendance",
+            effects=Effects.READ,
             description="Get the attendance report for an online meeting: who attended, their role, and how long they were in the meeting. Use list_microsoft_online_meetings first to find the meeting_id.",
             input_schema={
                 "type": "object",
@@ -418,6 +421,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_meeting_recordings",
+            effects=Effects.READ,
             description="List recordings available for an online meeting with metadata (creation date, end date) and the recording link. Save one as a file with download_microsoft_meeting_recording. Use list_microsoft_online_meetings first to find the meeting_id.",
             input_schema={
                 "type": "object",
@@ -434,6 +438,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="download_microsoft_meeting_recording",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -471,6 +476,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_meeting_ai_insights",
+            effects=Effects.READ,
             description="Get AI-generated insights (action items, conversation notes) for an online meeting. Requires Microsoft 365 Copilot licensing and the meeting must have had transcription or recording enabled. Use list_microsoft_online_meetings first to find the meeting_id.",
             input_schema={
                 "type": "object",

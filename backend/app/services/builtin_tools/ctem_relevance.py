@@ -120,6 +120,7 @@ from app.tools.base import (
     finalize_turn_calls,
     finalize_turn_results,
 )
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1136,6 +1137,7 @@ def build_ctem_relevance_score_tool(*, search: bool = False) -> tuple[list[ToolD
     executor.register(TOOL_NAME, _score)
     definition = ToolDefinition(
         name=TOOL_NAME,
+        effects=Effects.ASKS,
         description=(
             "Recompute each threat's relevance score as the weighted sum of its six factor "
             "scores and its relevant flag from that score."

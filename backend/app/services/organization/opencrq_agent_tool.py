@@ -26,6 +26,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.services.organization.agent_tools import DeclaredTool
@@ -79,6 +80,7 @@ def declared_tool(*, admin: Callable[[Any], Awaitable[Any]], refusal: str, share
 
     definition = ToolDefinition(
         name=RECONCILE_TOOL,
+        effects=Effects.ASKS,
         description=(
             "Reconcile the primary assets with OpenCRQ's primary assets: apply false answers the "
             "plan, true saves a version of the profile (nothing is written to OpenCRQ)." + shared_context_clause

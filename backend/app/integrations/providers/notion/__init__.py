@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.integrations.page_links import register_page_link_reader
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import blocks, comments, databases, files, pages, search, users, views
@@ -66,6 +67,10 @@ from .formatting import (
     _text_to_blocks,  # noqa: F401 - re-exported for tests
     _truncate_properties_rich_text,  # noqa: F401 - re-exported for tests
 )
+from .page_links import read_page_link
+
+# The pages a decision card links to.
+register_page_link_reader("notion", read_page_link)
 
 __all__ = ["NOTION_API", "NOTION_VERSION", "build_tools", "clear_stale_ref_counters"]
 

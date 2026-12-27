@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -152,6 +153,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="search_servicenow_users",
+            effects=Effects.READ,
             description=(
                 "Search ServiceNow users by name, user_name, or email and return "
                 "their sys_ids - use this to resolve a person for assigned_to / "
@@ -172,6 +174,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_user",
+            effects=Effects.READ,
             description="Get one ServiceNow user by sys_id or user_name (login).",
             input_schema={
                 "type": "object",
@@ -183,6 +186,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="search_servicenow_groups",
+            effects=Effects.READ,
             description=(
                 "Search ServiceNow assignment groups by name and return their "
                 "sys_ids - use this to resolve a group for assignment_group."
@@ -202,6 +206,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_servicenow_group_members",
+            effects=Effects.READ,
             description=(
                 "List the members of an assignment group by its sys_id (resolve the "
                 "group first with search_servicenow_groups)."

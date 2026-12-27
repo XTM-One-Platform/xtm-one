@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -558,6 +559,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="search_jira_issues",
+            effects=Effects.READ,
             description=(
                 "Search Jira issues using JQL (Jira Query Language) - the most powerful "
                 "way to find issues. Examples: 'project = PROJ AND status = \"In "
@@ -599,6 +601,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="count_jira_issues",
+            effects=Effects.READ,
             description=(
                 "Return the approximate number of issues matching a JQL query "
                 "(the enhanced search endpoint does not return a total). Use for "
@@ -616,6 +619,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_issue",
+            effects=Effects.READ,
             description=(
                 "Get full details of an issue including description, comments, "
                 "available transitions, and ALL custom field values (rendered with "
@@ -633,6 +637,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="create_jira_issue",
+            effects=Effects.ADDS,
             description=(
                 "Create a new Jira issue. Supports project, summary, type, description, "
                 "priority, assignee, labels, components, parent (sub-tasks), due_date, "
@@ -666,6 +671,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="update_jira_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Update fields on an existing issue (only provided fields change). "
                 "Supports summary, description, priority, assignee, labels, components, "
@@ -698,6 +704,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_transitions",
+            effects=Effects.READ,
             description=(
                 "Get available status transitions for an issue (ids, target status, "
                 "required fields). Use before transition_jira_issue."
@@ -714,6 +721,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="transition_jira_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Transition an issue to a new status (e.g. To Do -> In Progress -> "
                 "Done). Use get_jira_transitions for valid ids and required fields; "
@@ -739,6 +747,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="assign_jira_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Assign an issue to a user by account ID (use get_jira_myself for your "
                 "own, find_jira_assignable_users to find valid assignees). Set "
@@ -757,6 +766,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_issue_changelog",
+            effects=Effects.READ,
             description=(
                 "Get the change history of an issue - who changed which field from "
                 "what to what, and when. Useful for auditing status/assignee/field "
@@ -775,6 +785,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="delete_jira_issue",
+            effects=Effects.DELETES,
             description="Delete an issue permanently (optionally its sub-tasks too). This cannot be undone.",
             input_schema={
                 "type": "object",
@@ -789,6 +800,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_issue_watchers",
+            effects=Effects.CHANGES,
             description=(
                 "Manage an issue's watchers, votes and notifications. Actions: "
                 "'list_watchers', 'add_watcher'/'remove_watcher' (account_id), "

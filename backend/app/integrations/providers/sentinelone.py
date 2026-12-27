@@ -43,6 +43,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -947,6 +948,7 @@ def build_tools(
         # ── 0. Threats ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinelone_threats",
+            effects=Effects.READ,
             description=(
                 "List SentinelOne threats. Filter by free-text query, resolved "
                 "(true/false), mitigation_status (mitigated, active, blocked, "
@@ -971,6 +973,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sentinelone_threat",
+            effects=Effects.READ,
             description=(
                 "Get full details of a SentinelOne threat by ID: classification, "
                 "confidence, analyst verdict, mitigation/incident status, agent, "
@@ -986,6 +989,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sentinelone_threat_timeline",
+            effects=Effects.READ,
             description=(
                 "Get the forensic event timeline of a SentinelOne threat "
                 "(detection, mitigation, and analysis activity)."
@@ -1003,6 +1007,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinelone_threat_notes",
+            effects=Effects.READ,
             description="List analyst notes attached to a SentinelOne threat.",
             input_schema={
                 "type": "object",
@@ -1014,6 +1019,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_sentinelone_threat_note",
+            effects=Effects.ADDS,
             description="Add an analyst note to a SentinelOne threat.",
             input_schema={
                 "type": "object",
@@ -1028,6 +1034,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="mitigate_sentinelone_threat",
+            effects=Effects.CHANGES,
             description=(
                 "Apply a mitigation action to a SentinelOne threat. action: "
                 "kill, quarantine, un-quarantine, remediate, rollback-remediation."
@@ -1045,6 +1052,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sentinelone_threat_verdict",
+            effects=Effects.CHANGES,
             description=(
                 "Set the analyst verdict on a SentinelOne threat: true_positive, "
                 "false_positive, suspicious, or undefined."
@@ -1062,6 +1070,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sentinelone_threat_status",
+            effects=Effects.CHANGES,
             description=("Set the incident status on a SentinelOne threat: in_progress, resolved, or unresolved."),
             input_schema={
                 "type": "object",
@@ -1077,6 +1086,7 @@ def build_tools(
         # ── 1. Agents / Endpoints ─────────────────────────────────────────
         ToolDefinition(
             name="list_sentinelone_agents",
+            effects=Effects.READ,
             description=(
                 "List SentinelOne agents (endpoints). Filter by free-text query, "
                 "computer_name substring, or infected (true/false). Returns OS, "
@@ -1097,6 +1107,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sentinelone_agent",
+            effects=Effects.READ,
             description=(
                 "Get full details of a SentinelOne agent (endpoint) by ID: OS, "
                 "agent version, active threats, network status, IPs, site/group, "
@@ -1112,6 +1123,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinelone_agent_applications",
+            effects=Effects.READ,
             description="List installed applications (software inventory) for an agent.",
             input_schema={
                 "type": "object",
@@ -1126,6 +1138,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="isolate_sentinelone_agent",
+            effects=Effects.IRREVERSIBLE,
             description=("Network-isolate (disconnect) an agent from the network to contain an active threat."),
             input_schema={
                 "type": "object",
@@ -1137,6 +1150,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="reconnect_sentinelone_agent",
+            effects=Effects.CHANGES,
             description="Reconnect a network-isolated agent to the network.",
             input_schema={
                 "type": "object",
@@ -1148,6 +1162,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="scan_sentinelone_agent",
+            effects=Effects.CHANGES,
             description="Initiate a full disk scan on a SentinelOne agent.",
             input_schema={
                 "type": "object",
@@ -1160,6 +1175,7 @@ def build_tools(
         # ── 2. Activities ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_sentinelone_activities",
+            effects=Effects.READ,
             description=(
                 "List console activities (audit log) — administrative actions, "
                 "threat events, and agent events. Supports a free-text query."
@@ -1178,6 +1194,7 @@ def build_tools(
         # ── 3. Deep Visibility hunting ────────────────────────────────────
         ToolDefinition(
             name="run_sentinelone_dv_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a SentinelOne Deep Visibility threat-hunting query. Uses "
                 "Deep Visibility query syntax (e.g. "
@@ -1203,6 +1220,7 @@ def build_tools(
         # ── 4. Threat Intelligence IOCs ───────────────────────────────────
         ToolDefinition(
             name="list_sentinelone_iocs",
+            effects=Effects.READ,
             description=(
                 "List Threat Intelligence IOCs in the SentinelOne database. "
                 "Filter by free-text query or type (DNS, IPV4, IPV6, SHA1, "
@@ -1222,6 +1240,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_sentinelone_ioc",
+            effects=Effects.ADDS,
             description=(
                 "Add an IOC to the SentinelOne Threat Intelligence database. "
                 "ioc_type: DNS, IPV4, IPV6, SHA1, SHA256, MD5, URL. value is the "
@@ -1249,6 +1268,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_sentinelone_ioc",
+            effects=Effects.DELETES,
             description="Delete a Threat Intelligence IOC by its UUID.",
             input_schema={
                 "type": "object",
@@ -1261,6 +1281,7 @@ def build_tools(
         # ── 5. Blocklist + Exclusions ─────────────────────────────────────
         ToolDefinition(
             name="list_sentinelone_blocklist",
+            effects=Effects.READ,
             description=(
                 "List blocklist items (black-hash restrictions) that prevent specified SHA1 hashes from executing."
             ),
@@ -1277,6 +1298,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_sentinelone_blocklist_hash",
+            effects=Effects.ADDS,
             description=(
                 "Add a SHA1 hash to the blocklist so it is blocked from "
                 "executing. Applies tenant-wide unless site_ids (comma-separated) "
@@ -1297,6 +1319,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinelone_exclusions",
+            effects=Effects.READ,
             description=(
                 "List exclusions (allowlist). Optionally filter by exclusion_type "
                 "(white_hash, path, certificate, browser, file_type) or a query."
@@ -1316,6 +1339,7 @@ def build_tools(
         # ── 6. Inventory + Application vulnerabilities ─────────────────────
         ToolDefinition(
             name="list_sentinelone_sites",
+            effects=Effects.READ,
             description="List sites in the SentinelOne tenant with agent counts and state.",
             input_schema={
                 "type": "object",
@@ -1327,6 +1351,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinelone_groups",
+            effects=Effects.READ,
             description="List agent groups in the SentinelOne tenant.",
             input_schema={
                 "type": "object",
@@ -1338,6 +1363,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sentinelone_application_cves",
+            effects=Effects.READ,
             description=(
                 "List application vulnerabilities (CVEs) discovered across "
                 "installed software (Application Risk / Singularity Vulnerability "

@@ -55,6 +55,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -712,10 +713,15 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     }
 
     def _def(
-        name: str, description: str, properties: dict[str, Any], required: list[str] | None = None
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str] | None = None,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required or []},
             source=_SOURCE,
@@ -729,9 +735,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         required: list[str],
         *,
         always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -743,63 +751,86 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     user_id_only = {"user_id": {"type": "string", "description": "Okta user id."}}
 
     writes = [
-        _write("suspend_okta_user", "Suspend an active Okta user: no sign-in until unsuspended.", user, ["user_id"]),
-        _write("unsuspend_okta_user", "Return a suspended Okta user to active.", user, ["user_id"]),
-        _write("unlock_okta_user", "Unlock an Okta user locked out by failed sign-ins.", user, ["user_id"]),
+        _write(
+            "suspend_okta_user",
+            "Suspend an active Okta user: no sign-in until unsuspended.",
+            user,
+            ["user_id"],
+            effects=Effects.ASKS,
+        ),
+        _write(
+            "unsuspend_okta_user", "Return a suspended Okta user to active.", user, ["user_id"], effects=Effects.ASKS
+        ),
+        _write(
+            "unlock_okta_user",
+            "Unlock an Okta user locked out by failed sign-ins.",
+            user,
+            ["user_id"],
+            effects=Effects.CHANGES,
+        ),
         _write(
             "deactivate_okta_user",
             "Deactivate an Okta user: sign-in and app access removed. Refused if already deactivated.",
             {**user, "send_email": {"type": "boolean", "description": "Email the org admins, default false."}},
             ["user_id"],
             always_ask=True,
+            effects=Effects.CHANGES,
         ),
         _write(
             "clear_okta_user_sessions",
             "End every Okta session of a user and, by default, revoke its OAuth tokens.",
             {**user, "revoke_oauth_tokens": {"type": "boolean", "description": "Default true."}},
             ["user_id"],
+            effects=Effects.ASKS,
         ),
         _write(
             "reset_okta_user_factors",
             "Reset every MFA factor of an Okta user: enrollment is asked at next sign-in.",
             user,
             ["user_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "reset_okta_user_password",
             "Start an Okta password reset: Okta emails the user a one-time link.",
             user,
             ["user_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "expire_okta_user_password",
             "Expire an Okta user's password: a new one is asked at next sign-in.",
             user,
             ["user_id"],
+            effects=Effects.ASKS,
         ),
         _write(
             "add_okta_group_member",
             "Add a user to an Okta group.",
             {"group_id": {"type": "string"}, **user_id_only},
             ["group_id", "user_id"],
+            effects=Effects.ADDS,
         ),
         _write(
             "remove_okta_group_member",
             "Remove a user from an Okta group.",
             {"group_id": {"type": "string"}, **user_id_only},
             ["group_id", "user_id"],
+            effects=Effects.REMOVES,
         ),
         _write(
             "assign_okta_app_user",
             "Assign a user to an Okta application.",
             {"app_id": {"type": "string"}, **user_id_only},
             ["app_id", "user_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "unassign_okta_app_user",
             "Remove a user's direct assignment to an Okta application.",
             {"app_id": {"type": "string"}, **user_id_only},
             ["app_id", "user_id"],
+            effects=Effects.REMOVES,
         ),
         _write(
             "assign_okta_admin_role",
@@ -807,12 +838,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {**user, "role_type": {"type": "string", "enum": list(ADMIN_ROLE_TYPES)}},
             ["user_id", "role_type"],
             always_ask=True,
+            effects=Effects.CHANGES,
         ),
         _write(
             "remove_okta_admin_role",
             "Remove an admin role assignment from an Okta user; ids come from list_okta_user_roles.",
             {**user, "role_assignment_id": {"type": "string"}},
             ["user_id", "role_assignment_id"],
+            effects=Effects.REMOVES,
         ),
     ]
 
@@ -828,54 +861,67 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "count": count_prop,
                 "after": after_prop,
             },
+            effects=Effects.READ,
         ),
         _def(
             "get_okta_user",
             "Read one Okta user by id or login: profile, status, last login, password change, creation and activation dates.",
             {"user_id": {"type": "string"}},
             ["user_id"],
+            effects=Effects.READ,
         ),
         _def(
-            "list_okta_user_groups", "List the groups of one Okta user.", {"user_id": {"type": "string"}}, ["user_id"]
+            "list_okta_user_groups",
+            "List the groups of one Okta user.",
+            {"user_id": {"type": "string"}},
+            ["user_id"],
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_user_factors",
             "List the MFA factors one Okta user enrolled (type, provider, status); none means no MFA.",
             {"user_id": {"type": "string"}},
             ["user_id"],
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_user_roles",
             "List the admin roles assigned to one Okta user.",
             {"user_id": {"type": "string"}},
             ["user_id"],
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_groups",
             'List Okta groups by name prefix (query) or SCIM expression (search, e.g. type eq "APP_GROUP").',
             {"query": {"type": "string"}, "search": {"type": "string"}, "count": count_prop, "after": after_prop},
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_group_members",
             "List the users of one Okta group.",
             {"group_id": {"type": "string"}, "count": count_prop, "after": after_prop},
             ["group_id"],
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_apps",
             "List Okta applications by name or label prefix, optionally by status (ACTIVE or INACTIVE).",
             {"query": {"type": "string"}, "status": {"type": "string"}, "count": count_prop, "after": after_prop},
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_app_users",
             "List the users assigned to one Okta application.",
             {"app_id": {"type": "string"}, "count": count_prop, "after": after_prop},
             ["app_id"],
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_admins",
             "List the Okta users holding at least one admin role; read each one's roles with list_okta_user_roles.",
             {"count": count_prop, "after": after_prop},
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_system_log",
@@ -888,6 +934,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "count": count_prop,
                 "after": after_prop,
             },
+            effects=Effects.READ,
         ),
         _def(
             "list_okta_security_events",
@@ -902,11 +949,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "count": count_prop,
                 "after": after_prop,
             },
+            effects=Effects.READ,
         ),
         _def(
             "get_okta_threatinsight_config",
             "Read the Okta ThreatInsight configuration: off, log only or log and block, and the excluded network zones.",
             {},
+            effects=Effects.READ,
         ),
     ]
     return reads + writes

@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -75,6 +76,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_frameworks",
+            effects=Effects.READ,
             description="List compliance frameworks active in a Drata workspace, with readiness and requirement counts.",
             input_schema=_ws_only(),
             source="integration:drata",
@@ -82,6 +84,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_framework_requirements",
+            effects=Effects.READ,
             description="List requirements for a specific compliance framework (e.g. SOC 2, ISO 27001).",
             input_schema={
                 "type": "object",

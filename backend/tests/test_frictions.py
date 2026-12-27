@@ -65,7 +65,7 @@ def test_the_agent_loop_reports_both_error_shapes(monkeypatch):
     from app.tools import agent_loop
 
     seen = []
-    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content: seen.append((tool, content)))
+    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content, _kind=None: seen.append((tool, content)))
     agent_loop._log_tool_result(
         ToolCall(id="1", name="a", arguments={}), ToolResult(tool_call_id="1", content="bad", is_error=True)
     )
@@ -702,7 +702,7 @@ def test_the_agent_loop_routes_a_probe_by_outcome(monkeypatch):
     from app.tools import agent_loop
 
     seen = []
-    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content: seen.append(("error", tool)))
+    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content, _kind=None: seen.append(("error", tool)))
     monkeypatch.setattr(
         frictions, "note_expected_error", lambda tool, content, reason: seen.append(("expected", tool, reason))
     )

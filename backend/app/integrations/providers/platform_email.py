@@ -40,6 +40,7 @@ from sqlalchemy import func, select
 from app.integrations.connectivity import ProbeContext, ProbeResult, register_connectivity
 from app.integrations.file_delivery import read_pipe_file
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -317,6 +318,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="send_email",
+            effects=Effects.SENDS,
             description=(
                 "Send an email from the platform's own address through its SMTP server, in the platform "
                 "layout: to, cc, bcc (comma-separated), reply_to, a subject and a Markdown body; attach "

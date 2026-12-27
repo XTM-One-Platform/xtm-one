@@ -16,6 +16,7 @@ import pytest
 
 from app.integrations.providers.opencti._common import _client
 from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import opencti
 
 BASE = "https://opencti.example"
 HEADERS = {"Authorization": "Bearer x"}
@@ -61,7 +62,7 @@ async def _probe(answer) -> tuple[tuple[bool, str | None], list[str]]:
     queries: list[str] = []
     with _fake_opencti(answer, queries):
         async with _client(HEADERS) as client:
-            found = await imp.opencti_has_system_taxonomy(client, BASE, HEADERS)
+            found = await opencti.opencti_has_system_taxonomy(client, BASE, HEADERS)
     return found, queries
 
 
@@ -72,7 +73,7 @@ async def test_taxonomy_is_found_with_introspection_disabled():
     assert found == (True, None)
     assert queries and not any("__type" in q or "__schema" in q for q in queries)
     assert "systems(first: 1)" in queries[0]
-    for attribute in imp.OPENCTI_SYSTEM_ATTRIBUTES.values():
+    for attribute in opencti.OPENCTI_SYSTEM_ATTRIBUTES.values():
         assert attribute in queries[0]
 
 
@@ -101,13 +102,13 @@ async def test_a_network_failure_is_an_error_never_a_missing_taxonomy():
 
 
 def test_only_a_validation_error_on_the_probe_names_means_an_older_opencti():
-    assert imp.opencti_lacks_system_taxonomy(
+    assert opencti.opencti_lacks_system_taxonomy(
         "GraphQL error in 'XtmOrganizationImportSystemTaxonomy': Cannot query field \"x_opencti_platform\" "
         'on type "System". [GRAPHQL_VALIDATION_FAILED]'
     )
-    assert imp.opencti_lacks_system_taxonomy('Unknown type "System". [GRAPHQL_VALIDATION_FAILED]')
-    assert not imp.opencti_lacks_system_taxonomy("Error: OpenCTI authentication failed")
-    assert not imp.opencti_lacks_system_taxonomy('Cannot query field "name" on type "Report".')
+    assert opencti.opencti_lacks_system_taxonomy('Unknown type "System". [GRAPHQL_VALIDATION_FAILED]')
+    assert not opencti.opencti_lacks_system_taxonomy("Error: OpenCTI authentication failed")
+    assert not opencti.opencti_lacks_system_taxonomy('Cannot query field "name" on type "Report".')
 
 
 def _creds(monkeypatch):
@@ -137,7 +138,7 @@ async def test_the_systems_import_selects_the_taxonomy_when_the_probe_finds_it(m
         )
     assert read.error is None and read.total == 1
     page = next(q for q in queries if "XtmOrganizationImportSystems(" in q)
-    for attribute in imp.OPENCTI_SYSTEM_ATTRIBUTES.values():
+    for attribute in opencti.OPENCTI_SYSTEM_ATTRIBUTES.values():
         assert attribute in page
 
 
@@ -156,8 +157,8 @@ async def test_the_systems_import_reports_an_unreadable_probe_instead_of_droppin
 async def test_the_filter_options_say_unreadable_when_the_probe_fails(monkeypatch):
     _creds(monkeypatch)
     with _fake_opencti(httpx.ConnectError("connection refused"), []):
-        found = await imp._opencti_options(None, str(uuid.uuid4()))
-    assert {found.unavailable[k] for k in imp.OPENCTI_SYSTEM_ATTRIBUTES} == {"unreadable"}
+        found = await opencti._opencti_options(None, str(uuid.uuid4()))
+    assert {found.unavailable[k] for k in opencti.OPENCTI_SYSTEM_ATTRIBUTES} == {"unreadable"}
 
 
 @pytest.mark.asyncio
@@ -170,5 +171,5 @@ async def test_the_filter_options_say_no_taxonomy_on_an_older_opencti(monkeypatc
         return {"data": {}}
 
     with _fake_opencti(older, []):
-        found = await imp._opencti_options(None, str(uuid.uuid4()))
-    assert {found.unavailable[k] for k in imp.OPENCTI_SYSTEM_ATTRIBUTES} == {"no_system_taxonomy"}
+        found = await opencti._opencti_options(None, str(uuid.uuid4()))
+    assert {found.unavailable[k] for k in opencti.OPENCTI_SYSTEM_ATTRIBUTES} == {"no_system_taxonomy"}

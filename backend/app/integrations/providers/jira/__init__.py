@@ -42,6 +42,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
+from app.integrations.page_links import register_page_link_reader
 from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -65,9 +66,12 @@ from ._common import (
     make_refreshable_headers,
     parse_jira_token,
 )
+from .page_links import read_page_link
 
 logger = logging.getLogger(__name__)
 
+# The tickets a decision card links to.
+register_page_link_reader("jira", read_page_link)
 # The tickets of the CTEM cases.
 register_ticketing("jira", f"{__name__}.ticketing")
 

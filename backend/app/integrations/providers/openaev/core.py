@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -1845,6 +1846,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 1. Search assets
         ToolDefinition(
             name="search_openaev_assets",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Search for assets (endpoints) in OpenAEV by name, hostname, or IP address, "
@@ -1884,6 +1886,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 2. Get asset
         ToolDefinition(
             name="get_openaev_asset",
+            effects=Effects.READ,
             priority=0,
             description="Get full details of a specific asset (endpoint) by its OpenAEV ID.",
             input_schema={
@@ -1901,6 +1904,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 3. Search asset groups
         ToolDefinition(
             name="search_openaev_asset_groups",
+            effects=Effects.READ,
             description="Search for asset groups in OpenAEV by name. Asset groups are collections of assets.",
             input_schema={
                 "type": "object",
@@ -1923,6 +1927,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 4. Get asset group
         ToolDefinition(
             name="get_openaev_asset_group",
+            effects=Effects.READ,
             description=(
                 "Get an asset group by ID: its dynamic filter, tags and its "
                 "members, static and dynamic, paged (name, id, type, hostname)."
@@ -1955,6 +1960,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 5. Search teams
         ToolDefinition(
             name="search_openaev_teams",
+            effects=Effects.READ,
             description="Search for teams in OpenAEV by name. Teams group players for exercises and scenarios.",
             input_schema={
                 "type": "object",
@@ -1977,6 +1983,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 6. Get team
         ToolDefinition(
             name="get_openaev_team",
+            effects=Effects.READ,
             description="Get full details of a specific team by ID.",
             input_schema={
                 "type": "object",
@@ -1989,6 +1996,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 7. Search players
         ToolDefinition(
             name="search_openaev_players",
+            effects=Effects.READ,
             description="Search for players (users/people) in OpenAEV by email, first name, or last name.",
             input_schema={
                 "type": "object",
@@ -2011,6 +2019,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 8. Search attack patterns
         ToolDefinition(
             name="search_openaev_attack_patterns",
+            effects=Effects.READ,
             description=(
                 "Search MITRE ATT&CK attack patterns in OpenAEV. "
                 "Returns technique IDs, names, descriptions, and platforms."
@@ -2042,6 +2051,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 9. Get attack pattern
         ToolDefinition(
             name="get_openaev_attack_pattern",
+            effects=Effects.READ,
             description="Get full details of a specific MITRE ATT&CK attack pattern by ID.",
             input_schema={
                 "type": "object",
@@ -2059,6 +2069,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 10. Search scenarios
         ToolDefinition(
             name="search_openaev_scenarios",
+            effects=Effects.READ,
             priority=0,
             description="Search for adversary simulation scenarios in OpenAEV or list all scenarios.",
             input_schema={
@@ -2082,6 +2093,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 11. Get scenario
         ToolDefinition(
             name="get_openaev_scenario",
+            effects=Effects.READ,
             priority=0,
             description="Get full details of a specific scenario by ID.",
             input_schema={
@@ -2099,6 +2111,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 12. Create scenario
         ToolDefinition(
             name="create_openaev_scenario",
+            effects=Effects.ADDS,
             priority=0,
             description=(
                 "Create a new adversary simulation scenario in OpenAEV. "
@@ -2147,6 +2160,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 13. Update scenario
         ToolDefinition(
             name="update_openaev_scenario",
+            effects=Effects.CHANGES,
             description="Update an existing scenario (name, description, category, severity, etc.).",
             input_schema={
                 "type": "object",
@@ -2186,6 +2200,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 14. Delete scenario
         ToolDefinition(
             name="delete_openaev_scenario",
+            effects=Effects.DELETES,
             description="Delete a scenario from OpenAEV. This is permanent.",
             input_schema={
                 "type": "object",
@@ -2203,6 +2218,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 15. Create payload
         ToolDefinition(
             name="create_openaev_payload",
+            effects=Effects.ADDS,
             description=(
                 "Create a payload for use in injects and atomic tests. "
                 "Payload types: Command (shell command), DnsResolution (DNS lookup), "
@@ -2289,6 +2305,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 16. Get payload
         ToolDefinition(
             name="get_openaev_payload",
+            effects=Effects.READ,
             description=(
                 "Get full details of a payload by ID. Reads the legacy (deprecated) "
                 "payload record; prefer get_openaev_injector_contract / "
@@ -2306,6 +2323,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 17. Search payloads
         ToolDefinition(
             name="search_openaev_payloads",
+            effects=Effects.READ,
             description=(
                 "Search for payloads in OpenAEV or list all. Reads the legacy (deprecated) "
                 "payload surface; prefer search_openaev_injector_contracts (which already "
@@ -2333,6 +2351,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 18. Add inject to scenario
         ToolDefinition(
             name="add_openaev_inject_to_scenario",
+            effects=Effects.ADDS,
             description=(
                 "Add an inject (action step) to a scenario. Each inject represents one step "
                 "in the attack simulation (e.g., phishing email, lateral movement, data exfiltration). "
@@ -2417,6 +2436,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 19. Search injector contracts
         ToolDefinition(
             name="search_openaev_injector_contracts",
+            effects=Effects.READ,
             priority=2,
             description=(
                 "Search for injector contracts in OpenAEV. Injector contracts define "
@@ -2459,6 +2479,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 20. Get injector contract
         ToolDefinition(
             name="get_openaev_injector_contract",
+            effects=Effects.READ,
             priority=2,
             description=(
                 "Get full details of an injector contract by ID, with its input "
@@ -2481,6 +2502,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 21. Create atomic testing
         ToolDefinition(
             name="create_openaev_atomic_testing",
+            effects=Effects.ADDS,
             description=(
                 "Create an atomic test in OpenAEV. Atomic tests execute a single inject "
                 "against specific assets to validate detection/prevention capabilities. "
@@ -2522,6 +2544,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 22. Search findings
         ToolDefinition(
             name="search_openaev_findings",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Search for security findings in OpenAEV (detected issues on assets - "
@@ -2571,6 +2594,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 23. Get vulnerability by CVE
         ToolDefinition(
             name="get_openaev_vulnerability",
+            effects=Effects.READ,
             description="Look up a vulnerability in OpenAEV by its CVE ID (e.g., CVE-2024-1234).",
             input_schema={
                 "type": "object",
@@ -2588,6 +2612,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 24. Full text search
         ToolDefinition(
             name="full_text_search_openaev",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Full-text search across all OpenAEV entity types. "
@@ -2604,6 +2629,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 25. List kill chain phases
         ToolDefinition(
             name="list_openaev_kill_chain_phases",
+            effects=Effects.READ,
             priority=2,
             description="List all kill chain phases in OpenAEV (MITRE ATT&CK, Lockheed Martin, etc.).",
             input_schema={"type": "object", "properties": {}, "required": []},
@@ -2612,6 +2638,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 26. List tags
         ToolDefinition(
             name="list_openaev_tags",
+            effects=Effects.READ,
             priority=2,
             description="List all tags available in OpenAEV for categorizing entities.",
             input_schema={"type": "object", "properties": {}, "required": []},
@@ -2620,6 +2647,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 27. List domains
         ToolDefinition(
             name="list_openaev_domains",
+            effects=Effects.READ,
             priority=2,
             description="List all security domains available in OpenAEV. Domain IDs are required when creating payloads.",
             input_schema={"type": "object", "properties": {}, "required": []},
@@ -2628,6 +2656,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 28. Search exercises
         ToolDefinition(
             name="search_openaev_exercises",
+            effects=Effects.READ,
             description="Search for exercises (simulations) in OpenAEV or list all, last updated first.",
             input_schema={
                 "type": "object",
@@ -2656,6 +2685,7 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         # 28. Get exercise
         ToolDefinition(
             name="get_openaev_exercise",
+            effects=Effects.READ,
             description="Get full details of a specific exercise/simulation by ID.",
             input_schema={
                 "type": "object",

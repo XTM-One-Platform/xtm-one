@@ -14,6 +14,7 @@ from app.services.agent_posts import (
 )
 from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, thread_conversation_key
 from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
+from app.tools.effects import Effects
 
 from ._cards import card_note, card_schema, card_sent_note, nothing_to_post, parse_card
 from ._common import (
@@ -965,6 +966,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Teams – Channels ──
         ToolDefinition(
             name="list_microsoft_teams_and_channels",
+            effects=Effects.READ,
             description="List all Microsoft Teams teams the user belongs to and their channels. Returns team names, IDs, and channels (with IDs and membership type). Use the team_id and channel_id to read/send channel messages. The result is cached for the session and refreshed automatically after you create a channel — never re-call it to 'refresh' after a partial failure.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:microsoft",
@@ -972,6 +974,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_channel_messages",
+            effects=Effects.READ,
             description=(
                 "Read recent messages from a Microsoft Teams channel, "
                 "including threaded replies, each with its ID and the "
@@ -1046,6 +1049,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_channel_message",
+            effects=Effects.READ,
             description=(
                 "Read ONE Microsoft Teams channel post or thread reply in full: its whole "
                 "text (cards, quoted messages and system events included), author, times, "
@@ -1093,6 +1097,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="send_microsoft_channel_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a message to a Microsoft Teams channel as the signed-in "
                 "user. Use list_microsoft_teams_and_channels first to find "
@@ -1157,6 +1162,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="update_microsoft_channel_message",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a Microsoft Teams channel message the signed-in user "
                 "already sent. Replaces the body in place - do not post a "
@@ -1222,6 +1228,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_channel_message",
+            effects=Effects.DELETES,
             description=(
                 "Delete a Microsoft Teams channel message or thread reply the "
                 "signed-in user sent (Teams then shows it as deleted). Use the "
@@ -1263,6 +1270,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         *(
             ToolDefinition(
                 name=name,
+                effects=effects,
                 description=description,
                 input_schema={
                     "type": "object",
@@ -1296,15 +1304,17 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 source="integration:microsoft",
                 priority=1,
             )
-            for name, description in (
+            for name, effects, description in (
                 (
                     "add_microsoft_channel_message_reaction",
+                    Effects.DRAFTS,
                     "React with one emoji to a Microsoft Teams channel message or thread reply, as the "
                     "signed-in user. Any message of the channel can get a reaction, not only the user's own. "
                     "For a thread reply, also pass parent_message_id (the root message ID).",
                 ),
                 (
                     "remove_microsoft_channel_message_reaction",
+                    Effects.UNMARKS,
                     "Remove the signed-in user's emoji reaction from a Microsoft Teams channel message or "
                     "thread reply. For a thread reply, also pass parent_message_id (the root message ID).",
                 ),
@@ -1312,6 +1322,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="reply_microsoft_channel_message",
+            effects=Effects.CHANGES,
             description=(
                 "Reply to a specific message in a Microsoft Teams channel "
                 "thread as the signed-in user. Use "
@@ -1366,6 +1377,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_channel",
+            effects=Effects.ADDS,
             description="Create a new channel in a Microsoft Teams team. Supports standard (visible to all), private (invite-only), and shared (cross-team) channel types.",
             input_schema={
                 "type": "object",
@@ -1394,6 +1406,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_channel_members",
+            effects=Effects.READ,
             description="List members of a Microsoft Teams channel with their roles.",
             input_schema={
                 "type": "object",

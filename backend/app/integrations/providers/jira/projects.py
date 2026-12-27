@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, clamp, jira_request, truncate
 
@@ -260,6 +261,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_projects",
+            effects=Effects.READ,
             description="List Jira projects accessible to the user (key, name, type, style, lead). Optionally search by name.",
             input_schema={
                 "type": "object",
@@ -274,6 +276,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_project",
+            effects=Effects.READ,
             description="Get details for a project: numeric id, description, issue types, components and lead.",
             input_schema={
                 "type": "object",
@@ -287,6 +290,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_project_versions",
+            effects=Effects.READ,
             description="List a project's versions (fixVersions) with release status, dates and ids.",
             input_schema={
                 "type": "object",
@@ -300,6 +304,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_project_components",
+            effects=Effects.READ,
             description="List a project's components with lead, description and ids.",
             input_schema={
                 "type": "object",
@@ -313,6 +318,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_version",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update, release or delete a project version (used in "
                 "fixVersions). Actions: 'create' (project_key + name [+ description/"
@@ -341,6 +347,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_component",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update or delete a project component. Actions: 'create' "
                 "(project_key + name [+ description/lead_account_id]), 'update' "

@@ -41,6 +41,7 @@ from uuid import uuid4
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Planhat"
 _BASE_URL = "https://api.planhat.com"
@@ -1625,6 +1626,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         tools.append(
             ToolDefinition(
                 name=name,
+                effects=Effects.READ,
                 description=res.list_desc,
                 input_schema={"type": "object", "properties": properties, "required": []},
                 source="integration:planhat",
@@ -1673,6 +1675,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         tools.append(
             ToolDefinition(
                 name=name,
+                effects=Effects.READ,
                 description=res.get_desc,
                 input_schema={
                     "type": "object",
@@ -1743,6 +1746,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         tools.append(
             ToolDefinition(
                 name=name,
+                effects=Effects.ADDS,
                 description=res.create_desc,
                 input_schema={
                     "type": "object",
@@ -1785,6 +1789,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         tools.append(
             ToolDefinition(
                 name=name,
+                effects=Effects.CHANGES,
                 description=(f"Update a {res.text}'s fields via a JSON object: {res.update_fields}."),
                 input_schema={
                     "type": "object",
@@ -2029,6 +2034,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
     tools += [
         ToolDefinition(
             name="list_planhat_companies_lean",
+            effects=Effects.READ,
             description=(
                 "Lightweight list of all companies: Planhat ID, External ID, Source ID "
                 "(e.g. HubSpot) and name. Filter by status, externalId or sourceId. "
@@ -2061,6 +2067,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_planhat_metrics",
+            effects=Effects.READ,
             description=(
                 "Get time-series metric values (usage, telemetry) for a company: "
                 "metric ID, date and value. Filter by metric and date range."
@@ -2097,6 +2104,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="create_planhat_ticket",
+            effects=Effects.ADDS,
             description=(
                 "Create a support ticket for a company: title, description, status, "
                 "severity and the end user's email (Planhat drops a ticket without one)."
@@ -2128,6 +2136,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="update_planhat_ticket",
+            effects=Effects.CHANGES,
             description="Update a ticket's fields via a JSON object: status, title, description, severity, custom fields.",
             priority=2,
             input_schema={
@@ -2148,6 +2157,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="bulk_upsert_planhat_records",
+            effects=Effects.ASKS,
             description=(
                 "Create and/or update up to 5,000 records of one object in a single "
                 "call. Each record is matched on _id, sourceId or externalId (an "
@@ -2177,6 +2187,7 @@ def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="delete_planhat_record",
+            effects=Effects.DELETES,
             description=(
                 "Delete one record by object and ID. Irreversible: confirm with the "
                 "user which record before calling it."
@@ -2880,6 +2891,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Company (5) ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_companies",
+            effects=Effects.READ,
             description="List companies in Planhat with health score (0-100), CSM score, MRR, phase, and status.",
             priority=0,
             input_schema={
@@ -2902,6 +2914,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_planhat_company",
+            effects=Effects.READ,
             description="Get detailed info about a specific Planhat company including health, MRR, ARR, renewal date, owner, tags, and custom fields.",
             priority=0,
             input_schema={
@@ -2918,6 +2931,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_planhat_companies",
+            effects=Effects.READ,
             description="Search companies by name in Planhat.",
             priority=0,
             input_schema={
@@ -2939,6 +2953,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_planhat_company",
+            effects=Effects.ADDS,
             description="Create a new company in Planhat.",
             input_schema={
                 "type": "object",
@@ -2975,6 +2990,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_planhat_company",
+            effects=Effects.CHANGES,
             description="Update a company's fields (name, phase, status, tags, custom fields, etc.) via a JSON object.",
             input_schema={
                 "type": "object",
@@ -2996,6 +3012,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Enduser (4) ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_endusers",
+            effects=Effects.READ,
             description="List end users (contacts) with name, email, position, and NPS. Optionally filter by company.",
             priority=0,
             input_schema={
@@ -3018,6 +3035,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_planhat_enduser",
+            effects=Effects.READ,
             description="Get detailed info about a specific enduser (contact) including NPS, tags, custom fields.",
             input_schema={
                 "type": "object",
@@ -3034,6 +3052,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_planhat_enduser",
+            effects=Effects.ADDS,
             description="Create an enduser (contact) in Planhat. Requires email and company ID.",
             input_schema={
                 "type": "object",
@@ -3074,6 +3093,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_planhat_enduser",
+            effects=Effects.CHANGES,
             description="Update an enduser's fields (name, position, tags, phone, custom, etc.) via a JSON object.",
             input_schema={
                 "type": "object",
@@ -3095,6 +3115,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Conversations / Notes (2) ────────────────────────────────────
         ToolDefinition(
             name="list_planhat_conversations",
+            effects=Effects.READ,
             description=(
                 "List conversations (notes, emails, calls, tickets) sorted by date, "
                 "each with its send time (UTC) and a 200-character preview. "
@@ -3122,6 +3143,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_planhat_note",
+            effects=Effects.ADDS,
             description="Create a conversation/note for a Planhat company. Type defaults to 'note' but can be a custom touch type.",
             priority=0,
             input_schema={
@@ -3153,6 +3175,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Tasks (4) ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_tasks",
+            effects=Effects.READ,
             description=(
                 "List tasks with title, status, and due date. Optionally filter by company. "
                 "For a full cross-company survey in a single call use "
@@ -3179,6 +3202,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_all_planhat_tasks",
+            effects=Effects.READ,
             description=(
                 "Fetch ALL Planhat tasks across all companies in a single call. "
                 "Use this instead of calling list_planhat_tasks per company — "
@@ -3211,6 +3235,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_planhat_task",
+            effects=Effects.ADDS,
             description="Create a task for a Planhat company. The 'action' field is the task title.",
             input_schema={
                 "type": "object",
@@ -3246,6 +3271,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_planhat_task",
+            effects=Effects.CHANGES,
             description='Update a task\'s fields via JSON. Set {"isArchived": true} to mark done. Fields: action, description, status, startTime, isArchived.',
             input_schema={
                 "type": "object",
@@ -3264,6 +3290,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Opportunities (3) ───────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_opportunities",
+            effects=Effects.READ,
             description="List sales opportunities with title, stage, status, and revenue (MRR/ARR).",
             input_schema={
                 "type": "object",
@@ -3286,6 +3313,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_planhat_opportunity",
+            effects=Effects.ADDS,
             description="Create a sales opportunity for a company with title, stage, and revenue values.",
             input_schema={
                 "type": "object",
@@ -3326,6 +3354,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_planhat_opportunity",
+            effects=Effects.CHANGES,
             description="Update an opportunity's fields via JSON. Fields: title, salesStage, status (active/won/lost), mrr, arr, nrr, closeDate.",
             input_schema={
                 "type": "object",
@@ -3347,6 +3376,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Licenses (1) ────────────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_licenses",
+            effects=Effects.READ,
             description="List licenses (subscriptions) with MRR, product, renewal status, and dates. Optionally filter by company.",
             priority=2,
             input_schema={
@@ -3370,6 +3400,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Assets (1) ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_assets",
+            effects=Effects.READ,
             description="List assets (product instances) with name, value, and status. Optionally filter by company.",
             priority=2,
             input_schema={
@@ -3393,6 +3424,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Tickets and one conversation read (3) ─────────────────────
         ToolDefinition(
             name="list_planhat_tickets",
+            effects=Effects.READ,
             description=(
                 "List support tickets with status, subject, source, and severity. "
                 "Filter by company and/or status: 'open' = any status other than "
@@ -3426,6 +3458,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_planhat_ticket",
+            effects=Effects.READ,
             description=(
                 "Get full details of a single support ticket by its ID "
                 "(the _id returned by list_planhat_tickets), including status, "
@@ -3448,6 +3481,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_planhat_conversation",
+            effects=Effects.READ,
             description=(
                 "Get one conversation (note, email, call, ticket) by its ID (the "
                 "_id returned by list_planhat_conversations): the full body, "

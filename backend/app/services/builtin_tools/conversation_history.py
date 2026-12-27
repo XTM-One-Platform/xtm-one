@@ -55,6 +55,7 @@ from sqlalchemy import and_, func, or_, select
 
 from app.core.utils import safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -392,6 +393,7 @@ def build_conversation_history_tools(
 
     definition = ToolDefinition(
         name=READ_TOOL,
+        effects=Effects.READ,
         description=(
             "Read the stored messages of one of the user's own conversations - the current "
             "one when conversation_id is omitted - whatever agent held it, a deleted agent "

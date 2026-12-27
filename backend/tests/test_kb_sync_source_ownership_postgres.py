@@ -23,7 +23,7 @@ import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api.v1 import knowledge_bases as kb_api
 from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
 from app.models.user import User
-from app.services import kb_helpers, kb_sync
+from app.services import kb_helpers, kb_source_notion, kb_sync
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -52,9 +52,9 @@ def _scratch():
 @pytest.fixture(autouse=True)
 def _no_queue(monkeypatch):
     """The embedding queue and the job cancellation are other services."""
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_notion, "enqueue_documents", AsyncMock())
     monkeypatch.setattr(kb_helpers, "cancel_document_processing_jobs", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="test-token"))
+    monkeypatch.setattr(kb_source_notion, "_get_integration_token", AsyncMock(return_value="test-token"))
 
 
 async def _seed(sessions, source_type: str = "notion") -> World:
@@ -102,10 +102,10 @@ def _notion_pages(pages: dict[str, str], body: str = _BODY):
 async def _sync_notion(
     sessions, world: World, source: KBSyncSource, page_id: str, title: str, body: str = _BODY
 ) -> list[str]:
-    with patch.object(kb_sync._NotionRequestController, "request", new=_notion_pages({page_id: title}, body)):
+    with patch.object(kb_source_notion._NotionRequestController, "request", new=_notion_pages({page_id: title}, body)):
         async with sessions() as db:
             kb = await db.get(KnowledgeBase, world.kb.id)
-            return await kb_sync.sync_notion_pages(
+            return await kb_source_notion.sync_notion_pages(
                 db, kb, str(world.user.id), page_id=page_id, sync_source_id=str(source.id)
             )
 
@@ -275,10 +275,10 @@ async def test_an_unowned_document_of_another_page_is_not_claimed_by_its_title()
             await db.commit()
         rounds = []
         for _ in range(2):
-            kb_sync.enqueue_documents.reset_mock()
+            kb_source_notion.enqueue_documents.reset_mock()
             [doc_a] = await _sync_notion(scratch.sessions, world, world.source_a, page_a, "Runbook", "page A, " + _BODY)
             [doc_b] = await _sync_notion(scratch.sessions, world, world.source_b, page_b, "Runbook", "page B, " + _BODY)
-            rounds.append(([call.args[0] for call in kb_sync.enqueue_documents.await_args_list], doc_a, doc_b))
+            rounds.append(([call.args[0] for call in kb_source_notion.enqueue_documents.await_args_list], doc_a, doc_b))
         docs = await _documents(scratch.sessions, world.kb.id)
 
     legacy_id = str(legacy_b.id)

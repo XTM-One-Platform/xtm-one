@@ -94,6 +94,7 @@ from app.llm.base import CHECKPOINT_FILE_SOURCE, ChatMessage
 from app.models.chat import ChatTurnCheckpoint
 from app.services.run_clock import clock_sentence
 from app.tools.base import ToolCall
+from app.tools.effects import ToolEffects
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -270,12 +271,13 @@ def in_flight_writes(
     *,
     replay_safe: frozenset[str] | set[str] = frozenset(),
     read_only: frozenset[str] | set[str] = frozenset(),
+    effects: Mapping[str, ToolEffects] | None = None,
 ) -> dict[str, dict]:
     """The writes a resumed turn's note names as started and not answered, by :func:`call_digest`.
 
     Read from the ``in_flight`` of the resume note in *messages* (the latest
-    one, the note of this resume). A call the shared classifier reads as a
-    read is left out: a read may run again. A call of a tool named in
+    one, the note of this resume). A call of a tool that only reads
+    (*effects*, else its name) is left out: a read may run again. A call of a tool named in
     *replay_safe* (``ToolDefinition.replay_safe``: the tool answers or
     replaces the job an identical call started) is left out too: refusing it
     only cost a resumed render whose job never queued one more call. A call
@@ -286,7 +288,7 @@ def in_flight_writes(
     A tool that reads for some arguments only (``read_only_call``) is told
     apart by the loop on the live call's whole arguments.
     """
-    from app.services.tool_classification import classify_tool_name
+    from app.services.tool_classification import effects_of_name
 
     found: dict[str, dict] = {}
     for message in messages:
@@ -299,7 +301,8 @@ def in_flight_writes(
                 if not digest or call.get("answered") or call.get("landed") is False:
                     continue
                 name = str(call.get("name") or "")
-                if name in replay_safe or name in read_only or classify_tool_name(name)[0] == "read":
+                told = (effects or {}).get(name) or effects_of_name(name)
+                if name in replay_safe or name in read_only or told.access == "read":
                     continue
                 found[str(digest)] = call
     return found

@@ -3014,7 +3014,7 @@ async def _platform_names(pipeline: _Pipeline, objects: list[_Candidate], lookup
     pairs = sorted({(o.kind, n) for o in named for n in (o.name, *o.aliases) if n.strip()})
     if not pairs:
         return
-    from app.integrations.providers.opencti.naming import MAX_NAMES
+    from app.integrations.platform_names import MAX_NAMES
 
     if len(pairs) > MAX_NAMES:
         # Asked in turn from each kind, up to the lookup's bound: the rest keep their names.

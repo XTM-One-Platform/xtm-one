@@ -42,6 +42,7 @@ from app.integrations.file_content import MAX_DOCUMENT_CHARS, cut_inline
 from app.integrations.http import AutoRefreshClient, safe_request
 from app.integrations.passage_match import near_matches
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Google"
 _SOURCE = "integration:google"
@@ -1682,6 +1683,7 @@ class GoogleDocTools:
         return [
             ToolDefinition(
                 name="list_google_doc_comments",
+                effects=Effects.READ,
                 description=(
                     "List the comment threads of a Google Doc (or any Drive file), as its "
                     "collaborators see them: each thread's comment ID, author, the text it is "
@@ -1712,6 +1714,7 @@ class GoogleDocTools:
             ),
             ToolDefinition(
                 name="add_google_doc_comment",
+                effects=Effects.ADDS,
                 description=(
                     "Post a comment on a Google Doc under the connected user's name, exactly as "
                     "written (nothing is prefixed). Give quoted_text to attach it to that "
@@ -1744,6 +1747,7 @@ class GoogleDocTools:
             ),
             ToolDefinition(
                 name="reply_google_doc_comment",
+                effects=Effects.CHANGES,
                 description=(
                     "Reply to a comment thread of a Google Doc (or any Drive file) under the "
                     "connected user's name. action 'resolve' also resolves the thread, 'reopen' "
@@ -1774,6 +1778,7 @@ class GoogleDocTools:
             ),
             ToolDefinition(
                 name="resolve_google_doc_comment",
+                effects=Effects.ASKS,
                 description=(
                     "Resolve a comment thread of a Google Doc (or any Drive file), with an "
                     "optional closing reply, under the connected user's name. Reopen one with "
@@ -1797,6 +1802,7 @@ class GoogleDocTools:
             ),
             ToolDefinition(
                 name="edit_google_doc",
+                effects=Effects.CHANGES,
                 description=(
                     "Change the text of a Google Doc by find-and-replace. mode 'suggest' (the "
                     "default) writes every replacement as a suggestion the Doc's editors accept "
@@ -1857,6 +1863,7 @@ class GoogleDocTools:
             ),
             ToolDefinition(
                 name="format_google_doc",
+                effects=Effects.ASKS,
                 description=(
                     "Change the structure and look of a Google Doc without touching its words: "
                     "paragraph style (NORMAL_TEXT, TITLE, SUBTITLE, HEADING_1..6), bullets "

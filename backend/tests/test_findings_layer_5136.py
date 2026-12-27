@@ -113,7 +113,7 @@ async def test_the_defender_asset_sync_result_carries_no_findings(monkeypatch: p
 
     monkeypatch.setattr(microsoft, "access_token", _token)
     monkeypatch.setattr(microsoft, "read_defender", _reader)
-    result = await imp._read_microsoft(cast(AsyncSession, None), "u", "defender", {})
+    result = await microsoft.READER.read(cast(AsyncSession, None), "u", "defender", "assets", {}, "")
     assert len(result.rows) == 1 and not hasattr(result, "findings")
     plan = imp.ImportPlan(section="assets", source="defender", source_total=1, read=1)
     assert not hasattr(plan, "findings") and not hasattr(plan, "findings_recorded")

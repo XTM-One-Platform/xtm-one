@@ -72,6 +72,7 @@ from app.tools.base import (
     WriteCoalescing,
     WriteReadBack,
 )
+from app.tools.effects import Effects
 
 # Gmail tools send email: each integration has an Email signature setting.
 register_email_sender("google")
@@ -3168,6 +3169,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         # ── Gmail Read ──
         ToolDefinition(
             name="get_gmail_message",
+            effects=Effects.READ,
             description="Read full content of a specific email by message ID. Returns full body, all recipients, labels, thread ID, and each attachment with its part_id (read or save one with get_gmail_attachment).",
             input_schema={
                 "type": "object",
@@ -3184,6 +3186,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="get_gmail_attachment",
+            effects=Effects.READ,
             description="Read a Gmail attachment and keep it as a file in the conversation. Returns the file's [[FILE:...]] marker and file_id (forward it to any tool that takes a file_id, e.g. send_gmail or upload_google_drive_file) and the text of a readable file inline (text, Word, PowerPoint, PDF, Excel, an attached email). Find attachments with get_gmail_message.",
             input_schema={
                 "type": "object",
@@ -3210,6 +3213,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="search_gmail",
+            effects=Effects.READ,
             description="Search and list Gmail emails. Use Gmail query syntax (e.g., 'label:INBOX', 'from:user@example.com subject:meeting', 'is:unread', 'newer_than:2d'). To list recent emails from a label, use 'label:INBOX' or 'label:SENT'. Returns ID, subject, sender, date, preview, and labels for each email.",
             input_schema={
                 "type": "object",
@@ -3231,6 +3235,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="list_gmail_labels",
+            effects=Effects.READ,
             description="List all Gmail labels (folders and categories). Returns label names and IDs. Use label IDs with search_gmail and modify_gmail_labels.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:google",
@@ -3239,6 +3244,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         # ── Gmail Write ──
         ToolDefinition(
             name="send_gmail",
+            effects=Effects.SENDS,
             description=f"Compose and send a new email via Gmail immediately. Attach files of this conversation with attachment_file_ids. For creating a draft to review first, use create_gmail_draft. For replying to an existing email, use reply_gmail.{gmail_signature}",
             input_schema={
                 "type": "object",
@@ -3285,6 +3291,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="create_gmail_draft",
+            effects=Effects.DRAFTS,
             description=f"Create a draft email in Gmail (saved in Drafts, not sent). Attach files of this conversation with attachment_file_ids. Use send_gmail_draft to send it later.{gmail_signature}{draft_signature}",
             input_schema={
                 "type": "object",
@@ -3322,6 +3329,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="send_gmail_draft",
+            effects=Effects.SENDS,
             description=f"Send an existing draft email from Gmail.{send_draft_signature}",
             input_schema={
                 "type": "object",
@@ -3338,6 +3346,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="reply_gmail",
+            effects=Effects.IRREVERSIBLE,
             description=f"Reply to an existing Gmail email, preserving the thread. Fetches the original message for thread context, subject, and recipients. Supports reply-all and attaching files of this conversation (attachment_file_ids). Made on the newest message of the thread, own sent replies included.{gmail_signature}",
             input_schema={
                 "type": "object",
@@ -3387,6 +3396,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="get_gmail_email_signature",
+            effects=Effects.READ,
             description=(
                 "Retrieve the email signature the Gmail tools add to what this account sends, and where it "
                 "comes from (the integration's signature integration). When there is none, it says why and "
@@ -3398,6 +3408,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="modify_gmail_labels",
+            effects=Effects.CHANGES,
             description="Add or remove labels from a Gmail message. Use to mark as read (remove UNREAD), star (add STARRED), archive (remove INBOX), etc. Use list_gmail_labels to see all available labels.",
             input_schema={
                 "type": "object",
@@ -3421,6 +3432,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="trash_gmail",
+            effects=Effects.IRREVERSIBLE,
             description="Move a Gmail email to the Trash.",
             input_schema={
                 "type": "object",
@@ -3438,6 +3450,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         # ── Calendar ──
         ToolDefinition(
             name="list_google_calendars",
+            effects=Effects.READ,
             description="List all Google Calendars the user has access to, with IDs and access roles.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:google",
@@ -3445,6 +3458,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="read_google_calendar",
+            effects=Effects.READ,
             description="Read the calendar events of a window, past or future (default: the next 7 days). Returns event IDs, titles, times, locations, and attendees; an all-day event is marked '(all day)' with its dates, the last day included.",
             input_schema={
                 "type": "object",
@@ -3487,6 +3501,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="get_google_event",
+            effects=Effects.READ,
             description="Get full details of a specific calendar event by ID, including whether it is all-day (with its dates, the last day included), attendees, RSVP status, description, conference link, and its attached Drive files (link and file_id).",
             input_schema={
                 "type": "object",
@@ -3505,6 +3520,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="create_google_event",
+            effects=Effects.ADDS,
             description="Create a Google Calendar event. Can include attendees (invitations sent per send_updates, to every guest by default), location, and Google Meet conference. Times in ISO 8601 format. Attach files of this conversation with attachment_file_ids: each file is copied to a folder of the connected account's Google Drive and shared read-only with the attendees, and the event links that copy.",
             input_schema={
                 "type": "object",
@@ -3568,6 +3584,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="update_google_event",
+            effects=Effects.CHANGES,
             description="Update an existing Google Calendar event. Only provided fields are updated. Guests are notified per send_updates (every guest by default). attachment_file_ids adds files of this conversation next to the event's attachments: each file is copied to a folder of the connected account's Google Drive and shared read-only with the attendees. When the attendees change, the copies this tool attached follow them: added guests can read them, removed guests no longer can.",
             input_schema={
                 "type": "object",
@@ -3646,6 +3663,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="delete_google_event",
+            effects=Effects.DELETES,
             description="Delete a Google Calendar event. Cancellation notices are sent to attendees. The Drive copies attached by create_google_event / update_google_event are deleted with it, so no former guest keeps reading them.",
             input_schema={
                 "type": "object",
@@ -3665,6 +3683,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         # ── Drive ──
         ToolDefinition(
             name="list_google_drive",
+            effects=Effects.READ,
             description="List files in a Google Drive folder (default: root). Returns file IDs, names, modification dates, sizes, and web links.",
             input_schema={
                 "type": "object",
@@ -3687,6 +3706,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="search_google_drive",
+            effects=Effects.READ,
             description="Search and list files in Google Drive. Use simple keywords or advanced Drive query syntax (e.g., \"name contains 'report'\", \"mimeType = 'application/pdf'\", \"'FOLDER_ID' in parents\"). To list all files in a folder, use \"'root' in parents\" or \"'FOLDER_ID' in parents\". Returns file IDs, names, types, modification dates, and sizes.",
             input_schema={
                 "type": "object",
@@ -3708,6 +3728,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="read_google_doc",
+            effects=Effects.READ,
             description="Read content of a file by its Drive ID. A Google Doc comes back as its clean text (every tab; headings, lists and tables kept; pending suggestions shown inline as {++inserted++} / {--deleted--}) followed by its open comment threads in the list_google_doc_comments format; quote that text verbatim in add_google_doc_comment and edit_google_doc. Sheets / Slides are exported as text (with their open comment threads), text files are read directly, and Word / PowerPoint / PDF / Excel files have their text extracted; other binary or large files return metadata. Every answer carries the file's web, download and export links. To bring the file itself into the conversation, use download_google_drive_file.",
             input_schema={
                 "type": "object",
@@ -3726,6 +3747,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="download_google_drive_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description="Download a Google Drive file's bytes as a reusable platform file with a download card ([[FILE:id]]) - use it to give the user the file itself or forward it to another tool via its file_id (send_gmail, upload_microsoft_drive_file, ...). Google Docs / Sheets / Slides / Drawings are exported (to docx / xlsx / pptx / png by default, or to export_format). The answer carries the file's links.",
             input_schema={
@@ -3750,6 +3772,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="upload_google_drive_file",
+            effects=Effects.ADDS,
             description="Upload a REAL file (attached to, generated in, or downloaded into this conversation - pass its file_id, or workspace_path for a sandbox workspace file) to Google Drive, byte-for-byte. Returns the new Drive file ID and its links.",
             input_schema={
                 "type": "object",
@@ -3782,6 +3805,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="replace_google_doc_content",
+            effects=Effects.CHANGES,
             description="Replace the whole content of an existing Google Doc with a Word (.docx), OpenDocument, RTF, HTML or text file of this conversation, converted by Drive with its formatting (headings, lists, bold, tables). The Doc keeps its file ID, sharing and comment threads. Everything in the Doc is overwritten: read it first. For targeted changes use edit_google_doc or format_google_doc.",
             input_schema={
                 "type": "object",
@@ -3808,6 +3832,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         # ── Google Chat ──
         ToolDefinition(
             name="list_google_chat_spaces",
+            effects=Effects.READ,
             description="List Google Chat spaces (rooms and direct messages) the user belongs to. Returns space names (resource IDs) and display names. Use the space 'name' field for other Chat operations.",
             input_schema={
                 "type": "object",
@@ -3825,6 +3850,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="read_google_chat_messages",
+            effects=Effects.READ,
             description="Read recent messages from a Google Chat space, with their attached files (link, and the Drive file_id or Chat resource_name to read or save them). Use list_google_chat_spaces first to get the space_name.",
             input_schema={
                 "type": "object",
@@ -3846,6 +3872,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="send_google_chat_message",
+            effects=Effects.ADDS,
             description="Send a text message to a Google Chat space, optionally with files of this conversation attached (attachment_file_ids). Use list_google_chat_spaces to find the space_name.",
             input_schema={
                 "type": "object",
@@ -3867,6 +3894,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="download_google_chat_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description="Save a file uploaded to Google Chat in the conversation as a reusable file ([[FILE:id]] + file_id) and read its text inline when readable. Pass the resource_name listed by read_google_chat_messages (a Drive attachment is read with read_google_doc / download_google_drive_file instead).",
             input_schema={
@@ -3889,6 +3917,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="create_google_chat_space",
+            effects=Effects.ADDS,
             description="Create a new Google Chat space (named room). Requires Google Workspace.",
             input_schema={
                 "type": "object",
@@ -3916,6 +3945,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="list_google_chat_members",
+            effects=Effects.READ,
             description="List members of a Google Chat space with their roles.",
             input_schema={
                 "type": "object",
@@ -3933,6 +3963,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         # ── Google Tasks ──
         ToolDefinition(
             name="list_google_task_lists",
+            effects=Effects.READ,
             description="List all Google Tasks task lists with IDs.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:google",
@@ -3940,6 +3971,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="list_google_tasks",
+            effects=Effects.READ,
             description="List tasks from a Google Tasks list. Uses default list if no list_id.",
             input_schema={
                 "type": "object",
@@ -3967,6 +3999,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="create_google_task",
+            effects=Effects.ADDS,
             description="Create a task in Google Tasks.",
             input_schema={
                 "type": "object",
@@ -3995,6 +4028,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="complete_google_task",
+            effects=Effects.CHANGES,
             description="Mark a Google Task as completed.",
             input_schema={
                 "type": "object",
@@ -4013,6 +4047,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="update_google_task",
+            effects=Effects.CHANGES,
             description="Update a Google Task. Only provided fields are changed.",
             input_schema={
                 "type": "object",
@@ -4046,6 +4081,7 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
         ),
         ToolDefinition(
             name="delete_google_task",
+            effects=Effects.DELETES,
             description="Delete a Google Task.",
             input_schema={
                 "type": "object",

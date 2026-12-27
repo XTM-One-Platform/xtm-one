@@ -349,9 +349,10 @@ async def test_a_sync_writes_rows_and_removes_its_gone_rows_without_a_profile_ve
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.inventory import platform_import as imp
+    from app.services.inventory.connectors import openaev
 
     def read(*rows: tuple[str, str]) -> imp.ReadResult:
-        found = [imp.openaev_asset({"asset_id": i, "asset_name": n}) for i, n in rows]
+        found = [openaev.openaev_asset({"asset_id": i, "asset_name": n}) for i, n in rows]
         return imp.ReadResult(rows=found, total=len(found))
 
     async def plan(session: AsyncSession, result: imp.ReadResult) -> imp.ImportPlan:

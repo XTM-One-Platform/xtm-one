@@ -20,6 +20,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.integrations.platform_names import MAX_NAMES
+
 from ._common import _client, _edges, _graphql
 
 logger = logging.getLogger(__name__)
@@ -40,11 +42,10 @@ ENTITY_TYPES: dict[str, tuple[str, str]] = {
     "city": ("City", "x_opencti_aliases"),
 }
 
-#: Names sent in one query, queries in flight at once, names read in one lookup,
-#: and the time one lookup may take in all.
+#: Names sent in one query, queries in flight at once, and the time one lookup may
+#: take in all (the names it reads: ``platform_names.MAX_NAMES``).
 BATCH_NAMES = 25
 CONCURRENCY = 3
-MAX_NAMES = 300
 TIMEOUT_SECONDS = 30.0
 #: Objects one query may answer: a page that does not hold them all leaves its
 #: names unanswered, since a name could match an object past the page.

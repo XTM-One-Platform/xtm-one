@@ -104,23 +104,23 @@ async def test_sync_notion_pages_raises_when_all_pages_fail(monkeypatch):
             return False
 
     monkeypatch.setattr(
-        "app.services.kb_sync._get_integration_token",
+        "app.services.kb_source_notion._get_integration_token",
         AsyncMock(return_value="fake-token"),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._NotionRequestController",
+        "app.services.kb_source_notion._NotionRequestController",
         lambda: _FailingController(),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._recount_kb_stats",
+        "app.services.kb_source_notion._recount_kb_stats",
         AsyncMock(),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._delete_stale_documents",
+        "app.services.kb_source_notion._delete_stale_documents",
         AsyncMock(return_value=0),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync.enqueue_documents",
+        "app.services.kb_source_notion.enqueue_documents",
         AsyncMock(),
     )
     monkeypatch.setattr(
@@ -128,7 +128,7 @@ async def test_sync_notion_pages_raises_when_all_pages_fail(monkeypatch):
         lambda **kw: _FakeClientCtx(),
     )
 
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     with pytest.raises(httpx.HTTPStatusError, match="404"):
         await sync_notion_pages(
@@ -171,20 +171,20 @@ async def test_sync_notion_pages_does_not_delete_stale_docs_on_total_failure(mon
             return False
 
     monkeypatch.setattr(
-        "app.services.kb_sync._get_integration_token",
+        "app.services.kb_source_notion._get_integration_token",
         AsyncMock(return_value="fake-token"),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._NotionRequestController",
+        "app.services.kb_source_notion._NotionRequestController",
         lambda: _FailingController(),
     )
-    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
     delete_stale = AsyncMock(return_value=0)
-    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", delete_stale)
-    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", delete_stale)
+    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     with pytest.raises(httpx.HTTPStatusError):
         await sync_notion_pages(
@@ -228,21 +228,21 @@ async def test_sync_notion_pages_error_collector_populated_on_failure(monkeypatc
             return False
 
     monkeypatch.setattr(
-        "app.services.kb_sync._get_integration_token",
+        "app.services.kb_source_notion._get_integration_token",
         AsyncMock(return_value="fake-token"),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._NotionRequestController",
+        "app.services.kb_source_notion._NotionRequestController",
         lambda: _FailingController(),
     )
-    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
     errors: list[tuple[str, str]] = []
 
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     with pytest.raises(httpx.HTTPStatusError):
         await sync_notion_pages(
@@ -309,20 +309,20 @@ async def test_sync_notion_pages_search_mode_raises_total_failure_error(
             return False
 
     monkeypatch.setattr(
-        "app.services.kb_sync._get_integration_token",
+        "app.services.kb_source_notion._get_integration_token",
         AsyncMock(return_value="fake-token"),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._NotionRequestController",
+        "app.services.kb_source_notion._NotionRequestController",
         lambda: _SearchOkPagesFailController(),
     )
-    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
     delete_stale = AsyncMock(return_value=0)
-    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", delete_stale)
-    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", delete_stale)
+    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
     monkeypatch.setattr("httpx.AsyncClient", lambda **kw: _FakeClientCtx())
 
-    from app.services.kb_sync import NotionSyncTotalFailureError, sync_notion_pages
+    from app.services.kb_source_notion import NotionSyncTotalFailureError, sync_notion_pages
 
     with pytest.raises(NotionSyncTotalFailureError) as exc_info:
         await sync_notion_pages(

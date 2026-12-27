@@ -12,6 +12,7 @@ call.
 from __future__ import annotations
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
 from ._teams import _channel_url, _team_url, _teams_segment, _validate_teams_channel_ids, _validate_teams_team_id
@@ -175,9 +176,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     }
     owner = {"type": "boolean", "description": "Add them as owners (default false: members)", "default": False}
 
-    def _definition(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+    def _definition(
+        name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source="integration:microsoft",
@@ -190,12 +194,14 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             "Add people to a Microsoft Teams team, as members or owners. Returns the team's member list after the change.",
             {"team_id": team_id, "members": members, "owner": owner},
             ["team_id", "members"],
+            effects=Effects.ADDS,
         ),
         _definition(
             "remove_microsoft_team_member",
             "Remove one person from a Microsoft Teams team. Returns the team's member list after the change.",
             {"team_id": team_id, "member": member},
             ["team_id", "member"],
+            effects=Effects.REMOVES,
         ),
         _definition(
             "add_microsoft_channel_member",
@@ -203,6 +209,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             "team's members: add them to the team). Returns the channel's member list after the change.",
             {"team_id": team_id, "channel_id": channel_id, "members": members, "owner": owner},
             ["team_id", "channel_id", "members"],
+            effects=Effects.ADDS,
         ),
         _definition(
             "remove_microsoft_channel_member",
@@ -210,5 +217,6 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             "member list after the change.",
             {"team_id": team_id, "channel_id": channel_id, "member": member},
             ["team_id", "channel_id", "member"],
+            effects=Effects.REMOVES,
         ),
     ]

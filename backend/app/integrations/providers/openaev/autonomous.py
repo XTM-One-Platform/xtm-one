@@ -41,6 +41,7 @@ import httpx
 from app.core.utils import strip_null_bytes
 from app.integrations.http import is_not_found_error
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, mirror_content_targets
 from .payload_revocation import revoked_action_refusal
@@ -1503,6 +1504,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="record_openaev_event",
+            effects=Effects.ASKS,
             description=(
                 "Append a timeline event to the live OpenAEV autonomous run so the "
                 "operator sees your reasoning and actions animate in real time. Use "
@@ -1565,6 +1567,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_openaev_run_status",
+            effects=Effects.CHANGES,
             description=(
                 "Transition the OpenAEV autonomous run's lifecycle status. Set "
                 "WAITING_INPUT when you are genuinely blocked and need the operator "
@@ -1597,6 +1600,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="consume_openaev_directives",
+            effects=Effects.ASKS,
             description=(
                 "Fetch and consume the operator's pending steering directives for the "
                 "run (scope changes, 'focus on the finance subnet', 'avoid host X', "
@@ -1618,6 +1622,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="resolve_openaev_capabilities",
+            effects=Effects.ASKS,
             description=(
                 "Before committing to a technique, check whether the installed OpenAEV "
                 "threat arsenal can perform it. Pass the MITRE ATT&CK technique ids "
@@ -1670,6 +1675,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="author_openaev_attack_path_step",
+            effects=Effects.ASKS,
             description=(
                 "THE ONLY way to build the attack path. Appends ONE chained attack "
                 "action (an inject wrapped as a chaining-engine step) to the "
@@ -1773,6 +1779,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_openaev_attack_path_step",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a step you ALREADY authored, IN PLACE - do not re-author it. Use it to CHANGE "
                 "an existing step's payload, target, injector contract, title, OR its finding-driven "
@@ -1847,6 +1854,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_openaev_attack_path_step",
+            effects=Effects.DELETES,
             description=(
                 "Remove a step you authored by MISTAKE from the attack path (a duplicate node, or a "
                 "dependent step wrongly created as a free seed that you cannot re-wire in place). "
@@ -1876,6 +1884,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="evaluate_openaev_attack_path",
+            effects=Effects.ASKS,
             description=(
                 "Execute the attack path NOW: re-evaluates the run's workflow so every "
                 "step you just authored with author_openaev_attack_path_step whose "
@@ -1898,6 +1907,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="read_openaev_attack_path_state",
+            effects=Effects.READ,
             description=(
                 "Read the live state of every step you have ALREADY authored on this run: "
                 "each backing inject, its current execution status (PENDING / EXECUTING / "
@@ -1927,6 +1937,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="promote_openaev_finding_to_asset",
+            effects=Effects.ADDS,
             description=(
                 "Promote a discovered finding (an IP / hostname / asset-type finding) into a "
                 "real, targetable endpoint asset so you can pivot into attacking it - the "
@@ -1963,6 +1974,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="ensure_openaev_target_team",
+            effects=Effects.ASKS,
             description=(
                 "Guarantee a targetable team wrapping one or more persons for a human-in-the-loop "
                 "step (phishing, smishing, vishing, credential-harvesting, MFA fatigue, malicious "
@@ -2014,6 +2026,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_openaev_run_scope",
+            effects=Effects.READ,
             description=(
                 "Read the run's LIVE, authoritative scope from OpenAEV: the allow-list (what you "
                 "may attack) and the deny-list (carve-outs that always win), across every source "
@@ -2039,6 +2052,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="set_openaev_run_scope",
+            effects=Effects.CHANGES,
             description=(
                 "Persist the run's RESOLVED scope onto OpenAEV so it is enforced and visible in "
                 "the Scope tab instead of living only in your reasoning. Call this the moment you "

@@ -11,6 +11,7 @@ import httpx
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition, is_rate_limit_error
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _json_headers, is_permission_error, parse_repo
@@ -1326,6 +1327,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_code_scanning_alerts",
+            effects=Effects.READ,
             description=(
                 "List code scanning (SAST) alerts of a repository's default branch, or of a ref or pull request. "
                 "Shows severity, rule, tool and location. Filter by state and severity; paged."
@@ -1352,6 +1354,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_code_scanning_alert",
+            effects=Effects.READ,
             description=(
                 "Read one code scanning alert by number: state, rule, tool, fixed or dismissed info, most recent "
                 "instance (ref, commit, location) and its instances, bounded."
@@ -1370,6 +1373,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_dependabot_alerts",
+            effects=Effects.READ,
             description=(
                 "List Dependabot vulnerability alerts for a repository. Shows severity, advisory summary, affected "
                 "package/ecosystem, and CVE ID. Filter by state (open, dismissed, fixed, auto_dismissed) and severity."
@@ -1397,6 +1401,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_secret_scanning_alerts",
+            effects=Effects.READ,
             description=(
                 "List secret scanning alerts (leaked credentials) of a repository, paged: type, state, resolution, "
                 "validity, created_at and first location per row; never the secret value. Filter by state, type, "
@@ -1421,6 +1426,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_secret_scanning_alert",
+            effects=Effects.READ,
             description=(
                 "Read one secret scanning alert by number: state, type, validity, dates, resolution and resolver, "
                 "push protection bypass, and its locations (paged); never the secret value."
@@ -1439,6 +1445,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_repository_security_advisories",
+            effects=Effects.READ,
             description=(
                 "List repository security advisories with affected packages and versions. Filter by lifecycle state, "
                 "sort order, and pagination cursor; pass the returned after cursor to continue listing."
@@ -1468,6 +1475,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_repository_security_advisory",
+            effects=Effects.READ,
             description=(
                 "Fetch a repository security advisory by GHSA ID, including severity, affected and patched versions, "
                 "CVSS, CWEs, credits, lifecycle timestamps, references, and a bounded description."
@@ -1485,6 +1493,7 @@ def register(
         ),
         ToolDefinition(
             name="report_github_private_vulnerability",
+            effects=Effects.ASKS,
             description=(
                 "Privately report a vulnerability to a repository's maintainers (GitHub private vulnerability "
                 "reporting, must be on): a triage advisory with you as reporter. Never a public issue."
@@ -1538,6 +1547,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_repository_security_advisory",
+            effects=Effects.ADDS,
             description=(
                 "Draft a repository security advisory as a repository admin or security manager (private until "
                 "published). Answers the GHSA id; edit, close or publish it with "
@@ -1564,6 +1574,7 @@ def register(
         ),
         ToolDefinition(
             name="update_github_repository_security_advisory",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a repository security advisory by GHSA id: any field, collaborators, or state "
                 "(draft, closed, published). Publishing is public and irreversible: needs confirm_publish=true."
@@ -1593,6 +1604,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Dismiss/resolve or reopen a security alert. alert_type=code_scanning|dependabot|secret_scanning; "
                 "state=dismiss (close) or open (reopen); reason is the type-appropriate dismissal reason "

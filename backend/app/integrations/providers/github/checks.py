@@ -8,6 +8,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _CONCLUSION_ICONS, _PROVIDER, _coerce_int, _enc, _json_headers, parse_repo
@@ -729,6 +730,7 @@ def register(
     return [
         ToolDefinition(
             name="get_github_check_runs",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -748,6 +750,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_commit_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -767,6 +770,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_ci_status",
+            effects=Effects.READ,
             description=(
                 "Compact CI status of a ref or of a pull request's head commit: the overall verdict (success, failure, "
                 "pending), counts of passed / failed / pending / skipped checks, then only the checks that did not "
@@ -799,6 +803,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_commit_status",
+            effects=Effects.ADDS,
             description=(
                 "Set a commit status on a SHA (the Status API used by external CI). state=error|failure|pending|success; "
                 "context names the check (e.g. 'ci/my-check'); description is a short summary; target_url links to details."

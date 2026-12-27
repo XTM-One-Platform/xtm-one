@@ -53,6 +53,8 @@ from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_ke
 from app.services.ctem_fixed_version import compare_versions
 from app.services.inventory import asset_store as store
 from app.services.inventory import software_store, systems
+from app.services.inventory.source_catalog import INVENTORY_SOURCES
+from app.services.organization.profile import ASSET_CATEGORIES
 
 #: Rows one page answers by default and at most.
 DEFAULT_PAGE = 50
@@ -94,52 +96,12 @@ LAST_SEEN_NEVER = "never"
 #: Fields a software aggregation groups by.
 SOFTWARE_GROUP_FIELDS: tuple[str, ...] = ("software_type", "vendor", "origin", "cpe_state")
 
-#: The inventory sources whose sync can write each asset category (#4605), read off their mappings:
-#: runZero ``TYPE_TAXONOMY``, the scanners' OS taxonomy and Tenable ``system_types``, the endpoint
-#: and MDM OS taxonomy, the ServiceNow network CI classes, the cloud ``RESOURCE_TAXONOMY`` / Wiz /
-#: Prisma Cloud / Kubernetes taxonomies, the code and identity sources. A manual, CSV or module entry
-#: can hold any category and is not listed. Every category of the profile's taxonomy is a key.
+#: The inventory sources whose sync can write each asset category (#4605), by name, as the source catalog
+#: declares them. A manual, CSV or module entry can hold any category and is not listed. Every category of the
+#: profile's taxonomy is a key.
 CATEGORY_SOURCES: dict[str, tuple[str, ...]] = {
-    "host": (
-        "aws",
-        "azure",
-        "crowdstrike",
-        "defender",
-        "gcp",
-        "intune",
-        "prisma_cloud",
-        "qualys",
-        "rapid7",
-        "runzero",
-        "sentinelone",
-        "servicenow",
-        "tanium",
-        "tenable",
-        "wiz",
-    ),
-    "container_workload": ("aws", "azure", "gcp", "kubernetes", "prisma_cloud", "snyk", "wiz"),
-    "cloud_resource": ("aws", "azure", "gcp", "prisma_cloud", "wiz"),
-    "web_application": ("azure", "gcp"),
-    "network_device": ("aws", "azure", "gcp", "prisma_cloud", "runzero", "servicenow", "tenable"),
-    "mobile_device": (
-        "crowdstrike",
-        "defender",
-        "intune",
-        "qualys",
-        "rapid7",
-        "runzero",
-        "sentinelone",
-        "servicenow",
-        "tanium",
-        "tenable",
-    ),
-    "iot_ot_device": ("runzero",),
-    "identity": ("entra", "okta"),
-    "saas_application": (),
-    "ai_target": (),
-    "security_platform": (),
-    "source_code": ("github", "gitlab", "snyk"),
-    "generic_asset": (),
+    category: tuple(sorted(source.key for source in INVENTORY_SOURCES if category in source.categories))
+    for category in ASSET_CATEGORIES
 }
 #: The asset categories that hold no operating system (#6011): an OS query never answers one of them
 #: through a software row (a code repository's SBOM lists crates, not the system of a host).

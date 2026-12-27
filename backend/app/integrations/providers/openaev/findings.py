@@ -21,6 +21,7 @@ from typing import Any
 
 from app.core.module_versions import parse_version
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PlatformCapabilities, _api, _fmt_finding, _search_body, json_answer
 
@@ -292,6 +293,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_openaev_finding",
+            effects=Effects.CHANGES,
             description=(
                 "Read or delete OpenAEV findings (produced by inject detections, one per "
                 "type, value and location; never created or updated). Actions: 'get' "
@@ -320,6 +322,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_vulnerability",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV vulnerabilities. Actions: 'list' (search), 'get' "
                 "(vulnerability_id), 'create' (external_id e.g. CVE-2024-0001 + cvss "

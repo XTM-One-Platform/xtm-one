@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from app.integrations.ticketing import CREATE_PERMISSION_CODE
+
 logger = logging.getLogger(__name__)
 
 #: ``profile:<field>`` prerequisite checks of a fleet's documentation, to the profile field they read.
@@ -176,8 +178,6 @@ MANUAL_PREFIX = "manual:"
 CONFIRMATION_DAYS = 90
 #: A subject shorter than this never drops a manual line (too common to name one thing).
 _SUBJECT_MIN = 4
-#: Names too generic to name one thing: an integration's default name and the fallback labels.
-_GENERIC_NAMES = frozenset({"default", "integration", "knowledge base", "mcp server", "handover to an agent"})
 _AUTOMATION_WORD = re.compile(r"\bautomations?\b")
 _INTEGRATIONS_ROUTE = "/integrations"
 #: Routes only an administrator opens (the app's ``AdminRoute``): a Fix there is offered to an admin alone.
@@ -231,6 +231,8 @@ LABEL_PLATFORM_HEALTH_ON = "Platform Health switched on in Settings"
 LABEL_INTEGRATION = "Integration"
 LABEL_KNOWLEDGE_BASE = "Knowledge base"
 LABEL_MCP_SERVER = "MCP server"
+#: The labels written for a thing whose name the reader cannot see: they name no one thing.
+_UNNAMED_LABELS = (LABEL_INTEGRATION, LABEL_KNOWLEDGE_BASE, LABEL_MCP_SERVER, LABEL_HANDOVER_UNNAMED)
 #: The organization profile checks, to their canonical label (the documented label is not shown).
 PROFILE_LABELS = {
     "profile:sector": "Sector in the organization profile",
@@ -300,13 +302,18 @@ def covered_by_configuration(label: str, subjects: set[str], *, automations: boo
     integration, its owner's email, an agent account, a handover target, a
     knowledge base, an MCP server); *automations* is whether the automations
     line is derived. A match is the whole subject in the label, never a word of it.
+    The name an integration gets when nobody names it, and the label of a thing
+    without a readable name (:data:`_UNNAMED_LABELS`), are no subject.
     """
+    from app.models.integration import DEFAULT_NAME
+
+    unnamed = {name.lower() for name in (DEFAULT_NAME, *_UNNAMED_LABELS)}
     lowered = label.lower()
     if automations and _AUTOMATION_WORD.search(lowered):
         return True
     for subject in subjects:
         text = subject.strip().lower()
-        if len(text) < _SUBJECT_MIN or text in _GENERIC_NAMES:
+        if len(text) < _SUBJECT_MIN or text in unnamed:
             continue
         if re.search(rf"(?<![\w@.-]){re.escape(text)}(?![\w@-])", lowered):
             return True
@@ -369,7 +376,7 @@ def integration_state(integration: Any | None, *, now: datetime) -> Check:
 #: A ticketing target check's fix code (``ctem_ticketing.TARGET_FIX_CODES``) to its reason code (#2888).
 _TICKETING_REASON = {
     "fix_ticketing_project": "ticketing_project_missing",
-    "grant_jira_create_permission": "ticketing_create_permission",
+    CREATE_PERMISSION_CODE: "ticketing_create_permission",
 }
 
 

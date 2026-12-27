@@ -23,6 +23,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition, workspace_ingest_requested
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _MAX_GRAPHQL_CHARS
@@ -274,6 +275,7 @@ def register(
     return [
         ToolDefinition(
             name="github_graphql_query",
+            effects=Effects.CHANGES,
             description=(
                 "Execute an arbitrary GraphQL query or mutation against the GitHub GraphQL API "
                 "(https://api.github.com/graphql). Use this only for data the REST tools and the first-class Projects "
@@ -298,6 +300,7 @@ def register(
         ),
         ToolDefinition(
             name="query_github_graphql",
+            effects=Effects.READ,
             description=(
                 "Run a read-only GraphQL query against the GitHub GraphQL API: query operations and fragments "
                 "only. A mutation or subscription is refused before anything is sent, so the tool stays available "

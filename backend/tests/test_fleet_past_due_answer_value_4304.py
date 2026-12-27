@@ -53,16 +53,27 @@ def test_a_number_of_days_in_the_text_is_read() -> None:
 
 
 def test_a_new_due_date_without_a_readable_date_is_missing() -> None:
-    fields = cards.past_due_answer_fields(_KEY, "Keep it and give it a new due date", None, answered_at=_NOW)
-    assert fields == {"missing": "due date"}
-    fields = cards.past_due_answer_fields(_KEY, "New due date", "next sprint", answered_at=_NOW)
-    assert fields == {"missing": "due date"}
+    for text in (None, "next sprint"):
+        fields = cards.past_due_answer_fields(_KEY, "Nouvelle date", text, option="due_date", answered_at=_NOW)
+        assert fields == {"missing": "due date"}
+
+
+def test_the_option_key_carries_the_days_whatever_its_label_says() -> None:
+    for option, days in (("due_date_3", 3), ("due_date_7", 7), ("DUE_DATE_14", 14)):
+        fields = cards.past_due_answer_fields(_KEY, "Nouvelle date", None, option=option, answered_at=_NOW)
+        assert fields == {"due_at": (_NOW + timedelta(days=days)).isoformat()}
+    typed = cards.past_due_answer_fields(_KEY, "Another date", "10 days", option="due_date", answered_at=_NOW)
+    assert typed == {"due_at": (_NOW + timedelta(days=10)).isoformat()}
+    for option in ("due_date_0", "due_date_999", "due_date_soon"):
+        fields = cards.past_due_answer_fields(_KEY, "Another date", None, option=option, answered_at=_NOW)
+        assert fields == {"missing": "due date"}
+    assert cards.past_due_answer_fields(_KEY, "New owner: Desk", "2 days", option="owner", answered_at=_NOW) == {}
 
 
 def test_a_date_in_the_past_or_too_far_is_no_answer() -> None:
     assert cards.past_due_answer_due_at(None, "2026-12-01", answered_at=_NOW) is None
     assert cards.past_due_answer_due_at(None, "2029-01-01", answered_at=_NOW) is None
-    fields = cards.past_due_answer_fields(_KEY, "New due date", "2026-12-01", answered_at=_NOW)
+    fields = cards.past_due_answer_fields(_KEY, "New due date", "2026-12-01", option="due_date", answered_at=_NOW)
     assert fields == {"missing": "due date"}
 
 
@@ -80,7 +91,8 @@ def test_the_text_is_read_for_a_date_only_under_the_new_due_date_option() -> Non
     assert cards.past_due_answer_fields(_KEY, "New owner: Desk", "Desk, 2 days", answered_at=_NOW) == {}
     fields = cards.past_due_answer_fields(_KEY, None, "2 days", answered_at=_NOW)
     assert fields == {"due_at": (_NOW + timedelta(days=2)).isoformat()}
-    assert cards.past_due_answer_fields(_KEY, None, "the deadline passed", answered_at=_NOW) == {"missing": "due date"}
+    # Without an option, a text that names no date carries nothing: the listener reads the answer itself.
+    assert cards.past_due_answer_fields(_KEY, None, "the deadline passed", answered_at=_NOW) == {}
 
 
 # -- The seeded prompts ---------------------------------------------------------------
@@ -90,6 +102,7 @@ def test_the_past_due_card_offers_options_that_carry_their_value() -> None:
     prompt = fleet_past_due_prompt(_fleet())
     for days in (3, 7, 14):
         assert f"'New due date: +{days} days'" in prompt
+        assert f"due_date_{days}" in prompt
     assert "Never an option that needs a value the card does not carry." in prompt
     # The listener itself still never invents a date.
     assert "Never set a due date of your own." in prompt

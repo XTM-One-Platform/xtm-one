@@ -24,6 +24,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     EXPECTATION_RESULT_TYPES,
@@ -734,6 +735,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_expectation",
+            effects=Effects.CHANGES,
             description=(
                 "Read and interpret OpenAEV EXPECTATIONS - the scored verdicts on "
                 "whether the security controls did their job. Use this, not "

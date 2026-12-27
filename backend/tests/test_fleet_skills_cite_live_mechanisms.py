@@ -12,6 +12,7 @@ vocabularies and string literals of ``backend/app``.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 
@@ -83,6 +84,16 @@ def _vocabulary() -> frozenset[str]:
     )
 
 
+def _reads_as_due_date(name: str) -> bool:
+    """Whether a ``past_due`` card reads *name*, as an option key, as a new due date (``due_date_7``)."""
+    from app.services.fleet_health_cards import FLEET_HEALTH_PREFIX, PAST_DUE_CARD_SEGMENT, past_due_answer_fields
+
+    card = f"{FLEET_HEALTH_PREFIX}fleet{PAST_DUE_CARD_SEGMENT}item"
+    return "due_at" in past_due_answer_fields(
+        card, None, None, option=name, answered_at=datetime(2026, 1, 1, tzinfo=UTC)
+    )
+
+
 @pytest.mark.parametrize("slug", _SKILLS)
 def test_every_name_a_fleet_skill_cites_exists_in_the_code(slug: str) -> None:
     from app.services.platform_events import PLATFORM_EVENTS
@@ -94,7 +105,9 @@ def test_every_name_a_fleet_skill_cites_exists_in_the_code(slug: str) -> None:
         elif _TOOL_SHAPED.match(name) and not name.endswith("_json"):
             ok = name in _tool_names()
         else:
-            ok = name in _vocabulary() or name in _tool_names() or name in _string_literals()
+            ok = (
+                name in _vocabulary() or name in _tool_names() or name in _string_literals() or _reads_as_due_date(name)
+            )
         if not ok:
             missing.append(name)
     assert not missing, f"{slug} cites names the code does not have: {missing}"

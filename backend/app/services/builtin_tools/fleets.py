@@ -53,6 +53,7 @@ from app.core import database
 from app.core.utils import safe_uuid
 from app.services.fleets import granting_handover_ids
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import agent_builder as _builder
 from ._shared import (
@@ -2484,6 +2485,7 @@ def build_fleet_tools(
     definitions = [
         ToolDefinition(
             name="list_fleets",
+            effects=Effects.READ,
             description="List the fleets the user can see, with their orchestrator, workspace and page.",
             input_schema={
                 "type": "object",
@@ -2494,6 +2496,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="get_fleet",
+            effects=Effects.READ,
             description=(
                 "Get one fleet: workspace, orchestrator, home members (id, whom each reports to), "
                 "connected agents, exposure, page, automations badge with each one off and why."
@@ -2513,6 +2516,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="create_fleet",
+            effects=Effects.ADDS,
             description=(
                 f"Create a fleet with its members in one call. {about} Home members: managed "
                 "agents with no home fleet; the orchestrator is one, always exposed. "
@@ -2552,6 +2556,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="update_fleet",
+            effects=Effects.CHANGES,
             description=(
                 "orchestrator: member or 'none'. autonomy_level raise: admin chat, confirm=true. "
                 "instructions_position: admin. health_check: default|off|assignment id."
@@ -2594,6 +2599,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="set_fleet_automations",
+            effects=Effects.CHANGES,
             description=(
                 "Pause a fleet's automations, resume those its pause stopped, enable every one off, "
                 "or unset (back to Not set up, nothing deleted). Pause, enable and unset answer the "
@@ -2616,6 +2622,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="reset_fleet",
+            effects=Effects.CHANGES,
             description=(
                 "Admin: factory-reset a built-in fleet. dry_run (default) counts; dry_run=false needs "
                 "confirm_name equal to the fleet name."
@@ -2633,12 +2640,14 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="delete_fleet",
+            effects=Effects.DELETES,
             description=("Delete a fleet; its agents (left with no home fleet) and workspace are kept."),
             input_schema={"type": "object", "properties": {"fleet_id": fleet_ref}, "required": ["fleet_id"]},
             source=_source(),
         ),
         ToolDefinition(
             name="set_fleet_members",
+            effects=Effects.CHANGES,
             description=(
                 "Replace a fleet's home members and/or its connected agents. "
                 "A home member left out is removed; removing the orchestrator clears it."
@@ -2656,6 +2665,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="set_fleet_exposure",
+            effects=Effects.CHANGES,
             description=(
                 "Replace which home members other fleets may reach (the Fleet Card); the orchestrator always is."
             ),
@@ -2668,6 +2678,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="share_fleet_workspace",
+            effects=Effects.CHANGES,
             description=(
                 "Share a fleet and its workspace with people or groups, or list who has them. "
                 "Admin or workspace owner only."
@@ -2687,6 +2698,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="set_fleet_member_parent",
+            effects=Effects.CHANGES,
             description=(
                 "Set whom a home member reports to (another home member, null for top level) and/or its role "
                 "label. Layout only: routing, context, delegation and handovers do not change."
@@ -2711,6 +2723,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="move_fleet_member",
+            effects=Effects.CHANGES,
             description=(
                 "Move a home member to another fleet the user manages, atomically. It joins at top level, not "
                 "exposed; a moved orchestrator leaves this fleet without one. Handovers and assignments are kept."
@@ -2731,18 +2744,21 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="get_fleet_prerequisites",
+            effects=Effects.READ,
             description="A fleet's prerequisites checked live: state, reason, members, fix path.",
             input_schema={"type": "object", "properties": {"fleet_id": fleet_ref}, "required": ["fleet_id"]},
             source=_source(),
         ),
         ToolDefinition(
             name="get_fleet_setup",
+            effects=Effects.READ,
             description="Fleet setup interview: the next step to ask the user (no fleet_id: a new fleet).",
             input_schema={"type": "object", "properties": {"fleet_id": fleet_ref}},
             source=_source(),
         ),
         ToolDefinition(
             name="get_fleet_health",
+            effects=Effects.READ,
             description="A fleet's health findings with evidence ids, fix (auto/owner/remind) and advice; healthy when none.",
             input_schema={
                 "type": "object",
@@ -2759,6 +2775,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="dismiss_fleet_health_findings",
+            effects=Effects.ASKS,
             description="Dismiss (with a reason) or restore get_fleet_health findings; ids: finding ids or kinds.",
             input_schema={
                 "type": "object",
@@ -2775,6 +2792,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="confirm_fleet_prerequisite",
+            effects=Effects.ASKS,
             description="Confirm a manual prerequisite; confirmed=false undoes.",
             input_schema={
                 "type": "object",
@@ -2785,6 +2803,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="regenerate_fleet_documentation",
+            effects=Effects.ASKS,
             description=("Regenerate a fleet's documentation (one section or all) once after a change."),
             input_schema={
                 "type": "object",
@@ -2798,6 +2817,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="list_fleet_doc_findings",
+            effects=Effects.READ,
             description="A fleet's About page suggestions (list, dismiss, restore) or doc text (read).",
             input_schema={
                 "type": "object",
@@ -2817,6 +2837,7 @@ def build_fleet_tools(
     definitions += [
         ToolDefinition(
             name="export_fleet_spec",
+            effects=Effects.READ,
             description=(
                 "Export a fleet as a spec (xtm-one/fleet/v1): members with role, parent, exposure, handovers and "
                 "agent bundle, no secrets. bundles=false, or a long spec, writes it to a file (file_id) for "
@@ -2838,6 +2859,7 @@ def build_fleet_tools(
         ),
         ToolDefinition(
             name="apply_fleet_spec",
+            effects=Effects.CHANGES,
             description=(
                 "Apply a fleet spec (object or JSON / YAML text, or file_id). Idempotent by slug: a managed agent "
                 "with a member's slug is adopted, never edited, else created from its bundle; home members left "
@@ -2870,6 +2892,7 @@ def build_fleet_tools(
     definitions.append(
         ToolDefinition(
             name="generate_fleet_spec",
+            effects=Effects.PRODUCES,
             description=(
                 "Create a fleet from a prompt, step one: write a fleet spec (apiVersion xtm-one/fleet/v1) from what "
                 "the user describes and preview it as a dry run. Existing agents the user manages and that have no "

@@ -43,6 +43,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import ToolDefinition
+from app.tools.effects import ToolEffects
 
 BASE_URL = "https://api.ashbyhq.com"
 PROVIDER = "Ashby"
@@ -501,10 +502,12 @@ def definition(
     properties: dict[str, Any],
     required: Iterable[str] = (),
     priority: int = 1,
+    effects: ToolEffects | None = None,
 ) -> ToolDefinition:
     """One Ashby ``ToolDefinition``: 0 core reads, 1 writes, 2 long tail and destructive."""
     return ToolDefinition(
         name=name,
+        effects=effects,
         description=description,
         input_schema={"type": "object", "properties": properties, "required": list(required)},
         source=SOURCE,

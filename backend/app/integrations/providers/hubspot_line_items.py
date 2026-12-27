@@ -20,6 +20,7 @@ import httpx
 
 from app.core.egress import egress_client
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 _BASE_URL = "https://api.hubapi.com"
 
@@ -307,6 +308,7 @@ def line_item_definitions(source: str) -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="list_hubspot_line_items",
+            effects=Effects.READ,
             description=(
                 "A HubSpot deal's line items: the deal's amount, ACV, TCV and currency, then each line item (id, name, "
                 "product, price, quantity, discount, amount, term, billing frequency and start, ACV, TCV) and their sum. "
@@ -329,6 +331,7 @@ def line_item_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="create_hubspot_line_item",
+            effects=Effects.ADDS,
             description=(
                 "Create a line item on a HubSpot deal, from a product (product_id) or with its own name and price. "
                 f"properties_json sets any other line-item property: {_TERM_HELP}."
@@ -354,6 +357,7 @@ def line_item_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="update_hubspot_line_item",
+            effects=Effects.CHANGES,
             description=f"Update properties of a HubSpot line item (price, quantity, name, term...): {_TERM_HELP}.",
             input_schema={
                 "type": "object",
@@ -371,6 +375,7 @@ def line_item_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_hubspot_line_item",
+            effects=Effects.DELETES,
             description="Delete (archive) a HubSpot line item; it leaves its deal, whose ACV and TCV are recalculated.",
             input_schema={
                 "type": "object",

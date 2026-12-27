@@ -13,6 +13,7 @@ from typing import Any
 
 from app.services.inventory import asset_records as records
 from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import openaev
 
 ORG = uuid.uuid4()
 
@@ -22,7 +23,7 @@ def _aev(asset_id: str, name: str, **extra: Any) -> dict[str, Any]:
 
 
 def _row(asset_id: str, name: str, **extra: Any) -> Any:
-    row = imp.openaev_asset(_aev(asset_id, name, **extra))
+    row = openaev.openaev_asset(_aev(asset_id, name, **extra))
     assert row is not None
     return row
 

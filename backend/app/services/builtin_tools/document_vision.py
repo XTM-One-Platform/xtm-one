@@ -62,6 +62,7 @@ from app.core.utils import format_exception_message, safe_uuid
 from app.llm.base import AGENT_CHECK_FILE_SOURCE
 from app.services.presentation_spec import PAGE_SIZES_IN, PRESENTATION_ASPECT_RATIOS
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._shared import (
     format_file_size,
@@ -1493,6 +1494,7 @@ def build_document_vision_tools(
     definitions = [
         ToolDefinition(
             name="render_source_pages",
+            effects=Effects.ASKS,
             description=(
                 "LOOK at a PDF the user attached: renders the chosen pages and "
                 "attaches them to the result as images you can actually see. This "
@@ -1531,6 +1533,7 @@ def build_document_vision_tools(
         ),
         ToolDefinition(
             name="inspect_pptx_identity",
+            effects=Effects.ASKS,
             description=(
                 "Read the brand identity out of a .pptx the user attached: the "
                 "EXACT theme colours (dk1/lt1/dk2/lt2, accent1-6, hyperlinks), the "
@@ -1569,6 +1572,7 @@ def build_document_vision_tools(
         ),
         ToolDefinition(
             name="inspect_html_identity",
+            effects=Effects.ASKS,
             description=(
                 "Read the design identity out of an HTML page the user "
                 "attached — a report, a one-pager, an exported dashboard: its "
@@ -1602,6 +1606,7 @@ def build_document_vision_tools(
         ),
         ToolDefinition(
             name="compare_palette",
+            effects=Effects.ASKS,
             description=(
                 "Measure how far a template's palette is from the colours it is "
                 "meant to match: returns a per-role ΔE (perceptual distance) and a "

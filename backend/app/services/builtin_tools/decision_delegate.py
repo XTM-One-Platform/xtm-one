@@ -26,6 +26,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ def build_decision_delegate_tools(agent_id: str) -> tuple[list[ToolDefinition], 
     definitions = [
         ToolDefinition(
             name=DELEGATE_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Answer a waiting decision (its id, e.g. work_item:UUID or run:UUID) with one of its option keys, "
                 "as the administrator whose delegation covers it. Only when that person agreed."

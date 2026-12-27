@@ -963,7 +963,7 @@ def _offer(monkeypatch, options, *, already_asked: bool = False):
         calls.asked.append(conversation_id)
 
     async def _was_asked(conversation_id):
-        return already_asked
+        return already_asked or conversation_id in calls.asked
 
     monkeypatch.setattr(presentations, "list_template_options", _fake)
     monkeypatch.setattr(presentations, "mark_template_choice_asked", _mark)
@@ -1090,40 +1090,36 @@ def test_a_chat_call_whose_request_names_the_template_creates_the_deck(monkeypat
     assert "Template: Chosen (themes: dark only)\n" in result.content
 
 
-@pytest.mark.parametrize(
-    "request_text",
-    [
-        "Create a presentation about the roadmap without a template",
-        "a plain deck about the roadmap, no template",
-        "Fais une présentation sans template sur la roadmap",
-        "Presentación sobre el roadmap sin plantilla",
-    ],
-)
-def test_a_chat_call_opting_out_when_the_request_asks_for_no_template_creates_a_free_deck(monkeypatch, request_text):
+def test_a_chat_call_opting_out_is_confirmed_by_the_model_then_creates_a_free_deck(monkeypatch):
+    """The words of a request that wants no template are the model's to read, in any language (#6761).
+
+    The first opt-out is answered with the choice and how to confirm it; the
+    second one creates the deck, with no question to a user who already said it."""
     import app.core.database as database
 
     session = _FakeSession()
     monkeypatch.setattr(database, "async_session", _session_factory(session))
     calls = _offer(monkeypatch, [_option("A"), _option("B")])
 
-    _defs, executor = _build_tools(conversation_id=str(uuid.uuid4()), request_text=request_text)
-    result = _run_tool(
-        executor,
-        "generate_presentation",
-        {"title": "D", "slides": _slides(1), "template_id": "none"},
+    conversation_id = str(uuid.uuid4())
+    _defs, executor = _build_tools(
+        conversation_id=conversation_id, request_text="Fais une présentation sans template sur la roadmap"
     )
+    call = {"title": "D", "slides": _slides(1), "template_id": "none"}
+    first = _run_tool(executor, "generate_presentation", dict(call))
+    assert not first.is_error, first.content
+    assert session.added == [] and calls.asked == [conversation_id]
+    assert "When the user asked for a deck without a template, call again with template_id 'none'" in first.content
 
+    result = _run_tool(executor, "generate_presentation", dict(call))
     assert not result.is_error, result.content
-    assert calls.asked == []
     assert session.added[0].template_container_id is None
     assert "Template: none (free deck" in result.content
 
 
-@pytest.mark.parametrize("picked", ["<A>", "none"])
-def test_a_chat_call_picking_a_template_the_user_never_named_asks_instead_of_creating(monkeypatch, picked):
+def test_a_chat_call_picking_a_template_the_user_never_named_asks_instead_of_creating(monkeypatch):
     """The loophole this closes: the model looks the templates up, likes one
-    (or decides on none) and passes it - the user, never asked, would get a
-    design they did not choose. The tool refuses, names what the call picked,
+    and passes it - the user, never asked, would get a design they did not choose. The tool refuses, names what the call picked,
     and lets the agent recommend it while asking."""
     import app.core.database as database
 
@@ -1140,12 +1136,12 @@ def test_a_chat_call_picking_a_template_the_user_never_named_asks_instead_of_cre
     result = _run_tool(
         executor,
         "generate_presentation",
-        {"title": "D", "slides": _slides(1), "template_id": str(a.id) if picked == "<A>" else picked},
+        {"title": "D", "slides": _slides(1), "template_id": str(a.id)},
     )
 
     assert not result.is_error, result.content
     assert session.added == [] and not session.committed
-    label = "Filigran Brand Deck" if picked == "<A>" else "no template"
+    label = "Filigran Brand Deck"
     assert f"the call picked '{label}', but nothing the user wrote asked for it" in result.content
     assert f"You may recommend '{label}', but the user decides." in result.content
     assert "Ask the user which template to use" in result.content
@@ -1220,9 +1216,8 @@ def test_template_choice_settled_matches_the_longest_name_and_the_id_only():
     assert not template_choice_settled(None, str(other.id), options)
     assert not template_choice_settled("Acme Pitch deck", None, options)
     assert not template_choice_settled("Acme Pitch deck", "  ", options)
-    # 'none' needs the user to have asked for no template in so many words.
-    assert template_choice_settled("a deck about q3 without any template", "none", options)
-    assert not template_choice_settled("a deck about q3", "none", options)
+    # 'none' names nothing the text could be searched for: it is confirmed by a second call.
+    assert not template_choice_settled("a deck about q3 without any template", "none", options)
 
 
 @pytest.mark.parametrize(

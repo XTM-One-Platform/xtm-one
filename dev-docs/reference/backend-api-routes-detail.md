@@ -34,7 +34,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/v1/skills`         | `v1/agent_skills.py`   | Agent skill CRUD, versions, packages (validate, import, export), refresh from URL, company-managed toggle | Authenticated (toggle: **Admin**) |
 | `/api/v1/prompts`        | `v1/prompts.py`        | Prompt CRUD, versions, export/import, company-managed toggle | Authenticated (toggle: **Admin**) |
 | `/api/v1/assignments`      | `v1/assignments.py`      | Assignment CRUD, manual trigger, runs, HITL respond/dismiss, follow-up, purge | Authenticated (`DELETE /runs/purge`, `POST /runs/cleanup-stale`: **Admin**) |
-| `/api/v1/knowledge-bases`| `v1/knowledge_bases.py`| KB CRUD, documents, sync sources, crawl, test search, activity, export/import, company-managed toggle | Authenticated (toggle, `POST /global/reprocess-stale`, embedding stats and dimension purge: **Admin**) |
+| `/api/v1/knowledge-bases`| `v1/knowledge_bases.py`, `v1/kb_import_<source>.py` (`/{id}/sync/<source>`) | KB CRUD, documents, sync sources, crawl, test search, activity, export/import, company-managed toggle | Authenticated (toggle, `POST /global/reprocess-stale`, embedding stats and dimension purge: **Admin**) |
 | `/api/hooks`             | `v1/webhooks.py`       | Webhook receiver for assignment triggers (`/{agent_id}/{path}`, `/providers/{provider}`, `/integrations/{id}`) | Public (external) |
 | `/api/v1/tasks`          | `v1/tasks.py`          | List task history                              | Authenticated        |
 | `/api/v1/activity`       | `v1/activity.py`       | List activity, stats, adoption, traces, SSE stream | Authenticated (stream: the JWT in `?token=`) |
@@ -51,7 +51,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/v1/workspaces`     | `v1/workspaces.py`     | Workspace CRUD, default workspace              | Authenticated (agentic licence gate) |
 | `/api/v1/mcp-servers`    | `v1/mcp_servers.py`    | MCP server CRUD, OAuth discover / authorize, test, refresh tools, export/import, company-managed toggle | Authenticated (update, delete: the server's managers; toggle and company-managed create: **Admin**) |
 | `/api/v1/custom-tools`   | `v1/custom_tools.py`   | Custom tool CRUD, test execution, company-managed toggle | Authenticated (toggle: **Admin**) |
-| `/api/v1/datasets`       | `v1/datasets.py`       | Evaluation dataset CRUD                        | **Admin**            |
+| `/api/v1/datasets`       | `v1/datasets.py`, `v1/datasets_github.py` | Evaluation dataset CRUD, import from a GitHub repository | **Admin**            |
 | `/api/v1/evaluations`    | `v1/evaluations.py`    | Agent evaluation runs and scoring              | **Admin**, except `GET /families` (authenticated); writes also need AI enabled (create: agentic AI), cancel and run deletion do not; `POST /resume`: an external episode callback, `X-Signature` (`dev-docs/reference/evaluations.md`) |
 | `/api/v1/variables`      | `v1/variables.py`      | Variable CRUD                                  | Authenticated (404 under `DISABLE_CUSTOM_VARIABLES`) |
 | `/api/v1/template-containers` | `v1/template_containers.py` | Template container CRUD, metadata filtering, assets | Authenticated |

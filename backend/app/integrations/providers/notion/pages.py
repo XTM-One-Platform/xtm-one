@@ -8,6 +8,7 @@ from urllib.parse import quote, unquote
 
 from app.core.utils import is_valid_uuid
 from app.tools.base import ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -951,6 +952,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ── Pages ──────────────────────────────────────────────────────
         ToolDefinition(
             name="get_notion_page",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Read the content of a Notion page (including nested blocks), "
@@ -992,6 +994,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_notion_page_properties",
+            effects=Effects.READ,
             description=(
                 "Get all database properties (metadata) for a Notion page "
                 "without reading the page content. Returns a detailed per-property "
@@ -1016,6 +1019,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="create_notion_page",
+            effects=Effects.ADDS,
             priority=0,
             description=(
                 "Create a new page in Notion under a parent page, database, or "
@@ -1092,6 +1096,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="update_notion_page",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Notion page: properties, icon, cover, lock status, "
                 "and/or apply a template. "
@@ -1154,6 +1159,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="move_notion_page",
+            effects=Effects.CHANGES,
             description=(
                 "Move a Notion page under a different parent page or into a "
                 "database (data source). Optionally specify position (top or "
@@ -1193,6 +1199,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="trash_notion_page",
+            effects=Effects.IRREVERSIBLE,
             description="Move a Notion page to the trash (archive it). Reversible with restore_notion_page.",
             input_schema={
                 "type": "object",
@@ -1209,6 +1216,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="restore_notion_page",
+            effects=Effects.CHANGES,
             description="Restore a trashed Notion page (un-archive it). The reverse of trash_notion_page.",
             input_schema={
                 "type": "object",
@@ -1225,6 +1233,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_notion_page_property",
+            effects=Effects.READ,
             description=(
                 "Retrieve a specific property from a Notion page. Useful for paginated "
                 "properties like relations, rollups, or people. Use get_notion_database "

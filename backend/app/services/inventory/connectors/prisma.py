@@ -26,6 +26,7 @@ from app.services.inventory.connectors.microsoft import (
     _text,
     has_credential,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -322,3 +323,6 @@ async def read_assets(
     result.total = count
     result.truncated = count > len(result.rows)
     return result
+
+
+READER = ModuleReader(__name__, noun="resource")

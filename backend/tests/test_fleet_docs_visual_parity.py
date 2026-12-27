@@ -364,13 +364,20 @@ def test_an_invalid_trigger_entry_of_the_ai_is_repaired_from_the_automations_nev
 
 def test_a_prerequisite_naming_an_integration_is_a_live_check() -> None:
     """#10094: "OpenCTI connected" written manual by the AI resolves to met true or false, never null."""
-    typed = gen.typed_prerequisite({"check": "manual", "label": "OpenCTI connected with an analyst account"})
+    typed = gen.typed_prerequisite(
+        {"check": "manual", "label": "OpenCTI connected with an analyst account", "integrations": ["opencti"]}
+    )
     assert typed["check"] == "integration:opencti" and typed["fix_route"] == "/integrations"
     assert gen.typed_prerequisite({"check": "manual", "label": "Agree on the triage policy"})["check"] == "manual"
+    # A label naming a product asks for nothing by itself.
+    named = gen.typed_prerequisite({"check": "manual", "label": "The GitHub contract is signed"})
+    assert named == {"check": "manual", "label": "The GitHub contract is signed"}
+    unknown = {"check": "manual", "label": "Connect it", "integrations": ["not-a-provider", 3]}
+    assert gen.typed_prerequisite(unknown) == {"check": "manual", "label": "Connect it"}
     known = {"check": "profile:sector", "label": "Sector set"}
     assert gen.typed_prerequisite(known) == known
     parts = gen.build_structured(
-        {"prerequisites": [{"check": "manual", "label": "GitHub integration connected"}]}, {}, []
+        {"prerequisites": [{"check": "manual", "label": "Relier GitHub", "integrations": ["github"]}]}, {}, []
     )
     assert parts is not None and parts["prerequisites"][0]["check"] == "integration:github"
 

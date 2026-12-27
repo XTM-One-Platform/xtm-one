@@ -44,6 +44,7 @@ from app.integrations.http import (
 )
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -816,6 +817,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_qradar_status",
+            effects=Effects.READ,
             description=(
                 "Validate the IBM QRadar connection and report console version. Use first if other QRadar tools fail."
             ),
@@ -826,6 +828,7 @@ def build_tools(
         # ── 1. Offenses ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_qradar_offenses",
+            effects=Effects.READ,
             description=(
                 "List QRadar offenses (gathering incidents). Filter by status "
                 "(OPEN/HIDDEN/CLOSED), min_magnitude (1-10), assignee, or a raw "
@@ -858,6 +861,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qradar_offense",
+            effects=Effects.READ,
             description="Get full details of a QRadar offense by id (magnitude, status, contributing rules, log sources, categories, timeline).",
             input_schema={
                 "type": "object",
@@ -869,6 +873,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_qradar_offense",
+            effects=Effects.CHANGES,
             description=(
                 "Update a QRadar offense: status (OPEN/HIDDEN/CLOSED), "
                 "closing_reason_id (required to CLOSE — see list_qradar_closing_reasons), "
@@ -894,6 +899,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qradar_offense_notes",
+            effects=Effects.READ,
             description="List investigation notes on a QRadar offense.",
             input_schema={
                 "type": "object",
@@ -905,6 +911,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_qradar_offense_note",
+            effects=Effects.ADDS,
             description="Add an investigation note to a QRadar offense for the audit trail.",
             input_schema={
                 "type": "object",
@@ -919,6 +926,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qradar_closing_reasons",
+            effects=Effects.READ,
             description="List QRadar offense closing reasons and their ids (needed to close an offense).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -926,6 +934,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qradar_offense_addresses",
+            effects=Effects.READ,
             description="Resolve a QRadar offense's source and local destination IP addresses for IOC extraction and enrichment.",
             input_schema={
                 "type": "object",
@@ -938,6 +947,7 @@ def build_tools(
         # ── 2. Ariel / AQL (threat hunting) ────────────────────────────────
         ToolDefinition(
             name="run_qradar_aql_query",
+            effects=Effects.ADDS,
             description=(
                 "Run an AQL (Ariel Query Language) query against QRadar for threat "
                 "hunting and wait for results. Must be a SELECT; put the time window "
@@ -958,6 +968,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qradar_search_results",
+            effects=Effects.READ,
             description="Fetch results for an existing QRadar Ariel search by id (use when run_qradar_aql_query was still running).",
             input_schema={
                 "type": "object",
@@ -972,6 +983,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qradar_saved_searches",
+            effects=Effects.READ,
             description="List QRadar Ariel saved searches (reusable AQL queries with their query text).",
             input_schema={
                 "type": "object",
@@ -984,6 +996,7 @@ def build_tools(
         # ── 3. Reference data (creating intelligence) ──────────────────────
         ToolDefinition(
             name="list_qradar_reference_sets",
+            effects=Effects.READ,
             description="List QRadar reference sets (named IOC/value collections that rules and AQL reference).",
             input_schema={
                 "type": "object",
@@ -995,6 +1008,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_qradar_reference_set",
+            effects=Effects.READ,
             description="Get a QRadar reference set by name with a sample of its values.",
             input_schema={
                 "type": "object",
@@ -1009,6 +1023,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_qradar_reference_set_value",
+            effects=Effects.CHANGES,
             description=(
                 "Add a value (e.g. a malicious IP/domain/hash IOC) to a QRadar "
                 "reference set so rules acting on that set take effect (CREATING "
@@ -1027,6 +1042,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_qradar_reference_set_value",
+            effects=Effects.DELETES,
             description="Remove a value from a QRadar reference set.",
             input_schema={
                 "type": "object",
@@ -1041,6 +1057,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_qradar_reference_set",
+            effects=Effects.CHANGES,
             description="Create a new QRadar reference set. element_type: ALN, ALNIC (case-insensitive), NUM, IP, PORT, or DATE.",
             input_schema={
                 "type": "object",
@@ -1060,6 +1077,7 @@ def build_tools(
         # ── 4. Context ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_qradar_assets",
+            effects=Effects.READ,
             description="List QRadar assets (asset model) with their IPs. Optionally pass a raw QRadar filter.",
             input_schema={
                 "type": "object",
@@ -1074,6 +1092,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qradar_rules",
+            effects=Effects.READ,
             description="List QRadar detection rules (CRE/ADE/building blocks). Filter to enabled only or pass a raw QRadar filter.",
             input_schema={
                 "type": "object",
@@ -1089,6 +1108,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_qradar_log_sources",
+            effects=Effects.READ,
             description="List QRadar log sources (data inputs) with status and last event time.",
             input_schema={
                 "type": "object",

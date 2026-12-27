@@ -113,6 +113,7 @@ from app.models.video_studio import (
 from app.services.video_studio import worker_class as worker_class_of
 from app.services.video_studio.quality import check_video_quality, format_findings_listing, format_quality_report
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 from app.tools.tool_events import VIDEO_SAVED_EVENT, emit_tool_event
 
 logger = logging.getLogger(__name__)
@@ -6089,6 +6090,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="list_browser_profiles",
+            effects=Effects.READ,
             description=(
                 "List the browser profiles (saved sign-ins) you can use, with the other apps each signs in. The "
                 "session status is the last probe of start_url in the saved session, never the cookies: signed in, "
@@ -6108,6 +6110,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="save_browser_profile",
+            effects=Effects.ASKS,
             description=(
                 "Create or update a browser profile: a demo environment to record (start URL, optional login URL) and "
                 "how its sign-in form is read. Its credentials - username, password and the TOTP secret of an "
@@ -6179,6 +6182,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="sign_in_browser_profile",
+            effects=Effects.ASKS,
             description=(
                 "Sign a browser profile in, in the platform's own browser, and save its session. It drives a "
                 "first-party form or a hosted identity provider (SAML / OIDC redirect) alike, and is done only "
@@ -6203,6 +6207,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="submit_browser_mfa_code",
+            effects=Effects.ADDS,
             description=(
                 "Type the one-time code the user read from their authenticator into the sign-in waiting on "
                 "challenge_id (an mfa_required challenge of kind 'code'): the platform's browser is still open on "
@@ -6219,6 +6224,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="test_browser_profile_sign_in",
+            effects=Effects.PRODUCES,
             description=(
                 "Dry-run the whole sign-in once WITHOUT saving anything (the live session is untouched), to see "
                 "where it stalls; one that would need a person stops there. Returns the result, a screenshot of "
@@ -6234,6 +6240,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="check_browser_profile_session",
+            effects=Effects.READ,
             description=(
                 "Pre-flight before record_browser_demo: open start_url in the saved session and tell whether it "
                 "renders the signed-in application (each declared app too, under apps); an expired profile that "
@@ -6250,6 +6257,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="snapshot_browser_profile_page",
+            effects=Effects.ASKS,
             description=(
                 "Look at a page of the signed-in application BEFORE scripting a recording: opens url (the "
                 "profile's start_url by default) in the profile's saved session - signed in again first when the "
@@ -6281,6 +6289,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_browser_profile",
+            effects=Effects.DELETES,
             description=(
                 "Delete a browser profile you manage (its recordings are kept); confirm=true when it is shared or "
                 "recordings were made with it."
@@ -6294,6 +6303,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="record_browser_demo",
+            effects=Effects.ASKS,
             description=(
                 "Record a scripted demo in the platform's browser at high resolution (1600x900 at 2x by default; "
                 "for a screen insert, target_render with its video_id, scene and insert sizes the window and pixel "
@@ -6477,6 +6487,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_video_recording",
+            effects=Effects.READ,
             description=(
                 "A recording's status, its action log (step, action, label, time) and, optionally, its contact sheet. "
                 "repair: true makes a NEW recording from a ready one without recording again (its scrolls and "
@@ -6516,6 +6527,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_video_recordings",
+            effects=Effects.READ,
             description=(
                 "Your recordings, newest first, up to 50 a call; the answer says when more remain and the offset "
                 "that reads them. name_contains keeps those whose name holds the text; video_id lists the "
@@ -6535,6 +6547,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="video_studio_capabilities",
+            effects=Effects.ASKS,
             description=(
                 "The video templates you may use (the default first: what each is made for - product demo, brand "
                 "film, event, launch, explainer, social -, what it presets, adds and locks, the art direction of its "
@@ -6567,6 +6580,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="generate_video_clip",
+            effects=Effects.PRODUCES,
             description=(
                 "Generate a fully synthetic, animated AI video shot (4-12 s) with a video model from a prompt "
                 "(subject, action, camera move, framing; not a style), optionally starting from a real frame: an "
@@ -6963,6 +6977,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="preview_start_frame",
+            effects=Effects.READ,
             description=(
                 "See the frame an AI shot would start from before paying for it: give the same reference_* "
                 "arguments (and aspect_ratio, crop) you would give generate_video_clip; returns the frame attached, "
@@ -6987,6 +7002,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="save_video_frame",
+            effects=Effects.ASKS,
             description=(
                 "Save one frame of a recording (after a step of its action log - the frame its contact sheet shows "
                 "- or at a moment), of an AI shot or of a video file as a picture (PNG, up to 3840 px) and return "
@@ -7050,6 +7066,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="save_video_frames",
+            effects=Effects.ASKS,
             description=(
                 f"Save many frames of one video in one call (up to {_FRAMES_A_TURN}): at_seconds lists the moments, or "
                 "step_seconds takes one every so many seconds from from_seconds (0) up to to_seconds (its end) - an 8 s "
@@ -7128,6 +7145,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_video_insert_sweep",
+            effects=Effects.READ,
             description=(
                 "Look at every screen insert of a render whole, in one picture per scene: a contact sheet of each "
                 "insert's region cut at 100% of the MP4's pixels every step_seconds (1 s by default) through the span "
@@ -7160,6 +7178,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="compose_picture",
+            effects=Effects.ASKS,
             description=(
                 "Put real pictures inside a picture: the real product screenshot on the screen drawn in a still (a "
                 "booth screen, a monitor, a phone), a real wordmark on a backwall, a logo on a product. A base "
@@ -7215,6 +7234,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="generate_music",
+            effects=Effects.PRODUCES,
             description=(
                 "Compose an AI music track with a music model from a prompt - genre, mood, instruments, tempo (BPM), "
                 "how it builds, what to avoid - instrumental unless you say otherwise. With video_id it is composed "
@@ -7292,6 +7312,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="preview_voiceover",
+            effects=Effects.READ,
             description=(
                 "Speak a line with a voice and style to choose the video's narrator; returns the audio file. Uses "
                 "the platform's speech model unless you name another from video_studio_capabilities. The platform's "
@@ -7341,6 +7362,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="create_video",
+            effects=Effects.ADDS,
             description="Create a video project from a timeline spec (validated, references checked). " + spec_help,
             input_schema={
                 "type": "object",
@@ -7351,6 +7373,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="edit_video",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a video: the whole spec, or operations applied in order - {op: update, fields} (top-level), "
                 "{op: update_scene, scene (id or index), fields}, {op: replace_scene, scene, value}, {op: insert_scene, "
@@ -7370,6 +7393,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_video",
+            effects=Effects.READ,
             description=(
                 "A video's spec, revision, renders, scenes whose preview holds, sharing and public link. A long "
                 f"spec shows whole scenes up to {SPEC_PAGE_CHARS} characters, the rest named: scenes picks ids, "
@@ -7398,12 +7422,14 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_videos",
+            effects=Effects.READ,
             description="The videos you can open.",
             input_schema={"type": "object", "properties": {"limit": {"type": "integer"}}},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="share_video",
+            effects=Effects.CHANGES,
             description=(
                 "Change who can open a video: give people (email or user id on this platform) and groups access, "
                 "change it or take it away. Call it ONLY when the user asks, naming who gets or loses access first. "
@@ -7428,6 +7454,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="set_video_public_link",
+            effects=Effects.CHANGES,
             description=(
                 "Turn on, replace or turn off the PUBLIC link of a video: a URL that lets ANYONE who has it watch "
                 "the video's current render without signing in (a customer, a partner, an audience). Call it ONLY "
@@ -7452,6 +7479,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_video_renders",
+            effects=Effects.DELETES,
             description=(
                 "Delete renders of a video with their files, to free storage - ONLY when the user asks to delete or "
                 "clean up renders. Pick them with select (default all_but_latest_ready: keeps the newest ready render "
@@ -7501,6 +7529,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_video_recordings",
+            effects=Effects.DELETES,
             description=(
                 "Delete your rejected takes with their files: recording_ids, or select: unplaced (your ready recordings "
                 "no video places, not kept, older than older_than_hours). Refused by id: a take a video places, one "
@@ -7519,6 +7548,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_video",
+            effects=Effects.DELETES,
             description=(
                 "Delete a video for good - ONLY when the user explicitly asks to delete that video. There is no "
                 "trash. Its owner only (an administrator for a company-managed video); a video shared with the user "
@@ -7546,6 +7576,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="render_video",
+            effects=Effects.ASKS,
             description=(
                 "Render a video to MP4 (H.264, AAC, captions): draft 720p30 to check, high 1080p60 (default), ultra "
                 "2160p60. Voice-over is synthesised from the scenes' narration, each narration transcribed and held "
@@ -7625,6 +7656,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="render_video_scene",
+            effects=Effects.ASKS,
             description=(
                 "Preview ONE scene of a video before rendering it all: an MP4 of just that scene with "
                 "its voice-over, its music where it plays in the video and its transitions in and out (planned with "
@@ -7681,6 +7713,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_video_jobs",
+            effects=Effects.READ,
             description=(
                 "Wait for recordings, clips, AI music tracks and renders and report them: returns as soon as one "
                 "finishes, each with status queued|running|ready|failed, "
@@ -7711,6 +7744,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="cancel_video_job",
+            effects=Effects.CHANGES,
             description=(
                 "Cancel recordings, AI shots, AI tracks or renders you started that are still queued or running "
                 "(a running render stops between frames); an admin any. Only when the user asks, or agrees to "
@@ -7729,6 +7763,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="prioritize_video_render",
+            effects=Effects.ASKS,
             description=(
                 "Admins only. No render_id: list the render lane. render_id: move that queued render to place "
                 "(1: next), audited. preempt: the running render yields, segments kept, unless past frames."

@@ -66,6 +66,7 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1416,6 +1417,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_atlas_matrix",
+            effects=Effects.READ,
             description=(
                 "Show the MITRE ATLAS matrix: the release version and every "
                 "AI-attack tactic in official column order with its technique "
@@ -1431,6 +1433,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_atlas_tactics",
+            effects=Effects.READ,
             description=(
                 "List all MITRE ATLAS tactics (adversary goals against AI "
                 "systems, e.g. AI Model Access, AI Attack Staging, Exfiltration) "
@@ -1447,6 +1450,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_atlas_tactic",
+            effects=Effects.READ,
             description=(
                 "Get one ATLAS tactic's full description, its ATT&CK "
                 "counterpart (when one exists), the atlas.mitre.org link, and "
@@ -1469,6 +1473,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_atlas_techniques",
+            effects=Effects.READ,
             description=(
                 "Browse and filter MITRE ATLAS techniques (how adversaries "
                 "attack AI systems). Filter by tactic (tactic_id), platform "
@@ -1515,6 +1520,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_atlas_technique",
+            effects=Effects.READ,
             description=(
                 "Get the full MITRE ATLAS dossier for one technique or "
                 "sub-technique: description, maturity, AI platforms, ATT&CK "
@@ -1542,6 +1548,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_atlas",
+            effects=Effects.READ,
             description=(
                 "Keyword search across ALL MITRE ATLAS objects - tactics, "
                 "techniques, mitigations, and case studies - by name, "
@@ -1573,6 +1580,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_atlas_status",
+            effects=Effects.READ,
             description=(
                 "Report the loaded MITRE ATLAS release: content version, "
                 "object and relationship counts, the data source (the "
@@ -1598,6 +1606,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_atlas_mitigations",
+            effects=Effects.READ,
             description=(
                 "Browse and filter MITRE ATLAS mitigations (defenses against "
                 "AI/ML attacks). Filter by category (Policy / Technical - AI / "
@@ -1641,6 +1650,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_atlas_mitigation",
+            effects=Effects.READ,
             description=(
                 "Get one MITRE ATLAS mitigation's full detail: description, "
                 "categories, AI lifecycle phases, ATT&CK counterpart, and "
@@ -1663,6 +1673,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_atlas_case_studies",
+            effects=Effects.READ,
             description=(
                 "Browse and filter MITRE ATLAS case studies - the documented "
                 "corpus of real-world attacks on AI systems. Filter by type "
@@ -1704,6 +1715,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_atlas_case_study",
+            effects=Effects.READ,
             description=(
                 "Get one MITRE ATLAS case study's full report: summary, actor, "
                 "target, date, reporter, external references, and the ordered "
@@ -1726,6 +1738,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_atlas_related_objects",
+            effects=Effects.READ,
             description=(
                 "Traverse the MITRE ATLAS relationship graph from ANY object "
                 "id (tactic, technique, mitigation, or case study) in both "
@@ -1764,6 +1777,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="map_attack_to_atlas",
+            effects=Effects.READ,
             description=(
                 "Cross-walk a MITRE ATT&CK id to its ATLAS counterpart(s): "
                 "pass an ATT&CK tactic (TA####), technique (T#### or "

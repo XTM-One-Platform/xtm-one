@@ -53,6 +53,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -790,9 +791,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     }
     url_action = {"action": {"type": "string", "description": "add (default) or remove."}}
 
-    def _read(name: str, description: str, properties: dict[str, Any], required: list[str]) -> ToolDefinition:
+    def _read(
+        name: str, description: str, properties: dict[str, Any], required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -800,10 +804,17 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
 
     def _write(
-        name: str, description: str, properties: dict[str, Any], required: list[str], *, always_ask: bool = False
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str],
+        *,
+        always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -817,6 +828,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "Read whether the Zscaler Internet Access (ZIA) tenant has saved changes pending activation.",
             {},
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_url_categories",
@@ -826,12 +838,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 **search,
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_zscaler_url_category",
             "Read one Zscaler URL category with its custom URLs and keywords.",
             {"category_id": {"type": "string", "description": "Category id, e.g. CUSTOM_01 or NEWS_AND_MEDIA."}},
             ["category_id"],
+            effects=Effects.READ,
         ),
         _read(
             "lookup_zscaler_url_categories",
@@ -839,60 +853,70 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "(malware, phishing...): tells whether ZIA would block a destination.",
             {"urls": {"type": "string", "description": "Comma list of URLs or domains, at most 100."}},
             ["urls"],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_url_filtering_rules",
             "List the Zscaler URL filtering policy rules in their order, with action, state and scope.",
             search,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_firewall_rules",
             "List the Zscaler cloud firewall filtering rules in their order, with action, state, destinations and services.",
             search,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_zscaler_url_lists",
             "Read the Zscaler advanced threat protection blocklist and the allowlist.",
             {},
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_locations",
             "List the Zscaler (ZIA) locations, the sites forwarding traffic, with IPs and enforcement.",
             {**search, **paging},
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_app_segments",
             "List Zscaler Private Access (ZPA) application segments with their domains, ports and state.",
             {**search, **paging},
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_zscaler_app_segment",
             "Read one ZPA application segment with its server groups and settings.",
             {"segment_id": {"type": "string", "description": "Application segment id."}},
             ["segment_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_segment_groups",
             "List the ZPA segment groups and the number of application segments in each.",
             paging,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_access_policy_rules",
             "List the ZPA access policy rules in their order, with action and conditions.",
             paging,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_zscaler_app_connectors",
             "List the ZPA app connectors with their control channel state, version and group.",
             paging,
             [],
+            effects=Effects.READ,
         ),
     ]
     writes = [
@@ -905,6 +929,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 **url_action,
             },
             ["category_id", "urls"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "update_zscaler_blocklist",
@@ -912,6 +937,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "(pending until activate_zscaler_changes).",
             {"urls": {"type": "string", "description": "Comma list of URLs or domains."}, **url_action},
             ["urls"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "set_zscaler_url_filtering_rule_state",
@@ -921,6 +947,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "state": {"type": "string", "description": "enabled or disabled."},
             },
             ["rule_id", "state"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "set_zscaler_app_segment_enabled",
@@ -931,6 +958,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["segment_id", "enabled"],
             always_ask=True,
+            effects=Effects.CHANGES,
         ),
         _write(
             "activate_zscaler_changes",
@@ -938,6 +966,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {},
             [],
             always_ask=True,
+            effects=Effects.CHANGES,
         ),
     ]
     return reads + writes

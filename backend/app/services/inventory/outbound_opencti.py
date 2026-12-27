@@ -63,6 +63,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: The source this module pushes to.
+OPENCTI_SOURCE = "opencti"
 #: The relationship of an installation: System ``uses`` Software (OpenCTI's propagation rule reads it).
 INSTALLATION_RELATIONSHIP = "uses"
 #: The description of a System this sync creates (kept as OpenCTI holds it on an update).
@@ -670,7 +672,7 @@ def _ids_filter(ids: list[str]) -> dict[str, Any]:
 
 
 async def _taxonomy(gql: Any) -> tuple[bool, str | None]:
-    from app.services.inventory.platform_import import _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy
+    from app.services.inventory.connectors.opencti import _OCTI_SYSTEM_PROBE, opencti_lacks_system_taxonomy
 
     _, err = await gql(_OCTI_SYSTEM_PROBE, None)
     if not err:

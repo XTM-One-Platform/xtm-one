@@ -24,6 +24,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     TENANT_PROP,
@@ -976,6 +977,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_risk_scenarios",
+            effects=Effects.READ,
             description=(
                 "List OpenCRQ risk scenarios with their organization, attack "
                 "outcome, targeted primary assets, latest simulation (ALE "
@@ -996,6 +998,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_risk_scenario",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ risk scenario's full detail including the "
                 "mitigating control capabilities with their strength and "
@@ -1016,6 +1019,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_risk_scenario",
+            effects=Effects.ADDS,
             description=(
                 "Create a new risk scenario in OpenCRQ. Requires an "
                 "organization, a name, and an attack outcome (use "
@@ -1052,6 +1056,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_risk_scenario",
+            effects=Effects.CHANGES,
             description=(
                 "Update an OpenCRQ risk scenario (name, description, targeted "
                 "primary assets, owner). Its attack outcome is fixed at creation. "
@@ -1096,6 +1101,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_attack_outcomes",
+            effects=Effects.READ,
             description=(
                 "List the attack outcome taxonomy used by OpenCRQ risk scenarios (e.g. data breach, ransomware, fraud)."
             ),
@@ -1104,6 +1110,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_financial_summary",
+            effects=Effects.READ,
             description=(
                 "Get the cyber risk quantification (CRQ) financial impact "
                 "summary and per-driver loss estimates of an OpenCRQ risk "
@@ -1124,6 +1131,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_risk_scenarios",
+            effects=Effects.DELETES,
             description=(
                 "Delete one or more OpenCRQ risk scenarios (bulk). This is "
                 "irreversible and removes the scenarios with their CRQ data "
@@ -1146,6 +1154,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_risk_tolerance",
+            effects=Effects.CHANGES,
             description=(
                 "Set an OpenCRQ risk tolerance: the highest probability the "
                 "organisation accepts of a year's loss exceeding an amount "
@@ -1199,6 +1208,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_scenario_exposure",
+            effects=Effects.READ,
             description=(
                 "Get the exposure analysis of an OpenCRQ risk scenario: the "
                 "supporting assets derived from its primary assets (via the "
@@ -1220,6 +1230,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_cve_exploitation",
+            effects=Effects.READ,
             description=(
                 "How a CVE would be exploited on an OpenCRQ risk scenario's assets: per "
                 "exposure and per supporting asset reached (30 by impact), the ATT&CK "
@@ -1246,6 +1257,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_attack_path_reach",
+            effects=Effects.READ,
             description=(
                 "What a finding on an OpenCRQ supporting asset reaches along the attack paths "
                 "OpenAEV showed: the hops nearest first, each proven by an execution or inferred "
@@ -1267,6 +1279,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_attack_outcome",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ attack outcome's detail including its MITRE "
                 "ATT&CK techniques. Pass organization_id for the techniques "
@@ -1295,6 +1308,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_threat_relevance_settings",
+            effects=Effects.READ,
             description=(
                 "Get the OpenCRQ threat relevance engine settings: the "
                 "half-lives of observed and authored threat activity and the "
@@ -1305,6 +1319,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_threat_relevance_settings",
+            effects=Effects.CHANGES,
             description=(
                 "Update the OpenCRQ threat relevance engine settings. Omitted "
                 "settings keep their current value. These settings affect "

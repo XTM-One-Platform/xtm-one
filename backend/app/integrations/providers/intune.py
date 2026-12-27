@@ -26,6 +26,7 @@ from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
 from app.integrations.providers.intune_management import management_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -608,6 +609,7 @@ def build_tools(
     device_tools = [
         ToolDefinition(
             name="intune_list_devices",
+            effects=Effects.READ,
             description='List managed devices in Microsoft Intune. Filter by device name, owner, compliance state, OS, or search. Returns device name, OS, compliance status, owner, last sync time, Entra device id and Wi-Fi / Ethernet MACs ("not reported" when the device has not sent them, often on macOS).',
             input_schema={
                 "type": "object",
@@ -657,6 +659,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_get_device",
+            effects=Effects.READ,
             description='Get detailed information about a specific managed device by its ID. Returns hardware info, compliance state, enrollment details, Entra device id (azureADDeviceId) and Wi-Fi / Ethernet MACs; a MAC is often "not reported" on macOS when the device has not sent it, it is never hidden by the tool.',
             input_schema={
                 "type": "object",
@@ -671,6 +674,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_sync_device",
+            effects=Effects.CHANGES,
             description="Trigger a sync for a managed device. Forces the device to check in with Intune and apply any pending policies or configurations.",
             input_schema={
                 "type": "object",
@@ -685,6 +689,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_reboot_device",
+            effects=Effects.IRREVERSIBLE,
             description="Remotely reboot a managed device. The device will restart immediately.",
             input_schema={
                 "type": "object",
@@ -699,6 +704,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_lock_device",
+            effects=Effects.CHANGES,
             description="Remotely lock a managed device. Useful for lost or stolen devices. The device screen will lock immediately.",
             input_schema={
                 "type": "object",
@@ -713,6 +719,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_retire_device",
+            effects=Effects.CHANGES,
             description="Retire a managed device. Removes corporate data while keeping personal data. Use for BYOD devices when an employee leaves.",
             input_schema={
                 "type": "object",
@@ -727,6 +734,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_wipe_device",
+            effects=Effects.IRREVERSIBLE,
             description="Factory-reset a managed device. IRREVERSIBLE — erases all data. Use only for lost/stolen corporate devices or severe compromise.",
             input_schema={
                 "type": "object",
@@ -746,6 +754,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_list_compliance_policies",
+            effects=Effects.READ,
             description="List all device compliance policies. Compliance policies define rules that devices must meet (password requirements, encryption, OS version, etc.).",
             input_schema={
                 "type": "object",
@@ -760,6 +769,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_get_compliance_policy",
+            effects=Effects.READ,
             description="Get full details of a specific compliance policy including all configured rules and settings.",
             input_schema={
                 "type": "object",
@@ -774,6 +784,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_get_compliance_policy_device_statuses",
+            effects=Effects.READ,
             description="Get the per-device compliance status for a specific policy. Shows which devices are compliant, non-compliant, or in error for this policy.",
             input_schema={
                 "type": "object",
@@ -793,6 +804,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_list_config_profiles",
+            effects=Effects.READ,
             description="List device configuration profiles. These define settings pushed to devices (Wi-Fi, VPN, email, restrictions, etc.).",
             input_schema={
                 "type": "object",
@@ -807,6 +819,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_get_config_profile",
+            effects=Effects.READ,
             description="Get full details of a specific device configuration profile including all configured settings.",
             input_schema={
                 "type": "object",
@@ -821,16 +834,19 @@ def build_tools(
         ),
         ToolDefinition(
             name="intune_list_device_categories",
+            effects=Effects.READ,
             description="List device categories configured in Intune. Categories help organize devices for targeting policies.",
             input_schema={"type": "object", "properties": {}},
         ),
         ToolDefinition(
             name="intune_list_role_assignments",
+            effects=Effects.READ,
             description="List Intune RBAC role assignments. Shows who has what administrative permissions in Intune.",
             input_schema={"type": "object", "properties": {}},
         ),
         ToolDefinition(
             name="intune_compliance_overview",
+            effects=Effects.READ,
             description="Get a high-level compliance overview across all managed devices. Returns compliance state distribution and OS breakdown — ideal for SOC dashboards and posture reports.",
             input_schema={"type": "object", "properties": {}},
         ),

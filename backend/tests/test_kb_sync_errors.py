@@ -416,6 +416,10 @@ _SYNC_MODULES = {
     "agents/seed.py": "seeds the built-in knowledge bases' sources",
     "api/v1/knowledge_bases.py": "serves them, through served_sync_text",
     "services/kb_helpers.py": "log_kb_activity, which writes the activity feed",
+    "services/kb_source_github.py": "keeps the branch a sync found in the source's config",
+    "services/kb_source_notion.py": "keeps the failing child databases in the source's config",
+    "services/kb_source_notion_pages.py": "keeps the missing pages in the source's config",
+    "services/kb_source_reader.py": "the type a source's reader takes, no error text",
     "services/kb_sync.py": "runs a sync, reading the source's config",
     "services/kb_sync_scheduler.py": "writes the sync errors",
     "services/resource_exposure.py": (

@@ -27,6 +27,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -67,6 +68,7 @@ def build_integration_connection_test_tool(*, user_id: str) -> tuple[list[ToolDe
     executor.register(TEST_INTEGRATION_TOOL, _test)
     definition = ToolDefinition(
         name=TEST_INTEGRATION_TOOL,
+        effects=Effects.PRODUCES,
         description="Test an integration's connection (its page's Test button); records the result on it.",
         input_schema={
             "type": "object",

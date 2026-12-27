@@ -26,6 +26,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.services.organization.agent_tools import DeclaredTool
@@ -82,6 +83,7 @@ def declared_tool(*, admin: Callable[[Any], Awaitable[Any]], refusal: str, share
 
     definition = ToolDefinition(
         name=LINK_TOOL,
+        effects=Effects.ADDS,
         description="Link a tracked organization to an OpenCTI Organization: id or create.",
         input_schema={
             "type": "object",

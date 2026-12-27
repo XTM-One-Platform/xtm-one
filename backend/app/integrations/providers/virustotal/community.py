@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -219,6 +220,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="get_vt_comments",
+            effects=Effects.READ,
             description=(
                 "Read community comments on a file, URL, domain, or IP - "
                 "analyst context, campaign attribution, and IOC notes shared "
@@ -246,6 +248,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="add_vt_comment",
+            effects=Effects.ADDS,
             description=(
                 "Post a public community comment on a file, URL, domain, or "
                 "IP. Comments are visible to the whole VirusTotal community - "
@@ -268,6 +271,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="delete_vt_comment",
+            effects=Effects.DELETES,
             description=(
                 "Permanently delete one of your own VirusTotal comments by "
                 "its comment id (from get_vt_comments). This cannot be undone."
@@ -287,6 +291,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_votes",
+            effects=Effects.READ,
             description=(
                 "Read the individual community votes (harmless / malicious) "
                 "cast on a file, URL, domain, or IP. For the aggregate count, "
@@ -309,6 +314,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="add_vt_vote",
+            effects=Effects.ADDS,
             description=(
                 "Cast a community vote on a file, URL, domain, or IP - "
                 "verdict is either 'harmless' or 'malicious'. Votes are "

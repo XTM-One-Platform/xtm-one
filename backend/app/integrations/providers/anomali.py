@@ -60,6 +60,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1826,6 +1827,7 @@ def build_tools(
         # ── 0. Connection ─────────────────────────────────────────────────
         ToolDefinition(
             name="get_anomali_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Anomali ThreatStream connection and report the "
                 "authenticated account and the number of intelligence records "
@@ -1838,6 +1840,7 @@ def build_tools(
         # ── 1. Intelligence ───────────────────────────────────────────────
         ToolDefinition(
             name="search_anomali_intelligence",
+            effects=Effects.READ,
             description=(
                 "Search ThreatStream intelligence (IOC observables) with "
                 "structured filters: exact value, itype (e.g. 'mal_ip', "
@@ -1927,6 +1930,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anomali_observable",
+            effects=Effects.READ,
             description=(
                 "Get full detail for one ThreatStream observable by numeric ID: "
                 "value, itype, confidence, status, severity, threat type, "
@@ -1948,6 +1952,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anomali_passive_dns",
+            effects=Effects.READ,
             description=(
                 "Get passive DNS resolutions for an IP or a domain from "
                 "ThreatStream - pivot from one piece of infrastructure to the "
@@ -1974,6 +1979,7 @@ def build_tools(
         # ── 2. Importing intelligence ─────────────────────────────────────
         ToolDefinition(
             name="import_anomali_observables",
+            effects=Effects.ADDS,
             description=(
                 "Import observables into the ThreatStream REVIEW QUEUE (import "
                 "with approval). datatext is free text or CSV containing the "
@@ -2041,6 +2047,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_anomali_observables",
+            effects=Effects.ADDS,
             description=(
                 "Create observables DIRECTLY in ThreatStream (import without "
                 "approval - requires the 'Approve Intel' permission). "
@@ -2097,6 +2104,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_anomali_observable",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing ThreatStream observable: retune confidence, "
                 "flip status (active / inactive / falsepos - use falsepos to "
@@ -2140,6 +2148,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_anomali_observable_tags",
+            effects=Effects.CHANGES,
             description=(
                 "Bulk add or remove tags on ThreatStream observables. "
                 "action='add' applies the tags (with a TLP), action='remove' "
@@ -2175,6 +2184,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_anomali_observable",
+            effects=Effects.DELETES,
             description=(
                 "Delete a ThreatStream observable permanently. This action is "
                 "permanent and cannot be undone - consider "
@@ -2197,6 +2207,7 @@ def build_tools(
         # ── 3. Import sessions ────────────────────────────────────────────
         ToolDefinition(
             name="list_anomali_import_sessions",
+            effects=Effects.READ,
             description=(
                 "List ThreatStream import sessions (the review queue for "
                 "imported observables), or get one session by import_id. Shows "
@@ -2226,6 +2237,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="approve_anomali_import_session",
+            effects=Effects.CHANGES,
             description=(
                 "Approve ALL observables in a ThreatStream import session, "
                 "activating them in the platform (requires the 'Approve Intel' "
@@ -2249,6 +2261,7 @@ def build_tools(
         # ── 4. Threat model entities ──────────────────────────────────────
         ToolDefinition(
             name="list_anomali_threat_models",
+            effects=Effects.READ,
             description=(
                 "List ThreatStream threat model entities of one type: actor, "
                 "campaign, incident, signature, ttp, vulnerability, tipreport "
@@ -2279,6 +2292,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anomali_threat_model",
+            effects=Effects.READ,
             description=(
                 "Get full detail for one threat model entity (description/body, "
                 "visibility, publication status, tags). model=tipreport returns "
@@ -2304,6 +2318,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_anomali_threat_models",
+            effects=Effects.READ,
             description=(
                 "Search across ALL ThreatStream threat model entity types at "
                 "once. keyword matches aliases, description, name, and tags; "
@@ -2342,6 +2357,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_anomali_threat_model_intelligence",
+            effects=Effects.READ,
             description=(
                 "List the observables (intelligence) associated with a threat "
                 "model entity - e.g. all IOCs tied to an actor, campaign, or "
@@ -2369,6 +2385,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_anomali_threat_model",
+            effects=Effects.ADDS,
             description=(
                 "Create a ThreatStream threat model entity (actor, campaign, "
                 "incident, signature, ttp, vulnerability, tipreport, "
@@ -2421,6 +2438,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_anomali_threat_model",
+            effects=Effects.CHANGES,
             description=(
                 "Update a ThreatStream threat model entity. Only provided "
                 "fields change. Use fields_json for model-specific fields "
@@ -2463,6 +2481,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_anomali_threat_model",
+            effects=Effects.CHANGES,
             description=(
                 "Long-tail threat model operations. action='add_tags' tags the "
                 "entity; action='associate' bulk-links other entities or "
@@ -2520,6 +2539,7 @@ def build_tools(
         # ── 5. Investigations ─────────────────────────────────────────────
         ToolDefinition(
             name="list_anomali_investigations",
+            effects=Effects.READ,
             description=(
                 "List ThreatStream investigations (cases), or get one by ID "
                 "with its description and tags. Shows status, priority, "
@@ -2543,6 +2563,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_anomali_investigation",
+            effects=Effects.ADDS,
             description=(
                 "Create a ThreatStream investigation (case) to track analysis "
                 "work. Set priority (verylow/low/medium/high/veryhigh), status "
@@ -2587,6 +2608,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_anomali_investigation",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a ThreatStream investigation. action='update' changes "
                 "description/priority/status/assignee; action='add_elements' "
@@ -2644,6 +2666,7 @@ def build_tools(
         # ── 6. Rules ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_anomali_rules",
+            effects=Effects.READ,
             description=(
                 "List ThreatStream keyword rules (they match incoming "
                 "intelligence and can trigger alerts/investigations), or get "
@@ -2667,6 +2690,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_anomali_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update, or delete a ThreatStream keyword rule. "
                 "action='create' needs name + keywords (CSV) and the match_* "
@@ -2721,6 +2745,7 @@ def build_tools(
         # ── 7. Whitelist ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_anomali_whitelist",
+            effects=Effects.READ,
             description=(
                 "List the org whitelist entries - values ThreatStream excludes "
                 "from matching and alerting (e.g. your own infrastructure)."
@@ -2738,6 +2763,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_anomali_whitelist",
+            effects=Effects.CHANGES,
             description=(
                 "Manage the org whitelist. action='add' adds entries "
                 "(value_type: cidr, domain, email, ip, md5, url, user-agent; "
@@ -2783,6 +2809,7 @@ def build_tools(
         # ── 8. Sandbox ────────────────────────────────────────────────────
         ToolDefinition(
             name="manage_anomali_sandbox",
+            effects=Effects.CHANGES,
             description=(
                 "Drive the ThreatStream sandbox. action='platforms' lists "
                 "supported detonation platforms; action='submit_url' detonates "
@@ -2833,6 +2860,7 @@ def build_tools(
         # ── 9. Users ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_anomali_users",
+            effects=Effects.READ,
             description=(
                 "List the ThreatStream organization's users (name, email, "
                 "active state). Use to resolve numeric assignee IDs for "

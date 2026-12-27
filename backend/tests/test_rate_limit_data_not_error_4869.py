@@ -92,7 +92,7 @@ async def test_the_call_is_not_failed_and_records_no_friction(monkeypatch: pytes
     recorded: list[tuple[str, str]] = []
     import app.services.frictions as frictions
 
-    monkeypatch.setattr(frictions, "note_tool_error", lambda name, text: recorded.append((name, text)))
+    monkeypatch.setattr(frictions, "note_tool_error", lambda name, text, _kind=None: recorded.append((name, text)))
     executor = CallableToolExecutor()
 
     async def _handler() -> str:

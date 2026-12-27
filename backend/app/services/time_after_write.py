@@ -65,12 +65,8 @@ _DATE = re.compile(
 )
 #: How far before a bare time its date is looked for, cut at the clause.
 _DATE_BEFORE = 48
-#: A clause ends at ``;``, a newline or a sentence end; the period of an abbreviated month
-#: (``17 Dec. 16:39 UTC``, ``Sept. 3``) is part of the date, not a sentence end.
-_CLAUSE_END = re.compile(
-    r"[;\n]|(?<!\b(?:jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec))(?<!\bsept)\.\s",
-    re.I,
-)
+#: Where a clause may end: ``;``, a newline or a period (:func:`_clause_ends` leaves out a date's own).
+_CLAUSE_END = re.compile(r"[;\n]|\.\s")
 _DATE_AFTER = re.compile(r"\s*(?:on\s+|,\s*|\(\s*)?")
 
 
@@ -110,10 +106,20 @@ def _date_of(match: re.Match[str], at: datetime) -> datetime | None:
     return date
 
 
+def _clause_ends(window: str) -> list[int]:
+    """Where the clauses of *window* end; the period inside a date (``17 Dec. 16:39 UTC``) ends none."""
+    dates = [date.span() for date in _DATE.finditer(window)]
+    return [
+        found.end()
+        for found in _CLAUSE_END.finditer(window)
+        if not any(start <= found.start() < end for start, end in dates)
+    ]
+
+
 def _date_beside(text: str, start: int, end: int, at: datetime) -> datetime | None:
     """The date written in the same clause just before, else just after, the time at *start*..*end*."""
     window = text[max(0, start - _DATE_BEFORE) : start]
-    ends = [found.end() for found in _CLAUSE_END.finditer(window)]
+    ends = _clause_ends(window)
     if ends:
         window = window[ends[-1] :]
     before = list(_DATE.finditer(window))

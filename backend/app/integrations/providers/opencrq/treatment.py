@@ -36,6 +36,7 @@ from datetime import date
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     COVERAGE_BUCKETS,
@@ -750,6 +751,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_treatment_plans",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ risk treatment plans (planned control "
                 "upgrades) with their status, the annualized loss (ALE) "
@@ -764,6 +766,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_treatment_plan",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ risk treatment plan: owner, period, cost, the "
                 "control moves it plans (strength and coverage "
@@ -788,6 +791,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_budget_reviews",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ budget reviews (security spend over a period) "
                 "with what was spent, the loss per year its controls avoided and "
@@ -801,6 +805,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_budget_review",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ budget review: its spend lines (build or run, "
                 "amount, controls, CSF functions) and the loss avoided per year "
@@ -823,6 +828,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_treatment_plan",
+            effects=Effects.ADDS,
             description=(
                 "Create an OpenCRQ risk treatment plan in a risk scope: name, owner, "
                 "period, costs, rationale and its first control moves. Use it to "
@@ -844,6 +850,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_treatment_plan",
+            effects=Effects.CHANGES,
             description=(
                 "Update an OpenCRQ treatment plan's own fields (name, owner, period, "
                 "costs, rationale). Only the fields given change; an empty value "
@@ -863,6 +870,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="set_opencrq_treatment_plan_moves",
+            effects=Effects.CHANGES,
             description=(
                 "Replace the control moves of an OpenCRQ treatment plan with the "
                 "list given (an empty list removes them all). OpenCRQ re-prices the plan. "
@@ -881,6 +889,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="add_opencrq_treatment_plan_moves",
+            effects=Effects.ADDS,
             description=(
                 "Add control moves to an OpenCRQ treatment plan, or retarget a "
                 "control it already plans. OpenCRQ re-prices the plan. "

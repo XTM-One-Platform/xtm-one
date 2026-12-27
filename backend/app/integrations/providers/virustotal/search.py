@@ -16,6 +16,7 @@ from typing import Any
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -160,6 +161,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="search_vt",
+            effects=Effects.READ,
             description=(
                 "Universal VirusTotal lookup: pass a file hash, URL, domain, "
                 "IP address, or a comment tag (e.g. tag:phishing) and get the "
@@ -183,6 +185,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_vt_intelligence",
+            effects=Effects.READ,
             description=(
                 "Advanced VirusTotal Intelligence corpus search using the "
                 "full modifier language - e.g. 'type:peexe positives:10+ "
@@ -230,6 +233,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="list_vt_popular_threat_categories",
+            effects=Effects.READ,
             description=(
                 "List the canonical malware category names VirusTotal uses in "
                 "popular_threat_classification labels (trojan, ransomware, "

@@ -16,6 +16,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .access import _refuse_unapplied
@@ -632,6 +633,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_notifier",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI notifiers (notification delivery channels; requires "
                 "SETTINGS_SETCUSTOMIZATION). Actions: 'list' (search), 'get' "
@@ -674,6 +676,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_trigger",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI triggers and digests. kind='knowledge' (default; "
                 "alerts on STIX knowledge changes) or kind='activity' (security "
@@ -746,6 +749,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_notification",
+            effects=Effects.CHANGES,
             description=(
                 "Manage the authenticated user's OpenCTI notification inbox. Actions: "
                 "'list' (recent notifications + unread count), 'mark_read' "

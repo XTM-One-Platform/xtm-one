@@ -61,6 +61,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "DomainTools"
 _SOURCE = "integration:domaintools"
@@ -1514,6 +1515,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_domaintools_account",
+            effects=Effects.READ,
             description=(
                 "Report the DomainTools API products licensed on this account with "
                 "their monthly quotas, usage, and expiration dates. Use first when "
@@ -1526,6 +1528,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_domain_intel",
+            effects=Effects.READ,
             description=(
                 "Enrich one or more domains (comma-separated, up to 100) via Iris "
                 "Investigate: risk score with threat components (phishing/malware/"
@@ -1553,6 +1556,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_domaintools_iris",
+            effects=Effects.READ,
             description=(
                 "Pivot/reverse search Iris Investigate: find domains connected to "
                 "an IP, email, name server, mail server, registrant, registrar, "
@@ -1633,6 +1637,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_enrichment",
+            effects=Effects.READ,
             description=(
                 "Bulk-enrich up to 100 domains via Iris Enrich (same attributes "
                 "as Iris Investigate but on an independent high-volume quota, no "
@@ -1655,6 +1660,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_risk_score",
+            effects=Effects.READ,
             description=(
                 "Get a domain's Domain Risk Score (0=benign, 100=known threat) "
                 "with component scores (proximity + threat profile classifiers "
@@ -1679,6 +1685,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_reputation",
+            effects=Effects.READ,
             description=(
                 "Get a domain's legacy Domain Reputation score with reasons "
                 "(blocklist, dns, realtime, registrant, zerolist). Use "
@@ -1698,6 +1705,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_domain_profile",
+            effects=Effects.READ,
             description=(
                 "Get a domain's registration snapshot: registrant (+ how many "
                 "domains they own), registration dates/registrar/statuses, "
@@ -1717,6 +1725,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_whois",
+            effects=Effects.READ,
             description=(
                 "Get the most recent WHOIS record for a domain name or IP "
                 "address: registrant, registration dates, registrar, statuses, "
@@ -1734,6 +1743,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_parsed_whois",
+            effects=Effects.READ,
             description=(
                 "Get parsed and normalized WHOIS fields for a domain or IP: "
                 "registrar detail, per-role contacts (registrant/admin/tech/"
@@ -1753,6 +1763,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_whois_history",
+            effects=Effects.READ,
             description=(
                 "Get historical WHOIS records for a domain, newest first by "
                 "default - the ownership timeline (registrant/registrar/name "
@@ -1781,6 +1792,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_hosting_history",
+            effects=Effects.READ,
             description=(
                 "Get a domain's hosting change events: IP address changes and "
                 "name server transfers with before/after values and dates. Use "
@@ -1799,6 +1811,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_domaintools_domain_history",
+            effects=Effects.READ,
             description=(
                 "Get granular change events for a domain (what changed, when, "
                 "before/after) across infrastructure, registration, SSL, web "
@@ -1830,6 +1843,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_domaintools_reverse_ip",
+            effects=Effects.READ,
             description=(
                 "List domains sharing an IP address (reverse IP). Pass an IP "
                 "address for predictable results, or a domain to look up the "
@@ -1850,6 +1864,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_domaintools_reverse_ip_whois",
+            effects=Effects.READ,
             description=(
                 "Find the IP ranges owned by an organization (query='google inc' "
                 "with +required/-excluded/prefix* term modifiers), or get the "
@@ -1882,6 +1897,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_domaintools_reverse_nameserver",
+            effects=Effects.READ,
             description=(
                 "List domains that share a name server (reverse NS) - domains "
                 "pointing at the same primary/secondary name server hostname. "
@@ -1901,6 +1917,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_domaintools_reverse_whois",
+            effects=Effects.READ,
             description=(
                 "Find domains whose WHOIS records contain the given owner terms "
                 "(reverse WHOIS) - e.g. a company name, email address, or "
@@ -1924,6 +1941,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="check_domaintools_brand_monitor",
+            effects=Effects.READ,
             description=(
                 "Check today's new domain registrations (and on-hold deletions) "
                 "containing a brand term across all monitored TLDs (Brand "
@@ -1951,6 +1969,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="check_domaintools_registrant_monitor",
+            effects=Effects.READ,
             description=(
                 "Check today's WHOIS ownership changes matching a registrant "
                 "term (Registrant Monitor) - alerts when the term appears in "
@@ -1973,6 +1992,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="check_domaintools_infrastructure_monitor",
+            effects=Effects.READ,
             description=(
                 "Check today's domain changes on monitored infrastructure: "
                 "monitor_type='ip' (domains added/removed/transferred on an IP "
@@ -2002,6 +2022,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_domaintools_detect_monitors",
+            effects=Effects.READ,
             description=(
                 "List Iris Detect monitors (the brand/keyword terms watched for "
                 "lookalike domains) with their IDs, states, and optional per-"
@@ -2030,6 +2051,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_domaintools_detect_domains",
+            effects=Effects.READ,
             description=(
                 "List Iris Detect lookalike domains by state: 'new' (recently "
                 "discovered, awaiting triage), 'watched' (tracked for DNS/WHOIS "
@@ -2087,6 +2109,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_domaintools_detect",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Iris Detect lookalike-domain defense. Actions: "
                 "'create_monitor' (term, optional match_substring_variations/"

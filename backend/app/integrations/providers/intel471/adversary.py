@@ -30,6 +30,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 from ._common import (
     _SOURCE,
@@ -751,9 +752,12 @@ def _first_record(payload: Any, *keys: str) -> dict[str, Any] | None:
 def _definitions() -> list[ToolDefinition]:
     """Static ToolDefinition metadata for the adversary + finished-intel tools."""
 
-    def _td(name: str, description: str, properties: dict[str, Any], required: list[str]) -> ToolDefinition:
+    def _td(
+        name: str, description: str, properties: dict[str, Any], required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -781,6 +785,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "list_intel471_actors",
@@ -796,6 +801,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "get_intel471_actor",
@@ -804,6 +810,7 @@ def _definitions() -> list[ToolDefinition]:
             "list_intel471_actors.",
             {"uid": {"type": "string", "description": "Actor uid from list_intel471_actors."}},
             ["uid"],
+            effects=Effects.READ,
         ),
         _td(
             "search_intel471_reports",
@@ -823,6 +830,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "get_intel471_report",
@@ -840,6 +848,7 @@ def _definitions() -> list[ToolDefinition]:
                 },
             },
             ["uid"],
+            effects=Effects.READ,
         ),
         _td(
             "search_intel471_breach_alerts",
@@ -858,6 +867,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "search_intel471_spot_reports",
@@ -873,6 +883,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "search_intel471_situation_reports",
@@ -888,6 +899,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "search_intel471_entities",
@@ -903,6 +915,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             ["entity"],
+            effects=Effects.READ,
         ),
         _td(
             "search_intel471_news",
@@ -917,6 +930,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "list_intel471_girs",
@@ -931,6 +945,7 @@ def _definitions() -> list[ToolDefinition]:
                 **PAGE_PROPS,
             },
             [],
+            effects=Effects.READ,
         ),
         _td(
             "list_intel471_tags",
@@ -945,5 +960,6 @@ def _definitions() -> list[ToolDefinition]:
                 }
             },
             [],
+            effects=Effects.READ,
         ),
     ]

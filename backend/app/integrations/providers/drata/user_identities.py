@@ -21,6 +21,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _coerce_bool, _coerce_int, _coerce_str, _full_name
@@ -351,6 +352,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_version_control_identities",
+            effects=Effects.READ,
             description=(
                 "List Drata Version Control user identities (one per account per Version Control "
                 "connection: GitHub, GitLab, Bitbucket, Azure Repos, AWS CodeCommit) with the linked "
@@ -395,6 +397,7 @@ def register(
         ),
         ToolDefinition(
             name="link_drata_version_control_identity",
+            effects=Effects.ADDS,
             description=(
                 "Link a Drata Version Control user identity to a Drata user. user_id is the Drata "
                 "USER id (from list_drata_users), not a personnel record id. A person with identities "
@@ -416,6 +419,7 @@ def register(
         ),
         ToolDefinition(
             name="toggle_drata_version_control_identity",
+            effects=Effects.CHANGES,
             description=(
                 "Turn 'Write access' (setting=write_access) or 'Merge to default branch' "
                 "(setting=push_production_code_access) on or off for a Drata Version Control user identity."
@@ -440,6 +444,7 @@ def register(
         ),
         ToolDefinition(
             name="set_drata_version_control_service_account",
+            effects=Effects.CHANGES,
             description=(
                 "Mark a Drata Version Control user identity as a service account (a bot or deploy "
                 "account, not a person), or unmark it. A reason is required when marking."

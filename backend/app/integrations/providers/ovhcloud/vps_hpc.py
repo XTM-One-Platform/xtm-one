@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import LIMIT, OFFSET, OvhClient, clamp, list_with_details, page_note, render, seg, tool
 
@@ -107,12 +108,14 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             "List OVHcloud VPS with their detail: state, model, vCores, memory, zone, display name.",
             {"limit": LIMIT, "offset": OFFSET},
             priority=0,
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_vps",
             "Read one VPS: detail, IP addresses, distribution (OS) and datacenter.",
             {"service_name": _VPS},
             ["service_name"],
+            effects=Effects.READ,
         ),
         tool(
             "reboot_ovhcloud_vps",
@@ -120,21 +123,25 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {"service_name": _VPS},
             ["service_name"],
             priority=2,
+            effects=Effects.IRREVERSIBLE,
         ),
         tool(
             "list_ovhcloud_private_clouds",
             "List the Hosted Private Cloud (VMware) services: location, version, state, management interface.",
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_private_cloud_datacenters",
             "List the datacenters (virtual datacenters) of one Hosted Private Cloud service.",
             {"service_name": _HPC},
             ["service_name"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_private_cloud_vms",
             "List the VMs of one Hosted Private Cloud datacenter: name, power state, CPU, memory, network config.",
             {"service_name": _HPC, "datacenter_id": _DATACENTER, "limit": LIMIT, "offset": OFFSET},
             ["service_name", "datacenter_id"],
+            effects=Effects.READ,
         ),
     ]

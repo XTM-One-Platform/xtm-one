@@ -129,7 +129,7 @@ from app.services.langfuse_tracing import usage_parts_needed as _lf_usage_parts_
 from app.services.output_schema_validation import output_schema_errors, output_schema_validator, raw_json_schema
 from app.services.schema_guard import LOCAL_SCHEMA_REFS_ONLY as _LOCAL_SCHEMA_REFS_ONLY
 from app.services.structured_output import extract_json_text
-from app.services.tool_classification import READ_OVERRIDES, READ_VERBS, WRITE_OVERRIDES, WRITE_TOKENS, infer_tool_type
+from app.services.tool_classification import effects_of, effects_of_name
 from app.services.tracing.cost_calculator import input_output_tokens
 from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
 from app.services.tracing.turn_stages import mark_current as _turn_stage_mark
@@ -167,6 +167,7 @@ from app.tools.base import (
 )
 from app.tools.base import is_error_shaped_result as _is_error_shaped_result
 from app.tools.base import looks_like_tool_error as _looks_like_tool_error
+from app.tools.effects import ToolEffects
 from app.tools.run_budget import (
     MIN_OUTPUT_TOKENS,
     BudgetDimension,
@@ -3806,6 +3807,7 @@ class _LoopBreaker:
     __slots__ = (
         "_cosmetic",
         "_declared",
+        "_effects",
         "_identical",
         "_identical_refuse",
         "_identical_warn",
@@ -3837,7 +3839,10 @@ class _LoopBreaker:
         declared_positions: dict[str, tuple[tuple[str, ...], int]] | None = None,
         cosmetic_arguments: Mapping[str, frozenset[str]] | None = None,
         rechecks: frozenset[str] = frozenset(),
+        effects: Callable[[str], ToolEffects] = effects_of_name,
     ) -> None:
+        # What a call of a tool does, by its name.
+        self._effects = effects
         # Tools whose definition declares ``recheck_after_write``: a write by
         # name that checks what the other writes change (a sandbox check run),
         # so another tool's write starts its counts over like a read's (#175).
@@ -4136,7 +4141,7 @@ class _LoopBreaker:
                 return False
             # A recheck tool (``recheck_after_write``) checks the state the
             # write changed: a new question, whatever its name reads as (#175).
-            return tool_name in self._rechecks or not _is_named_write(tool_name)
+            return tool_name in self._rechecks or not _is_named_write(tool_name, self._effects(tool_name))
 
         for key in [k for k in self._identical if _starts_over(k[0])]:
             del self._identical[key]
@@ -4193,7 +4198,7 @@ class _LoopBreaker:
 _LOOP_BREAKER_NON_RESETTING_WRITES: frozenset[str] = frozenset({"annotate_file"}) | _LOOP_BREAKER_STATEFUL_TOOLS
 
 
-def _loop_breaker_write_resets(tool_name: str) -> bool:
+def _loop_breaker_write_resets(tool_name: str, effects: ToolEffects | None = None) -> bool:
     """Whether a WRITE by *tool_name* starts the read tools' counts over.
 
     The shared classifier reads a stateful tool (``browser``) as a write - it
@@ -4205,7 +4210,7 @@ def _loop_breaker_write_resets(tool_name: str) -> bool:
     near-duplicate guard keep the classifier's plain reading (a cleared cache
     costs a re-execution, never a missed refusal).
     """
-    return _is_write_tool(tool_name) and tool_name not in _LOOP_BREAKER_NON_RESETTING_WRITES
+    return _is_write_tool(tool_name, effects) and tool_name not in _LOOP_BREAKER_NON_RESETTING_WRITES
 
 
 #: The tool-result text of a call cut from a batch by the tool-call budget.
@@ -4323,47 +4328,34 @@ def _step_budget_nudge_iteration(max_iterations: int, fraction: float) -> int | 
 # cacheable read).
 
 
-def _tool_rw_class(tool_name: str) -> str:
-    """Classify *tool_name* as ``"read"`` or ``"write"`` (shared classifier)."""
-    return infer_tool_type(tool_name)
+def _is_named_write(tool_name: str, effects: ToolEffects | None = None) -> bool:
+    """True when *tool_name* is SAID to change something: its declared *effects*, else its name.
 
-
-def _is_named_write(tool_name: str) -> bool:
-    """True when the shared classifier reads *tool_name* as a write BY ITS NAME.
-
-    The classifier's positive evidence only - a write override, or a write
-    token (``set``, ``update``, ``post``, ``delete``, ...) in a name that does
-    not open with a read verb - never its "unknown name is a write" fallback
-    (rule 6 of ``classify_tool_name``). The loop breaker needs exactly that
-    distinction twice: for its polling exemption - ``poll_job`` is a
-    write to the fallback and a polling read to anyone reading the name,
-    while ``set_slack_user_status`` is a write by name whatever hint it
-    carries - and for which counts a write starts over (``after_write``): a
-    check with an unknown verb is still a check.
+    The positive statement only (``ToolEffects.changes``), never the fail-safe
+    "nothing is known, so it is a write". The loop breaker needs exactly that
+    distinction twice: for its polling exemption - ``poll_job`` asks like a
+    write and is a polling read to anyone reading the name, while
+    ``set_slack_user_status`` is a write whatever hint it carries - and for
+    which counts a write starts over (``after_write``): a check nobody
+    declared a write is still a check.
     """
-    lowered = tool_name.lower()
-    if lowered in READ_OVERRIDES:
-        return False
-    if lowered in WRITE_OVERRIDES:
-        return True
-    tokens = lowered.split("_")
-    if tokens[0] in READ_VERBS:
-        return False
-    return any(token in WRITE_TOKENS for token in tokens)
+    return (effects or effects_of_name(tool_name)).changes
 
 
-def _is_write_tool(tool_name: str) -> bool:
-    """True when *tool_name* is write-classified (a mutating tool).
+def _is_write_tool(tool_name: str, effects: ToolEffects | None = None) -> bool:
+    """True when *tool_name* is a mutating tool: by its declared *effects*, else by its name.
 
     Mutating tools must ALWAYS execute (never be served from or stored in the
     dedup cache) AND must invalidate the read cache when they run — see
     ``_is_dedup_exempt`` and the loop's ``_clears_read_cache``, where a call
     its definition declares read-only leaves the cache as it is.
     """
-    return _tool_rw_class(tool_name) == "write"
+    return (effects or effects_of_name(tool_name)).access == "write"
 
 
-def _is_dedup_exempt(tool_name: str, live_tools: frozenset[str] = frozenset()) -> bool:
+def _is_dedup_exempt(
+    tool_name: str, live_tools: frozenset[str] = frozenset(), effects: ToolEffects | None = None
+) -> bool:
     """Return True when *tool_name* must never be deduplicated.
 
     A tool is exempt when EITHER:
@@ -4383,7 +4375,7 @@ def _is_dedup_exempt(tool_name: str, live_tools: frozenset[str] = frozenset()) -
     """
     if tool_name in DEDUP_EXEMPT_TOOLS or tool_name in live_tools:
         return True
-    return _is_write_tool(tool_name)
+    return _is_write_tool(tool_name, effects)
 
 
 def _dedup_cosmetic_arguments(
@@ -6851,7 +6843,7 @@ def _log_tool_result(tc: ToolCall, result: ToolResult, probe: str | None = None)
                 f"{AUTH_FAILURE_RECORDED_REF}: {result.auth_failure_recorded}",
             )
         else:
-            note_tool_error(tc.name, result.content)
+            note_tool_error(tc.name, result.content, result.failure_kind)
     if result.is_error:
         logger.warning(
             "Tool '%s' returned error (id=%s): %.500s",
@@ -11752,7 +11744,9 @@ async def run_agent_loop(
         definition's read-only declaration wins (#4596), read from the current
         surface, which a refresh inside the turn rebuilds. No declaration: a write.
         """
-        return _is_write_tool(orig_name) and not call_keeps_cached_reads(_surface.definitions.get(orig_name), arguments)
+        return _is_write_tool(orig_name, _effects_of(orig_name)) and not call_keeps_cached_reads(
+            _surface.definitions.get(orig_name), arguments
+        )
 
     def _forget_reads_after_pause() -> None:
         """A pause that really waited: every cached read may be stale now.
@@ -11775,6 +11769,12 @@ async def run_agent_loop(
     # batch's tool results (a system message between an assistant's tool
     # calls and their results would break the pairing every provider
     # checks), on the same site as the near-duplicate nudge.
+    def _effects_of(name: str) -> ToolEffects:
+        """What a call of the tool *name* does, from the definition the run offers."""
+        orig = _tool_name_map.get(name, name)
+        definition = _surface.definitions.get(orig)
+        return effects_of(definition) if definition is not None else effects_of_name(orig)
+
     loop_breaker = _LoopBreaker(
         identical_warn=_app_settings.agent_loop_identical_call_warn_after,
         identical_refuse=_app_settings.agent_loop_identical_call_refuse_after,
@@ -11790,6 +11790,7 @@ async def run_agent_loop(
         cosmetic_arguments=_cosmetic_arguments,
         # Writes by name that check what the other writes change (#175).
         rechecks=frozenset(t.name for t in tools or () if t.recheck_after_write),
+        effects=_effects_of,
     )
     # (LLM-visible tool name, decision) per warning queued this batch.
     _loop_breaker_pending_nudges: list[tuple[str, _LoopDecision]] = []
@@ -11942,6 +11943,7 @@ async def run_agent_loop(
         messages,
         replay_safe=frozenset(t.name for t in tools or () if t.replay_safe),
         read_only=frozenset(t.name for t in tools or () if t.read_only),
+        effects={t.name: effects_of(t) for t in tools or ()},
     )
     _in_flight_definitions = {t.name: t for t in tools or ()}
     # The same writes by natural key (``ToolDefinition.landed_key``: an issue's
@@ -12033,7 +12035,7 @@ async def run_agent_loop(
         """Whether a re-call of the tool *name* with *arguments* is served
         from the dedup cache now: the stub then says one re-call is enough."""
         orig = _tool_name_map.get(name, name)
-        if _is_dedup_exempt(orig, _live_state_tools) or not isinstance(arguments, dict):
+        if _is_dedup_exempt(orig, _live_state_tools, _effects_of(orig)) or not isinstance(arguments, dict):
             return False
         return _cached_read(_dedup_key(orig, arguments, _cosmetic_arguments)) is not None
 
@@ -16045,8 +16047,6 @@ async def run_agent_loop(
                 replaced attempt never lands a write after the resumed one
                 started. A read runs. A no-op for a turn no engine execution backs.
                 """
-                from app.services.tool_classification import classify_tool_name
-
                 # Issued inside the closing window: answered unrun, so the
                 # time left stays the model's to record state and answer (#4789).
                 # The live deadline (a wait extends it), read at the call.
@@ -16057,7 +16057,7 @@ async def run_agent_loop(
                 if (
                     turn_writer_bound()
                     and not _call_is_read_only(_in_flight_definitions.get(call.name), call.arguments)
-                    and classify_tool_name(call.name)[0] != "read"
+                    and _is_write_tool(call.name, _effects_of(call.name))
                     and (reason := await superseded_reason())
                 ):
                     logger.warning("Write '%s' (id=%s) not run: %s", call.name, call.id, reason)
@@ -16243,7 +16243,7 @@ async def run_agent_loop(
             # ``collected_free_text`` (the agent's opt-out) skips both.
             if session_vars and not collected_free_text:
                 for tc in tool_calls:
-                    if tc.id in _session_ref_errors or not _is_write_tool(tc.name):
+                    if tc.id in _session_ref_errors or not _is_write_tool(tc.name, _effects_of(tc.name)):
                         continue
                     if "$collected" in session_vars:
                         _bound, _refusal = collected_literal_check(
@@ -17378,14 +17378,14 @@ async def run_agent_loop(
                 # before this mutation could now be a stale pre-mutation
                 # snapshot.  Computed up front so it is available on every exit
                 # path of the execution ``try``.
-                _tc_is_write = _is_write_tool(_tc_orig_name)
+                _tc_is_write = _is_write_tool(_tc_orig_name, _effects_of(_tc_orig_name))
                 # Whether that write TOOK EFFECT (ran, no error, not a no-op):
                 # the loop breaker's read-count reset keys on this, never on
                 # the classification alone - a failed, timed-out or ``No
                 # change`` write mutated nothing a read would re-read.
                 _tc_write_took_effect = False
                 _tc_cache_key: tuple[str, str] | None = None
-                if not _is_dedup_exempt(_tc_orig_name, _live_state_tools) and not (
+                if not _is_dedup_exempt(_tc_orig_name, _live_state_tools, _effects_of(_tc_orig_name)) and not (
                     exit_tool_names and _tc_orig_name in exit_tool_names
                 ):
                     _tc_cache_key = _dedup_key(_tc_orig_name, tc.arguments, _cosmetic_arguments)
@@ -17905,7 +17905,7 @@ async def run_agent_loop(
                     # (the cache clear above stays conservative): a ``No
                     # change`` probe or a failed write between two identical
                     # reads mutated nothing, so the read count stands.
-                    if _tc_write_took_effect and _loop_breaker_write_resets(_tc_orig_name):
+                    if _tc_write_took_effect and _loop_breaker_write_resets(_tc_orig_name, _effects_of(_tc_orig_name)):
                         loop_breaker.after_write({_tc_orig_name})
                     loop_breaker.after_call(_tc_orig_name, tc.arguments)
             else:
@@ -17925,7 +17925,7 @@ async def run_agent_loop(
                 for _ci, tc in enumerate(tool_calls):
                     _ci_orig_name = _tool_name_map.get(tc.name, tc.name)
                     _ci_key: tuple[str, str] | None = None
-                    if not _is_dedup_exempt(_ci_orig_name, _live_state_tools) and not (
+                    if not _is_dedup_exempt(_ci_orig_name, _live_state_tools, _effects_of(_ci_orig_name)) and not (
                         exit_tool_names and _ci_orig_name in exit_tool_names
                     ):
                         _ci_key = _dedup_key(_ci_orig_name, tc.arguments, _cosmetic_arguments)
@@ -18306,7 +18306,7 @@ async def run_agent_loop(
                         await _record_send(tc, result)
                         _result_orig_name = _tool_name_map.get(tc.name, tc.name)
                         if (
-                            _is_write_tool(_result_orig_name)
+                            _is_write_tool(_result_orig_name, _effects_of(_result_orig_name))
                             and not result.is_error
                             and not getattr(result, "no_op", False)
                         ):
@@ -18405,7 +18405,7 @@ async def run_agent_loop(
                 ):
                     tool_result_cache.clear()
                     near_duplicate_counts.clear()
-                if any(_loop_breaker_write_resets(_name) for _name in _effective_writes):
+                if any(_loop_breaker_write_resets(_name, _effects_of(_name)) for _name in _effective_writes):
                     loop_breaker.after_write(_effective_writes)
                 for _ci in _exec_indices:
                     loop_breaker.after_call(

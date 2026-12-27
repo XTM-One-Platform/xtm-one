@@ -28,6 +28,7 @@ from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.llm.model_capabilities import build_openai_generation_params
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "OpenAI"
 _BASE_URL = "https://api.openai.com/v1"
@@ -362,6 +363,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="query_openai",
+            effects=Effects.READ,
             description=(
                 "Send a prompt directly to an OpenAI model (e.g. GPT-4o) and return its "
                 "raw answer. Use this to ask GPT what it knows or thinks about a topic "
@@ -408,6 +410,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_openai_models",
+            effects=Effects.READ,
             description=(
                 "List the models available to this OpenAI API key. Call this before "
                 "query_openai / compare_openai_models when unsure which model id to target."
@@ -418,6 +421,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="evaluate_with_openai",
+            effects=Effects.ASKS,
             description=(
                 "Use an OpenAI model as an impartial judge (LLM-as-a-judge) to evaluate a "
                 "piece of CONTENT against explicit CRITERIA, returning a structured SCORE "
@@ -460,6 +464,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="compare_openai_models",
+            effects=Effects.COMPARES,
             description=(
                 "Send the same prompt to several OpenAI models at once and return their "
                 "answers side by side. Useful for spotting differences between model "
@@ -495,6 +500,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="query_openai_web_search",
+            effects=Effects.READ,
             description=(
                 "Ask an OpenAI model a question with the built-in web search tool enabled "
                 "(via the Responses API), so the answer is grounded in current web results "

@@ -37,6 +37,7 @@ from app.services.inventory.connectors.microsoft import (
     os_family,
     taxonomy,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -417,3 +418,6 @@ async def read_groups(token: str, filters: Mapping[str, Any], *, limit: int, cli
         logger.warning("SentinelOne group read failed: %s", format_exception_message(exc))
         return GroupRead(error=failure(f"{SENTINELONE}: {type(exc).__name__}", exc))
     return map_groups(sites, groups, agents, filters, limit=limit)
+
+
+READER = ModuleReader(__name__, noun="agent")

@@ -47,6 +47,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1051,7 +1052,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         executor.register(function.__name__, function)  # type: ignore[arg-type]
         definitions.append(
             ToolDefinition(
-                name=function.__name__, description=description, input_schema=schema, source=_SOURCE, read_only=True
+                name=function.__name__,
+                effects=Effects.READ,
+                description=description,
+                input_schema=schema,
+                source=_SOURCE,
+                read_only=True,
             )
         )
     return definitions

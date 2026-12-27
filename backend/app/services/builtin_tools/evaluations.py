@@ -65,6 +65,7 @@ from app.services.evaluation_comparison import (
     compare_scores,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 from .training import TRAINING_TOOL_NAMES, build_training_tools
@@ -870,6 +871,7 @@ def build_evaluation_tools(
     definitions = [
         ToolDefinition(
             name="list_evaluations",
+            effects=Effects.READ,
             source="builtin:platform",
             description="List evaluations visible to the admin, optionally filtered by text and agent.",
             input_schema={
@@ -886,6 +888,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="get_evaluation",
+            effects=Effects.READ,
             source="builtin:platform",
             description="Get one evaluation configuration and metadata by evaluation UUID.",
             input_schema={
@@ -901,6 +904,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="list_evaluation_runs",
+            effects=Effects.READ,
             source="builtin:platform",
             description="List recent runs for one evaluation with optional status filtering.",
             input_schema={
@@ -921,6 +925,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="get_evaluation_run_values",
+            effects=Effects.READ,
             source="builtin:platform",
             description="Read one evaluation run and return run-level + per-result numeric values.",
             input_schema={
@@ -940,6 +945,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="trigger_evaluation",
+            effects=Effects.ADDS,
             source="builtin:platform",
             description="Start a new evaluation execution (creates and schedules runs).",
             input_schema={
@@ -981,6 +987,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="get_placebo_comparison",
+            effects=Effects.READ,
             source="builtin:platform",
             description=(
                 "Read a placebo comparison of an evaluation (the latest when no comparison_id is given): its "
@@ -1002,6 +1009,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="compare_evaluation_runs",
+            effects=Effects.ASKS,
             source="builtin:platform",
             description=(
                 "Compare two completed runs of the same evaluation for the same agent, deterministically: "
@@ -1026,6 +1034,7 @@ def build_evaluation_tools(
         ),
         ToolDefinition(
             name="get_agent_feedback",
+            effects=Effects.READ,
             source="builtin:platform",
             description=(
                 "Read the human feedback on an agent's work, for the people who manage the agent: thumbs up "

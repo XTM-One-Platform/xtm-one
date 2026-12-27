@@ -50,6 +50,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -939,6 +940,7 @@ def build_organization_context_write_tools(
     definitions = [
         ToolDefinition(
             name=ORGANIZATION_UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Change the profile of your own or a tracked organization now, for the admin you act for (audited). "
                 "Read get_organization first; send each field's whole new value (a list replaces "
@@ -971,6 +973,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_UPSERT_ROWS_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Add or update rows of one profile section without resending the list: assets and asset groups keyed "
                 "on source + external_id (rows a person wrote are never touched), new software as Software "
@@ -997,6 +1000,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_REMOVE_ROWS_TOOL,
+            effects=Effects.REMOVES,
             description=(
                 "Remove assets or asset groups a source synced, by source + external_id. "
                 "Rows a person wrote are never removed. Preview first."
@@ -1016,6 +1020,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_IMPORT_TOOL,
+            effects=Effects.ADDS,
             description=(
                 "Run the Settings > Organization import of one section from a connected platform (hand rows kept). "
                 "Preview first: new, updated, skipped, count." + SHARED_CONTEXT_CLAUSE
@@ -1039,6 +1044,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_LIST_SYNCS_TOOL,
+            effects=Effects.READ,
             description=(
                 "The syncs of Settings > Organization > Syncs: section, source, filters, schedule, "
                 "enabled, paused reason, next and last run, counts."
@@ -1049,6 +1055,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_CREATE_SYNC_TOOL,
+            effects=Effects.ADDS,
             description=(
                 "Sync one section from a platform, once or on a schedule (hand rows kept), or section "
                 "all. Runs with your admin's token. Preview with run_inventory_import." + SHARED_CONTEXT_CLAUSE
@@ -1079,6 +1086,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_UPDATE_SYNC_TOOL,
+            effects=Effects.CHANGES,
             description=("Change a sync: only the fields passed change." + SHARED_CONTEXT_CLAUSE),
             input_schema={
                 "type": "object",
@@ -1103,6 +1111,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_RUN_SYNC_TOOL,
+            effects=Effects.ADDS,
             description="Queue a sync now, or preview an outbound one: its plan, nothing run. Poll list_inventory_syncs."
             + SHARED_CONTEXT_CLAUSE,
             input_schema={

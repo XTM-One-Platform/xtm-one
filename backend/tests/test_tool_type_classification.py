@@ -6,19 +6,18 @@ delete, or perform privileged operations. The old substring heuristic
 classified consolidated management tools (manage_*, edit_*) and many
 response/remediation verbs (isolate, deploy, terminate, ...) as "read".
 
-Classification is now token-based with a fail-safe default: unknown verbs
-are presented as "write", never as "read".
+A tool of the platform declares its class (``ToolDefinition.effects``,
+``test_tool_classes.py``). A tool somebody else defines is read from the words
+of its name, with a fail-safe default: unknown verbs are presented as "write",
+never as "read".
 """
 
 import pytest
 
 from app.api.v1.integration_catalog import build_provider_tools
 from app.services.hitl_whitelist_platform import HAND_GATED
-from app.services.tool_classification import (
-    READ_OVERRIDES,
-    classify_tool_name,
-    infer_tool_type,
-)
+from app.services.tool_classification import classify_tool_name, infer_tool_type
+from app.services.tool_effects_index import known_tool_type
 
 # Tools explicitly reported as misclassified plus a sample of mutating/privileged
 # tools that the old heuristic classified as "read".
@@ -99,28 +98,29 @@ def test_unknown_verbs_fail_safe_to_write():
     assert infer_tool_type("zap") == "write"
 
 
-def test_overrides_still_apply():
+def test_a_declaration_wins_over_the_words_of_the_name():
     # A SAVED card, run by id: the "run" verb is the only write-ish thing here.
-    assert infer_tool_type("run_metabase_question") == "read"
-    # No longer an override: the leading "list" verb wins under token matching.
-    assert infer_tool_type("list_microsoft_flagged_emails") == "read"
+    assert known_tool_type("run_metabase_question") == "read"
+    assert infer_tool_type("run_metabase_question") == "write"
     # Arbitrary GraphQL can run mutations - explicitly not a read.
-    assert infer_tool_type("github_graphql_query") == "write"
+    assert known_tool_type("github_graphql_query") == "write"
+    assert infer_tool_type("list_microsoft_flagged_emails") == "read"
 
 
 def test_free_form_statements_are_writes_whatever_the_verb_says():
-    """``run_metabase_query`` was a read override with its siblings, on the
+    """``run_metabase_query`` was once a read with its siblings, on the
     reasoning that it "only executes queries". It takes a free-form ``query``
     and POSTs it verbatim as a native statement to /api/dataset with no
     restriction — unlike ``query_databricks_sql``, which allow-lists
     SELECT/WITH/SHOW/... Classified as a read it was auto-exempt from
     approval, so ``DROP TABLE`` against the warehouse never reached a human.
     """
-    assert infer_tool_type("run_metabase_query") == "write"
-    assert infer_tool_type("github_graphql_query") == "write"
-    # The restricted siblings keep their read classification.
-    assert infer_tool_type("query_databricks_sql") == "read"
-    assert infer_tool_type("query_github_graphql") == "read"
+    for access in (known_tool_type, infer_tool_type):
+        assert access("run_metabase_query") == "write"
+        assert access("github_graphql_query") == "write"
+        # The restricted siblings keep their read classification.
+        assert access("query_databricks_sql") == "read"
+        assert access("query_github_graphql") == "read"
 
 
 def test_substring_fragments_do_not_leak_verbs():
@@ -142,7 +142,7 @@ def test_no_consolidated_management_tool_is_read():
         for tools in catalog.values()
         for tool in tools
         if tool.tool_type == "read"
-        and tool.name not in READ_OVERRIDES
+        and tool.name != "run_metabase_question"  # a saved card, run by id
         and tool.name not in DECLARED_READ_ONLY_HUNTS
         and tool.name.split("_")[0] in {"manage", "edit", "set", "run"}
     ]
@@ -171,8 +171,8 @@ DECLARED_READ_ONLY_HUNTS = {
 def test_declared_read_only_hunts_carry_the_read_badge() -> None:
     """The name classifier still calls them writes ("run", unknown "hunt");
     the definition's declaration is what makes the catalog badge a read, as a
-    read-only binding already keeps them. The approval whitelist still derives
-    from the name alone: widening it is a separate decision."""
+    read-only binding already keeps them. Their declared
+    effects still ask: widening the approval whitelist is a separate decision."""
     catalog = build_provider_tools()
     for name, provider in DECLARED_READ_ONLY_HUNTS.items():
         assert infer_tool_type(name) == "write"
@@ -252,4 +252,4 @@ def test_every_catalog_lookup_tool_is_a_read_by_its_verb():
     assert "lookup_cloudtrail_events" in lookups
     assert {name for name, rule in lookups.items() if rule != ("read", "read_verb")} == set()
     assert set(lookups) & set(HAND_GATED) == set()
-    assert "lookup_cloudtrail_events" not in READ_OVERRIDES
+    assert known_tool_type("lookup_cloudtrail_events") == "read"

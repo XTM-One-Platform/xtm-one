@@ -37,6 +37,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "SecurityScorecard"
 _SOURCE = "integration:securityscorecard"
@@ -471,9 +472,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         "description": f"Most items returned (default {_DEFAULT_LIMIT}, max {_MAX_LIMIT})",
     }
 
-    def _tool(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -487,6 +491,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "for any vendor or third party by domain.",
             {"domain": domain_prop},
             ["domain"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_securityscorecard_factors",
@@ -498,6 +503,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "drags a rating down, then read the findings with list_securityscorecard_issues.",
             {"domain": domain_prop},
             ["domain"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_securityscorecard_issues",
@@ -513,18 +519,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "limit": limit_prop,
             },
             ["domain", "issue_type"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_securityscorecard_score_history",
             "Read a company's daily overall score over the last days (default 90, max 365).",
             {"domain": domain_prop, "days": {"type": "integer", "description": "Days back (max 365)"}},
             ["domain"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_securityscorecard_factor_history",
             "Read a company's daily factor scores over the last days (default 30, max 365).",
             {"domain": domain_prop, "days": {"type": "integer", "description": "Days back (max 365)"}},
             ["domain"],
+            effects=Effects.READ,
         ),
         _tool(
             "get_securityscorecard_industry_score",
@@ -536,12 +545,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 }
             },
             ["industry"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_securityscorecard_portfolios",
             "List the SecurityScorecard portfolios (vendor or subsidiary groups) the token can see.",
             {},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_securityscorecard_portfolio_companies",
@@ -549,6 +560,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "the third parties a vendor-risk review covers.",
             {"portfolio_id": portfolio_prop, "limit": limit_prop},
             ["portfolio_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_securityscorecard_portfolio",
@@ -563,30 +575,35 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
             },
             ["name"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "delete_securityscorecard_portfolio",
             "Delete a SecurityScorecard portfolio (the companies' scorecards stay).",
             {"portfolio_id": portfolio_prop},
             ["portfolio_id"],
+            effects=Effects.DELETES,
         ),
         _tool(
             "add_securityscorecard_portfolio_company",
             "Add a company to a portfolio by domain, so its rating is followed with the others.",
             {"portfolio_id": portfolio_prop, "domain": domain_prop},
             ["portfolio_id", "domain"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "remove_securityscorecard_portfolio_company",
             "Remove a company from a portfolio.",
             {"portfolio_id": portfolio_prop, "domain": domain_prop},
             ["portfolio_id", "domain"],
+            effects=Effects.REMOVES,
         ),
         _tool(
             "list_securityscorecard_reports",
             "List the recently generated reports with their status and download link.",
             {"limit": limit_prop},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "generate_securityscorecard_report",
@@ -602,5 +619,6 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
             },
             ["domain"],
+            effects=Effects.PRODUCES,
         ),
     ]

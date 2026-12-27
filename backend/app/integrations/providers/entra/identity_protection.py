@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import EntraClient, dt, fmt_list, odata_quote, trunc
 
@@ -158,6 +159,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_risky_users",
+            effects=Effects.READ,
             description=(
                 "List users Entra ID Identity Protection flags as risky. Filter by "
                 "risk_level (low/medium/high) and risk_state (atRisk, "
@@ -185,6 +187,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_risky_user_history",
+            effects=Effects.READ,
             description="Get the risk history (state transitions over time) for one risky user by object id.",
             input_schema={
                 "type": "object",
@@ -203,6 +206,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_risk_detections",
+            effects=Effects.READ,
             description=(
                 "List individual risk detections (anonymous IP, impossible travel, "
                 "leaked credentials, malware-linked IP, etc.) raised by Identity "
@@ -224,6 +228,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="confirm_entra_users_compromised",
+            effects=Effects.ASKS,
             description=(
                 "Confirm one or more users as compromised, raising their risk to "
                 "high so risk-based Conditional Access policies act on them. Use after "
@@ -246,6 +251,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="dismiss_entra_risky_users",
+            effects=Effects.ASKS,
             description=(
                 "Dismiss the risk on one or more users (sets risk to none) - the "
                 "false-positive / remediated outcome. Provide the risky user object "

@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
@@ -1641,6 +1642,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_inject",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV injects (the individual attack actions). scope: "
                 "'scenario' or 'simulation' (parent_id = scenario_id or exercise_id) "
