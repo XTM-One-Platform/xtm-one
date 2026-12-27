@@ -15,8 +15,11 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.jira import ticketing as jira_tk
+from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_behaviors as tb
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticketing as tk
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
 from app.services.organization.profile import TicketingSync
@@ -150,7 +153,9 @@ async def test_one_ticket_per_case_whatever_the_replays():
 
 def test_draft_maps_title_priority_due_date_labels_and_link():
     case = _case(severity="P2")
-    draft = tk.draft_of(case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW)
+    draft = tk.draft_of(
+        case, TicketingSync(labels=["security"]), base_url="https://xtm.example/", now=NOW, provider="jira"
+    )
     # #5541: the severity is the ticket's priority, never a title prefix.
     assert draft.title == case.title and not draft.title.startswith("[P2]")
     assert draft.priority == "High"
@@ -158,7 +163,7 @@ def test_draft_maps_title_priority_due_date_labels_and_link():
     assert draft.labels == ("security", "xtm-ctem")
     assert draft.link == f"https://xtm.example/ctem/cases/{case.id}"
     assert tk.correlation_of(case) in draft.description
-    custom = tk.draft_of(case, TicketingSync(priority_map={"P2": "Major"}))
+    custom = tk.draft_of(case, TicketingSync(priority_map={"P2": "Major"}), provider="jira")
     assert custom.priority == "Major"
     assert tk.draft_of(case, SYNC, provider="servicenow").priority == "2"
 
@@ -171,20 +176,20 @@ def test_draft_maps_title_priority_due_date_labels_and_link():
         ("Done", "done", None, "done"),
         ("Fixed in prod", "", {"fixed in prod": "done"}, "done"),
         ("Won't Do", "done", {"Won't Do": "cancelled"}, "cancelled"),
-        ("1", "", None, "open"),
-        ("2", "", None, "in_progress"),
-        ("6", "", None, "done"),
-        ("8", "", None, "cancelled"),
         ("Awaiting vendor", "", None, "open"),
     ],
 )
 def test_status_mapping_customer_map_first_then_categories(name, category, custom, expected):
-    assert tk.map_status(name, status_map=custom, category=category) == expected
+    assert jira_tk.issue_status(name, status_map=custom, category=category) == expected
 
 
 @pytest.mark.parametrize(
     ("table", "state", "expected"),
     [
+        ("", "1", "open"),
+        ("", "2", "in_progress"),
+        ("", "6", "done"),
+        ("", "8", "cancelled"),
         ("incident", "6", "done"),
         ("incident", "3", "in_progress"),
         ("change_request", "3", "done"),
@@ -196,11 +201,11 @@ def test_status_mapping_customer_map_first_then_categories(name, category, custo
     ],
 )
 def test_servicenow_states_are_read_per_table(table, state, expected):
-    assert tk.map_status(state, table=table) == expected
+    assert sn_tk.record_status(state, table=table) == expected
 
 
-def _servicenow(table: str) -> tuple[tk.ServiceNowAdapter, list[tuple[str, dict]]]:
-    adapter = tk.ServiceNowAdapter("https://sn.example", {}, table)
+def _servicenow(table: str) -> tuple[sn_tk.ServiceNowAdapter, list[tuple[str, dict[str, Any]]]]:
+    adapter = sn_tk.ServiceNowAdapter("https://sn.example", {}, table)
     calls: list[tuple[str, dict]] = []
 
     async def _call(method, url, action, **kwargs):
@@ -233,7 +238,7 @@ async def test_servicenow_writes_the_state_of_its_table(table, status, written):
 
 def test_servicenow_refuses_a_table_it_does_not_map():
     with pytest.raises(tk.TicketingError):
-        tk.ServiceNowAdapter("https://sn.example", {}, "sn_vul_vulnerable_item")
+        sn_tk.ServiceNowAdapter("https://sn.example", {}, "sn_vul_vulnerable_item")
 
 
 class _IntegrationSession:
@@ -259,9 +264,9 @@ async def test_settings_save_refuses_an_unknown_servicenow_table_only():
 ITS_SCHEME = ["Blocker", "High", "Medium", "Low"]
 
 
-def _jira(scheme: list[str] | None = ITS_SCHEME) -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
+def _jira(scheme: list[str] | None = ITS_SCHEME) -> tuple[jira_tk.JiraAdapter, list[tuple[str, str, dict[str, Any]]]]:
     """A Jira adapter on a fake REST: a project whose Task offers *scheme* (``None``: the metadata fails)."""
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
     calls: list[tuple[str, str, dict]] = []
 
     async def _call(method, path, action, **kwargs):
@@ -297,7 +302,7 @@ def _sent_priority(calls: list[tuple[str, str, dict]], method: str) -> object:
 async def test_jira_create_sends_a_priority_the_project_offers(severity, expected):
     # #2894: no priority_map and a scheme without Highest: the severity takes the scheme's rank.
     adapter, calls = _jira()
-    await adapter.create(tk.draft_of(_case(severity=severity), SYNC))
+    await adapter.create(tk.draft_of(_case(severity=severity), SYNC, provider="jira"))
     assert _sent_priority(calls, "post") == expected
 
 
@@ -305,8 +310,8 @@ async def test_jira_create_sends_a_priority_the_project_offers(severity, expecte
 async def test_jira_priority_map_value_in_the_scheme_is_sent_unchanged_and_the_scheme_read_once():
     adapter, calls = _jira()
     sync = TicketingSync(priority_map={"P1": "high"})
-    await adapter.create(tk.draft_of(_case(severity="P1"), sync))
-    await adapter.update("ITS-7", tk.draft_of(_case(severity="P1"), sync))
+    await adapter.create(tk.draft_of(_case(severity="P1"), sync, provider="jira"))
+    await adapter.update("ITS-7", tk.draft_of(_case(severity="P1"), sync, provider="jira"))
     assert _sent_priority(calls, "post") == {"name": "High"}
     assert _sent_priority(calls, "put") == {"name": "High"}
     assert sum(1 for _m, path, _kw in calls if path.startswith("issue/createmeta/")) == 2
@@ -315,7 +320,7 @@ async def test_jira_priority_map_value_in_the_scheme_is_sent_unchanged_and_the_s
 @pytest.mark.asyncio
 async def test_jira_create_sends_no_priority_when_the_scheme_cannot_be_read():
     adapter, calls = _jira(None)
-    remote = await adapter.create(tk.draft_of(_case(severity="P1"), SYNC))
+    remote = await adapter.create(tk.draft_of(_case(severity="P1"), SYNC, provider="jira"))
     assert remote.key == "ITS-7"
     assert _sent_priority(calls, "post") is None
 
@@ -352,7 +357,7 @@ async def test_a_jira_field_refusal_is_typed_never_a_reconnect(monkeypatch, stat
 
     monkeypatch.setattr(_common, "jira_request", _request)
     with pytest.raises(tk.TicketingError) as raised:
-        await tk.JiraAdapter("https://jira.example", {}, "ITS")._call("post", "issue", "create")
+        await jira_tk.JiraAdapter("https://jira.example", {}, "ITS")._call("post", "issue", "create")
     assert raised.value.fix_code == fix_code
     if fix_code == "fix_ticketing_field":
         assert "priority" in raised.value.fix
@@ -464,7 +469,9 @@ async def test_a_ticket_shared_by_two_cases_reopens_once_and_both_read_it_open_5
     assert [key for key, _text in adapter.comments] == ["ITS-1"]
 
 
-def _jira_workflow(status: dict, transitions: list[dict]) -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
+def _jira_workflow(
+    status: dict[str, Any], transitions: list[dict[str, Any]]
+) -> tuple[jira_tk.JiraAdapter, list[tuple[str, str, dict[str, Any]]]]:
     """A Jira adapter whose issue ITS-7 is in *status* and offers *transitions* (#5871)."""
     adapter, calls = _jira()
     inner = adapter._call
@@ -494,7 +501,7 @@ REOPENED_WAYS_OUT = [
 async def test_jira_update_posts_no_transition_when_the_issue_is_already_at_the_wanted_status_5871():
     adapter, calls = _jira_workflow(REOPENED, REOPENED_WAYS_OUT)
     for _ in range(2):
-        remote = await adapter.update("ITS-7", tk.draft_of(_case(), SYNC), status="open")
+        remote = await adapter.update("ITS-7", tk.draft_of(_case(), SYNC, provider="jira"), status="open")
         assert (remote.status, remote.external_status) == ("open", "Reopened")
     assert not [c for c in calls if c[1] == "issue/ITS-7/transitions"]
 
@@ -503,7 +510,7 @@ async def test_jira_update_posts_no_transition_when_the_issue_is_already_at_the_
 async def test_jira_update_without_a_path_names_the_current_status_and_the_transitions_5871():
     adapter, calls = _jira_workflow(DONE, [{"id": "9", "name": "Archive", "to": DONE}])
     with pytest.raises(tk.TicketingError) as raised:
-        await adapter.update("ITS-7", tk.draft_of(_case(), SYNC), status="open")
+        await adapter.update("ITS-7", tk.draft_of(_case(), SYNC, provider="jira"), status="open")
     assert raised.value.fix_code == "map_jira_status"
     assert "in Done" in str(raised.value) and "Archive" in str(raised.value)
     assert not [c for c in calls if c[0] == "post" and c[1] == "issue/ITS-7/transitions"]
@@ -512,7 +519,7 @@ async def test_jira_update_without_a_path_names_the_current_status_and_the_trans
 @pytest.mark.asyncio
 async def test_jira_update_moves_an_issue_not_yet_at_the_wanted_status_5871():
     adapter, calls = _jira_workflow(DONE, [{"id": "3", "name": "Reopen", "to": REOPENED}])
-    await adapter.update("ITS-7", tk.draft_of(_case(), SYNC), status="open")
+    await adapter.update("ITS-7", tk.draft_of(_case(), SYNC, provider="jira"), status="open")
     posted = [c[2]["json"] for c in calls if c[0] == "post" and c[1] == "issue/ITS-7/transitions"]
     assert posted == [{"transition": {"id": "3"}}]
 
@@ -562,7 +569,7 @@ class _RefusingAdapter(FakeAdapter):
 
     async def create(self, draft: tk.TicketDraft):
         if self.refuse:
-            raise tk.jira_failure(400, "Jira refused create: project: The target project doesn't exist")
+            raise jira_tk.jira_failure(400, "Jira refused create: project: The target project doesn't exist")
         return await super().create(draft)
 
 
@@ -887,16 +894,22 @@ async def test_a_jira_status_event_moves_its_case_at_once_and_asks_the_retest_on
     db = _SyncSession([other, case])
     events = case_loop.PendingEvents()
     moved = await tk.apply_inbound_status(
-        db, integration_id="jira-1", key="ITS-1", status_name="In Progress", category="indeterminate", events=events
+        db,
+        provider="jira",
+        integration_id="jira-1",
+        key="ITS-1",
+        status_name="In Progress",
+        category="indeterminate",
+        events=events,
     )
     assert moved is not None and moved.updated and not moved.retest_requested
     assert tk.managed_ticket(case)["status"] == "in_progress" and other.tickets == []
     done = await tk.apply_inbound_status(
-        db, integration_id="jira-1", key="ITS-1", status_name="Done", category="done", events=events
+        db, provider="jira", integration_id="jira-1", key="ITS-1", status_name="Done", category="done", events=events
     )
     assert done.retest_requested and case.state == "validating"  # the case closes on the re-test, never on the ticket
     again = await tk.apply_inbound_status(
-        db, integration_id="jira-1", key="ITS-1", status_name="Done", category="done", events=events
+        db, provider="jira", integration_id="jira-1", key="ITS-1", status_name="Done", category="done", events=events
     )
     assert not again.updated and [n for n, _d, _i in events.items] == [tk.CASE_RETEST_REQUESTED]
     assert tk.managed_ticket(case)["sync"]["state"] == "in_sync"
@@ -950,22 +963,28 @@ async def test_an_event_from_another_integration_or_an_unknown_key_moves_nothing
 
     monkeypatch.setattr(oc, "current_version", _current)
     db = _SyncSession([case])
-    assert await tk.apply_inbound_status(db, integration_id="jira-2", key="ITS-1", status_name="Done") is None
-    assert await tk.apply_inbound_status(db, integration_id="jira-1", key="ITS-9", status_name="Done") is None
+    assert (
+        await tk.apply_inbound_status(db, provider="jira", integration_id="jira-2", key="ITS-1", status_name="Done")
+        is None
+    )
+    assert (
+        await tk.apply_inbound_status(db, provider="jira", integration_id="jira-1", key="ITS-9", status_name="Done")
+        is None
+    )
     assert tk.managed_ticket(case)["status"] == "open"
 
 
 @pytest.mark.asyncio
 async def test_a_jira_delivery_without_a_status_or_with_a_failure_never_raises(monkeypatch):
-    assert await tk.apply_jira_delivery("jira-1", {"issue": {"key": "ITS-1", "fields": {}}}) is None
-    assert await tk.apply_jira_delivery("jira-1", {"no": "issue"}) is None
+    assert await jira_tk.apply_delivery("jira-1", {"issue": {"key": "ITS-1", "fields": {}}}) is None
+    assert await jira_tk.apply_delivery("jira-1", {"no": "issue"}) is None
 
     async def _boom(db, **kw):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(tk, "apply_inbound_status", _boom)
     delivery = {"issue": {"key": "ITS-1", "fields": {"status": {"name": "Done", "statusCategory": {"key": "done"}}}}}
-    assert await tk.apply_jira_delivery("jira-1", delivery) is None
+    assert await jira_tk.apply_delivery("jira-1", delivery) is None
 
 
 def test_retest_event_is_declared_platform_wide():
@@ -994,7 +1013,7 @@ def test_every_fix_has_a_stable_code_the_ui_words() -> None:
     assert tk.TicketingError("x").fix_code == "check_integration"
     assert tk.TicketingError("x", fix="y", fix_code="map_jira_status").fix_code == "map_jira_status"
     assert tk.TicketingError("x", fix_code="unknown").fix_code == "check_integration"
-    assert set(tk.FIX_CODES) == {
+    assert contract.fix_codes() == {
         "check_integration",
         "reconnect_jira",
         "map_jira_status",
@@ -1009,12 +1028,12 @@ def test_every_fix_has_a_stable_code_the_ui_words() -> None:
 
 def test_a_jira_failure_names_its_own_fix_2887() -> None:
     # A missing project, a missing permission and a lost connection are three different fixes.
-    assert tk.jira_failure(404, "Issue does not exist").fix_code == "fix_ticketing_project"
-    assert tk.jira_failure(400, "valid project is required").fix_code == "fix_ticketing_project"
-    assert tk.jira_failure(403, "You do not have permission").fix_code == "grant_jira_create_permission"
-    assert tk.jira_failure(401, "Unauthorized").fix_code == "reconnect_jira"
-    assert tk.jira_failure(None, "connection refused").fix_code == "reconnect_jira"
-    assert tk.jira_failure(400, "Field 'summary' is required").fix_code == "reconnect_jira"
+    assert jira_tk.jira_failure(404, "Issue does not exist").fix_code == "fix_ticketing_project"
+    assert jira_tk.jira_failure(400, "valid project is required").fix_code == "fix_ticketing_project"
+    assert jira_tk.jira_failure(403, "You do not have permission").fix_code == "grant_jira_create_permission"
+    assert jira_tk.jira_failure(401, "Unauthorized").fix_code == "reconnect_jira"
+    assert jira_tk.jira_failure(None, "connection refused").fix_code == "reconnect_jira"
+    assert jira_tk.jira_failure(400, "Field 'summary' is required").fix_code == "reconnect_jira"
 
 
 class _Resp:
@@ -1053,7 +1072,7 @@ def _jira_answers(monkeypatch: pytest.MonkeyPatch, answers: dict[str, _Resp | No
 
 async def test_a_sync_create_on_a_missing_project_records_the_project_fix(monkeypatch: pytest.MonkeyPatch) -> None:
     _jira_answers(monkeypatch, {"/issue": _Resp(400, {"errors": {"project": "valid project is required"}})})
-    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "NOPE")
+    adapter = jira_tk.JiraAdapter("https://acme.atlassian.net", {}, "NOPE")
     with pytest.raises(tk.TicketingError) as raised:
         await adapter.create(tk.draft_of(_case(), SYNC, provider="jira"))
     assert raised.value.fix_code == "fix_ticketing_project"
@@ -1078,7 +1097,7 @@ def _permissions(**held: bool) -> _Resp:
 async def test_the_jira_target_check_reads_the_project_and_the_create_permission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    adapter = tk.JiraAdapter("https://acme.atlassian.net", {}, "ITS")
+    adapter = jira_tk.JiraAdapter("https://acme.atlassian.net", {}, "ITS")
     calls = _jira_answers(
         monkeypatch,
         {
@@ -1139,12 +1158,12 @@ async def test_the_servicenow_target_check_reads_the_assignment_group(monkeypatc
         return _Resp(200, {"result": rows}), None
 
     monkeypatch.setattr(sn, "sn_request", request)
-    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident", group="Network team")
+    adapter = sn_tk.ServiceNowAdapter("https://sn.example", {}, "incident", group="Network team")
     missing = await adapter.check_target()
     assert missing.ok is False and missing.fix_code == "fix_ticketing_project"
     rows.append({"sys_id": "abc"})
     assert (await adapter.check_target()).ok is True
-    assert (await tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True
+    assert (await sn_tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True
 
 
 # #4904: the ticketing eligibility policy, enforced before an agent's create opens a ticket.

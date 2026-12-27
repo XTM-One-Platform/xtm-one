@@ -22,10 +22,14 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.github import ticketing as gh_tk
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.integrations.providers.jira._common import adf_to_marked_text, markdown_to_adf
+from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import OPEN_STATES, CtemCase
 from app.services import ctem_gate_order
 from app.services import ctem_ticket_behaviors as tb
+from app.services import ctem_ticket_contract as contract
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
@@ -313,7 +317,7 @@ async def test_a_record_that_lost_its_marker_proves_nothing(sync: Sync, body_for
 async def test_a_ticket_the_old_rewrite_took_over_is_not_retitled_nor_closed(sync: Sync) -> None:
     """Its description carries the sync's signature since the overwrite; no label of the sync ever reached it."""
     case = _case()
-    tracker = Tracker(tk.draft_of(case, SYNC, base_url=BASE, now=NOW).description)
+    tracker = Tracker(tk.draft_of(case, SYNC, base_url=BASE, now=NOW, provider="jira").description)
     before = tracker.fields()
     await _relink(case, tracker)
     case.state = "resolved"
@@ -535,12 +539,12 @@ def test_the_steps_of_every_section_share_the_room_of_the_description() -> None:
     draft = tk.shared_draft(
         cases, SYNC, correlation="xtm-ctem-abc", provider="jira", base_url=BASE, now=NOW, plans=plans
     )
-    assert len(draft.description) <= tk.DESCRIPTION_LIMITS["jira"]
+    assert len(draft.description) <= contract.ticketing_provider("jira").description_limit
     sections = draft.description.split(tk.SHARED_SECTION_PREFIX)[1:]
     assert len(sections) == 3 and all("1. step 0" in s and "## Done when" in s for s in sections)
     # A tracker with little room still names every case, whole.
     small = tk.shared_draft(cases, SYNC, correlation="xtm-ctem-abc", provider="servicenow", now=NOW, plans=plans)
-    assert len(small.description) <= tk.DESCRIPTION_LIMITS["servicenow"]
+    assert len(small.description) <= contract.ticketing_provider("servicenow").description_limit
     assert small.description.count(tk.SHARED_SECTION_PREFIX) == 3 and "(cut:" not in small.description
 
 
@@ -557,8 +561,8 @@ def test_the_sync_s_own_body_drops_nothing_and_proves_itself_on_every_tracker(pr
     if provider == "jira":
         held = adf_to_marked_text(markdown_to_adf(held))
     elif provider == "servicenow":
-        held = tk.markdown_to_plain(held)
-    new = f"{draft.description}\n{tk.markdown_to_plain(draft.description)}"
+        held = contract.markdown_to_plain(held)
+    new = f"{draft.description}\n{contract.markdown_to_plain(draft.description)}"
     assert ownership.dropped_lines(held, new) == []
     assert ownership.proves_created(ownership.RemoteBody(held, True))
     assert not ownership.proves_created(ownership.RemoteBody(held, False))
@@ -593,9 +597,9 @@ async def test_each_adapter_reads_the_body_and_the_stamp(monkeypatch: pytest.Mon
         "github": {"body": "Hello", "labels": [{"name": "xtm-ctem"}]},
     }
     adapters: dict[str, Any] = {
-        "jira": tk.JiraAdapter("https://jira.example", {}, "ITS"),
-        "servicenow": tk.ServiceNowAdapter("https://sn.example", {}, "incident"),
-        "github": tt.GitHubIssuesAdapter("token", "acme/app"),
+        "jira": jira_tk.JiraAdapter("https://jira.example", {}, "ITS"),
+        "servicenow": sn_tk.ServiceNowAdapter("https://sn.example", {}, "incident"),
+        "github": gh_tk.GitHubIssuesAdapter("token", "acme/app"),
     }
     for name, adapter in adapters.items():
 

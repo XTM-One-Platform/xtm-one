@@ -80,7 +80,9 @@ def test_acceptance_1_the_line_lists_the_members_never_a_device_outside_the_case
     assert scope["more"] == 0
     assert scope["joined"] == ["d4"]
     assert scope["unread"] == ["D3"]
-    draft = ctem_ticketing.draft_of(_case(), SimpleNamespace(priority_map={}, labels=[]), assets=(scope["names"], 0))
+    draft = ctem_ticketing.draft_of(
+        _case(), SimpleNamespace(priority_map={}, labels=[]), assets=(scope["names"], 0), provider="jira"
+    )
     assert _assets_listed("D1, D2, D3") in draft.description
     assert "- d4" not in draft.description.lower().split("\n")
 

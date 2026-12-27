@@ -144,12 +144,15 @@ async def test_an_inbound_jira_status_moves_the_case_of_a_recorded_ticket(monkey
     events = case_loop.PendingEvents()
 
     done = await tk.apply_inbound_status(
-        db, integration_id="jira-1", key="ITS-42", status_name="Done", category="done", events=events
+        db, provider="jira", integration_id="jira-1", key="ITS-42", status_name="Done", category="done", events=events
     )
 
     assert done is not None and done.retest_requested and case.state == "validating"
     assert _managed(case)["integration"] == "jira-1" and other.tickets == []
-    assert await tk.apply_inbound_status(db, integration_id="jira-1", key="ITS-9", status_name="Done") is None
+    assert (
+        await tk.apply_inbound_status(db, provider="jira", integration_id="jira-1", key="ITS-9", status_name="Done")
+        is None
+    )
 
 
 @pytest.mark.asyncio

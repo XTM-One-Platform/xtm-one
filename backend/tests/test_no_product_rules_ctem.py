@@ -203,8 +203,6 @@ SOURCE_NAMES: dict[str, dict[str, int]] = {
         "tenable": 2,
         "wiz": 7,
     },
-    "services/ctem_ticketing.py": {"github": 9, "jira": 24, "servicenow": 12},
-    "services/ctem_ticketing_targets.py": {"github": 2},
     "services/ctem_upgrade_repairs.py": {"aikido": 1},
 }
 

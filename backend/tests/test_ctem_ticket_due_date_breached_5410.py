@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from app.integrations.providers.jira import ticketing as jira_tk
+from app.integrations.providers.servicenow import ticketing as sn_tk
 from app.models.ctem_case import CtemCase
 from app.services import ctem_ticketing as tk
 from app.services.organization.profile import TicketingSync
@@ -51,7 +53,7 @@ def _case(**kw: Any) -> CtemCase:
 
 def test_a_breached_sla_gives_today_plus_the_lead_and_names_the_breach() -> None:
     case = _case()
-    draft = tk.draft_of(case, TicketingSync(), now=NOW)
+    draft = tk.draft_of(case, TicketingSync(), now=NOW, provider="jira")
     assert draft.due_date == (NOW + timedelta(days=2)).date().isoformat()
     assert draft.due_date > NOW.date().isoformat()
     assert draft.due_breached
@@ -61,15 +63,17 @@ def test_a_breached_sla_gives_today_plus_the_lead_and_names_the_breach() -> None
 
 def test_the_lead_is_read_from_the_behaviour_and_counts_business_days() -> None:
     friday = NOW + timedelta(days=4)
-    draft = tk.draft_of(_case(sla_due_at=friday - timedelta(days=1)), TicketingSync(breached_lead_days=1), now=friday)
+    draft = tk.draft_of(
+        _case(sla_due_at=friday - timedelta(days=1)), TicketingSync(breached_lead_days=1), now=friday, provider="jira"
+    )
     assert draft.due_date == (friday + timedelta(days=3)).date().isoformat()
-    same_day = tk.draft_of(_case(), TicketingSync(breached_lead_days=0), now=NOW)
+    same_day = tk.draft_of(_case(), TicketingSync(breached_lead_days=0), now=NOW, provider="jira")
     assert same_day.due_date == NOW.date().isoformat()
 
 
 def test_a_future_sla_is_unchanged() -> None:
     case = _case(sla_due_at=NOW + timedelta(hours=24))
-    draft = tk.draft_of(case, TicketingSync(), now=NOW)
+    draft = tk.draft_of(case, TicketingSync(), now=NOW, provider="jira")
     original = (NOW + timedelta(hours=24)).date().isoformat()
     assert draft.due_date == original and not draft.due_breached
     assert f"Due (SLA): {original}" in draft.description.splitlines()[0].split(" | ")
@@ -77,7 +81,7 @@ def test_a_future_sla_is_unchanged() -> None:
 
 
 def test_due_date_from_sla_off_writes_no_due_date() -> None:
-    draft = tk.draft_of(_case(), TicketingSync(due_date_from_sla=False), now=NOW)
+    draft = tk.draft_of(_case(), TicketingSync(due_date_from_sla=False), now=NOW, provider="jira")
     assert draft.due_date == "" and not draft.due_breached
     assert "Due (SLA)" not in draft.description
 
@@ -95,8 +99,8 @@ def test_the_lead_is_bounded() -> None:
             TicketingSync(breached_lead_days=bad)
 
 
-def _jira() -> tuple[tk.JiraAdapter, list[tuple[str, str, dict]]]:
-    adapter = tk.JiraAdapter("https://jira.example", {}, "ITS")
+def _jira() -> tuple[jira_tk.JiraAdapter, list[tuple[str, str, dict[str, Any]]]]:
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "ITS")
     calls: list[tuple[str, str, dict]] = []
 
     async def _call(method, path, action, **kwargs):
@@ -120,12 +124,12 @@ def _sent(calls: list[tuple[str, str, dict]], method: str) -> dict[str, Any]:
 @pytest.mark.asyncio
 async def test_jira_sets_the_breached_due_date_at_create_and_never_moves_it_at_update() -> None:
     adapter, calls = _jira()
-    draft = tk.draft_of(_case(), TicketingSync(), now=NOW)
+    draft = tk.draft_of(_case(), TicketingSync(), now=NOW, provider="jira")
     await adapter.create(draft)
     assert _sent(calls, "post")["duedate"] == draft.due_date
     await adapter.update("ITS-9", draft)
     assert "duedate" not in _sent(calls, "put")
-    ahead = tk.draft_of(_case(sla_due_at=NOW + timedelta(days=3)), TicketingSync(), now=NOW)
+    ahead = tk.draft_of(_case(sla_due_at=NOW + timedelta(days=3)), TicketingSync(), now=NOW, provider="jira")
     calls.clear()
     await adapter.update("ITS-9", ahead)
     assert _sent(calls, "put")["duedate"] == ahead.due_date
@@ -133,7 +137,7 @@ async def test_jira_sets_the_breached_due_date_at_create_and_never_moves_it_at_u
 
 @pytest.mark.asyncio
 async def test_servicenow_sets_the_breached_due_date_at_create_and_never_moves_it_at_update() -> None:
-    adapter = tk.ServiceNowAdapter("https://sn.example", {}, "incident")
+    adapter = sn_tk.ServiceNowAdapter("https://sn.example", {}, "incident")
     draft = tk.draft_of(_case(), TicketingSync(), provider="servicenow", now=NOW)
     assert adapter._body(draft)["due_date"] == f"{draft.due_date} 23:59:59"
     sent: list[dict[str, Any]] = []
