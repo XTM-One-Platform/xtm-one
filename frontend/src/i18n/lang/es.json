@@ -25262,6 +25262,7 @@
   "A check by {source} failed without naming which asset is exposed": "Una comprobación de {source} falló sin nombrar el activo expuesto",
   "A check by {source} found it not exposed": "Una comprobación de {source} lo encontró no expuesto",
   "A check by {source} no longer finds the exposure": "Una comprobación de {source} ya no encuentra la exposición",
+  "A check by {source} no longer found the exposure on {date}. The inventory reads {running}, and no date says which is newer: not proven fixed": "Una comprobación de {source} ya no encontró la exposición el {date}. El inventario lee {running}, y ninguna fecha indica cuál de las dos lecturas es más reciente: corrección no probada",
   "A check by {source} proved a mitigation, not the permanent fix": "Una comprobación de {source} demostró una mitigación, no la corrección definitiva",
   "A check by {source} proved the exposure": "Una comprobación de {source} demostró la exposición",
   "A test by {source} failed on this asset": "Una prueba de {source} falló en este activo",
