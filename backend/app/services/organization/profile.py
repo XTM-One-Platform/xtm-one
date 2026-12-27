@@ -1425,8 +1425,14 @@ def contract_fields() -> tuple[tuple[str, str], ...]:
     return CONTRACT_FIELDS
 
 
+#: The contract fields whose empty value is a choice, not a gap (#6843): with no escalation
+#: threshold a remediation is "decided by policy" (``ctem_remediation_decision.decide``).
+OPTIONAL_FIELDS: frozenset[str] = frozenset({"risk_appetite.approval_threshold"})
+
+
 def reported_fields() -> tuple[tuple[str, str], ...]:
-    """The contract fields a missing value is reported for: :func:`contract_fields` without the domain categories.
+    """The contract fields a missing value is reported for: :func:`contract_fields` without the domain categories
+    and the optional settings (:data:`OPTIONAL_FIELDS`).
 
     The one registry of what "not filled" means (#5929): the inventory and CTEM
     categories (``categories.DOMAIN_CATEGORIES``: ``software`` among them) live in
@@ -1437,7 +1443,7 @@ def reported_fields() -> tuple[tuple[str, str], ...]:
     """
     from app.services.organization.categories import DOMAIN_CATEGORIES
 
-    return tuple(field for field in contract_fields() if field[0] not in DOMAIN_CATEGORIES)
+    return tuple(field for field in contract_fields() if field[0] not in DOMAIN_CATEGORIES | OPTIONAL_FIELDS)
 
 
 def missing_fields(profile: OrganizationProfile) -> list[str]:
@@ -1931,10 +1937,8 @@ async def software_count(db: AsyncSession, row: OrganizationProfileRecord | None
     return await asyncio.to_thread(software_store.entry_count, keys)
 
 
-async def context_missing_fields(
-    db: AsyncSession, organization_id: uuid.UUID | None = None
-) -> tuple[OrganizationProfileRecord | None, list[str]]:
-    """``(latest version, the context fields the CTEM posture reads that are empty)`` (#3164).
+async def context_missing_fields(db: AsyncSession, organization_id: uuid.UUID | None = None) -> list[str]:
+    """The context fields the CTEM posture reads that are empty (#3164).
 
     :func:`missing_fields` plus ``software`` when the organization has none: the
     posture's stages read the software inventory (``ctem_context_scoring``), which
@@ -1942,27 +1946,28 @@ async def context_missing_fields(
     Read without building the profile: the PIR fields are overlaid as
     :func:`hydrated_profile` does, and the software is held when the profile
     carries a row or a Software entity with a product exists (what
-    ``organization_software_store.matcher_entries`` keeps). ``(None, [])``
-    when no version is saved.
+    ``organization_software_store.matcher_entries`` keeps). With no version
+    saved the profile is empty, and the inventory and the PIRs, which are
+    stored apart, still count (#6843): an asset or software sync saves none.
     """
     from app.models.organization_asset import OrganizationSoftware
     from app.services.organization.pirs import overlay_profile
+    from app.services.organizations import primary_organization_id
 
     row = await current_version(db, organization_id)
-    if row is None:
-        return None, []
     profile = await overlay_profile(db, parse_profile(profile_json(row)))
     missing = missing_fields(profile)
     if profile.software:
-        return row, missing
+        return missing
     held = None
-    if row.organization_id is not None:
+    owner_id = row.organization_id if row is not None else organization_id or await primary_organization_id(db)
+    if owner_id is not None:
         soft = OrganizationSoftware
         held = (
             await db.execute(
                 select(soft.id)
                 .where(
-                    soft.organization_id == row.organization_id,
+                    soft.organization_id == owner_id,
                     func.length(func.trim(func.coalesce(soft.product, ""))) > 0,
                 )
                 .limit(1)
@@ -1970,7 +1975,7 @@ async def context_missing_fields(
         ).first()
     if held is None:
         missing = [path for path, _label in CONTRACT_FIELDS if path in {*missing, "software"}]
-    return row, missing
+    return missing
 
 
 #: #6299: the store's software entries in use, by (product, vendor, cpe, version), shared by every profile that

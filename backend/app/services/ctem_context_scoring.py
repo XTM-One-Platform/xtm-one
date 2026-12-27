@@ -4,15 +4,18 @@
 
 The quantitative score of a stage (``ctem_scoring.score_stage``) reads the
 connected modules' metrics alone. The qualitative score says how far that
-score holds for THIS organization, from the organization context saved in
-Settings (``services/organization/profile.py``, the only source of company
-context). Pure: no I/O, so the endpoint applies it to a cached payload too.
+score holds for THIS organization, from the organization context
+(``services/organization/profile.py``: the profile of Settings, the inventory
+and the intelligence policy of CTEM; the only source of company context).
+Pure: no I/O, so the endpoint applies it to a cached payload too.
 
 Formula (documented in the PR and pinned by ``tests/test_ctem_context_scoring.py``):
 
 1. Each stage reads a set of context fields (``STAGE_CONTEXT_FIELDS``): the
    ones an analyst needs to judge that stage for the organization. The stage's
-   context coverage ``C`` is the share of them the profile fills (0 to 1).
+   context coverage ``C`` is the share of them that is filled (0 to 1). An
+   optional setting is never one of them (#6843): no escalation threshold
+   means "decided by policy" (``ctem_remediation_decision.decide``).
 2. The stage's evidence score ``E`` is its quantitative score ``Q``, except
    for Prioritization when the software narrowed the known-exploited count
    (``kev_tailored_count``): ``E = (Q + T) / 2`` with
@@ -20,13 +23,19 @@ Formula (documented in the PR and pinned by ``tests/test_ctem_context_scoring.py
    software the organization runs costs 20 points).
 3. ``qualitative = round(E * (0.4 + 0.6 * C))``: a stage judged with none of
    its context keeps 40% of its evidence, one judged with all of it keeps all.
-   No profile saved, or ``C == 0``: no qualitative score (the page asks for
-   the context instead of printing a number nobody grounded).
+   ``C == 0`` or an unreadable context: no qualitative score (never a number
+   nobody grounded).
 4. The composite qualitative posture is the weighted average of the stages
    that have one, with the same per-vertical weights as the quantitative one.
 
-``context.state`` is ``missing`` (no profile saved), ``partial`` (a field the
-stages read is empty, named in ``missing_fields``) or ``complete``.
+``context.state`` is ``missing`` (every field the stages read is empty),
+``partial`` (some are, named in ``missing_fields``), ``complete``, or
+``unknown`` (the context could not be read: nothing is claimed missing).
+
+``context.gaps`` are the missing fields worth asking an administrator for
+(#6843): a stage that reads the field has a measured score, so filling it
+changes something, and its source is there (``FIELD_PRODUCT``: the PIRs come
+from OpenCTI). Each stage carries its own in ``context_gaps``.
 """
 
 from __future__ import annotations
@@ -42,10 +51,13 @@ STAGE_CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "discovery": ("pir_ids", "sector", "regions"),
     "prioritization": ("software", "primary_assets", "pir_ids"),
     "validation": ("primary_assets", "software"),
-    "remediation": ("primary_assets", "risk_appetite.approval_threshold"),
+    "remediation": ("primary_assets",),
 }
 
-#: Every field a stage reads, in contract order, for the "partial" notice.
+#: The product a field is chosen from: not connected, nobody can fill the field, so it is never asked for.
+FIELD_PRODUCT: dict[str, str] = {"pir_ids": "opencti"}
+
+#: Every field a stage reads, in stage order.
 CONTEXT_FIELDS: tuple[str, ...] = tuple(
     dict.fromkeys(field for fields in STAGE_CONTEXT_FIELDS.values() for field in fields)
 )
@@ -88,41 +100,60 @@ def qualitative_stage_score(
     return round(evidence * (CONTEXT_FLOOR + (1 - CONTEXT_FLOOR) * coverage))
 
 
-def context_state(has_profile: bool, missing: set[str]) -> dict[str, Any]:
-    """``{state, missing_fields}``: missing, partial (fields named) or complete."""
-    if not has_profile:
-        return {"state": "missing", "missing_fields": list(CONTEXT_FIELDS)}
+def context_state(missing: set[str] | None) -> dict[str, Any]:
+    """``{state, missing_fields}``: missing, partial (fields named), complete, or unknown (*missing* unread)."""
+    if missing is None:
+        return {"state": "unknown", "missing_fields": []}
     empty = [field for field in CONTEXT_FIELDS if field in missing]
+    if len(empty) == len(CONTEXT_FIELDS):
+        return {"state": "missing", "missing_fields": empty}
     return {"state": "partial" if empty else "complete", "missing_fields": empty}
 
 
-def with_context_scores(payload: dict[str, Any], *, has_profile: bool, missing_fields: list[str]) -> dict[str, Any]:
+def _askable(field: str, products: dict[str, Any]) -> bool:
+    """Whether somebody can fill *field*: the product it is chosen from, if any, is connected."""
+    product = FIELD_PRODUCT.get(field)
+    return product is None or bool((products.get(product) or {}).get("present"))
+
+
+def with_context_scores(
+    payload: dict[str, Any], *, missing_fields: list[str] | None, inventory_fed: bool = False
+) -> dict[str, Any]:
     """A copy of a posture payload with the qualitative scores and the context state.
 
     Adds ``qualitative_score``, ``qualitative_band`` and ``context`` to the
-    payload and ``qualitative_score``, ``qualitative_band`` and
-    ``context_missing`` (the empty fields that stage reads) to each stage. The
-    quantitative fields are never changed.
+    payload and ``qualitative_score``, ``qualitative_band``,
+    ``context_missing`` (the empty fields that stage reads) and
+    ``context_gaps`` (those worth asking for) to each stage. The quantitative
+    fields are never changed. *missing_fields* ``None``: the context could not
+    be read. *inventory_fed*: a source fills the inventory, so the page of an
+    empty software list is the list itself, not the sources.
     """
-    missing = set(missing_fields) if has_profile else set(CONTEXT_FIELDS)
+    missing = set(missing_fields or ())
+    products = payload.get("products") or {}
     headline = payload.get("headline") or {}
     weights = payload.get("weights") or {}
     stages: list[dict[str, Any]] = []
+    asked: set[str] = set()
     weighted = 0.0
     total = 0.0
     for stage in payload.get("stages") or []:
         key = stage.get("key", "")
         score = (
             qualitative_stage_score(key, stage.get("score"), missing, headline.get("kev_tailored_count"))
-            if has_profile
+            if missing_fields is not None
             else None
         )
+        empty = [f for f in STAGE_CONTEXT_FIELDS.get(key, ()) if f in missing]
+        gaps = [f for f in empty if _askable(f, products)] if stage.get("score") is not None else []
+        asked.update(gaps)
         stages.append(
             {
                 **stage,
                 "qualitative_score": score,
                 "qualitative_band": band(score),
-                "context_missing": [f for f in STAGE_CONTEXT_FIELDS.get(key, ()) if f in missing],
+                "context_missing": empty,
+                "context_gaps": gaps,
             }
         )
         weight = weights.get(key)
@@ -135,5 +166,9 @@ def with_context_scores(payload: dict[str, Any], *, has_profile: bool, missing_f
         "stages": stages,
         "qualitative_score": composite,
         "qualitative_band": band(composite),
-        "context": context_state(has_profile, missing),
+        "context": {
+            **context_state(None if missing_fields is None else missing),
+            "gaps": [field for field in CONTEXT_FIELDS if field in asked],
+            "inventory_fed": inventory_fed,
+        },
     }

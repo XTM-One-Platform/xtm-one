@@ -52,6 +52,8 @@ function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>;
 }
 
+const CONTEXT = { state: "partial" as const, missing_fields: ["software"], gaps: ["software"], inventory_fed: false };
+
 function card(props: Partial<Parameters<typeof StatsCoverageCard>[0]> = {}) {
   const onConnect = vi.fn();
   renderWithProviders(
@@ -143,17 +145,17 @@ describe("StatsCoverageCard", () => {
     expect(screen.queryByText("Trend after 2 recorded days")).toBeNull();
   });
 
-  it("says when the figures are module-wide, with the setup call to action for an administrator", () => {
-    card({ generic: true });
+  it("says when the figures are module-wide, with the link that fills the gap for an administrator", () => {
+    card({ generic: true, context: CONTEXT });
     expect(screen.getByText("These figures are module-wide")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Set up organization context" }).getAttribute("href")).toBe("/settings/organization?setup=1");
+    expect(screen.getByRole("link", { name: "Connect an inventory source" }).getAttribute("href")).toBe("/ctem/inventory/sources");
   });
 
   it("words the notice for a reader who cannot set the context", () => {
     ctx.isAdmin = false;
-    card({ generic: true });
-    expect(screen.getByTestId("ctem-stats-generic")).toHaveTextContent("An administrator can set up");
-    expect(screen.queryByRole("link", { name: /organization context/ })).toBeNull();
+    card({ generic: true, context: CONTEXT });
+    expect(screen.getByTestId("ctem-stats-generic")).toHaveTextContent("not only those of your software");
+    expect(screen.queryByRole("link", { name: "Connect an inventory source" })).toBeNull();
   });
 
   it("shows no notice when the figures are tailored", () => {

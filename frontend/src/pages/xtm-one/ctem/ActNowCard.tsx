@@ -13,7 +13,7 @@
  * #11213: each row shows its one-line why; a fact or a setup row carries Ask
  * AI, which opens the chat with the row's context in the composer (never sent
  * on its own); when the module facts are not tailored to the organization the
- * card says so, with the way to the organization context; no "All work" link,
+ * card says so, with the link that fills the gap; no "All work" link,
  * since no page lists these rows.
  *
  * #11547 slice S2d (design note dev-docs/ctem-stage-viz.md section 4, row
@@ -47,6 +47,7 @@ import { CRITICALITY_LABELS } from "@/lib/organization-profile";
 import { useNow } from "@/hooks/useTick";
 import { CaseUrgencyChip, slaCountdown, slaSentence } from "./case-loop";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
+import type { CtemContextState } from "@/types";
 import { GenericContextNotice } from "./GenericContextNotice";
 import { RecommendedActionsEmpty } from "./RecommendedActionsEmpty";
 import {
@@ -68,6 +69,8 @@ export interface ActNowCardProps {
   /** The posture or a stage assessment behind the rows is being rebuilt: the
    *  header spins and says so until the fresh rows land (#12183). */
   refreshing?: boolean;
+  /** The posture's organization context, for the generic notice's link (administrators). */
+  context?: CtemContextState | null;
 }
 
 /** Whether a one-line text node is cut by its box, kept current on resize.
@@ -231,7 +234,7 @@ function AskAiButton({
   );
 }
 
-export function ActNowCard({ rows, briefingActions = [], aiLockReason, onContentHeight, refreshing = false }: ActNowCardProps) {
+export function ActNowCard({ rows, briefingActions = [], aiLockReason, onContentHeight, refreshing = false, context }: ActNowCardProps) {
   const { t_i18n, intl } = useFormatter();
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
@@ -353,8 +356,9 @@ export function ActNowCard({ rows, briefingActions = [], aiLockReason, onContent
         {generic && (
           <GenericContextNotice
             title={t_i18n("These actions are generic")}
-            adminText={t_i18n("They come from module-wide figures, not from your organization context. Set it up to get actions tailored to you.")}
-            readerText={t_i18n("They come from module-wide figures, not from your organization context. An administrator can set it up to get actions tailored to you.")}
+            text={t_i18n("They come from module-wide figures, not from your organization context.")}
+            context={context}
+            field="software"
             testId="ctem-act-now-generic"
           />
         )}

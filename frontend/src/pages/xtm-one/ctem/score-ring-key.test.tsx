@@ -12,9 +12,6 @@ import { renderWithProviders } from "@/testing/providers";
 import { ScoreRingKey, signedDelta } from "./ctem-viz";
 import { TopRiskTile } from "./TopRiskTile";
 
-const auth = vi.hoisted(() => ({ isAdmin: true }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: auth.isAdmin }) }));
-
 function key(props: Partial<Parameters<typeof ScoreRingKey>[0]> = {}) {
   return renderWithProviders(
     <MemoryRouter>
@@ -51,19 +48,11 @@ describe("ScoreRingKey", () => {
     expect(screen.getByRole("button", { name: "Qualitative: definition" })).toBeTruthy();
   });
 
-  it("asks an administrator for the organization context instead of a qualitative number", () => {
-    auth.isAdmin = true;
+  it("says there is no organization context instead of a qualitative number: the page notice asks for it (#6843)", () => {
     key({ qualitative: { score: null, band: "unknown" }, contextMissing: true });
     expect(screen.queryByTestId("ctem-score-qualitative-score")).toBeNull();
-    expect(screen.getByRole("link", { name: "Set up organization context" }).getAttribute("href")).toBe("/settings/organization?setup=1");
-  });
-
-  it("tells a reader who cannot set it up that there is no organization context, with no link", () => {
-    auth.isAdmin = false;
-    key({ qualitative: { score: null, band: "unknown" }, contextMissing: true });
-    expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByText("No organization context")).toBeTruthy();
-    auth.isAdmin = true;
+    expect(screen.queryByRole("link")).toBeNull();
   });
 });
 

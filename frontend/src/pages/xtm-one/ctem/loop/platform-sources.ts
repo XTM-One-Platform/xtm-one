@@ -12,6 +12,7 @@ import type {
   CtemPlatformSourceStatus,
   CtemSignalPathSource,
 } from "@/hooks/api/useCtemSignalsApi";
+import { FIELD_LABELS } from "@/lib/organization-profile";
 
 /** The `provider:kind` sources XTM One provisions on enable (`ctem_platform_sources.PROVISIONED`). */
 const PROVISIONED_SOURCES: ReadonlySet<string> = new Set(["openaev:listener", "opencti:listener", "opencti:pir_playbook"]);
@@ -45,7 +46,7 @@ export const PLATFORM_SOURCE_REASON = {
   no_webhook_secret: "The integration has no webhook secret. Set one on the integration so XTM One can authenticate its deliveries.",
   no_token: "No token could be read for the integration as the run-as user.",
   integration_not_found: "The integration no longer exists.",
-  organization_context_missing: "Fill {fields} in Settings > Organization: the source is not provisioned without them.",
+  organization_context_missing: "The organization context has no {fields}: the source is not provisioned without it.",
   objects_not_removed: "The objects could not be removed from the source platform. The next check tries again: {detail}",
   not_provisioned_yet: "Not provisioned yet. The next check provisions it.",
   provider_error: "The source platform refused: {detail}",
@@ -62,7 +63,7 @@ export const PLATFORM_SOURCE_FIX = {
   no_webhook_secret: "Set a webhook secret on the integration.",
   no_token: "Authorize the integration again as the run-as user.",
   integration_not_found: "Turn the source on again on an existing integration.",
-  organization_context_missing: "Fill the missing fields in Settings > Organization.",
+  organization_context_missing: "Fill the missing fields of the organization context.",
   objects_not_removed: "The next check removes them again; remove them by hand in the source platform if it keeps failing.",
   not_provisioned_yet: "Wait for the next check, or turn the source off and on again.",
   provider_error: "Check the integration's connection and the run-as user's rights in the source platform.",
@@ -92,17 +93,27 @@ export function platformSourceFixRoute(source: { fix_route?: string | null }): s
   return route.startsWith("/") && route !== SIGNALS_PAGE ? route : null;
 }
 
+/** The contract paths of a reason ("pir_ids, sector") by their form labels; a path with none stays as sent. */
+function fieldNames(paths: string, t_i18n: Translate): string {
+  const labels = FIELD_LABELS as Record<string, string>;
+  return paths
+    .split(", ")
+    .map((path) => (labels[path] ? t_i18n(labels[path]) : path))
+    .join(", ");
+}
+
 /** A reason in the reader's language; `null` when there is none. */
 export function platformSourceReason(
   source: Pick<CtemPlatformSource, "reason_code" | "reason_params">,
   t_i18n: Translate,
 ): string | null {
   if (!source.reason_code) return null;
+  const params = source.reason_params ?? {};
   return t_i18n(PLATFORM_SOURCE_REASON[source.reason_code] ?? PLATFORM_SOURCE_REASON.provider_error, {
     provider: "",
-    fields: "",
     detail: "",
-    ...(source.reason_params ?? {}),
+    ...params,
+    fields: fieldNames(params.fields ?? "", t_i18n),
   });
 }
 
