@@ -127,7 +127,7 @@ async def test_the_bearer_comes_from_a_delegated_or_an_app_credential(
     monkeypatch: pytest.MonkeyPatch, stored: str, expected: str
 ) -> None:
     from app.integrations.providers import defender as mde_provider
-    from app.services import integration_tools
+    from app.integrations.providers import entra_delegated_tokens
 
     asked: list[tuple[str, str]] = []
 
@@ -139,7 +139,7 @@ async def test_the_bearer_comes_from_a_delegated_or_an_app_credential(
         asked.append(("app", scope))
         return "bearer-app"
 
-    monkeypatch.setattr(integration_tools, "_acquire_azure_delegated_token", _delegated)
+    monkeypatch.setattr(entra_delegated_tokens, "acquire_delegated_token", _delegated)
     monkeypatch.setattr(mde_provider, "_get_token", _app)
     monkeypatch.setattr(mde_provider, "_parse_token", lambda _t: ("tenant", "client", "secret"))
     bearer, reason = await microsoft.mde_token(stored, INTEGRATION)

@@ -38,14 +38,14 @@ def _record_on_connect(integration: Integration, answer: Any) -> None:
     record_installations_seen_on_connect(integration, answer)
 
 
-async def _list_organizations(token: str) -> list[dict]:
+async def _list_organizations(token: str) -> list[dict[str, Any]]:
     """The accounts the token acts on."""
     from app.integrations.providers.github import GITHUB_API
 
     headers = bearer_auth_headers(token)
     # List GitHub organizations the authenticated user belongs to,
     # plus the user's own account (for personal repos).
-    elements: list[dict] = []
+    elements: list[dict[str, Any]] = []
     gh_headers = {**headers, "Accept": "application/vnd.github+json"}
     async with egress_client(timeout=20) as client:
         # List user's installations (GitHub App orgs)
@@ -116,14 +116,14 @@ async def _list_organizations(token: str) -> list[dict]:
     return elements
 
 
-async def _list_private_repositories(token: str) -> list[dict]:
+async def _list_private_repositories(token: str) -> list[dict[str, Any]]:
     """The private repositories the token reads."""
     from app.integrations.providers.github import GITHUB_API
 
     headers = bearer_auth_headers(token)
     # List PRIVATE repos only — public repos are always accessible and
     # can be added manually by typing the owner/name in the UI.
-    elements: list[dict] = []
+    elements: list[dict[str, Any]] = []
     gh_headers = {**headers, "Accept": "application/vnd.github+json"}
     page = 1
     async with egress_client(timeout=30) as client:

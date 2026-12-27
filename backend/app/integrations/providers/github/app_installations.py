@@ -135,7 +135,7 @@ async def handle_app_install(
             .order_by(Integration.created_at.desc())
         )
         any_gh = result.scalars().first()
-        if any_gh:
+        if any_gh and any_gh.client_id_enc:
             client_id = decrypt_value(any_gh.client_id_enc)
             client_secret = await reveal_field(any_gh, "client_secret_enc") or ""
 
@@ -227,7 +227,7 @@ def _github_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
 
 
-async def _before(deadline: float, call: Awaitable):
+async def _before[AnswerT](deadline: float, call: Awaitable[AnswerT]) -> AnswerT | None:
     """*call*'s answer, or None once *deadline* (``time.monotonic``) has passed."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -274,7 +274,8 @@ async def _installation_seen_by(token: str, installation_id: str) -> dict[str, s
                     return None
                 for inst in entries:
                     if isinstance(inst, dict) and str(inst.get("id")) == str(installation_id):
-                        acct = inst.get("account") if isinstance(inst.get("account"), dict) else {}
+                        account = inst.get("account")
+                        acct = account if isinstance(account, dict) else {}
                         return {
                             "id": installation_id,
                             "account_login": acct.get("login", ""),
@@ -308,7 +309,8 @@ async def _installations_seen(token: str) -> list[dict[str, str]] | None:
                     inst_id = inst.get("id") if isinstance(inst, dict) else None
                     if isinstance(inst_id, bool) or not _GITHUB_INSTALLATION_ID.fullmatch(str(inst_id)):
                         continue
-                    acct = inst.get("account") if isinstance(inst.get("account"), dict) else {}
+                    account = inst.get("account")
+                    acct = account if isinstance(account, dict) else {}
                     seen.append(
                         {
                             "id": str(inst_id),
@@ -465,7 +467,7 @@ async def _installer_integrations(
         if not _may_record_on(integration, client_id):
             continue
         token = _decrypt_or_none(integration.access_token_enc)
-        if token:
+        if token and integration.access_token_enc:
             candidates.append((integration, token, integration.access_token_enc))
     if len(candidates) > _INSTALL_PROOF_MAX_CANDIDATES:
         logger.warning(
@@ -587,7 +589,7 @@ async def _record_after_token_change(
     candidates: list[tuple[Integration, str, str]] = []
     for integration in token_changed:
         token = _decrypt_or_none(integration.access_token_enc)
-        if token:
+        if token and integration.access_token_enc:
             candidates.append((integration, token, integration.access_token_enc))
         else:
             logger.info(

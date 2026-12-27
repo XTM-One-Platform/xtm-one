@@ -99,16 +99,16 @@ async def acquire_sharepoint_token(integration_id: str, host: str) -> str | None
         redis = await redis_client()
         cached = await redis.get(cache_key)
         if cached:
-            return cached.decode() if isinstance(cached, bytes) else cached
+            return str(cached.decode() if isinstance(cached, bytes) else cached)
     except Exception:
         redis = None
 
-    client_id = decrypt_value(integ.client_id_enc)  # type: ignore[arg-type]  # guarded by caller
+    client_id = decrypt_value(integ.client_id_enc)
     try:
         client_secret = (await reveal_field(integration_of(integ), "client_secret_enc")) or ""
     except SecretUnavailableError:
         return None
-    refresh_token = decrypt_value(integ.refresh_token_enc)  # type: ignore[arg-type]  # guarded by caller
+    refresh_token = decrypt_value(integ.refresh_token_enc)
 
     tenant_id = ""
     if integ.extra_config_enc:
@@ -161,7 +161,7 @@ async def acquire_sharepoint_token(integration_id: str, host: str) -> str | None
         )
         return None
 
-    access = tokens.get("access_token")
+    access: str | None = tokens.get("access_token")
     if not access:
         return None
     # Rotate the stored refresh token if Azure AD issued a new one.
@@ -248,16 +248,16 @@ async def acquire_delegated_token(integration_id: str, scope: str) -> str | None
         redis = await redis_client()
         cached = await redis.get(cache_key)
         if cached:
-            return cached.decode() if isinstance(cached, bytes) else cached
+            return str(cached.decode() if isinstance(cached, bytes) else cached)
     except Exception:
         redis = None
 
-    client_id = decrypt_value(integ.client_id_enc)  # type: ignore[arg-type]  # guarded by caller
+    client_id = decrypt_value(integ.client_id_enc)
     try:
         client_secret = (await reveal_field(integration_of(integ), "client_secret_enc")) or ""
     except SecretUnavailableError:
         return None
-    refresh_token = decrypt_value(integ.refresh_token_enc)  # type: ignore[arg-type]  # guarded by caller
+    refresh_token = decrypt_value(integ.refresh_token_enc)
 
     tenant_id = ""
     if integ.extra_config_enc:
@@ -326,7 +326,7 @@ async def acquire_delegated_token(integration_id: str, scope: str) -> str | None
         )
         return None
 
-    access = tokens.get("access_token")
+    access: str | None = tokens.get("access_token")
     if not access:
         return None
     # Rotate the stored refresh token if Azure AD issued a new one.

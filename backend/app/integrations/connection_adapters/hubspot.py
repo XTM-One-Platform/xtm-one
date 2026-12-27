@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
@@ -28,14 +29,14 @@ STANDARD_OBJECT_TYPES: list[tuple[str, str]] = [
 ]
 
 
-async def _list_object_types(token: str) -> list[dict]:
+async def _list_object_types(token: str) -> list[dict[str, Any]]:
     """The CRM object types, custom ones included when the token reads them."""
     headers = bearer_auth_headers(token)
     # Standard CRM objects are a fixed set; custom objects are fetched
     # best-effort from the CRM schema API (requires the
     # ``crm.schemas.custom.read`` scope — degrade gracefully to the
     # standard list when the call is unavailable or unauthorized).
-    elements: list[dict] = [
+    elements: list[dict[str, Any]] = [
         {
             "id": obj_id,
             "name": label,
@@ -82,4 +83,14 @@ async def _list_object_types(token: str) -> list[dict]:
     return elements
 
 
-ADAPTER = ConnectionAdapter(element_listers={"crm_object_type": _list_object_types})
+def _webhook_secret(extra: dict[str, Any]) -> Any:
+    """The app's client secret first."""
+    from app.api.v1.webhooks import hubspot_webhook_secret
+
+    return hubspot_webhook_secret(extra)
+
+
+ADAPTER = ConnectionAdapter(
+    webhook_secret=_webhook_secret,
+    element_listers={"crm_object_type": _list_object_types},
+)

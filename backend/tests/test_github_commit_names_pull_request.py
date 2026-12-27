@@ -18,7 +18,7 @@ import pytest
 
 import app.services.work_item as wi_service
 from app.integrations.providers.github import build_tools
-from app.services.integration_tools import _make_record_push_fn
+from app.integrations.tool_build_adapters.github import _make_record_push_fn
 from app.services.work_item_pull_requests import bind_pull_request
 
 
