@@ -2122,7 +2122,7 @@ async def resolve_search_credentials(db: AsyncSession, *, user_id: object = None
     """
     from app.llm.provider_access import usable_provider_configs
     from app.services.vault import SecretUnavailableError, reveal_field
-    from app.services.web_search import SEARCH_PROVIDERS
+    from app.services.web_search_providers import SEARCH_PROVIDERS
 
     configs = await usable_provider_configs(db, user_id, SEARCH_PROVIDERS)
     unavailable: SecretUnavailableError | None = None

@@ -60,6 +60,10 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/openrouter_llm_provider.py",
         "services/ovhcloud_ai_endpoints_llm_provider.py",
     ),
+    "adapter: one model provider's web search, reached through web_search_providers.SEARCH_APIS": (
+        "services/web_search_providers/anthropic.py",
+        "services/web_search_providers/openai.py",
+    ),
     "adapter: one vendor's identity for an agent account, reached through agent_accounts.providers": (
         "services/agent_accounts/providers/google_gmail.py",
         "services/agent_accounts/providers/microsoft_graph.py",
@@ -169,6 +173,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/organization/opencti_pirs.py",
     ),
     "adapter: a published file format or standard": (
+        "api/v1/llm_proxy_messages.py",
         "integrations/word_comments.py",
         "services/flow_import_n8n.py",
         "services/openapi_import/*.py",
@@ -286,6 +291,10 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
     "services/token_refresh.py": frozenset({"_JSON_REFRESH_PROVIDERS"}),
     # The poller and the webhook provisioning of each provider.
     "services/event_poller.py": frozenset({"POLL_INTERVALS", "_poll_provider"}),
+    # What a request to each model family may carry, by the prefix of its model
+    # ids: a gateway serves a family under any provider's name, so the rule
+    # belongs to the model and not to one adapter.
+    "llm/model_capabilities.py": frozenset({"MODEL_PARAMETER_RULES"}),
     # The routes of each adapter, mounted by the composition root.
     "main.py": frozenset({"application.include_router"}),
     # The tools each suite product may call over MCP: allow lists, a security boundary.
@@ -314,6 +323,15 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "core/queue.py": frozenset({"sentinel"}),
     "core/redis.py": frozenset({"sentinel"}),
     "core/worker_process.py": frozenset({"sentinel"}),
+    # Two published formats many servers speak, by the name each is known under;
+    # not the provider that wrote them.
+    "llm/decisions.py": frozenset({"openai_decisions"}),
+    "llm/openai_compat.py": frozenset({"openai_compat"}),
+    # The only host the model list may be read from: the server fetches what an
+    # administrator typed, a security boundary.
+    "llm/model_catalog.py": frozenset({"github.com", "www.github.com"}),
+    # The Python package sandboxed code may not import (the cloud SDKs): a security boundary.
+    "services/_sandbox_utils.py": frozenset({"google"}),
     # The voice called Nova; not the Nova rule engine.
     "llm/speech.py": frozenset({"nova"}),
     "services/video_studio/voice.py": frozenset({"nova"}),

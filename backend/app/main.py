@@ -118,6 +118,7 @@ from app.api.v1 import (
     knowledge_bases,
     learning,
     llm_proxy,
+    llm_proxy_messages,
     lmstudio,
     login_history,
     mcp_endpoint,
@@ -4689,6 +4690,7 @@ application.include_router(auth_sso.router, prefix="/api/auth", tags=["sso"])
 # --- OpenAI-compatible LLM proxy (authenticated with user API keys) ---
 if settings.is_copilot_like:
     application.include_router(llm_proxy.router, prefix="/v1", tags=["llm-proxy"])
+    application.include_router(llm_proxy_messages.router, prefix="/v1", tags=["llm-proxy"])
 
 # --- MCP Agent Endpoint (expose agents as MCP tools) ---
 application.include_router(mcp_endpoint.router, prefix="/mcp", tags=["mcp-endpoint"])

@@ -88,7 +88,7 @@ def test_proxy_anthropic_messages_releases_before_nonstreaming_post():
     """The non-streaming /v1/messages pass-through (Claude Code with
     stream=false) posts to Anthropic synchronously; the request connection
     must be released first."""
-    from app.api.v1.llm_proxy import proxy_anthropic_messages
+    from app.api.v1.llm_proxy_messages import proxy_anthropic_messages
 
     source = _source(proxy_anthropic_messages)
     post_pos = source.find("client.post(url, headers=headers, content=body)")

@@ -225,7 +225,8 @@ def test_chat_routes_still_enforce_chat_availability_gate():
 
     * ``chat.py``         — REST POST /conversations + WebSocket close 4003
     * ``platform.py``     — platform-chat sessions + messages
-    * ``llm_proxy.py``    — OpenAI-compatible /chat/completions, /messages
+    * ``llm_proxy.py``    — OpenAI-compatible /chat/completions, and the gate
+                            /messages (``llm_proxy_messages.py``) awaits
                             (inline ``is_chat_enabled``, not Depends)
     * ``mcp_endpoint.py`` — /mcp/user + /mcp/global
     * ``public_chat.py``  — public widget non-streaming + streaming
@@ -279,6 +280,18 @@ def test_chat_routes_still_enforce_chat_availability_gate():
             f"endpoint / public widget), or update the router list "
             f"in this test."
         )
+
+
+def test_the_messages_pass_through_asks_the_proxy_gate_before_it_forwards() -> None:
+    """``/v1/messages`` lives in its own module: it must still refuse as ``/v1/chat/completions`` does."""
+    import inspect
+
+    from app.api.v1 import llm_proxy, llm_proxy_messages
+
+    assert vars(llm_proxy_messages)["_refuse_unless_chat_enabled"] is llm_proxy._refuse_unless_chat_enabled
+    source = inspect.getsource(llm_proxy_messages.proxy_anthropic_messages)
+    gate = source.index("await _refuse_unless_chat_enabled(db)")
+    assert source.index("await _authenticate_api_key(request, db)") < gate < source.index("_get_anthropic_config(")
 
 
 def _strip_docstrings_and_comments(source: str) -> str:

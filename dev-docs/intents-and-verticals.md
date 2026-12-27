@@ -235,7 +235,7 @@ The platform uses the catalog to know which agent to route each intent to. `is_d
 
 In `xtm_one` and `dev` platform modes, `seed_builtin_intent_bindings()` runs at startup and provisions a pre-defined set of intent × agent bindings from `BUILTIN_INTENT_BINDINGS` in `backend/app/agents/seed.py`.
 
-`BUILTIN_INTENT_BINDINGS` is **not hand-maintained** — it is generated at import time by `_build_intent_bindings()`, which walks `BUILTIN_AGENTS` and reads each agent's `supported_intents` declaration (a dict mapping intent name → priority, or per-vertical `{vertical: priority}`), plus the editing-intent cross-product from `_EDITING_INTENTS` × `_EDITING_INTENT_AGENTS`. Intent descriptions come from the `_INTENT_DESCRIPTIONS` single-source-of-truth map.
+`BUILTIN_INTENT_BINDINGS` is **not hand-maintained** — it is generated at import time by `_build_intent_bindings()`, which walks `BUILTIN_AGENTS` and reads each agent's `supported_intents` declaration (a dict mapping intent name → priority, or per-vertical `{vertical: priority}`). Intent descriptions come from the `_INTENT_DESCRIPTIONS` single-source-of-truth map.
 
 The seed is **idempotent**:
 - **Phase 1**: Removes any global binding (`user_id=null`) that is no longer in `BUILTIN_INTENT_BINDINGS`, then cleans up orphaned intents (no remaining bindings)
@@ -317,7 +317,7 @@ Built-in bindings are derived from the agents, so you add them on the agent, not
 
 4. The next startup in `xtm_one` / `dev` mode regenerates `BUILTIN_INTENT_BINDINGS` (via `_build_intent_bindings()`) and creates the intent, vertical (if needed), and binding automatically. Removing the intent from `supported_intents` lets Phase 1 of the seed clean up the old binding on the next startup.
 
-> No migration is needed for adding/removing built-in bindings — they are managed entirely at the application layer. The six shared editing intents are cross-producted onto the vertical agents via `_EDITING_INTENTS` × `_EDITING_INTENT_AGENTS`.
+> No migration is needed for adding/removing built-in bindings — they are managed entirely at the application layer. The six shared editing intents are declared by the assistant of each vertical that shows them (`test_builtin_intent_bindings_invariants.py`).
 
 ---
 

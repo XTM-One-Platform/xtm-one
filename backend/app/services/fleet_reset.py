@@ -232,7 +232,7 @@ def _binding_count(value: Any) -> int:
 
 
 async def _reset_agent(
-    db: AsyncSession, agent: Agent, spec: dict[str, Any] | None, *, apply: bool, anthropic_enabled: bool
+    db: AsyncSession, agent: Agent, spec: dict[str, Any] | None, *, apply: bool, model_providers: frozenset[str]
 ) -> tuple[bool, int]:
     """Reset *agent*'s customer layer and rewrite it from *spec*; (changed, bindings removed)."""
     from sqlalchemy.orm.attributes import flag_modified
@@ -276,7 +276,7 @@ async def _reset_agent(
     if spec is not None:
         from app.agents.seed import _resolve_llm_model
 
-        model = _resolve_llm_model(spec, anthropic_enabled=anthropic_enabled)
+        model = _resolve_llm_model(spec, model_providers=model_providers)
         if agent.llm_model != model or agent.llm_model_source != spec.get("llm_model_source"):
             changed = True
         if (agent.integration_template_bindings or []) != (spec.get("integration_template_bindings") or []):
@@ -290,7 +290,7 @@ async def _reset_agent(
         before = versioned_agent_values(agent)
         if spec is not None:
             # customer_fields is empty now: the seed writes the model and the template defaults.
-            _sync_agent_fields(agent, spec, anthropic_enabled=anthropic_enabled)
+            _sync_agent_fields(agent, spec, model_providers=model_providers)
         for attr in ("integration_bindings", "knowledge_base_ids", "skill_ids", "mcp_server_ids", "custom_tool_ids"):
             flag_modified(agent, attr)
         await record_agent_version_changes(
@@ -309,7 +309,7 @@ async def reset_builtin_fleet(
 ) -> FleetResetOutcome:
     """Put built-in *fleet* back to its factory state; on *dry_run* only count what would change."""
     from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL
-    from app.agents.seed import _is_anthropic_enabled
+    from app.agents.seed import _configured_model_providers
     from app.services.fleet_autonomy import effective_level
     from app.services.fleet_control import _fleet_automations, unset_fleet, unsettable_count
     from app.services.panic import platform_stop_open
@@ -362,11 +362,11 @@ async def reset_builtin_fleet(
     if member_settings:
         outcome.settings.append("member_settings")
     specs = _agent_specs()
-    anthropic_enabled = await _is_anthropic_enabled(db)
+    model_providers = await _configured_model_providers(db)
     agents = [a for a in [await db.get(Agent, r.agent_id) for r in home] if a is not None and a.is_builtin]
     for agent in agents:
         changed, removed = await _reset_agent(
-            db, agent, specs.get(agent.slug or ""), apply=not dry_run, anthropic_enabled=anthropic_enabled
+            db, agent, specs.get(agent.slug or ""), apply=not dry_run, model_providers=model_providers
         )
         outcome.agents += int(changed)
         outcome.bindings += removed

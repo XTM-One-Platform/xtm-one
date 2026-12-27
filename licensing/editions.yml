@@ -120,6 +120,7 @@ ee:
   - backend/app/services/user_memory*.py
   - backend/app/services/variable_resolver.py
   - backend/app/services/web_search.py
+  - backend/app/services/web_search_providers/**
   - backend/app/services/widget_*.py
   - backend/app/services/work_item.py
   - backend/app/services/workset*.py
@@ -614,6 +615,7 @@ ee:
   - backend/app/api/v1/integration_notifications.py
   - backend/app/api/v1/intents.py
   - backend/app/api/v1/llm_proxy.py
+  - backend/app/api/v1/llm_proxy_messages.py
   - backend/app/integrations/providers/openaev/autonomous.py
   - backend/app/models/agent_copy.py
   - backend/app/models/decision.py

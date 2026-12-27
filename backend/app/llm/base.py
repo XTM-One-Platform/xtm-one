@@ -42,6 +42,7 @@ from app.llm.decisions import (
     decide_choice,
 )
 from app.llm.model_limits import known_context_window
+from app.llm.provider_forms import NativeFiles, RelayForm
 from app.tools.base import ToolCall, ToolDefinition
 
 if TYPE_CHECKING:
@@ -939,7 +940,7 @@ def build_openai_messages(messages: list[ChatMessage]) -> list[dict]:
 
 async def build_openai_messages_async(
     messages: list[ChatMessage],
-    provider_key: str = "openai",
+    provider_key: str,
     *,
     context_window: int | None = None,
     file_plan: PayloadFilePlan | None = None,
@@ -2255,6 +2256,20 @@ class BaseLLMProvider(ABC):
     #: config's id (``router.provider_instance``) to read the integration through it.
     integration_fed_only: bool = False
 
+    #: The provider's name as a person reads it, where a message names it.
+    display_name: str = ""
+
+    #: The attachments the provider takes as they are (``file_resolver``).
+    native_files: NativeFiles = NativeFiles()
+
+    #: What a request in the OpenAI format keeps when another server relays it
+    #: to this provider (the AI Gateway, a compatible endpoint).
+    relay_form: RelayForm = RelayForm()
+
+    #: Whether an API key of the provider alone reaches the audio transcription
+    #: API the platform listens with (``app.llm.transcription``).
+    transcribes: bool = False
+
     #: Whether :meth:`model_retirements` can name any model (the AI Gateway).
     reports_retirements: bool = False
 
@@ -3018,6 +3033,11 @@ class BaseLLMProvider(ABC):
 
         Providers without speech return an empty list (the default).
         """
+        return []
+
+    @classmethod
+    def prebuilt_voices(cls) -> list[Any]:
+        """The voices of the provider's own models, known without asking it; none for most."""
         return []
 
     async def list_voices(self, model: str | None = None) -> list:

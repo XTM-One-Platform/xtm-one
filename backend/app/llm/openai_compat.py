@@ -47,7 +47,6 @@ from app.llm.file_resolver import carries_pdf
 from app.llm.model_capabilities import (
     EFFORT_LEVELS,
     build_openai_generation_params,
-    is_claude_model,
     lowest_effort,
     refuses_effort_none,
     refuses_effort_with_tools,
@@ -62,6 +61,7 @@ from app.llm.openai_thinking_blocks import (
     refuses_replayed_signatures,
     thought_signature_of,
 )
+from app.llm.provider_forms import IMAGES, NativeFiles, provider_known_by_name, relay_form
 from app.llm.speech import OpenAISpeechMixin
 from app.llm.video import OpenAIVideosMixin
 from app.tools.artifact_stream import report_tool_call_delta, tool_call_deltas_wanted
@@ -757,25 +757,14 @@ def openai_function_tools(
     tools: list[ToolDefinition] | None, model: str | None, *, upstream: str | None = None
 ) -> list[dict] | None:
     """*tools* as OpenAI function tools. Routes like the gateway pass the schema
-    through, so when Anthropic or Gemini serves the model (*upstream*, else Anthropic
-    for a Claude name) they take that provider's own wire form: Claude rejects
-    top-level ``allOf``/``anyOf``/``oneOf`` and duplicate names, Gemini type unions,
-    empty enums and most JSON Schema keys."""
+    through, so they take the wire form the provider serving the model declares
+    (*upstream*, else the one the model's name says: ``RelayForm.wire_tools``):
+    Claude rejects top-level ``allOf``/``anyOf``/``oneOf`` and duplicate names,
+    Gemini type unions, empty enums and most JSON Schema keys."""
     if not tools:
         return None
-    if upstream is None and is_claude_model(model):
-        upstream = "anthropic"
-    # Lazy imports: base.py imports this module, both providers import base.py.
-    if upstream == "anthropic":
-        from app.llm.anthropic_provider import _wire_tools
-
-        wire = [(w["name"], w["description"], w["input_schema"]) for w in _wire_tools(tools)]
-    elif upstream == "gemini":
-        from app.llm.gemini_provider import gemini_wire_tools
-
-        wire = gemini_wire_tools(tools)
-    else:
-        wire = [(t.name, t.description, t.input_schema) for t in tools]
+    wire_tools = relay_form(provider_known_by_name(model) if upstream is None else upstream).wire_tools
+    wire = wire_tools(tools) if wire_tools else [(t.name, t.description, t.input_schema) for t in tools]
     return [
         {
             "type": "function",
@@ -1022,6 +1011,8 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
 
     speech_voices_are_fixed = False
     provider_name: str = "openai_compat"
+    # Of a server that merely speaks the format only images are known to be safe.
+    native_files = NativeFiles(kinds=frozenset({IMAGES}))
     default_model: str = "gpt-4o"
     base_url: str | None = None  # None → default OpenAI endpoint
 
@@ -1083,19 +1074,21 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
     async def _upstream_of(self, model: str) -> str | None:
         """The provider serving *model*, whose wire form its tools take
         (:func:`openai_function_tools`); ``None`` when unknown."""
-        return "anthropic" if is_claude_model(model) else None
+        return provider_known_by_name(model)
 
     #: Raw bytes of native PDFs a request may carry below the upstream's own cap.
     max_native_pdf_bytes: int | None = None
 
     async def _file_provider_key(self, model: str) -> str:
         """The ``file_resolver`` key *model*'s attachments resolve under: which files go native."""
-        return "openai_compat"
+        return OpenAICompatibleProvider.provider_name
 
     async def _build_messages(self, messages: list[ChatMessage], model: str) -> tuple[list[dict], int]:
         """The OpenAI-format messages and the page-based token estimate of their native PDFs."""
         # Keys differ on PDFs only, and the gateway's costs a model listing.
-        key = await self._file_provider_key(model) if carries_pdf(messages) else "openai_compat"
+        key = OpenAICompatibleProvider.provider_name
+        if carries_pdf(messages):
+            key = await self._file_provider_key(model)
         oai_messages, pdf_tokens = await build_openai_payload(
             messages,
             key,
