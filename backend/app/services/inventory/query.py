@@ -52,7 +52,7 @@ from app.models.organization_asset_record import (
 from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_key
 from app.services.ctem_fixed_version import compare_versions
 from app.services.inventory import asset_store as store
-from app.services.inventory import software_store
+from app.services.inventory import software_store, systems
 
 #: Rows one page answers by default and at most.
 DEFAULT_PAGE = 50
@@ -1027,57 +1027,12 @@ def _field_of(fields: Any, name: str) -> Any:
     return entry.get("value") if isinstance(entry, Mapping) else None
 
 
-#: The operating systems an asset's ``os_family`` holds (#4602): the family, the names it is written
-#: under (lower case, underscores as spaces, no version), and the vendors that publish it (a vendor
-#: outside them, Cisco for ``ios``, names another product).
-_OS_FAMILIES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
-    ("macOS", frozenset({"macos", "mac os", "mac os x", "macosx", "osx", "os x", "darwin"}), frozenset({"apple"})),
-    ("Windows", frozenset({"windows", "windows server", "microsoft windows"}), frozenset({"microsoft"})),
-    ("Linux", frozenset({"linux", "gnu linux"}), frozenset({"linux", "gnu"})),
-    ("Android", frozenset({"android"}), frozenset({"google"})),
-    ("iOS", frozenset({"ios", "iphone os"}), frozenset({"apple"})),
-    ("iPadOS", frozenset({"ipados"}), frozenset({"apple"})),
-    ("ChromeOS", frozenset({"chromeos", "chrome os"}), frozenset({"google"})),
-)
-#: The publisher words a name may open with before the system it names (``Apple macOS``).
-_OS_PUBLISHERS = frozenset(vendor for _family, _names, vendors in _OS_FAMILIES for vendor in vendors)
-
-
-def _system_key(text: str) -> str:
-    """*text* as an OS name compares: lower case, underscores as spaces, no trailing version number."""
-    words = _key(str(text or "").replace("_", " ")).split()
-    while words and words[-1].replace(".", "").isdigit():
-        words.pop()
-    return " ".join(words)
-
-
-def operating_system_named(product: str, vendor: str = "", cpe: str = "") -> str | None:
-    """The operating system family *product* (and *vendor*) or an ``o`` part *cpe* names, else ``None`` (#4602).
-
-    ``macOS``, ``Mac OS X``, ``Apple macOS 27`` and ``cpe:2.3:o:apple:macos`` name ``macOS``;
-    ``Windows Terminal`` names no system, nor does ``ios`` published by Cisco.
-    """
-    if cpe.strip():
-        parts = cpe.strip().lower().split(":")
-        if len(parts) < 5 or parts[2] != "o":
-            return None
-        vendor, product = parts[3], parts[4]
-    key = _system_key(product)
-    words = key.split()
-    if len(words) > 1 and words[0] in _OS_PUBLISHERS:
-        if not vendor.strip():
-            vendor = words[0]
-        key = " ".join(words[1:])
-    publisher = _system_key(vendor)
-    for family, names, vendors in _OS_FAMILIES:
-        if key in names and (not publisher or publisher in vendors):
-            return family
-    return None
+operating_system_named = systems.of_product
 
 
 def _system_clause(family: str) -> Any:
     """The assets whose ``os_family`` names *family*: one of its names, alone or followed by more words."""
-    names = next(names for name, names, _vendors in _OS_FAMILIES if name == family)
+    names = systems.every_name(family)
     column = func.lower(func.replace(store._field_value("os_family"), "_", " "))
     return or_(column.in_(sorted(names)), *(column.like(_like_escape(n) + " %", escape="\\") for n in sorted(names)))
 

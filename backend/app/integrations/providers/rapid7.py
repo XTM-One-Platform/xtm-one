@@ -50,9 +50,21 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3927 slice 2b: on by default, on the shared scanner finding model (installed and fixed versions from the
+# scanner's own output); a daily sync, nothing to set up.
+register_signal_sources(
+    "rapid7",
+    SignalSource(
+        "new_vulnerability", "sync", "The Rapid7 InsightVM sync reads a vulnerability on one of your scanned assets"
+    ),
+    aliases=("insightvm",),
+    order=70,
+)
 
 _PROVIDER = "Rapid7"
 _SOURCE = "integration:rapid7"

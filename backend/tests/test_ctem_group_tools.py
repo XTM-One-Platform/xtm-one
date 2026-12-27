@@ -38,6 +38,7 @@ from app.services.builtin_tools import (
     offers_ctem_tools,
 )
 from app.services.builtin_tools.ctem import TRIAGE_TOOL
+from app.services.builtin_tools.ctem_accepted_risks import RECORD_TOOL
 from app.services.builtin_tools.ctem_admin import CTEM_ADMIN_TOOL_NAMES, TICKET_PRIORITIES_TOOL
 from app.services.builtin_tools.ctem_repair import PASSES_TOOL
 from app.services.builtin_tools.ctem_settings import (
@@ -63,6 +64,7 @@ SIGNALS = (
 #: The ctem tile (#5222): cases, stage assessment, ticket priorities, the case settings, the ticket behaviours (#5258).
 CASES = (
     *CTEM_CASE_TOOL_NAMES,
+    RECORD_TOOL,
     STAGE_ASSESSMENT_TOOL,
     TICKET_PRIORITIES_TOOL,
     CASES_SETTINGS_TOOL,

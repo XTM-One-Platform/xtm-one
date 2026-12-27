@@ -14,7 +14,7 @@ reopens the case. The caller checks the rights and commits.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.services import ctem_accepted_risks as ledger
+from app.services.ctem_settled_devices import Devices
 
 if TYPE_CHECKING:
     from app.models.ctem_case import CtemCase
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 
 #: The signals one impact read compares at most; past it the count is a minimum (``more``).
 COMPARED_MAX = 500
+ADMIN_ONLY = "Only an administrator changes an accepted risk that comes from no case or covers everywhere."
 
 
 class RiskChangeError(ValueError):
@@ -72,6 +74,75 @@ class Impact:
     reopens: uuid.UUID | None = None
     #: Whether it accepts more than before: a person's decision.
     widens: bool = False
+
+
+async def refusal(
+    db: AsyncSession, user: object, row: CtemAcceptedRisk | None, items: Sequence[ledger.Item] | None = None
+) -> str | None:
+    """Why *user* may not change *row*, to cover *items* when given; ``None`` when they may. One rule, API and tools.
+
+    No *row* is an entry to write, of no case.
+    """
+    from app.services import ctem_access
+
+    if await ctem_access.level(db, user) == "admin":
+        return None
+    if row is None or row.case_id is None:
+        return ADMIN_ONLY
+    covers = [*(ledger.item_of(raw) for raw in row.covers or []), *(items or ())]
+    if any(item.where == ledger.EVERYWHERE for item in covers):
+        return ADMIN_ONLY
+    return await ctem_access.refusal(db, user, write=True)
+
+
+async def audit(db: AsyncSession, user: Any, action: str, row: CtemAcceptedRisk, why: str, **details: str) -> None:
+    """The audit line of a change to *row* (``create``, ``update``, ``end``)."""
+    from app.services.audit import log_audit
+
+    await log_audit(
+        db,
+        user=user,
+        action=action,
+        entity_type="ctem_accepted_risk",
+        entity_id=row.id,
+        entity_name=row.title[:255],
+        summary=f"Accepted risk {row.title!r}: {action}"[:500],
+        details={"why": why, "case_id": str(row.case_id) if row.case_id else None, **details},
+    )
+
+
+def without(items: Sequence[ledger.Item], what: Sequence[str], places: Sequence[str]) -> tuple[ledger.Item, ...]:
+    """*items* less the flaws and subjects *what* on *places* (pure): only *what* is everywhere, only *places* is all.
+
+    Raises :class:`RiskChangeError` when a name is not in the entry, or a place is taken out of ``everywhere``. A row
+    left with some of its devices keeps their names alone: which address or id was of which device is not known, so
+    none may still cover the device taken out.
+    """
+    flaws, there = {ledger.fold(w) for w in what}, {ledger.fold(p) for p in places}
+    unknown = flaws | there
+    kept: list[ledger.Item] = []
+    for item in items:
+        cves = frozenset(c for c in item.cves if not flaws or ledger.fold(c) in flaws)
+        subjects = frozenset(s for s in item.subjects if not flaws or ledger.fold(s[1]) in flaws)
+        names = tuple(n for n in item.devices.names if ledger.fold(n) in there)
+        if not (cves or subjects) or (there and not names and item.where != ledger.EVERYWHERE):
+            unknown -= {ledger.fold(c) for c in cves} | {ledger.fold(ref) for _, ref in subjects}
+            kept.append(item)
+            continue
+        if there and item.where == ledger.EVERYWHERE:
+            raise RiskChangeError("It covers everywhere: a place cannot be taken out. Remove the flaw or end it.")
+        unknown -= {ledger.fold(c) for c in cves} | {ledger.fold(ref) for _, ref in subjects}
+        unknown -= {ledger.fold(n) for n in names}
+        # The scanner issues of a row name no flaw or device of their own: a narrowed row no longer holds by them.
+        rest = replace(item, cves=item.cves - cves, subjects=item.subjects - subjects, issues=frozenset())
+        if rest.cves or rest.subjects:
+            kept.append(rest)
+        left = tuple(n for n in item.devices.names if ledger.fold(n) not in there)
+        if there and left and not item.devices.one:
+            kept.append(replace(item, cves=cves, subjects=subjects, issues=frozenset(), devices=Devices(left)))
+    if unknown:
+        raise RiskChangeError(f"Not in this accepted risk: {', '.join(sorted(unknown))}. Nothing was changed.")
+    return tuple(kept)
 
 
 def within(item: ledger.Item, others: Sequence[ledger.Item]) -> bool:
@@ -200,23 +271,30 @@ async def apply(
     why: str,
     now: datetime,
     events: PendingEvents | None = None,
+    trace: Mapping[str, str] | None = None,
 ) -> None:
-    """Make *change* on *row*, and on its case while it is accepted. *accepted* says whose words a new reason is."""
+    """Make *change* on *row*, and on its case while it is accepted. *accepted* says whose words a new reason is.
+
+    What an entry could not confirm stays to be confirmed when no person is behind the change (``accepted.by``).
+    *trace* goes on the history line (:func:`ledger.amend`).
+    """
     from app.services import ctem_cases as rules
     from app.services import ctem_cases_store as store
 
     case = await live_case(db, row)
     if change.end:
+        # Before its case, which would end it with a reason of its own.
+        ledger.end(db, row, actor=actor, at=now, reason=why, trace=trace)
         if case is not None:
+            await db.flush()
             await store.update_case(
                 db, case, actor=actor, actor_kind=actor_kind, state="new", reason=why, now=now, events=events
             )
-        if row.ended_at is None:
-            ledger.end(db, row, actor=actor, at=now, reason=why)
         return
     if change.items is not None:
         covers = [ledger.stored_item(item) for item in change.items]
-        ledger.amend(db, row, actor=actor, at=now, why=why, covers=covers, to_confirm=[])
+        confirmed: dict[str, Any] = {"to_confirm": []} if accepted.by else {}
+        ledger.amend(db, row, actor=actor, at=now, why=why, trace=trace, covers=covers, **confirmed)
     owner = change.owner or (row.owner_user_id, row.owner_group_id, row.owner_name)
     reason = change.reason.strip()[:2000] if change.reason is not None else row.reason
     until = change.expires_at if change.dated else row.expires_at
@@ -233,6 +311,7 @@ async def apply(
         actor=actor,
         at=now,
         why=why,
+        trace=trace,
         reason=reason,
         reason_source=source,
         expires_at=until,

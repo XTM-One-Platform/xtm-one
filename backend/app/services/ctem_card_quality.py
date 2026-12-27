@@ -23,7 +23,8 @@ Checked on the ask as the agent wrote it, before the platform completes it
 - options with no recommendation;
 - a context that repeats the question;
 - filler and plumbing text (``please note``, ``work item``, ``tool call``);
-- an empty question, context or option list.
+- an empty question, context or option list;
+- an accept-risk card that does not say, as data, which option accepts and until when (#6752).
 
 How the card reads is the agent's call (#6474): an acronym never spelled out, or
 a visible card that may not say what it is about, why now or who fixes a failure
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -462,6 +464,11 @@ def refuse_low_quality(
     _check_context(ask)
     _check_filler(ask)
     _check_answers(ask)
+    from app.services.ctem_gate_answer import accept_card_problem
+
+    problem = accept_card_problem(correlation_key, ask, now=datetime.now(UTC))
+    if problem:
+        raise ValueError(problem)
 
 
 def wording_advice(correlation_key: object, ask: object) -> list[str]:

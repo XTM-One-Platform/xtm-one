@@ -56,6 +56,7 @@ from app.integrations.reference_state import (
 )
 from app.integrations.run_payload_shapers import register_run_payload_shaper
 from app.integrations.signal_resync import SignalResync, register_signal_resync
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -125,6 +126,27 @@ register_full_ci_redispatcher("github", redispatch_full_ci)
 register_ticketing("github", f"{__name__}.ticketing")
 # The open Dependabot alerts a CTEM resync replays.
 register_signal_resync("github", SignalResync("GitHub Dependabot alerts", f"{__name__}.signal_resync"))
+# The CTEM trigger paths its webhook fires; a source added since #2436 is off until an administrator includes it.
+register_signal_sources(
+    "github",
+    SignalSource("new_vulnerability", "listener", "A security advisory is published on one of your repositories"),
+    SignalSource("code_flaw", "listener", "A Dependabot alert is opened or reopened on one of your repositories"),
+    SignalSource(
+        "code_flaw",
+        "listener",
+        "A code scanning alert is opened or reopened on one of your repositories",
+        name="code_scanning",
+        default_on=False,
+    ),
+    SignalSource(
+        "credential_leak",
+        "listener",
+        "A secret scanning alert is opened or reopened on one of your repositories",
+        name="secret_scanning",
+        default_on=False,
+    ),
+    order=20,
+)
 
 __all__ = ["GITHUB_API", "GitHubIntegration", "build_tools", "gh_graphql"]
 

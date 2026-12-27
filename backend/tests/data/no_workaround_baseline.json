@@ -1842,10 +1842,8 @@
         "entra": 1,
         "github": 1,
         "gitlab": 1,
-        "google": 2,
         "intune": 2,
         "kubernetes": 1,
-        "microsoft": 1,
         "okta": 1,
         "prisma_cloud": 4,
         "qualys": 2,
@@ -1857,10 +1855,7 @@
         "tanium": 2,
         "tenable": 3,
         "wiz": 3
-      },
-      "phrase_lists": [
-        "_OS_FAMILIES"
-      ]
+      }
     },
     "services/inventory/rows.py": {
       "family": "inventory_sources",

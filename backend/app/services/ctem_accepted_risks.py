@@ -482,8 +482,20 @@ def _log(row: CtemAcceptedRisk, change: str, *, actor: str, at: datetime, reason
     row.history = [*(row.history or []), line]
 
 
-def amend(db: AsyncSession, row: CtemAcceptedRisk, *, actor: str, at: datetime, why: str = "", **values: Any) -> bool:
-    """Set the fields *values* of *row* and record what they were and *why*; whether anything changed."""
+def amend(
+    db: AsyncSession,
+    row: CtemAcceptedRisk,
+    *,
+    actor: str,
+    at: datetime,
+    why: str = "",
+    trace: Mapping[str, Any] | None = None,
+    **values: Any,
+) -> bool:
+    """Set the fields *values* of *row* and record what they were and *why*; whether anything changed.
+
+    *trace* is written on the history line as is: the decision a change applies, the agent that applied it.
+    """
     changed = {name: value for name, value in values.items() if name in _TRACKED and getattr(row, name) != value}
     if not changed:
         return False
@@ -496,15 +508,23 @@ def amend(db: AsyncSession, row: CtemAcceptedRisk, *, actor: str, at: datetime, 
         # A re-read already due stays due; the end date follows it (``ctem_settled_recheck.accepted_due``).
         row.recheck_at = row.expires_at
     after = {name: _plain(value) for name, value in changed.items()}
-    _log(row, "edited", actor=actor, at=at, reason=why, before=before, after=after)
+    _log(row, "edited", actor=actor, at=at, reason=why, before=before, after=after, **(trace or {}))
     _forget(db)
     return True
 
 
-def end(db: AsyncSession, row: CtemAcceptedRisk, *, actor: str, at: datetime, reason: str) -> None:
+def end(
+    db: AsyncSession,
+    row: CtemAcceptedRisk,
+    *,
+    actor: str,
+    at: datetime,
+    reason: str,
+    trace: Mapping[str, Any] | None = None,
+) -> None:
     """End *row* now: the signals it held go back to the scope gate (``ctem_settled_recheck``)."""
     row.ended_at = row.recheck_at = at
-    _log(row, "ended", actor=actor, at=at, reason=reason)
+    _log(row, "ended", actor=actor, at=at, reason=reason, **(trace or {}))
     _forget(db)
 
 
@@ -702,8 +722,9 @@ def add_direct(
     accepted: Acceptance,
     actor: str,
     at: datetime,
+    trace: Mapping[str, Any] | None = None,
 ) -> CtemAcceptedRisk:
-    """Write an entry of no case; *owner* is a person, a team, or a name."""
+    """Write an entry of no case; *owner* is a person, a team, or a name; *trace* as in :func:`amend`."""
     row = CtemAcceptedRisk(
         organization_id=organization_id,
         vertical=vertical,
@@ -727,7 +748,7 @@ def add_direct(
         created_at=at,
         updated_at=at,
     )
-    _log(row, "created", actor=actor, at=at, reason=row.reason)
+    _log(row, "created", actor=actor, at=at, reason=row.reason, **(trace or {}))
     db.add(row)
     _forget(db)
     return row
@@ -844,7 +865,10 @@ async def complete_facts(db: AsyncSession, *, limit: int = 100) -> int:
 
 
 async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> bool:
-    """Whether the accepted *case* may hold *signal*: the entry of the case alone covers everything it names."""
+    """Whether the accepted *case* may hold *signal*: the entry of the case alone covers everything it names.
+
+    Devices an unreadable inventory leaves uncompared are not covered: the gate waits for them.
+    """
     entries = await entries_in_force(db, case.organization_id, case.vertical, now=now)
     own = [entry for entry in entries if entry.case_id == case.id]
     if not own:
@@ -853,7 +877,7 @@ async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> b
     if issue and any(issue in item.issues for entry in own for item in entry.items):
         return True
     reading = await covering(db, signal, vertical=case.vertical, now=now, entries=own)
-    return bool(reading.held)
+    return bool(reading.held) and not reading.unread
 
 
 def names_flaw_of(entry: Entry, signal: Any) -> bool:

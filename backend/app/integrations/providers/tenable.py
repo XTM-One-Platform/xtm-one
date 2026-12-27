@@ -49,10 +49,21 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
 logger = logging.getLogger(__name__)
+
+# #3927 slice 2: on by default (a vulnerability on an asset the scanner measured, installed and fixed
+# versions from its own output); a daily sync, nothing to set up.
+register_signal_sources(
+    "tenable",
+    SignalSource(
+        "new_vulnerability", "sync", "The Tenable scanner sync reads a vulnerability on one of your scanned assets"
+    ),
+    order=40,
+)
 
 _PROVIDER = "Tenable"
 _SOURCE = "integration:tenable"

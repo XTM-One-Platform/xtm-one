@@ -83,10 +83,20 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.integrations.providers.social_media import fetch_public_media
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
 
 logger = logging.getLogger(__name__)
+
+# #3927: on by default, it mirrors the OpenCTI cases reader (a vulnerability on your inventory software)
+# with the version Defender measured, and records only after a Defender asset sync.
+register_signal_sources(
+    "defender",
+    SignalSource("new_vulnerability", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
+    aliases=("mde", "mdatp"),
+    order=30,
+)
 
 _PROVIDER = "Microsoft Defender"
 _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
@@ -361,6 +371,39 @@ def _machine_action_extras(a: dict[str, Any]) -> list[str]:
         kind = file_info.get("fileIdentifierType") or "identifier"
         extras.append(f"Related file: {file_info['fileIdentifier']} ({kind})")
     return extras
+
+
+_MAX_LISTED_EVIDENCE = 30
+
+# What the last word of a property name says it holds, the most telling first.
+# A property outside these (a command line, a registry value) can carry a secret.
+_IDENTIFIER_SUFFIXES = ("sha256", "sha1", "md5", "name", "path", "address", "id")
+
+
+def _evidence_identifier(evidence: dict[str, Any]) -> str:
+    """What still identifies an evidence row whose usual fields are all empty.
+
+    The most telling kind of value Defender returned, labelled with its property;
+    within one kind, the row's own properties before those of its nested objects.
+    With none, the names of the properties set, never their values (#6803).
+    """
+    values: list[tuple[str, Any]] = []
+    level: list[tuple[str, dict[str, Any]]] = [("", evidence)]
+    while level:
+        nested: list[tuple[str, dict[str, Any]]] = []
+        for prefix, resource in level:
+            for key, value in resource.items():
+                if isinstance(value, dict):
+                    nested.append((f"{prefix}{key}.", value))
+                elif value and not key.startswith("@"):
+                    values.append((f"{prefix}{key}", value))
+        level = nested
+    for suffix in _IDENTIFIER_SUFFIXES:
+        for name, value in values:
+            if name.lower().endswith(suffix) and isinstance(value, (str, int)) and not isinstance(value, bool):
+                return f"{name}: {_trunc(redact_secrets(' '.join(str(value).split())))}"
+    present = ", ".join(name for name, _ in values if name != "verdict")
+    return f"no identifier returned by Defender (properties set: {present or 'none'})"
 
 
 def _package_contents(data: bytes) -> str:
@@ -2468,20 +2511,22 @@ def build_tools(
             evidence = a.get("evidence", []) or []
             if evidence:
                 lines.append(f"\nEvidence ({len(evidence)}):")
-                for ev in evidence[:30]:
+                for ev in evidence[:_MAX_LISTED_EVIDENCE]:
                     kind = (ev.get("@odata.type") or "").split(".")[-1] or "evidence"
                     detail = (
-                        ev.get("fileDetails", {}).get("fileName")
-                        or ev.get("imageFile", {}).get("fileName")
+                        (ev.get("fileDetails") or {}).get("fileName")
+                        or (ev.get("imageFile") or {}).get("fileName")
                         or ev.get("ipAddress")
                         or ev.get("url")
-                        or ev.get("userAccount", {}).get("accountName")
+                        or (ev.get("userAccount") or {}).get("accountName")
                         or ev.get("deviceDnsName")
                         or ev.get("domainName")
-                        or ""
+                        or _evidence_identifier(ev)
                     )
                     verdict = ev.get("verdict", "")
                     lines.append(f"  [{kind}] {detail}" + (f" — verdict: {verdict}" if verdict else ""))
+                if len(evidence) > _MAX_LISTED_EVIDENCE:
+                    lines.append(f"  ... and {len(evidence) - _MAX_LISTED_EVIDENCE} more not listed")
             return "\n".join(lines)
 
     async def update_defender_alert(

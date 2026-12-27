@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -63,8 +63,9 @@ def subject_kinds(items: Sequence[ledger.Item]) -> list[str]:
     return sorted(kinds or {"flaw"})
 
 
-def _changed_by(line: Mapping[str, Any]) -> str:
-    return "person" if ledger.person_id(line.get("actor")) else "agent" if line.get("actor") == "agent" else "platform"
+def _changed_by(line: Mapping[str, Any], agents: Collection[uuid.UUID]) -> str:
+    actor = ledger.person_id(line.get("actor"))
+    return "platform" if actor is None else "agent" if actor in agents else "person"
 
 
 async def signals_held(db: AsyncSession, organization_id: uuid.UUID) -> Counter[str]:
@@ -84,22 +85,49 @@ async def signals_held(db: AsyncSession, organization_id: uuid.UUID) -> Counter[
     return Counter({str(key): int(count) for key, count in (await db.execute(query)).tuples() if key})
 
 
-async def _names(db: AsyncSession, rows: Iterable[CtemAcceptedRisk]) -> dict[uuid.UUID, str]:
-    """The names of the people and teams *rows* name."""
+async def held_by(db: AsyncSession, row: CtemAcceptedRisk, *, limit: int) -> list[dict[str, Any]]:
+    """The newest signals *row* holds, as :func:`signals_held` counts them."""
+    from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
+
+    params = CtemSignal.decision["reason_params"]
+    keys = [str(key) for key in (row.id, row.case_id) if key]
+    query = (
+        select(CtemSignal.id, CtemSignal.subject_kind, CtemSignal.subject_ref)
+        .where(
+            CtemSignal.organization_id == row.organization_id,
+            text(ACCEPTED_HOLD_WHERE),
+            func.coalesce(params["entry_id"].astext, params["case_id"].astext).in_(keys),
+        )
+        .order_by(CtemSignal.updated_at.desc())
+        .limit(limit)
+    )
+    found = (await db.execute(query)).tuples()
+    return [{"id": str(key), "subject_kind": kind, "subject_ref": ref} for key, kind, ref in found]
+
+
+async def _names(
+    db: AsyncSession, rows: Iterable[CtemAcceptedRisk]
+) -> tuple[dict[uuid.UUID, str], frozenset[uuid.UUID]]:
+    """The names of the people, teams and agents *rows* name, and which of them are agents."""
+    from app.models.agent import Agent
     from app.models.group import Group
     from app.models.user import User
 
     people, teams = set(), set()
     for row in rows:
         people |= {row.accepted_by_user_id, row.owner_user_id}
-        people |= {ledger.person_id(line.get("actor")) for line in row.history or []}
+        people |= {ledger.person_id(line.get(key)) for line in row.history or [] for key in ("actor", "agent")}
         teams.add(row.owner_group_id)
     out: dict[uuid.UUID, str] = {}
     for column, key, wanted in ((User.full_name, User.id, people), (Group.name, Group.id, teams)):
         if ids := wanted - {None}:
             found = await db.execute(select(key, column).where(key.in_(ids)))
             out |= {held: str(name) for held, name in found.tuples() if name}
-    return out
+    if others := people - {None} - out.keys():
+        found = await db.execute(select(Agent.id, Agent.name).where(Agent.id.in_(others)))
+        agents = {held: str(name) for held, name in found.tuples()}
+        return out | agents, frozenset(agents)
+    return out, frozenset()
 
 
 def row_of(
@@ -110,8 +138,9 @@ def row_of(
     open_items: tuple[int, int] | None,
     held: int,
     now: datetime,
+    agents: Collection[uuid.UUID] = (),
 ) -> dict[str, Any]:
-    """One entry as the list serves it; *case* is the row of its case and *open_items* its open and total items."""
+    """One entry, with every name it covers; *case* is the row of its case and *open_items* its open and total items."""
     items = [ledger.item_of(raw) for raw in row.covers or []]
     facts = row.facts or {}
     cves = sorted({cve for item in items for cve in item.cves})
@@ -127,7 +156,7 @@ def row_of(
         "cves": cves,
         "subjects": sorted({ref for item in items for kind, ref in item.subjects if ref} - set(cves)),
         "subject_kinds": subject_kinds(items),
-        "covers": {**covers, "names": covers["names"][:NAMES_SHOWN]},
+        "covers": covers,
         "covers_kind": covers["kind"],
         "priority": getattr(case, "severity", None),
         "known_exploited": facts.get("kev"),
@@ -152,7 +181,7 @@ def row_of(
         "reported_total": open_items[1] if open_items else None,
         "signals_held": held if status == "active" else 0,
         "to_confirm": row.to_confirm or [],
-        "changed_by": _changed_by(last),
+        "changed_by": _changed_by(last, agents),
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),
     }
@@ -182,28 +211,36 @@ async def read_rows(
         for member in (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id.in_(ids)))).scalars():
             members.setdefault(member.case_id, []).append(member)
     shown = [e for e in entries if e.case_id is None or sees(members.get(e.case_id, []))]
-    names, counts = await _names(db, shown), await signals_held(db, organization_id)
+    (names, agents), counts = await _names(db, shown), await signals_held(db, organization_id)
     out = []
     for entry in shown:
         case = cases.get(entry.case_id) if entry.case_id else None
         rows = members.get(entry.case_id, []) if entry.case_id else []
         open_items = (sum(1 for r in rows if r.open), len(rows)) if rows else None
         held = counts[str(entry.id)] + (counts[str(entry.case_id)] if entry.case_id else 0)
-        out.append(row_of(entry, names=names, case=case, open_items=open_items, held=held, now=now))
+        out.append(row_of(entry, names=names, case=case, open_items=open_items, held=held, now=now, agents=agents))
     return out, len(entries) - len(shown)
 
 
 def detail_of(entry: CtemAcceptedRisk, row: Mapping[str, Any], names: Mapping[uuid.UUID, str]) -> dict[str, Any]:
     """*row* with everything the entry covers, item by item, and its history with the names of who changed it."""
+
+    def named(value: Any) -> str:
+        return names.get(who, "") if (who := ledger.person_id(value)) else ""
+
     history = [
-        {**line, "actor_name": names.get(who, "") if (who := ledger.person_id(line.get("actor"))) else ""}
+        {
+            **line,
+            "actor_name": named(line.get("actor")),
+            **({"agent_name": named(line["agent"])} if line.get("agent") else {}),
+        }
         for line in entry.history or []
     ]
     return {**row, "items": entry.covers or [], "history": history, "revision": entry.updated_at.isoformat()}
 
 
 async def names_in(db: AsyncSession, entry: CtemAcceptedRisk) -> dict[uuid.UUID, str]:
-    return await _names(db, [entry])
+    return (await _names(db, [entry]))[0]
 
 
 # ── filters ─────────────────────────────────────────────────────────────
@@ -229,16 +266,28 @@ def matches(row: Mapping[str, Any], wanted: Mapping[str, Any], *, now: datetime)
             return False
     if (ends := wanted.get("ends")) and not any(_ends(row, choice, now) for choice in ends):
         return False
+    if (before := wanted.get("expires_before")) and not (row["expires_at"] and _day(row) < before):
+        return False
+    if (what := ledger.fold(wanted.get("what"))) and what not in map(ledger.fold, (*row["cves"], *row["subjects"])):
+        return False
+    # An entry that covers everywhere covers that place too.
+    place, everywhere = ledger.fold(wanted.get("place")), row["covers"]["kind"] == ledger.EVERYWHERE
+    if place and not everywhere and place not in map(ledger.fold, row["covers"]["names"]):
+        return False
     if wanted.get("case_id") and (row["case"] or {}).get("id") != str(wanted["case_id"]):
         return False
     said = str(wanted.get("search") or "").strip().casefold()
     return not said or any(said in text_.casefold() for text_ in _searched(row))
 
 
+def _day(row: Mapping[str, Any]) -> datetime:
+    return datetime.fromisoformat(row["expires_at"])
+
+
 def _ends(row: Mapping[str, Any], choice: str, now: datetime) -> bool:
     if row["expires_at"] is None:
         return choice == "none"
-    days = (datetime.fromisoformat(row["expires_at"]) - now).days
+    days = (_day(row) - now).days
     return days > 90 if choice == "later" else choice.isdigit() and 0 <= days <= int(choice)
 
 
@@ -276,8 +325,9 @@ def page(
         counts = Counter(key for r in around for key in _keys_of(r, name))
         labels = {} if name not in ("accepted_by", "owner") else _labels(around, name)
         facets[name] = [{"value": k, "label": labels.get(k, k), "count": n} for k, n in counts.most_common()]
+    served = ordered[offset : offset + limit]
     return {
-        "items": ordered[offset : offset + limit],
+        "items": [{**r, "covers": {**r["covers"], "names": r["covers"]["names"][:NAMES_SHOWN]}} for r in served],
         "total": len(kept),
         "counts": {
             "active": sum(r["status"] == "active" for r in unscoped),

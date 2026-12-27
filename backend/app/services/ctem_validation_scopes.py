@@ -47,8 +47,9 @@ BOUNDED_RULE = (
 
 def platform_key(value: object) -> str:
     """A platform or OS family folded for comparison: ``Windows``, ``macOS`` and ``MacOS`` meet (pure)."""
-    text = str(value or "").strip().casefold()
-    return "macos" if text in {"mac", "mac os", "os x", "osx", "darwin"} else text
+    from app.services.inventory import systems
+
+    return (systems.platform(str(value or "")) or str(value or "").strip()).casefold()
 
 
 def _bounded(

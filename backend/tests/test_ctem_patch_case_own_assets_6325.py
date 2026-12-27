@@ -62,10 +62,12 @@ def _answer(devices: dict[str, tuple[str, str]], fixed: str, members: frozenset[
     return answer
 
 
+#: The name a signal gives the product, as the case reads it.
+FOLLOWER = "edge webview2 runtime"
 #: What the inventory holds, per read label: the 26H2 fleet on its fix, device D running WebView2 below Edge's fix.
 INVENTORY: dict[str, dict[str, tuple[str, str]]] = {
     WIN_26H2: {a: ("10.0.26300.10251", "fixed") for a in FLEET},
-    "Microsoft Edge WebView2 Runtime": {DEVICE: ("149.0.4022.80", "below_fixed")},
+    FOLLOWER: {DEVICE: ("149.0.4022.80", "below_fixed")},
 }
 
 
@@ -86,19 +88,19 @@ def scoped_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
     return calls
 
 
-def test_the_read_plan_adds_the_plain_name_and_the_follower_the_case_names() -> None:
+def test_the_read_plan_adds_the_plain_name_and_a_named_product_that_carries_it() -> None:
     plan = versions.patch_read_plan(
         [(EDGE_ADVISORY, EDGE_FIX), (WIN_26H2, "10.0.26300.9000")], ["edge_webview2_runtime"]
     )
     labels = [label for label, _fix in plan]
-    assert labels == [
-        EDGE_ADVISORY,
-        "Microsoft Edge",
-        "Microsoft Edge WebView2 Runtime",
-        "edge_webview2_runtime",
-        WIN_26H2,
-    ]
+    assert labels == [EDGE_ADVISORY, "Microsoft Edge", WIN_26H2, FOLLOWER]
     assert all(fix == EDGE_FIX for label, fix in plan if label != WIN_26H2)
+    # #6750: the rule is the name, whoever publishes it, and only one fix may be meant.
+    assert versions.patch_read_plan([("Acme Portal", "2.4")], ["acme_portal_agent", "Other Agent"]) == [
+        ("Acme Portal", "2.4"),
+        ("acme portal agent", "2.4"),
+    ]
+    assert len(versions.patch_read_plan([("Portal", "2.4"), ("Portal Agent", "9.1")], ["portal agent plugin"])) == 2
     # A case that never names the follower never reads it.
     unnamed = versions.patch_read_plan([(EDGE_ADVISORY, EDGE_FIX)], ["Microsoft Edge"])
     assert [label for label, _f in unnamed] == [EDGE_ADVISORY, "Microsoft Edge"]
@@ -113,8 +115,8 @@ async def test_acceptance_the_case_reads_its_one_device_below_the_edge_fix(scope
     assert answer["asset_count"] == 1
     assert answer["assets_below_fixed"] == 1
     assert answer["assets_on_fixed"] == 0
-    assert answer["fixed_versions"] == {"Microsoft Edge WebView2 Runtime": EDGE_FIX}
-    assert answer["devices"][DEVICE]["versions"] == ["Microsoft Edge WebView2 Runtime 149.0.4022.80"]
+    assert answer["fixed_versions"] == {FOLLOWER: EDGE_FIX}
+    assert answer["devices"][DEVICE]["versions"] == [f"{FOLLOWER} 149.0.4022.80"]
     assert answer["inventory_scope"] == "case"
     # The 26H2 fleet is outside the case: named apart, never in the totals.
     assert answer["same_product_elsewhere"]["asset_count"] == len(FLEET)

@@ -15,6 +15,7 @@ from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
+from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
@@ -272,12 +273,12 @@ async def test_a_cve_key_taken_by_a_merge_after_the_acceptance_holds_no_signal(w
 # ── a merge into an accepted case ───────────────────────────────────────
 
 
-async def _duplicate(world: Any, cve: str, *hosts: str, is_open: bool = True) -> uuid.UUID:
+async def _duplicate(world: Any, cve: str, *hosts: str, is_open: bool = True, **fields: Any) -> uuid.UUID:
     """An open case with one signal on *cve* naming *hosts*."""
     async with world.sessions() as session:
         case = CtemCase(
             organization_id=world.org, vertical="cyber", title=f"Patch {cve}", remediation_kind="patch",
-            keys=[f"patch:vulnerability/{cve.lower()}"], state="new", state_since=NOW,
+            keys=[f"patch:vulnerability/{cve.lower()}"], state="new", state_since=NOW, **fields,
         )  # fmt: skip
         session.add(case)
         await session.flush()
@@ -289,36 +290,79 @@ async def _duplicate(world: Any, cve: str, *hosts: str, is_open: bool = True) ->
         return case.id
 
 
-async def _merge(world: Any, target: uuid.UUID, *others: uuid.UUID) -> None:
+async def _merge(world: Any, target: uuid.UUID, *others: uuid.UUID) -> list[dict[str, Any]]:
+    not_covered: list[dict[str, Any]] = []
     async with world.sessions() as session:
         await store.merge_cases(
             session, organization_id=world.org, vertical="cyber", target_id=target, source_ids=others,
-            actor="agent", now=NOW,
+            actor="agent", now=NOW, not_covered=not_covered,
         )  # fmt: skip
         await session.commit()
+    return not_covered
 
 
 @pytest.mark.parametrize(("cve", "host"), [(B, "srv-a"), (A, "lap-c")], ids=["another flaw", "another device"])
 async def test_a_merge_sends_back_what_the_acceptance_does_not_cover(world: Any, cve: str, host: str) -> None:
     accepted = await devices._accept(world, "srv-a")
-    other = await _duplicate(world, cve, host)
-    await _merge(world, accepted, other)
+    before = await _case(world, accepted)
+    other = await _duplicate(world, cve, host, severity="P1", sla_due_at=NOW + timedelta(hours=1), due_at=NOW)
+    assert await _merge(world, accepted, other) == [{"name": cve, "devices": [host]}]
     async with world.sessions() as session:
         [signal] = (await session.execute(select(CtemSignal).where(CtemSignal.case_id.is_(None)))).scalars().all()
         assert signal.state == "confirmed" and await session.get(CtemCase, other) is None
         opened = await loop.open_from_signal(session, signal, now=NOW)
         assert opened is not None and opened.state == "new" and opened.id != accepted
-    assert (await _case(world, accepted)).state == "accepted_risk"
+    after = await _case(world, accepted)
+    assert after.state == "accepted_risk"
+    ranked = [(c.severity, c.sla_due_at, c.due_at) for c in (before, after)]
+    assert ranked[0] == ranked[1]
     note = CtemCaseEvent.reason == f"{cve}: {store.LEFT_NOTE}"
     assert await world.count(CtemCaseEvent, CtemCaseEvent.case_id == accepted, note) == 1
 
 
 async def test_a_duplicate_on_the_accepted_devices_and_a_closed_flaw_still_merge(world: Any) -> None:
     accepted = await devices._accept(world, "srv-a")
-    await _merge(
-        world, accepted, await _duplicate(world, A, "SRV-A"), await _duplicate(world, C, "lap-d", is_open=False)
-    )
-    assert await world.count(CtemCase) == 1 and (await _case(world, accepted)).state == "accepted_risk"
+    same = await _duplicate(world, A, "SRV-A", severity="P2")
+    closed = await _duplicate(world, C, "lap-d", is_open=False, severity="P1")
+    assert await _merge(world, accepted, same, closed) == []
+    after = await _case(world, accepted)
+    # The duplicate of the accepted flaw gives its priority, the closed flaw gives none.
+    assert await world.count(CtemCase) == 1 and (after.state, after.severity) == ("accepted_risk", "P2")
+
+
+async def test_an_issue_pinned_in_a_merged_case_leaves_at_the_next_recompute(world: Any) -> None:
+    """A merged case whose source issue has no signal: nothing to send back at the merge, the recompute does it."""
+    accepted = await _accept(world, ONE)
+    async with world.sessions() as session:
+        split = CtemCase(
+            organization_id=world.org, vertical="cyber", title="Split", remediation_kind="upgrade", keys=[],
+            pinned_issues=[TWO.member_id], state="new", state_since=NOW,
+        )  # fmt: skip
+        session.add(split)
+        await session.flush()
+        session.add(CtemCaseIssue(case_id=split.id, source="opencti", external_id="b", open=True))
+        await session.commit()
+        split_id = split.id
+    await _merge(world, accepted, split_id)
+    for days in (1, 2):
+        await _recompute(world, ONE, TWO, days=days)
+        members = await _members(world)
+        assert members.pop(accepted) == {"opencti:a": True}
+        assert list(members.values()) == [{"opencti:b": True}]
+    assert (await _case(world, accepted)).pinned_issues == []
+
+
+async def test_a_merge_accepts_nothing_while_the_inventory_cannot_be_read(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accepted = await devices._accept(world, "srv-a")
+    other = await _duplicate(world, A, "lap-c")
+
+    async def unread(*_: Any, **__: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ledger, "devices_covered", unread)
+    assert await _merge(world, accepted, other) == [{"name": A, "devices": ["lap-c"]}]
 
 
 async def test_an_acceptance_merged_into_an_open_case_still_holds(world: Any) -> None:

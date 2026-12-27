@@ -56,9 +56,40 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3929: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+register_signal_sources(
+    "prisma_cloud",
+    SignalSource(
+        "new_vulnerability",
+        "sync",
+        "The Prisma Cloud alerts read finds an open workload vulnerability alert on a cloud resource",
+        default_on=False,
+    ),
+    SignalSource(
+        "code_flaw",
+        "sync",
+        "The Prisma Cloud alerts read finds an open configuration policy alert on a cloud resource",
+        default_on=False,
+    ),
+    SignalSource(
+        "new_exposure",
+        "sync",
+        "The Prisma Cloud alerts read finds an open network policy alert on a cloud resource",
+        default_on=False,
+    ),
+    SignalSource(
+        "credential_leak",
+        "sync",
+        "The Prisma Cloud Code Security read finds an open secret in one of your repositories",
+        default_on=False,
+    ),
+    order=120,
+)
 
 _PROVIDER = "Prisma Cloud"
 _SOURCE = "integration:prisma_cloud"

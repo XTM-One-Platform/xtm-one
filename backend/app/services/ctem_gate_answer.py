@@ -24,9 +24,9 @@ The answer bookkeeping now does both, in the transaction that closes the item:
   moves nothing: the run decides, as #1675 wants. Accepting the risk is a
   person's state change with a reason and a review date (#5170): an accept answer
   never moves the case to the gate's next status (``remediating`` for
-  ``ctem.remediation.decision``). On the dedicated ``ctem.accept_risk`` gate every
-  option but a decline, a park or a close is the accept, given by a person on any
-  channel (#5445); a gate whose next step is none (``GATE_NEXT`` ``None``) never
+  ``ctem.remediation.decision``). On the dedicated ``ctem.accept_risk`` gate the
+  option that carries ``accepted_until`` is the accept, whatever it is named (#6752), given
+  by a person on any channel (#5445); a gate whose next step is none (``GATE_NEXT`` ``None``) never
   moves the case by code. Since #5483 the remediation decision accepts the same way, on any
   channel that records the person, and a free-text answer whose words accept the risk
   (:func:`text_accepts_risk`) is the accept on both gates; a free-text answer that applies
@@ -88,12 +88,14 @@ _ACCEPT_HEADS: tuple[str, ...] = ("accept the risk", "accept risk")
 _SEPARATORS = re.compile(r"[\s_-]+")
 #: The head of a key or label that refuses on the accept gate (#5445): "do not accept", "no", "not now".
 _REFUSAL_HEADS: tuple[str, ...] = ("do not ", "dont ", "don t ", "no ", "not ", "keep ", "decline", "reject")
+#: The keys that accept without saying it on an accept-risk card filed before #6752, and only there.
+_FILED_BEFORE_ACCEPTS: frozenset[str] = frozenset({"set_now", "approve"})
 #: The gate whose accept answer records the acceptance itself, from the card's reason and review date (#5174).
 REMEDIATION_GATE = "ctem.remediation.decision"
 #: The dedicated accept gate (#5298): its accept answer records the acceptance the option carries.
 ACCEPT_RISK_GATE = "ctem.accept_risk"
 #: The gates whose cards are built to accept (#5174, #5298): an accept option there may say it in a word
-#: ("accept", "set_now"); on any other ``ctem.`` gate a person's accept is applied too (#6001), but only when the
+#: ("accept"); on any other ``ctem.`` gate a person's accept is applied too (#6001), but only when the
 #: option or the words name the risk (:func:`option_accepts`, :func:`text_accepts_on_gate`).
 ACCEPT_GATES: frozenset[str] = frozenset({REMEDIATION_GATE, ACCEPT_RISK_GATE})
 #: The keys and heads of an option that accepts the risk on a gate not built for it (#6001): never a bare
@@ -201,6 +203,16 @@ REASON_CORRECTED_NOTE = (
 )
 ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
 ACCEPT_NEEDS_PERSON = "only a person accepts risk"
+#: The refusals of an accept-risk card at filing (#6752, :func:`accept_card_problem`).
+ACCEPT_CARD_NEEDS_DATE = (
+    "an accept-risk card says which option accepts the risk: set accepted_until on it, in ask.options[] (the end "
+    "date YYYY-MM-DD, or none when a person asked for no end date), and on no other option; nothing was written"
+)
+ACCEPT_CARD_DATE_PASSED = "ask.options[{key}].accepted_until {day} has passed: give a date to come; nothing was written"
+ACCEPT_CARD_NOT_AN_ACCEPT = (
+    'ask.options[{key}] "{label}" carries accepted_until, so choosing it accepts the risk, but it reads as a refusal '
+    "or a close: set accepted_until on the option that accepts, or reword this one; nothing was written"
+)
 #: The result of a remediation decision answered with an accepted risk (#5174): the case is closed by the answer.
 ACCEPTED_RESULT = "Answered: risk accepted on CTEM case {case_id} until {until} by {who}: {reason}"
 #: The decision statuses that end a gate's wait.
@@ -307,7 +319,14 @@ def text_accepts_risk(text: object) -> bool:
     return accepted
 
 
-def answer_accepts(gate: str, option: object, label: object = None, text: object = None) -> bool:
+def answer_accepts(
+    gate: str,
+    option: object,
+    label: object = None,
+    text: object = None,
+    *,
+    ask: Mapping[str, Any] | None = None,
+) -> bool:
     """Whether an answer on *gate* accepts the risk (#5483, #6001). Pure.
 
     On every ``ctem.`` gate (#6001; before, only the :data:`ACCEPT_GATES`). With an option, the option
@@ -317,19 +336,19 @@ def answer_accepts(gate: str, option: object, label: object = None, text: object
     if not str(gate or "").startswith("ctem."):
         return False
     if str(option or "").strip():
-        return option_accepts(gate, option, label)
+        return option_accepts(gate, option, label, ask=ask)
     return text_accepts_on_gate(gate, text)
 
 
-def option_accepts(gate: str, option: object, label: object = None) -> bool:
+def option_accepts(gate: str, option: object, label: object = None, *, ask: Mapping[str, Any] | None = None) -> bool:
     """Whether choosing *option* (its key, or its *label*) on *gate* accepts the risk (#6001). Pure.
 
-    On an :data:`ACCEPT_GATES` gate :func:`accepts_on_gate` decides. On any other gate the key or the
-    label names the risk (``accept_risk``, "Accept the risk ..."): a bare "accept" there accepts what the
+    On an :data:`ACCEPT_GATES` gate :func:`accepts_on_gate` decides, from the card's *ask*. On any other gate the
+    key or the label names the risk (``accept_risk``, "Accept the risk ..."): a bare "accept" there accepts what the
     card proposes (a close, a change), never the risk.
     """
     if gate in ACCEPT_GATES:
-        return accepts_on_gate(gate, option, label)
+        return accepts_on_gate(gate, option, label, ask=ask)
     for value in (option, label):
         text = _SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip()
         if text and (text.replace(" ", "_") in _RISK_ACCEPT_KEYS or text.startswith(_ACCEPT_HEADS)):
@@ -358,32 +377,83 @@ def _names_the_acceptance(option: object, label: object = None) -> bool:
     return _WITHOUT_ACCEPTING.search(words.casefold()) is None and text_accepts_risk(words)
 
 
-def accepts_on_gate(gate: str, option: object, label: object = None) -> bool:
-    """Whether an answer with *option* (its key, or its *label*) on *gate* accepts the risk (#5445). Pure.
+def accepts_on_gate(gate: str, option: object, label: object = None, *, ask: Mapping[str, Any] | None = None) -> bool:
+    """Whether an answer with *option* (its key, or its *label*) on *gate* accepts the risk (#5445, #6752). Pure.
 
-    The dedicated :data:`ACCEPT_RISK_GATE` exists only to accept: every option there but a decline,
-    a park, a later, a refusal or a close is the accept (``set_now``, "Set it now"). A close is read as
-    everywhere else (``ctem_cases.chooses_close``, #6752), unless it closes by accepting
-    (:func:`_names_the_acceptance`: "Close as accepted risk"). On any other gate the option must say it
-    (:func:`accepts_risk`). A free-text answer (no option) accepts nothing.
+    On the dedicated :data:`ACCEPT_RISK_GATE` the card says it as data: the option that carries
+    ``accepted_until`` in *ask* is the accept, any other is not, whatever its words. A card none of whose
+    options carries it was filed before #6752 (:func:`accept_card_problem` refuses one since): its words
+    are read (:func:`_accepts_in_words`). On any other gate the option must say it (:func:`accepts_risk`).
+    A free-text answer (no option) accepts nothing.
     """
     if gate != ACCEPT_RISK_GATE:
         return accepts_risk(option, label)
+    offered = _offered(ask)
+    if any(o.get("accepted_until") for o in offered):
+        key = str(option or "").strip().casefold()
+        return any(o.get("accepted_until") and str(o.get("key") or "").casefold() == key for o in offered)
+    return _accepts_in_words(option, label)
+
+
+def _offered(ask: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    return [o for o in (ask or {}).get("options") or [] if isinstance(o, Mapping)]
+
+
+def _accepts_in_words(option: object, label: object = None) -> bool:
+    """Whether an option of an accept-risk card filed before #6752 is its accept. Pure.
+
+    ``set_now``, ``approve``, or a key or label that accepts; an option that refuses, or closes the case
+    without accepting, is not, nor is one that says neither ("Patch now"): the run reads that answer.
+    """
+    if _refuses_or_closes(option, label):
+        return False
+    words = [_SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip() for value in (option, label)]
+    return (
+        words[0].replace(" ", "_") in _FILED_BEFORE_ACCEPTS
+        or any(w.startswith("accept") for w in words)
+        or _names_the_acceptance(option, label)
+    )
+
+
+def _refuses_or_closes(option: object, label: object = None) -> bool:
+    """Whether an option of the accept-risk card declines, parks, refuses, or closes without accepting. Pure.
+
+    A close is read as everywhere else (``ctem_cases.chooses_close``), unless it closes by accepting
+    (:func:`_names_the_acceptance`: "Close as accepted risk").
+    """
     from app.services import ctem_cases as rules
     from app.services.ctem_decision_groups import DECLINE_KEYS
 
     key = str(option or "").strip().casefold()
     if not key or key in _STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
-        return False
+        return True
     if rules.closes_case(key) or rules.closes_on_word(key):
-        return False
+        return True
     if rules.chooses_close(key, label) and not _names_the_acceptance(key, label):
-        return False
+        return True
     for value in (key, label):
         text = _SEPARATORS.sub(" ", str(value or "").strip().casefold()).strip() + " "
         if text.strip() in _STARTS_NOTHING or text.startswith(_REFUSAL_HEADS):
-            return False
-    return True
+            return True
+    return False
+
+
+def accept_card_problem(correlation_key: object, ask: Mapping[str, Any] | None, *, now: datetime) -> str | None:
+    """What an accept-risk card lacks to say which option accepts and until when, else ``None`` (#6752). Pure."""
+    found = gate_key(correlation_key)
+    if found is None or found[0] != ACCEPT_RISK_GATE:
+        return None
+    accepts = [o for o in _offered(ask) if o.get("accepted_until")]
+    if not accepts:
+        return ACCEPT_CARD_NEEDS_DATE
+    for option in accepts:
+        key, label = option.get("key"), option.get("label")
+        until = option_until(option)
+        if until is not None and until <= now:
+            return ACCEPT_CARD_DATE_PASSED.format(key=key, day=option["accepted_until"])
+        if _refuses_or_closes(key, label) and not _names_the_acceptance(key, label):
+            return ACCEPT_CARD_NOT_AN_ACCEPT.format(key=key, label=label or key)
+    return None
 
 
 def starts_work(option: object, label: object = None) -> bool:
@@ -814,7 +884,7 @@ async def _accept_risk(
 
 
 async def answered_acceptance(
-    db: AsyncSession, case: Any, decision_item_id: object, *, now: datetime
+    db: AsyncSession, case: Any, decision_item_id: object, *, now: datetime, once: bool = True
 ) -> tuple[str, datetime | None, Acceptance]:
     """The reason and end date of a person's answered accept on *case*, and who accepted how (#6001, #6744).
 
@@ -829,7 +899,9 @@ async def answered_acceptance(
     Since #6279 a free-text answer is checked for provenance only: the agent that applies it read the person's
     words by meaning (a typo, a paraphrase, another language), the guard never re-reads their vocabulary. An
     answer by option keeps the option rule (:func:`option_accepts`).
-    Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_ACCEPT`) naming what is missing. Reads only.
+    *once* false leaves the last check, applied already, to the caller: the accepted-risk ledger (#6744) corrects an
+    entry from the decision that made it. Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_ACCEPT`) naming what is
+    missing. Reads only.
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_cases as rules
@@ -841,9 +913,6 @@ async def answered_acceptance(
         db, case, decision_item_id, template=NO_ANSWERED_ACCEPT
     )
     item_id = item.id
-    # An answer by option keeps the option rule: an option that is not an accept refuses.
-    if option.strip() and not option_accepts(gate, option, label):
-        raise refused(f"decision {item_id} was not answered with an accept")
     # #6279: a person's free-text answer is read by the agent that applies it, by meaning (typos, paraphrases,
     # other languages); the guard checks provenance only, never the vocabulary of the person's words.
     said: dict[str, Any] = dict((item.payload or {}).get("answer") or {})
@@ -861,9 +930,12 @@ async def answered_acceptance(
         .scalars()
         .all()
     )
-    if any(marker in str(getattr(e, "evidence", None) or "") for e in applied):
+    if once and any(marker in str(getattr(e, "evidence", None) or "") for e in applied):
         raise refused(f"decision {item_id} is already applied on the case")
-    ask, card_option = _card_option(await _decision_asks(db, [str(item.correlation_key)]), option)
+    ask, card_option = _card_option(await _decision_asks(db, [str(item.correlation_key)]), option, label)
+    # An answer by option keeps the option rule: an option that is not an accept refuses.
+    if option.strip() and not option_accepts(gate, option, label, ask=ask if card_option else None):
+        raise refused(f"decision {item_id} was not answered with an accept")
     chosen = card_option or {"key": option, "label": label}
     proposed = proposed_reason(gate, ask, chosen)
     given_until: datetime | None = None
@@ -1013,12 +1085,13 @@ async def apply_answer(
     from_card: bool = False,
     pending: PendingEvents | None = None,
     text: str | None = None,
+    ask: Mapping[str, Any] | None = None,
 ) -> bool:
     """Write what an answer to *item* means on its case; ``True`` when anything was written.
 
     *item* is the gate decision being answered (its ``correlation_key`` names the
     gate and the case); *option* the option key chosen, *label* its label as the
-    card showed it, *by* who answered (a user id when known). An accept answer
+    card showed it, *ask* that card, *by* who answered (a user id when known). An accept answer
     (:func:`accepts_on_gate`) pairs the wait and moves nothing (#5170), except a person's
     accept of an :data:`ACCEPT_GATES` decision (*from_card*: the web card, #5174, #5298, or, on
     :data:`ACCEPT_RISK_GATE`, any channel that records the answer as that person, #5445; on both gates
@@ -1050,7 +1123,7 @@ async def apply_answer(
     except (ValueError, TypeError):
         return False
     # #6001: a person's accept is applied on any ctem. gate (mobilize included), never an agent's.
-    accepting = from_card and answer_accepts(gate, option, label, text)
+    accepting = from_card and answer_accepts(gate, option, label, text, ask=ask)
     # Refused before anything is read or written: the answer and the case stay as they are (#5174).
     dated = accepted_until is not None or no_end_date
     acceptance = (
@@ -1476,11 +1549,11 @@ async def _apply_missed_accept(db: AsyncSession, case: Any, gate_events: list[An
                 given = said
     text = str(given.get("text") or "") or None
     # The card's own option and proposed reason (#5939): never the option's effect nor its label as the reason.
-    ask, card_option = _card_option(await _decision_asks(db, keys), option)
+    ask, card_option = _card_option(await _decision_asks(db, keys), option, given.get("label"))
     # #6752: the option is read with the label the person saw, on every gate, as at the answer: the key alone
     # ("B") does not say that they closed the case.
     label = given.get("label") or (card_option or {}).get("label")
-    if option and not option_accepts(gate, option, label):
+    if option and not option_accepts(gate, option, label, ask=ask if card_option else None):
         return False
     if not option and not text_accepts_on_gate(gate, text):
         # A free-text answer accepts only when the person's words say so (#5483, #6001).
@@ -1540,13 +1613,20 @@ async def _decision_asks(db: AsyncSession, keys: Iterable[str] | None) -> list[d
     return asks
 
 
-def _card_option(asks: list[dict[str, Any]], option: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """The ask that offered *option* and that option, else the first ask and ``None`` (#5939). Pure."""
+def _card_option(
+    asks: list[dict[str, Any]], option: str, label: object = None
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The ask that offered *option* and that option, else the first ask and ``None`` (#5939). Pure.
+
+    With the *label* the person read, an option of the same key under another label is another card's (#6752).
+    """
     wanted = (option or "").casefold()
     if wanted:
         for ask in asks:
             for offered in ask.get("options") or []:
-                if isinstance(offered, dict) and str(offered.get("key") or "").casefold() == wanted:
+                if not isinstance(offered, dict) or str(offered.get("key") or "").casefold() != wanted:
+                    continue
+                if not label or str(offered.get("label") or offered.get("key")) == str(label):
                     return ask, offered
     return (asks[0] if asks else None), None
 
@@ -1818,6 +1898,7 @@ __all__ = [
     "NO_ANSWERED_CLOSE",
     "REMEDIATION_GATE",
     "UPGRADE_REPAIR_VERSION",
+    "accept_card_problem",
     "accepts_on_gate",
     "answer_accepts",
     "answered_acceptance",

@@ -88,11 +88,13 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
     from app.services.flow_import_n8n_apps import CTEM_CANDIDATES
-    from app.services.inventory import query, rows
+    from app.services.inventory import rows, systems
     from app.services.inventory.connectors import microsoft
 
-    systems = {words(name) for _family, names, vendors in query._OS_FAMILIES for name in (*names, *vendors)}
-    systems |= {words(name) for name, _family in microsoft._OS_FAMILY}
+    # ``mac`` and ``win`` name a system after ``for`` alone: elsewhere they are a MAC address or a win.
+    named = {words(n) for s in systems.SYSTEMS for n in (*systems.every_name(s.family), *s.publishers)}
+    named -= {("mac",), ("win",)}
+    named |= {words(name) for name, _family in microsoft._OS_FAMILY}
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
     providers = {words(text) for slug, entry in catalog.items() for text in (slug, str(entry.get("name")))}
     products = {words(text) for product in rows.SECURITY_PRODUCTS for text in product}
@@ -112,7 +114,7 @@ def vocabulary() -> dict[tuple[str, ...], str]:
         name: "product" if len(name) > 1 or (name and name[0] not in ordinary) else "ordinary" for name in products
     }
     known |= {name: "provider" for name in providers}
-    known |= {name: "system" for name in systems}
+    known |= {name: "system" for name in named}
     return {name: kind for name, kind in known.items() if sum(map(len, name)) >= 3 and len(name) <= 5}
 
 
