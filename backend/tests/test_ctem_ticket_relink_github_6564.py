@@ -166,7 +166,8 @@ async def test_a_github_key_links_on_its_behaviour_and_gets_the_steps(
     # The steps are one comment, the description a person wrote is left alone, Jira hears nothing.
     assert answer["steps_commented"] is True and len(world.github.comments) == 1
     assert "1. Take a backup" in world.github.comments[0]
-    assert {call for call, _ in world.github.calls} == {"read", "body", "comment"}
+    # #6871: whose it is comes from the records alone, its marks are not even read.
+    assert {call for call, _ in world.github.calls} == {"read", "comment"}
     assert world.jira.calls == []
     # Asked again, in either writing: already linked, the plan is not said twice.
     again = await world.sync(case, relink_key=asked, rewrite_with=STEPS, minutes=1)

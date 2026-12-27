@@ -120,6 +120,8 @@ class _FakeGitHub:
                 "html_url": f"https://github.com/acme/app/issues/{number}",
                 "state": "open",
                 "labels": kwargs["json"]["labels"],
+                "body": kwargs["json"]["body"],
+                "created_at": "2026-12-27T10:00:00Z",
                 "assignees": kwargs["json"].get("assignees", []),
             }
             self.issues[number] = issue
@@ -152,13 +154,21 @@ async def test_github_issues_adapter_creates_finds_closes_and_reopens(monkeypatc
     monkeypatch.setattr(gh, "safe_request", fake.request)
     adapter = gh_tk.GitHubIssuesAdapter("token", "acme/app", client_factory=_Ctx)
     assert (await adapter.check_target()).ok is True
-    draft = tk.TicketDraft(title="[P1] Patch x", description="d", correlation="xtm-ctem-abc-apps", labels=("xtm-ctem",))
-    assert await adapter.find(draft.correlation) is None
+    reference = "xtm-ctem-0123456789abcdef-apps"
+    draft = tk.TicketDraft(
+        title="[P1] Patch x",
+        description=f"d\n\n---\n{tk.reference_line(reference)}",
+        correlation=reference,
+        labels=("xtm-ctem",),
+    )
+    assert await adapter.find_all([reference]) == []
     made = await adapter.create(draft)
     assert made.key == "acme/app#1" and made.status == "open"
-    assert set(fake.issues[1]["labels"]) == {"xtm-ctem", "xtm-ctem-abc-apps"}
-    found = await adapter.find(draft.correlation)
-    assert found is not None and found.key == "acme/app#1"
+    # #6871: one fixed label, no label per case; the reference is found in the body, whole.
+    assert fake.issues[1]["labels"] == ["xtm-ctem"]
+    (found,) = await adapter.find_all([reference])
+    assert found.key == "acme/app#1" and found.referenced and found.created_at == "2026-12-27T10:00:00Z"
+    assert await adapter.find_all(["xtm-ctem-0123456789abcdef"]) == []
     done = await adapter.update(made.key, draft, status="done")
     assert done.status == "done" and fake.issues[1]["state_reason"] == "completed"
     reopened = await adapter.update(made.key, draft, status="open")

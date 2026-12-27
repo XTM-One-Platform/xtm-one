@@ -356,7 +356,7 @@ async def test_the_record_keeps_that_nobody_approved_the_steps(sync: Sync) -> No
 def test_a_retried_creation_and_a_refused_plan_keep_it_too(proposed: bool) -> None:
     case = _case()
     steps = tk.ProposedSteps(FLAT) if proposed else FLAT
-    tk._record_failed_creation(
+    tk._record_creation(
         case, SimpleNamespace(provider="jira"), "x", tk.TicketingError("down"), integration="jira", now=NOW, steps=steps
     )
     pending = tk.pending_creation(case)

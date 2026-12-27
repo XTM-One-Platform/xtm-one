@@ -10,7 +10,6 @@ rule in force; a ticket a person recorded meanwhile is adopted, never duplicated
 from __future__ import annotations
 
 import uuid
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,6 +32,7 @@ class _Db:
         self.added: list[object] = []
         self.items: list[object] = []
         self.commits = 0
+        self.rollbacks = 0
 
     async def commit(self) -> None:
         self.commits += 1
@@ -41,11 +41,11 @@ class _Db:
         self.added.append(row)
 
     async def get(self, _model, ident, **_kw):
-        return self.cases.get(ident)
+        items = {getattr(i, "id", None): i for i in self.items}
+        return self.cases.get(ident) or items.get(ident)
 
-    @asynccontextmanager
-    async def begin_nested(self):
-        yield self
+    async def rollback(self) -> None:
+        self.rollbacks += 1
 
     async def execute(self, _statement):
         items = list(self.items)
@@ -168,8 +168,28 @@ async def test_the_sweep_acts_without_a_recheck_and_skips_cards_without_premise(
     counts = await premise.sweep(db, now=NOW)
     assert counts == {"read": 1, "lifted": 1, "still_refused": 0, "errors": 0, "deferred": 0}
     assert filed.status == "cancelled" and plain.status == "blocked" and world.adapter.created == 1
-    # One commit per decision read, so a later failure never rolls back a created ticket.
-    assert db.commits == 1
+    # One commit before the tracker is called (#6871), one per decision read: a later failure never rolls back a
+    # created ticket.
+    assert db.commits == 2
+
+
+@pytest.mark.asyncio
+async def test_a_decision_that_fails_is_rolled_back_and_the_sweep_goes_on(world: Any, monkeypatch: Any) -> None:
+    """#6871: no savepoint, the creation commits. A failure rolls the session back, the next decision is read again."""
+    cases = [_case(organization_id=world.org, severity="P1", state="waiting_decision") for _ in range(2)]
+    db = _Db(cases)
+    db.items = [_item(c, payload={premise.PREMISE_KEY: dict(_OLD)}) for c in cases]
+    sync_one = tk.sync_one
+
+    async def _fails_once(session: Any, case: Any, **kwargs: Any) -> Any:
+        if case is cases[0]:
+            raise RuntimeError("the connection was cut")
+        return await sync_one(session, case, **kwargs)
+
+    monkeypatch.setattr(tk, "sync_one", _fails_once)
+    counts = await premise.sweep(db, now=NOW)
+    assert counts == {"read": 2, "lifted": 1, "still_refused": 0, "errors": 1, "deferred": 0}
+    assert db.rollbacks == 1 and world.adapter.created == 1
 
 
 def test_a_premise_is_never_inferred_from_the_text_of_the_card() -> None:

@@ -26,6 +26,9 @@ class FakeSession:
     def add(self, row: object) -> None:
         self.added.append(row)
 
+    async def commit(self) -> None:
+        """#6871: the creation is committed before the tracker is called."""
+
 
 class FakeAdapter:
     provider = "jira"
@@ -38,9 +41,9 @@ class FakeAdapter:
         self.comments: list[tuple[str, str]] = []
         self.attached: list[tuple[str, str]] = []
 
-    async def find(self, correlation: str) -> tk.RemoteTicket | None:
-        key = self.by_correlation.get(correlation)
-        return self.tickets.get(key) if key else None
+    async def find_all(self, references: list[str], *, since: Any = None) -> list[tk.RemoteTicket]:
+        keys = [self.by_correlation[r] for r in references if r in self.by_correlation]
+        return [self.tickets[key] for key in keys if key in self.tickets]
 
     async def create(self, draft: tk.TicketDraft) -> tk.RemoteTicket:
         self.drafts.append(draft)

@@ -2401,8 +2401,9 @@ async def _known_of(db: AsyncSession, case: CtemCase, provider: str, integration
     """What the records say of the ticket *key* a case is about to follow (#6871), its origin first.
 
     The case's own earlier record (:func:`_earlier_record`), else the record of another case that follows it. With
-    neither it is a person's ticket: its marks prove nothing, anyone can type them. Only a system whose reference people
-    do not write leaves the origin out, for the ticket itself to say.
+    neither it is a person's ticket: its marks prove nothing, anyone can type them. The origin is left out, for the
+    ticket itself to say (:func:`ticket_origin`), when the record of the other case is older than the origin, and on a
+    system whose reference people do not write.
     """
     known = _earlier_record(case, key)
     if ownership.origin_of({"sync": known}):
@@ -2411,7 +2412,7 @@ async def _known_of(db: AsyncSession, case: CtemCase, provider: str, integration
     origin = ownership.shared_origin(
         entry for c in others if (entry := _linked_ticket(c, integration, key)) is not None
     )
-    if not origin and not ticketing_provider(provider).private_reference:
+    if not origin and not others and not ticketing_provider(provider).private_reference:
         origin = ownership.LINKED
     return {**known, **({"origin": origin} if origin else {})}
 
