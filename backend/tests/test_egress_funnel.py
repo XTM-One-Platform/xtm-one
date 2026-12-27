@@ -58,6 +58,7 @@ PLATFORM_INTERNAL = {
     "channels/google_chat.py": "the Google Chat channel adapter (platform-hosted bot)",
     "channels/router.py": "inbound channel attachments, fetched from the channel's own CDN",
     "channels/slack.py": "the Slack channel adapter (platform-hosted bot)",
+    "channels/slack_run_notice.py": "run results sent by the platform-hosted Slack bot",
     "channels/teams.py": "the Teams channel adapter (platform-hosted bot)",
     "channels/telegram.py": "the Telegram channel adapter (platform-hosted bot)",
     "channels/whatsapp.py": "the WhatsApp channel adapter (platform-hosted bot)",
@@ -87,7 +88,6 @@ PLATFORM_INTERNAL = {
         "Client ID Metadata Documents of MCP clients signing in to this platform's authorization server, SSRF-checked"
     ),
     "services/mobile_push.py": "Web Push to the browser push services of linked phones, host allow-listed, SSRF-checked",
-    "services/notify.py": "notifications through the platform's channel bots",
     "services/nova_rule_sync.py": "Nova rules from their public repository",
     "services/orchestration_adapters/autonomous.py": "registered OpenAEV platforms (run callbacks)",
     "services/pir_desk_case_fold.py": (

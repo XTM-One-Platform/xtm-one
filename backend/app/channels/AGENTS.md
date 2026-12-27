@@ -46,7 +46,7 @@ Slack, Teams, WhatsApp, Telegram, Discord, Google Chat and web chat: an adapter 
 1. Adapter `<name>.py`: a `BaseChannel` subclass (`send_message`, `send_typing_indicator`), a webhook route that reads credentials with `get_channel_bot("<name>_bot")` + `reveal_field()`, builds an `InboundMessage` and calls `handle_message()` via `spawn_channel_task()`.
 2. Register the router in `backend/app/main.py` under `/api/channels`.
 3. Add the `<name>_bot` entry to `CHANNEL_BOT_CATALOG` (`api/v1/channel_bots.py`).
-4. Add the `ChannelType` value and its profile `profiles/<name>.py` (`ChannelProfile`). No env vars: admins create the bot in Settings > Integrations > Channels & Bots. Then the per-platform checklist, `ROUTING.md` section 11.
+4. Add the `ChannelType` value and its `ChannelProfile` (`profiles/<name>.py`). No env vars: admins create the bot in Settings > Integrations > Channels & Bots. Then the per-platform checklist, `ROUTING.md` section 11.
 
 ## Tests
 
