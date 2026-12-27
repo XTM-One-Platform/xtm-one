@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -52,11 +52,13 @@ from app.models.ctem_case import (
     CtemCaseIssue,
 )
 from app.models.ctem_signal import CtemSignal
+from app.services import ctem_case_due as case_due
 from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
 
 if TYPE_CHECKING:
     from app.services.ctem_case_devices import CaseDevices, CaseSignal
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +99,9 @@ CASE_EVENTS: tuple[str, ...] = (
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
 DEFAULT_SLA_HOURS: dict[str, int] = {"P1": 24, "P2": 72, "P3": 720}
+#: The most SLA breaches one sweep raises, the most urgent first (#6869): each can start an agent run, and an
+#: upgrade that clears old breach marks must not raise them all at once. The next sweep raises the rest.
+SLA_BREACHES_PER_SWEEP = 25
 
 #: Which fix a signal's trigger path asks for when its subject names no product to upgrade.
 PATH_REMEDIATION: dict[str, str] = {
@@ -2391,13 +2396,16 @@ async def open_from_signal(
             db.add(ctem_case_owner.owner_event(case.id, route, now=now, actor=rules.SYSTEM_ACTOR))
     else:
         # A second signal on the same fix: the most urgent severity and the earliest SLA win.
+        urgency = case_due.urgency_of(case)
         if severity and (case.severity is None or _SEVERITY_RANK[severity] < _SEVERITY_RANK.get(case.severity, 9)):
             case.severity = severity
         if hours:
             due = now + timedelta(hours=hours)
             current = rules.as_utc(case.sla_due_at)
             if current is None or current > due:
-                case.sla_due_at = due
+                case_due.move_sla(case, due)
+        if (moved := case_due.moved_event(case, urgency, now)) is not None:
+            db.add(moved)
         case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
         if not case.product_label:  # #2755: a case opened without its product takes the one a joining signal names
             case.product_label = _product_label(signal)
@@ -3053,15 +3061,6 @@ OBSERVED_AT_SKEW = timedelta(hours=1)
 VALIDATION_SCOPES: tuple[str, ...] = ("case_assets", "default", "sample", "custom")
 
 
-def _run_of(validations: list[dict[str, Any]], entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """The run a validation of the same reference was launched as (#6849), newest first."""
-    for v in reversed(validations):
-        if isinstance(v, dict) and v.get("provider") == entry["provider"] and v.get("ref") == entry["ref"]:
-            found = v.get("run")
-            return found if isinstance(found, Mapping) else None
-    return None
-
-
 def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     """*validations* with *entry* written once per ``(provider, ref)`` (#1692), and whether it repeats.
 
@@ -3321,18 +3320,12 @@ async def record_validation(
     partial_scenario: dict[str, Any] | None = None,
     protocol_mismatch: str | None = None,
     open_ports: list[str] | None = None,
-    run: Mapping[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
-
-    ``run`` (#6849): what the platform needs to read the run it launched for the case
-    (``ctem.validation.retest``), kept on the pending entry and on the final one of the same reference. An
-    entry of a validation platform other than the native one is ``validation`` evidence whatever the
-    writer said, never a source re-scan, and ``mitigation_only`` when that platform tests controls.
 
     ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
     the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
@@ -3403,13 +3396,6 @@ async def record_validation(
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
     if not (provider or "").strip() or not (ref or "").strip():
         raise rules.CaseRuleError("a validation reference needs its provider and its id")
-    from app.services.ctem.validation.contract import platform_of
-
-    platform = platform_of(provider)
-    if platform is not None and not platform.native:
-        evidence_type = VALIDATION_EVIDENCE if evidence_type != EXPOSURE_EVIDENCE else evidence_type
-        kind = "retest" if (kind or "").strip() == RESCAN_KIND else kind
-        mitigation_only = mitigation_only or platform.controls_only
     now = now or datetime.now(UTC)
     at = now.isoformat()
     entry: dict[str, Any] = {
@@ -3421,9 +3407,6 @@ async def record_validation(
         "mitigation_only": bool(mitigation_only),
         "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
-    known_run = run or _run_of(case.validations or [], entry)
-    if known_run:
-        entry["run"] = dict(known_run)
     if (protocol_mismatch or "").strip():
         entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_DETAIL_MAX)
     if open_ports and result == "failed":
@@ -5149,13 +5132,9 @@ async def record_source_contradiction(
     external_id: str,
     reason: str,
     evidence: Mapping[str, Any] | None = None,
-    kind: str = SOURCE_CONTRADICTION,
     now: datetime | None = None,
 ) -> int:
     """The source closed its object but the code says otherwise: keep the members open, tell the case (#4207).
-
-    *kind* ``note`` (#6849): the source says something of its object that proves no fix (no longer observed), told
-    the same way.
 
     One :data:`SOURCE_CONTRADICTION` event per open member of the signals *provider*
     recorded for *external_id*; nothing closes and the case state does not move. A member
@@ -5202,7 +5181,7 @@ async def record_source_contradiction(
                 select(CtemCaseEvent.reason)
                 .where(
                     CtemCaseEvent.case_id == signal.case_id,
-                    CtemCaseEvent.kind == kind,
+                    CtemCaseEvent.kind == SOURCE_CONTRADICTION,
                     CtemCaseEvent.issue == issue,
                 )
                 .order_by(CtemCaseEvent.at.desc())
@@ -5215,7 +5194,7 @@ async def record_source_contradiction(
             _event(
                 signal.case_id,
                 rules.SYSTEM_ACTOR,
-                kind,
+                SOURCE_CONTRADICTION,
                 now,
                 issue=issue,
                 reason=reason[:300],
@@ -5520,6 +5499,7 @@ async def merge_coverage_cases(
     events: PendingEvents | None,
     now: datetime | None = None,
     deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Fold the per-device coverage cases into their cause's roll-up case (#5587); how many folded.
 
@@ -5573,7 +5553,10 @@ async def merge_coverage_cases(
     merged = 0
     budget = COVERAGE_MERGE_BATCH
     for (organization_id, cause), cases in pending.items():
-        if _past_deadline(deadline) or budget <= 0:
+        if budget <= 0:
+            break
+        if _past_deadline(deadline):
+            _cut(run)
             break
         key = coverage_cause_key(*cause)
         cases.sort(
@@ -5629,6 +5612,7 @@ async def merge_first_measurement_cases(
     events: PendingEvents | None,
     now: datetime | None = None,
     deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Fold every open per-asset first-measurement case into its group's roll-up case (#3202); how many folded.
 
@@ -5702,6 +5686,7 @@ async def merge_first_measurement_cases(
     for (organization_id, group), cases in by_group.items():
         if _past_deadline(deadline):
             # #4094: the groups left wait for the next sweep.
+            _cut(run)
             break
         key = first_measurement_key(group)
         cases.sort(key=lambda c: (rules.as_utc(c.created_at) or datetime.max.replace(tzinfo=UTC), str(c.id)))
@@ -6286,6 +6271,7 @@ async def sweep(
     from app.services.ctem_case_drift_declared import close_declared_drift_cases
     from app.services.ctem_case_owner import backfill_owners
     from app.services.ctem_case_stall import sweep_stalled
+    from app.services.ctem_sweep_round import PLACE_SECONDS, Place, go_on, keep_place, read_place
 
     now = now or datetime.now(UTC)
     counts = {
@@ -6337,43 +6323,83 @@ async def sweep(
         if await _writer() and await case_opening.may_open_waiting(db, vertical):
             await open_waiting(db, vertical=vertical, events=events, now=now, counts=counts, deadline=deadline)
 
-    # #6596: whether the owners step stopped at its deadline, with cases possibly left to route.
-    owners_cut = [False]
+    # #6596, #6914: the steps that stopped at their deadline with work left. Every step bounded by its deadline says
+    # so here but the opening: the paced opening pass opens the signals it left within the minute.
+    cut: set[str] = set()
+    # #6914: where the steps run as a round go on, kept once the step is committed, and the steps run so.
+    places: dict[str, Place] = {}
+    rounds: set[str] = set()
+
+    async def _round(step: str, *passes: Callable[[PassRun], Awaitable[None]]) -> None:
+        """Run the passes of *step* from where the last sweep was cut (without a deadline: all of them).
+
+        A round that took several sweeps and ended waits for this sweep to complete before the next one starts:
+        started again at once, it would take the time of the other steps and no sweep would ever complete.
+        """
+        place = await read_place(vertical, step) if step_deadline[0] is not None else None
+        rounds.add(step)
+        if place is not None and place.ended(len(passes)):
+            return
+        stopped = await go_on(place, passes)
+        if stopped is not None:
+            cut.add(step)
+            places[step] = stopped
+        elif place is not None:
+            places[step] = Place(len(passes))
 
     async def _owners() -> None:
         # #2452, #2560: an open case never waits with no owner, and the system-set owners are re-routed
         # to the asset group owner once (capped batch, no platform event).
         # #6596: bounded by the step's deadline, each case committed as it is routed.
         counts["owned"] = await backfill_owners(db, now=now, actor=rules.SYSTEM_ACTOR, deadline=step_deadline[0])
-        owners_cut[0] = _past_deadline(step_deadline[0])
+        # Its batch says nothing of the cases left: past the deadline, some may be.
+        if _past_deadline(step_deadline[0]):
+            cut.add("owners")
 
     async def _retired() -> None:
-        # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
-        # decisions cancelled, before the SLA pass escalates it.
-        # #4094: bounded by the step's deadline, like the declared step.
-        counts["retired"] = await close_retired_asset_cases(db, events=events, now=now, deadline=step_deadline[0])
-        # #5772: a patch case no member of which is exposed (product not seen, on the fix, or stale past
-        # the profile's threshold with no live twin) resolves not relevant, its decisions cancelled.
+        from app.services.ctem_accepted_risk_fixed import close_fixed_acceptances
         from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
 
-        counts["unaffected"] = await close_unaffected_patch_cases(db, events=events, now=now, deadline=step_deadline[0])
-        # #6841: a case accepted as a risk with nothing left open, whenever its members closed, resolves too.
-        from app.services.ctem_accepted_risk_fixed import close_fixed_acceptances
+        async def _assets(run: PassRun) -> None:
+            # ctem-autoresolve-archived-asset: a case on an asset the inventory archived or removed closes, its
+            # decisions cancelled, before the SLA pass escalates it.
+            # #4094: bounded by the step's deadline, like the declared step.
+            counts["retired"] = await close_retired_asset_cases(
+                db, events=events, now=now, deadline=step_deadline[0], run=run
+            )
 
-        fixed = await close_fixed_acceptances(db, events=events, now=now, deadline=step_deadline[0])
-        if fixed:
-            logger.info("CTEM: %d case(s) accepted as a risk resolved, nothing left open", fixed)
+        async def _unaffected(run: PassRun) -> None:
+            # #5772: a patch case no member of which is exposed (product not seen, on the fix, or stale past
+            # the profile's threshold with no live twin) resolves not relevant, its decisions cancelled.
+            counts["unaffected"] = await close_unaffected_patch_cases(
+                db, events=events, now=now, deadline=step_deadline[0], run=run
+            )
+
+        async def _accepted(run: PassRun) -> None:
+            # #6841: a case accepted as a risk with nothing left open, whenever its members closed, resolves too.
+            fixed = await close_fixed_acceptances(db, events=events, now=now, deadline=step_deadline[0], run=run)
+            if fixed:
+                logger.info("CTEM: %d case(s) accepted as a risk resolved, nothing left open", fixed)
+
+        # #6914: the three share the step's deadline, so the step goes on at the pass it was cut in.
+        await _round("retired", _assets, _unaffected, _accepted)
 
     async def _declared() -> None:
-        # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
-        # #4084: bounded by the step's deadline and never waiting on a case row another writer holds.
-        counts["declared"] = await close_declared_drift_cases(db, events=events, now=now, deadline=step_deadline[0])
+        async def _hosts(run: PassRun) -> None:
+            # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
+            # #4084: bounded by the step's deadline and never waiting on a case row another writer holds.
+            counts["declared"] = await close_declared_drift_cases(
+                db, events=events, now=now, deadline=step_deadline[0], run=run
+            )
+
+        await _round("declared", _hosts)
 
     async def _sla() -> None:
         rows = (
             (
                 await db.execute(
-                    select(CtemCase).where(
+                    select(CtemCase)
+                    .where(
                         CtemCase.state.in_(OPEN_STATES),
                         # No SLA runs on a demo case (#3475).
                         CtemCase.demo.is_(False),
@@ -6383,6 +6409,8 @@ async def sweep(
                         # An unproven case's SLA is indicative only (#4312).
                         CtemCase.sla_provisional.is_(False),
                     )
+                    .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc(), CtemCase.id)
+                    .limit(SLA_BREACHES_PER_SWEEP)
                 )
             )
             .scalars()
@@ -6397,23 +6425,34 @@ async def sweep(
             )
             counts["sla_breached"] += 1
             if events is not None:
-                events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, "sla"))
+                # #6869: one id per SLA date, so the breach of a later SLA is never dropped as a repeat.
+                sla = rules.as_utc(case.sla_due_at)
+                marker = f"sla:{sla.isoformat()}" if sla else "sla"
+                events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, marker))
                 events.frame(case, "sla_breached", now)
 
     async def _merge() -> None:
-        if await _writer():
-            # #4094: both merges stop before the next group past the step's deadline.
+        # #6914: a merged case leaves the list, so a cut pass needs no case to go on after.
+        # #4094: the merges stop before the next group past the step's deadline.
+        async def _duplicates(run: PassRun) -> None:
             counts["merged"] = await merge_open_duplicates(
-                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
+
+        async def _first_measurements(run: PassRun) -> None:
             # #3202: the per-asset first-measurement cases opened before the roll-up join their group's case.
             counts["merged"] += await merge_first_measurement_cases(
-                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
+
+        async def _coverage(run: PassRun) -> None:
             # #5587: the per-device coverage cases opened before the roll-up join their cause's case.
             counts["merged"] += await merge_coverage_cases(
-                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
             )
+
+        if await _writer():
+            await _round("merge", _duplicates, _first_measurements, _coverage)
 
     async def _labels() -> None:
         counts["labelled"] = await backfill_product_labels(db)
@@ -6436,10 +6475,13 @@ async def sweep(
         counts["demo_cards_expired"] = await expire_demo_cards(db, now=now)
 
     async def _data_context() -> None:
-        # #5473: the open cryptography migration cases read their data context from the owner's sources.
-        counts["data_context_read"] = await _sweep_data_context(
-            db, vertical=vertical, now=now, deadline=step_deadline[0]
-        )
+        async def _read(run: PassRun) -> None:
+            # #5473: the open cryptography migration cases read their data context from the owner's sources.
+            counts["data_context_read"] = await _sweep_data_context(
+                db, vertical=vertical, now=now, deadline=step_deadline[0], run=run
+            )
+
+        await _round("data context", _read)
 
     async def _deadline_risks() -> None:
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
@@ -6450,13 +6492,18 @@ async def sweep(
         from app.services.ctem_case_title_count import recount_open_titles
         from app.services.ctem_exposure_title import retitle_open_drift_cases
 
-        # #6700: first, since it is a few reads and the recount may use the whole deadline.
-        counts["exposures_retitled"] = await retitle_open_drift_cases(
-            db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
-        )
-        counts["titles_recounted"] = await recount_open_titles(
-            db, vertical=vertical, events=events, now=now, deadline=step_deadline[0]
-        )
+        async def _exposures(run: PassRun) -> None:
+            # #6700: first, since it is a few reads and the recount may use the whole deadline.
+            counts["exposures_retitled"] = await retitle_open_drift_cases(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
+            )
+
+        async def _counts(run: PassRun) -> None:
+            counts["titles_recounted"] = await recount_open_titles(
+                db, vertical=vertical, events=events, now=now, deadline=step_deadline[0], run=run
+            )
+
+        await _round("titles", _exposures, _counts)
 
     # #4084: the deadline the step running now reads (the sweep's own, or a forced step's floor).
     step_deadline: list[float | None] = [deadline]
@@ -6524,16 +6571,28 @@ async def sweep(
         await db.commit()
         # The step is done once committed: a cancellation from here on counts it.
         _at(SWEEP_STEPS[index], position + 1)
+        if (place := places.get(SWEEP_STEPS[index])) is not None:
+            # #6914: only now, or a cancelled step would skip the cases whose close was rolled back. The mark of an
+            # ended round lasts one cadence at most, so a sweep that never completes still runs the step again.
+            lasts = PLACE_SECONDS if SWEEP_STEPS[index] in cut else sweep_seconds()
+            await keep_place(vertical, SWEEP_STEPS[index], place, seconds=lasts)
         await publish_pending(events)
-    owners = SWEEP_STEPS.index("owners")
-    if owners_cut[0] and order[-1] == owners:
-        # #6596: run last and out of time, the step has cases left: the sweep is not complete, so the next
-        # cycle goes on with them instead of one cadence later.
-        await _write_sweep_step(owners, "next", vertical)
-        counts["stopped_at_step"] = owners
+    left = next((index for index in order if SWEEP_STEPS[index] in cut), None)
+    if left is not None:
+        # #6596, #6914: run last and out of time, a step has work left: the sweep is not complete, so the next
+        # cycle goes on with it instead of one cadence later.
+        await _write_sweep_step(left, "next", vertical)
+        counts["stopped_at_step"] = left
         counts["steps_done"] = len(order)
+        logger.info(
+            "CTEM sweep of %s: step '%s' was cut at the deadline with work left; the next sweep goes on there",
+            vertical,
+            SWEEP_STEPS[left],
+        )
         return counts
     await _clear_sweep_step(vertical)
+    for step_name in rounds:
+        await keep_place(vertical, step_name, None)
     # #4084: a complete sweep says so in its counts, so its log line proves every step ran.
     counts["steps_done"] = len(order)
     return counts
@@ -6620,6 +6679,12 @@ def _past_deadline(deadline: float | None) -> bool:
     return deadline is not None and time.monotonic() >= deadline
 
 
+def _cut(run: PassRun | None) -> None:
+    """#6914: tell the sweep, when it runs the pass, that the pass stopped at its deadline with work left."""
+    if run is not None:
+        run.cut = True
+
+
 async def _write_sweep_step(index: int, state: str, vertical: str = "cyber") -> None:
     """#4063: keep the sweep's cursor. Never raises."""
     try:
@@ -6642,15 +6707,17 @@ async def _clear_sweep_step(vertical: str = "cyber") -> None:
         logger.debug("CTEM sweep cursor not cleared: Redis unavailable", exc_info=True)
 
 
-async def _sweep_data_context(db: AsyncSession, *, vertical: str, now: datetime, deadline: float | None) -> int:
+async def _sweep_data_context(
+    db: AsyncSession, *, vertical: str, now: datetime, deadline: float | None, run: PassRun | None = None
+) -> int:
     """The data context pass (#5473) in a savepoint: a failure is logged, the rest of the sweep stands."""
     from app.services import ctem_data_context_loop as data_loop
 
     try:
         if _is_postgres(db):
             async with db.begin_nested():
-                return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline)
-        return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline)
+                return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline, run=run)
+        return await data_loop.sweep(db, vertical=vertical, now=now, deadline=deadline, run=run)
     except Exception:
         logger.exception("CTEM sweep: the data context pass failed, it runs again at the next tick")
         return 0
@@ -7224,6 +7291,7 @@ async def merge_open_duplicates(
     now: datetime | None = None,
     deadline: float | None = None,
     fold_counts: dict[str, int] | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Fold every open case of a fix another open case already holds into the oldest one; how many folded (#2558).
 
@@ -7270,6 +7338,7 @@ async def merge_open_duplicates(
         for group in duplicate_groups(cases):
             if _past_deadline(deadline):
                 # #4094: the groups left wait for the next sweep.
+                _cut(run)
                 return merged
             survivor, others = group[0], group[1:]
             # #6408: read before the fold removes them: a merged case waiting for a decision has its card
@@ -7303,6 +7372,7 @@ async def merge_open_duplicates(
                 device_fixes[case.id] = related_fixes[case.id]
         for survivor, others, cve in device_patch_folds(left, device_cves, below_bar, kev):
             if _past_deadline(deadline):
+                _cut(run)
                 return merged
             rekey = fold_candidate(survivor, below_bar)
             if not await _fold_keeping_urgency(
@@ -7335,6 +7405,7 @@ async def merge_open_duplicates(
         case_fixes = await _cve_case_fix_reads(db, single) if len(single) + len(fix_cases) > 1 and single else {}
         for survivor, others, fix in cve_fix_folds(left, case_fixes, below_bar):
             if _past_deadline(deadline):
+                _cut(run)
                 return merged
             rekey = fix.key not in (survivor.keys or [])
             if not await _fold_keeping_urgency(
@@ -7359,6 +7430,7 @@ async def merge_open_duplicates(
         left = [c for c in cases if c.id not in gone]
         for survivor, others, fix in device_fix_folds(left, device_cves, device_fixes, below_bar):
             if _past_deadline(deadline):
+                _cut(run)
                 return merged
             rekey = fold_candidate(survivor, below_bar)
             if not await _fold_keeping_urgency(db, organization_id, vertical, survivor, others, FIX_MERGE_REASON, now):
@@ -7381,6 +7453,7 @@ async def merge_open_duplicates(
             db, organization_id, vertical, left, events=events, now=now, deadline=deadline, fold_counts=fold_counts
         )
         if folded is None:
+            _cut(run)
             return merged
         merged += folded
     return merged
@@ -8348,10 +8421,13 @@ async def _fold_keeping_urgency(
     slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
     if not await _fold_cases(db, organization_id, vertical, survivor, others, reason, now):
         return False
+    urgency = case_due.urgency_of(survivor)
     if severities:
         survivor.severity = min(severities, key=severity_rank)
     if slas:
-        survivor.sla_due_at = min(slas)
+        case_due.move_sla(survivor, min(slas))
+    if (moved := case_due.moved_event(survivor, urgency, now)) is not None:
+        db.add(moved)
     return True
 
 

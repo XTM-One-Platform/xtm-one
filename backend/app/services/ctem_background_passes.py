@@ -113,16 +113,19 @@ async def _case_expiry(_deadline: float) -> None:
         settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
         moved = await ctem_accepted_risk_fill.fill_policy(db)
         filled = await ctem_accepted_risk_fill.fill_cases(db)
-        sourced = await ctem_accepted_risk_fill.correct_reason_sources(db)
-        known = await ctem_accepted_risks.complete_facts(db)
-        told = await ctem_accepted_risk_notice.tell_if_due(db, now=datetime.now(UTC))
-        if expired or settled or moved or filled or sourced or known or told:
-            await db.commit()
+        repaired = await ctem_accepted_risk_fill.repair_entries(db)
+        await ctem_accepted_risk_fill.correct_reason_sources(db)
+        await ctem_accepted_risks.complete_facts(db)
+        await ctem_accepted_risk_notice.tell_if_due(db, now=datetime.now(UTC))
+        # Always: an entry the repair read and left as it says keeps a mark, so it is not read again.
+        await db.commit()
         if expired:
             await publish_pending(events)
             logger.info("Returned or resolved %d CTEM case(s) whose accepted risk expired", expired)
         if settled or moved or filled:
             logger.info("CTEM accepted risks: %d closed, %d moved from the policy, cases %s", settled, moved, filled)
+        if repaired:
+            logger.info("CTEM #6885: %d accepted risk(s) repaired", repaired)
 
 
 async def _decide_within(
@@ -442,17 +445,6 @@ async def _atomic_test_watch(deadline: float) -> None:
     counts = await ctem_atomic_test_watch.check(deadline)
     if counts.get("finished"):
         logger.info("CTEM atomic test watch: %s", counts)
-
-
-async def _retest_watch(deadline: float) -> None:
-    """#6849: the re-tests a case waits on outside the native platform; a finished one moves its case."""
-    from app.services.ctem.validation import retest
-
-    if await _paused():
-        return
-    counts = await retest.watch(deadline)
-    if counts.get("finished"):
-        logger.info("CTEM re-test watch: %s", counts)
 
 
 async def _coverage_watchdog(deadline: float) -> None:
@@ -941,16 +933,6 @@ async def _prisma_alerts(deadline: float) -> None:
         logger.info("CTEM Prisma Cloud alerts sync started")
 
 
-async def _validation_platforms(deadline: float) -> None:
-    """#6849: the 6-hourly reads of the validation platforms, each started detached, off until included."""
-    from app.services.ctem.sources import reads
-
-    if await _paused():
-        return
-    if started := await reads.scheduled_pass(deadline):
-        logger.info("CTEM validation platform reads started: %s", ", ".join(started))
-
-
 async def _matcher_stack_warm(_deadline: float) -> None:
     """#4152: the case view's matcher stack recomputed here, detached, before it goes cold, never on a view build."""
     from app.services import ctem_cases_source
@@ -974,7 +956,6 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("settled recheck", _settled_recheck),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
-    ("re-test watch", _retest_watch),
     ("coverage watchdog", _coverage_watchdog),
     ("detection desk gaps", _detection_desk_gaps),
     ("pir desk case fold", _pir_desk_case_fold),
@@ -991,7 +972,6 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
     ("prisma cloud alerts", _prisma_alerts),
-    ("validation platforms", _validation_platforms),
     ("matcher stack warm-up", _matcher_stack_warm),
 )
 
