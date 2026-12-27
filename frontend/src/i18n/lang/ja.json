@@ -25444,6 +25444,7 @@
   "Set the fixed version of the product for the devices that are not on this case.": "このケース以外のデバイスについて、製品の修正バージョンを設定してください。",
   "Why it is listed": "表示の理由",
   "{count, plural, one {{closes} The acceptance does not cover {shown} device not on this case, still to act on.} other {{closes} The acceptance does not cover {shown} devices not on this case, still to act on.}}": "{count, plural, other {{closes}このケース以外のデバイス {shown} 台は受容の対象外で、まだ対応が必要です。}}",
+  "{count, plural, one {{closes} {shown} device is not listed here and was not read: the acceptance covers it too.} other {{closes} {shown} devices are not listed here and were not read: the acceptance covers them too.}}": "{count, plural, other {{closes}{shown} 台のデバイスはここに表示されておらず、読み取られていませんが、これらも受容の対象です。}}",
   "{count, plural, one {{closes} The close also waits for {shown} device not on this case: {why}.} other {{closes} The close also waits for {shown} devices not on this case: {why}.}}": "{count, plural, other {{closes}クローズには、このケース以外のデバイス {shown} 台の対応も必要です（{why}）。}}",
   "{count, plural, one {{closes} {shown} device not on this case does not hold the close.} other {{closes} {shown} devices not on this case do not hold the close.}}": "{count, plural, other {{closes}このケース以外のデバイス {shown} 台は、クローズを妨げません。}}",
   "{count, plural, one {{closes} {shown} device not on this case is still to act on.} other {{closes} {shown} devices not on this case are still to act on.}}": "{count, plural, other {{closes}このケース以外のデバイス {shown} 台は、まだ対応が必要です。}}",
