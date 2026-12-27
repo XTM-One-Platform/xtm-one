@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -131,13 +131,18 @@ async def test_asset_and_query_reach_the_filter_apart(world: SimpleNamespace) ->
 
 def _matching(flt: Any) -> set[str]:
     """The titles of the seeded rows *flt*'s clauses select (one SQL dialect is enough for the AND)."""
-    from sqlalchemy import Table, create_engine, select
+    from sqlalchemy import JSON, MetaData, create_engine, select
     from sqlalchemy.orm import Session
 
     from app.models.exposure_finding import ExposureFinding as F
 
     engine = create_engine("sqlite://")
-    cast(Table, F.__table__).create(engine)
+    copy = MetaData()  # whole: the foreign keys name their tables
+    for mapped in F.metadata.tables.values():
+        mapped.to_metadata(copy)
+    table = copy.tables[F.__tablename__]
+    table.c.other_issues.type = JSON()  # SQLite has no JSONB (#6859)
+    table.create(engine)
     rows = [
         ("a1", "host-a", "CVE-X", []),
         ("a2", "host-a", "CVE-Y", []),

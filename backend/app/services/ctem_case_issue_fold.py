@@ -329,13 +329,17 @@ async def _fixed_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
     if not wanted:
         return 0
     found = await db.execute(
-        select(func.lower(ExposureFinding.source_provider), ExposureFinding.external_id, ExposureFinding.state).where(
-            ExposureFinding.organization_id == signals[0].organization_id, *of_signals(wanted)
-        )
+        select(
+            func.lower(ExposureFinding.source_provider),
+            ExposureFinding.external_id,
+            ExposureFinding.state,
+            ExposureFinding.other_issues,
+        ).where(ExposureFinding.organization_id == signals[0].organization_id, *of_signals(wanted))
     )
     states: dict[tuple[str, str], set[str]] = {}
-    for provider, external_id, state in found.all():
-        states.setdefault((str(provider), str(external_id)), set()).add(str(state))
+    for provider, external_id, state, others in found.all():
+        for issue_id in (external_id, *(others or ())):
+            states.setdefault((str(provider), str(issue_id)), set()).add(str(state))
     return sum(states.get(pair) == {"fixed"} for pair in pairs)
 
 

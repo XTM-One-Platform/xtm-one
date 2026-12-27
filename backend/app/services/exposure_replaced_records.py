@@ -507,16 +507,21 @@ async def settled_of_read(
     asked: dict[Ref, list[OldFinding]] = {}
     for batch in _batches(sorted(old_ids)):
         stored = await db.execute(
-            select(F.asset_key, F.finding_key, F.external_id, F.software_vendor, F.software_product).where(
+            select(
+                F.asset_key, F.finding_key, F.external_id, F.software_vendor, F.software_product, F.other_issues
+            ).where(
                 F.organization_id == organization_id,
                 F.source_provider.in_(provider_keys([key])),
                 F.integration_id == str(integration_id or "").lower()[:64],
                 F.asset_key.in_(batch),
             )
         )
-        for asset_key, finding_key, external_id, vendor, product in stored.all():
+        for asset_key, finding_key, external_id, vendor, product, others in stored.all():
             ref = Ref(key, str(asset_key), str(finding_key))
             asked[ref] = [OldFinding(ref, str(external_id or ""), str(vendor or ""), str(product or ""))]
+            for issue_id, facts in (others or {}).items():  # #6859: settled when every issue behind it is
+                named = (str(facts.get(name) or "") for name in ("software_vendor", "software_product"))
+                asked[ref].append(OldFinding(ref, issue_id, *named))
     for device in old_ids & set(now_listed):
         read: dict[Ref, list[OldFinding]] = {}
         for row in now_listed[device]:
