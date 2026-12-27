@@ -192,14 +192,6 @@ export function extraConfigPatch(
 export const EXTRA_CONFIG_MASK = "********";
 
 /**
- * The starting values of a form over secrets the API reports as stored but
- * never returns: the mask for each, which a save sends back as "keep it".
- */
-export function maskedStoredSecrets(storedSecretKeys: readonly string[] | undefined): Record<string, string> {
-  return Object.fromEntries((storedSecretKeys ?? []).map((key) => [key, EXTRA_CONFIG_MASK]));
-}
-
-/**
  * Whether an extra-config key holds a secret. Mirrors the backend's
  * `_is_sensitive_setting_name`, so a form masks exactly what the API redacts:
  * secret / token / key / password / connection_string names (a connection

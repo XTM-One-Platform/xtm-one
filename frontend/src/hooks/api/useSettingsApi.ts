@@ -820,9 +820,10 @@ export function useOAuthDefaults() {
   });
 }
 
+/** On a stored default, a field left out of the body keeps its stored value. */
 export function useUpsertOAuthDefault() {
   const qc = useQueryClient();
-  return useMutation<OAuthDefault, Error, { provider: string; client_id: string; client_secret: string; extra_config?: Record<string, string> }>({
+  return useMutation<OAuthDefault, Error, { provider: string; client_id?: string; client_secret?: string; extra_config?: Record<string, string>; remove_extra_keys?: string[] }>({
     mutationFn: (body) => api.post("/settings/oauth-defaults", body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["oauth-defaults"] });

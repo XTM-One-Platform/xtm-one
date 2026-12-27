@@ -25,7 +25,6 @@ import { useAuthConfig } from "@/hooks/api/useAuthApi";
 import { useProviderCatalog } from "@/hooks/api/useIntegrationApi";
 import { useOAuthDefaults, useUpsertOAuthDefault, useDeleteOAuthDefault } from "@/hooks/api/useSettingsApi";
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
-import { EXTRA_CONFIG_MASK, maskedStoredSecrets } from "@/lib/extra-fields";
 import { useFormatter } from "@/i18n";
 import { oauthDefaultWebhookPath } from "@/lib/slack-events";
 
@@ -57,6 +56,8 @@ export function OAuthDefaultsSection() {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [extraFields, setExtraFields] = useState<Record<string, string>>({});
+  // Stored extra fields the admin asked to remove, sent on Save.
+  const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [copiedWebhookUrl, setCopiedWebhookUrl] = useState<string | null>(null);
   // Set by a refused Save: the empty required fields then show their inline
   // error, and the error clears as soon as the field is filled.
@@ -67,37 +68,47 @@ export function OAuthDefaultsSection() {
   // Only show OAuth-capable providers
   const oauthProviders = catalog?.filter((c) => c.auth_type === "oauth") ?? [];
 
-  const clientIdError = saveAttempted && !clientId.trim() ? t_i18n("Client ID is required") : undefined;
-  const clientSecretError = saveAttempted && !clientSecret.trim() ? t_i18n("Client Secret is required") : undefined;
+  // A stored value is never read back: a field left empty stays out of the request, which keeps it.
+  const configured = oauthDefaults?.find((d) => d.provider === configuring);
+  const clientIdStored = Boolean(configured?.has_client_id);
+  const clientSecretStored = Boolean(configured?.has_client_secret);
+  const clientIdMissing = !clientId.trim() && !clientIdStored;
+  const clientSecretMissing = !clientSecret.trim() && !clientSecretStored;
+  const clientIdError = saveAttempted && clientIdMissing ? t_i18n("Client ID is required") : undefined;
+  const clientSecretError = saveAttempted && clientSecretMissing ? t_i18n("Client Secret is required") : undefined;
+
+  const closeForm = () => {
+    setConfiguring(null);
+    setClientId("");
+    setClientSecret("");
+    setExtraFields({});
+    setRemovedKeys([]);
+    setShowSecrets(false);
+    setSaveAttempted(false);
+  };
 
   const handleSave = () => {
     if (!configuring) return;
-    if (!clientId.trim() || !clientSecret.trim()) {
+    if (clientIdMissing || clientSecretMissing) {
       setSaveAttempted(true);
       focusFirstInvalidField([
-        !clientId.trim() && `oauth-default-${configuring}-client-id`,
-        !clientSecret.trim() && `oauth-default-${configuring}-client-secret`,
+        clientIdMissing && `oauth-default-${configuring}-client-id`,
+        clientSecretMissing && `oauth-default-${configuring}-client-secret`,
       ]);
       return;
     }
-    upsert.mutate(
-      {
-        provider: configuring,
-        client_id: clientId,
-        client_secret: clientSecret,
-        extra_config: Object.keys(extraFields).length > 0 ? extraFields : undefined,
-      },
-      {
-        onSuccess: () => {
-          setConfiguring(null);
-          setClientId("");
-          setClientSecret("");
-          setExtraFields({});
-          setShowSecrets(false);
-          setSaveAttempted(false);
-        },
-      },
-    );
+    const typedExtra = Object.fromEntries(Object.entries(extraFields).filter(([, value]) => value.trim()));
+    const changes = {
+      ...(clientId.trim() ? { client_id: clientId } : {}),
+      ...(clientSecret.trim() ? { client_secret: clientSecret } : {}),
+      ...(Object.keys(typedExtra).length > 0 ? { extra_config: typedExtra } : {}),
+      ...(removedKeys.length > 0 ? { remove_extra_keys: removedKeys } : {}),
+    };
+    if (Object.keys(changes).length === 0) {
+      closeForm();
+      return;
+    }
+    upsert.mutate({ provider: configuring, ...changes }, { onSuccess: closeForm });
   };
 
   // A short translated label, a helper line and an info bubble for every extra
@@ -221,9 +232,15 @@ export function OAuthDefaultsSection() {
     setSaveAttempted(false);
     setClientId("");
     setClientSecret("");
-    // A stored secret left empty is saved as the mask, which keeps it.
-    setExtraFields(maskedStoredSecrets(oauthDefaults?.find((d) => d.provider === provider)?.stored_secret_keys));
+    setExtraFields({});
+    setRemovedKeys([]);
     setShowSecrets(false);
+  };
+
+  const removeStored = (key: string) => setRemovedKeys([...removedKeys, key]);
+  const keepStored = (key: string) => {
+    setRemovedKeys(removedKeys.filter((k) => k !== key));
+    setExtraFields({ ...extraFields, [key]: "" });
   };
 
   return (
@@ -352,18 +369,22 @@ export function OAuthDefaultsSection() {
                       <SettingsField
                         id={`oauth-default-${provider.provider}-client-id`}
                         label={t_i18n("Client ID")}
-                        helper={t_i18n("The client ID of the OAuth app registered at {provider}.", { provider: provider.name })}
+                        helper={clientIdStored
+                          ? t_i18n("A client ID is stored. Leave empty to keep it.")
+                          : t_i18n("The client ID of the OAuth app registered at {provider}.", { provider: provider.name })}
                         info={t_i18n("Found in the app registration at {provider}, often named Client ID, Application ID or App ID. Every user who connects {provider} signs in through this app. When no default is saved, each user registers their own OAuth app.", { provider: provider.name })}
                         error={clientIdError}
-                        required
+                        required={!clientIdStored}
                       >
                         <Input
                           id={`oauth-default-${provider.provider}-client-id`}
                           aria-label={t_i18n("Client ID")}
-                          aria-required="true"
+                          aria-required={!clientIdStored}
                           aria-describedby={settingsFieldHintId(`oauth-default-${provider.provider}-client-id`)}
                           type="text"
-                          placeholder={t_i18n("Paste client ID...")}
+                          // Off: a value the browser fills in would replace the stored one.
+                          autoComplete="off"
+                          placeholder={clientIdStored ? t_i18n("Stored: type to replace") : t_i18n("Paste client ID...")}
                           value={clientId}
                           onChange={(e) => setClientId(e.target.value)}
                         />
@@ -371,18 +392,21 @@ export function OAuthDefaultsSection() {
                       <SettingsField
                         id={`oauth-default-${provider.provider}-client-secret`}
                         label={t_i18n("Client Secret")}
-                        helper={t_i18n("The secret of the same OAuth app. Users connecting {provider} never see it.", { provider: provider.name })}
+                        helper={clientSecretStored
+                          ? t_i18n("A client secret is stored. Leave empty to keep it.")
+                          : t_i18n("The secret of the same OAuth app. Users connecting {provider} never see it.", { provider: provider.name })}
                         info={t_i18n("Generated with the app registration at {provider}, shown once by most providers. Saved encrypted and sent only to {provider} when a user signs in. When no default is saved, each user registers their own OAuth app.", { provider: provider.name })}
                         error={clientSecretError}
-                        required
+                        required={!clientSecretStored}
                       >
                         <Input
                           id={`oauth-default-${provider.provider}-client-secret`}
                           aria-label={t_i18n("Client Secret")}
-                          aria-required="true"
+                          aria-required={!clientSecretStored}
                           aria-describedby={settingsFieldHintId(`oauth-default-${provider.provider}-client-secret`)}
                           type={showSecrets ? "text" : "password"}
-                          placeholder={t_i18n("Paste client secret...")}
+                          autoComplete="new-password"
+                          placeholder={clientSecretStored ? t_i18n("Stored: type to replace") : t_i18n("Paste client secret...")}
                           value={clientSecret}
                           onChange={(e) => setClientSecret(e.target.value)}
                         />
@@ -397,25 +421,54 @@ export function OAuthDefaultsSection() {
                       });
                       const known = knownExtraField(key, provider.name);
                       const fieldId = `oauth-default-${provider.provider}-${key}`;
+                      const stored = Boolean(existing?.stored_extra_keys?.includes(key));
+                      const removed = stored && removedKeys.includes(key);
+                      const kept = stored && !removed && !extraFields[key];
+                      const helper = stored && !removed && !options ? t_i18n("A value is stored. Leave empty to keep it.") : known?.helper;
                       return (
-                        <SettingsField key={key} id={fieldId} label={known?.label ?? desc} helper={known?.helper} info={known?.info}>
+                        <SettingsField
+                          key={key}
+                          id={fieldId}
+                          label={known?.label ?? desc}
+                          helper={helper}
+                          info={known?.info}
+                          action={stored ? (
+                            <Button
+                              id={`${fieldId}-stored-action`}
+                              variant="ghost"
+                              size="sm"
+                              className="h-6 px-2 content-compact"
+                              // Named with its field: a form may hold several stored values.
+                              aria-labelledby={`${fieldId}-stored-action ${settingsFieldLabelId(fieldId)}`}
+                              onClick={() => (kept ? removeStored(key) : keepStored(key))}
+                            >
+                              {kept ? t_i18n("Remove") : t_i18n("Keep")}
+                            </Button>
+                          ) : undefined}
+                        >
                           {options ? (
                             <SearchableSelect
                               aria-labelledby={settingsFieldLabelId(fieldId)}
+                              aria-describedby={helper ? settingsFieldHintId(fieldId) : undefined}
                               searchable="auto"
                               sort={false}
                               options={options}
-                              value={extraFields[key] || options[0]?.value || ""}
+                              // On a stored default nothing is preselected: only a choice made here is saved.
+                              placeholder={removed ? t_i18n("Will be removed") : stored ? t_i18n("Stored: choose to replace") : t_i18n("Not set")}
+                              disabled={removed}
+                              value={extraFields[key] || (existing ? "" : options[0]?.value) || ""}
                               onValueChange={(v) => setExtraFields({ ...extraFields, [key]: v })}
                             />
                           ) : (
                             <Input
                               id={fieldId}
                               aria-label={known?.label ?? desc}
-                              aria-describedby={known ? settingsFieldHintId(fieldId) : undefined}
+                              aria-describedby={helper ? settingsFieldHintId(fieldId) : undefined}
                               type={showSecrets || (known && !known.secret) ? "text" : "password"}
-                              placeholder={extraFields[key] === EXTRA_CONFIG_MASK ? t_i18n("Stored: type to replace") : known?.placeholder}
-                              value={extraFields[key] === EXTRA_CONFIG_MASK ? "" : extraFields[key] || ""}
+                              autoComplete={known && !known.secret ? "off" : "new-password"}
+                              placeholder={removed ? t_i18n("Will be removed") : stored ? t_i18n("Stored: type to replace") : existing ? t_i18n("Not set") : known?.placeholder}
+                              disabled={removed}
+                              value={extraFields[key] || ""}
                               onChange={(e) => setExtraFields({ ...extraFields, [key]: e.target.value })}
                             />
                           )}
@@ -424,7 +477,7 @@ export function OAuthDefaultsSection() {
                     })}
 
                     <div className="flex flex-wrap justify-end gap-2">
-                      <Button variant="secondary" onClick={() => { setConfiguring(null); setSaveAttempted(false); }} disabled={upsert.isPending}>
+                      <Button variant="secondary" onClick={closeForm} disabled={upsert.isPending}>
                         {t_i18n("Cancel")}
                       </Button>
                       <Button

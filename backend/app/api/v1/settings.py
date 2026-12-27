@@ -4651,35 +4651,31 @@ def _stored_oauth_default_extra(d: OAuthDefault | None) -> dict:
     return stored if isinstance(stored, dict) else {}
 
 
+def _stored_oauth_default_keys(d: OAuthDefault) -> list[str]:
+    """The extra-config keys an OAuth default holds a value for (names only)."""
+    return sorted(key for key, value in _stored_oauth_default_extra(d).items() if value not in (None, ""))
+
+
 def _stored_oauth_default_secret_keys(d: OAuthDefault) -> list[str]:
     """The secret extra-config keys an OAuth default holds a value for (names only)."""
     from app.api.v1.integrations import _is_sensitive_setting_name
 
-    return sorted(
-        key
-        for key, value in _stored_oauth_default_extra(d).items()
-        if value not in (None, "") and _is_sensitive_setting_name(key)
-    )
+    return [key for key in _stored_oauth_default_keys(d) if _is_sensitive_setting_name(key)]
 
 
-def _merge_oauth_default_extra(existing: OAuthDefault | None, submitted: dict | None) -> dict:
-    """The extra config to store: a secret sent back as the mask keeps its stored value.
+def _submitted_oauth_default_extra(submitted: dict[str, str] | None) -> dict[str, str]:
+    """The extra-config values a save sets: a blank one, or a secret sent back as the mask, sets nothing.
 
-    The rule of an integration update (``EXTRA_CONFIG_MASK``): the form cannot
-    read a stored secret, so it sends the mask for one left untouched. A mask
-    with nothing stored behind it is dropped, never stored as the secret.
+    The mask rule is the one of an integration update (``EXTRA_CONFIG_MASK``):
+    a stored secret is never readable, so a client may send its mask back.
     """
     from app.api.v1.integrations import EXTRA_CONFIG_MASK, _is_sensitive_setting_name
 
-    stored = _stored_oauth_default_extra(existing)
-    merged: dict = {}
-    for key, value in (submitted or {}).items():
-        if value == EXTRA_CONFIG_MASK and _is_sensitive_setting_name(key):
-            if key in stored:
-                merged[key] = stored[key]
-            continue
-        merged[key] = value
-    return merged
+    return {
+        key: value
+        for key, value in (submitted or {}).items()
+        if value.strip() and not (value == EXTRA_CONFIG_MASK and _is_sensitive_setting_name(key))
+    }
 
 
 def _oauth_default_response(d: OAuthDefault) -> OAuthDefaultResponse:
@@ -4689,6 +4685,7 @@ def _oauth_default_response(d: OAuthDefault) -> OAuthDefaultResponse:
         has_client_id=bool(d.client_id_enc),
         has_client_secret=bool(d.client_secret_enc),
         has_extra_config=bool(d.extra_config_enc),
+        stored_extra_keys=_stored_oauth_default_keys(d),
         stored_secret_keys=_stored_oauth_default_secret_keys(d),
         created_at=d.created_at.isoformat(),
         updated_at=d.updated_at.isoformat(),
@@ -4718,45 +4715,70 @@ async def upsert_oauth_default(
 ):
     """Create or update admin OAuth defaults for a provider (admin only).
 
+    On a stored default only the fields sent with a value change: one left out
+    or blank keeps what is stored, and an extra-config value is removed only
+    when ``remove_extra_keys`` names it. A new default needs both credentials.
+
     The client secret may be a vault reference, which the caller must be
     allowed to store; the signature gates and the OAuth flows resolve it.
     """
     from app.api.v1.schemas.vault_references import require_vault_writer
 
-    await require_vault_writer(db, user, client_secret=body.client_secret)
-    result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == body.provider))
-    existing = result.scalar_one_or_none()
-    extra_config = _merge_oauth_default_extra(existing, body.extra_config)
-    extra_config_enc = encrypt_value(json.dumps(extra_config)) if extra_config else None
+    client_id = body.client_id if body.client_id and body.client_id.strip() else None
+    client_secret = body.client_secret if body.client_secret and body.client_secret.strip() else None
+    submitted_extra = _submitted_oauth_default_extra(body.extra_config)
+    removed_keys = set(body.remove_extra_keys)
+    if conflicting := sorted(removed_keys & submitted_extra.keys()):
+        raise HTTPException(status_code=422, detail=f"Cannot set and remove the same field: {', '.join(conflicting)}")
 
-    if existing:
-        existing.client_id_enc = encrypt_value(body.client_id)
-        existing.client_secret_enc = encrypt_value(body.client_secret)
-        existing.extra_config_enc = extra_config_enc
-        d = existing
-    else:
+    await require_vault_writer(db, user, client_secret=client_secret)
+    # Locked: the fields left out are read, then written back with the others.
+    result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == body.provider).with_for_update())
+    d = result.scalar_one_or_none()
+    stored_extra = _stored_oauth_default_extra(d)
+    kept_extra = {key: value for key, value in stored_extra.items() if key not in removed_keys}
+    extra_config = {**kept_extra, **submitted_extra}
+    changed = [name for name, value in (("client_id", client_id), ("client_secret", client_secret)) if value]
+    changed += sorted(key for key, value in extra_config.items() if value != stored_extra.get(key))
+    removed = sorted(stored_extra.keys() - extra_config.keys())
+
+    if d is None:
+        if client_id is None or client_secret is None:
+            raise HTTPException(
+                status_code=422, detail="client_id and client_secret are required for a new OAuth default"
+            )
         d = OAuthDefault(
             provider=body.provider,
-            client_id_enc=encrypt_value(body.client_id),
-            client_secret_enc=encrypt_value(body.client_secret),
-            extra_config_enc=extra_config_enc,
+            client_id_enc=encrypt_value(client_id),
+            client_secret_enc=encrypt_value(client_secret),
         )
         db.add(d)
+    else:
+        if client_id is not None:
+            d.client_id_enc = encrypt_value(client_id)
+        if client_secret is not None:
+            d.client_secret_enc = encrypt_value(client_secret)
+    if extra_config != stored_extra:
+        d.extra_config_enc = encrypt_value(json.dumps(extra_config)) if extra_config else None
 
     await db.flush()
-    await log_audit(
-        db,
-        user=user,
-        action="configure",
-        entity_type="oauth_default",
-        entity_id=d.id,
-        entity_name=body.provider,
-        summary=f"Configured OAuth defaults for '{body.provider}'",
-        details={
-            "provider": body.provider,
-        },
-        request=request,
-    )
+    if changed or removed:
+        await log_audit(
+            db,
+            user=user,
+            action="configure",
+            entity_type="oauth_default",
+            entity_id=d.id,
+            entity_name=body.provider,
+            summary=f"Configured OAuth defaults for '{body.provider}'",
+            details={
+                "provider": body.provider,
+                # Names only, never a value.
+                "changed_fields": changed,
+                "removed_fields": removed,
+            },
+            request=request,
+        )
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
     return _oauth_default_response(d)
