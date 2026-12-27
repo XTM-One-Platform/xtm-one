@@ -48,7 +48,7 @@ dependencies = [
   # (services/mobile_push.py); VAPID is signed with pyjwt above.
   "http-ece==1.2.2",
   "bcrypt==5.1.0",
-  "authlib==1.9.11",
+  "authlib==1.10.0",
   "defusedxml==0.7.1",  # untrusted XML parsing (template asset SVG sanitizer)
   "httpx==0.29.0",
   "python3-saml==1.16.0",
