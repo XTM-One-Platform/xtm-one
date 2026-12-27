@@ -467,9 +467,11 @@ export interface AssetFinding {
   title_bare?: string;
   kind: string;
   severity: string | null;
-  state: "open" | "fixed";
-  /** When its source stopped reporting it (#5287); null while open. */
+  state: "open" | "fixed" | "ignored" | "deleted";
+  /** When its source stopped reporting it (#5287); null while open, and when no fix is proven. */
   fixed_at: string | null;
+  /** When it left the open state, whatever it ended in (#6858). */
+  ended_at?: string | null;
   title: string | null;
   source_link: string | null;
   first_seen_at: string | null;
@@ -503,7 +505,7 @@ export interface AssetFindingPage {
   offset: number;
   limit: number;
   /** Every finding of the asset or group by state, the state filter aside. */
-  counts: { open: number; fixed: number };
+  counts: Partial<Record<AssetFinding["state"], number>>;
 }
 
 /** The page, sort, search and state filter of a findings table, as the API reads them. */
@@ -538,7 +540,7 @@ function findingsPath(scope: "assets" | "asset-groups", id: string, query: Asset
 
 /**
  * One page of the findings on an inventory asset or on every asset of an asset group (#5204), paged, sorted,
- * searched and filtered by state on the server; `counts` gives the open and fixed totals whatever the filter.
+ * searched and filtered by state on the server; `counts` gives the total of each state whatever the filter.
  */
 export function useAssetFindings(scope: "assets" | "asset-groups", id: string | undefined, query: AssetFindingQuery) {
   const path = id ? findingsPath(scope, id, query) : "";

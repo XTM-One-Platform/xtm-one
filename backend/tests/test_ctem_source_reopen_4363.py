@@ -225,8 +225,16 @@ async def test_reopen_at_source_commits_and_publishes(monkeypatch: pytest.Monkey
         return SimpleNamespace(id=ORG)
 
     async def _reopen(
-        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any
+        _db: Any,
+        *,
+        organization_id: Any,
+        provider: str,
+        external_id: str,
+        events: Any,
+        note: Any,
+        source_closed_only: bool,
     ) -> int:
+        assert source_closed_only is False  # a delivery reopens every closed member, as before (#6858)
         calls.append(f"reopen {provider} {external_id}")
         return 1
 

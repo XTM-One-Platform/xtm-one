@@ -280,6 +280,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # owner (integration.user_id); the token only reads the detail of the repository or container
         # the delivery names by Aikido id (GET /repositories/code/{id}, GET /containers/{id}).
         "services/ctem_aikido_repo_names.py",
+        # The state pass of the findings delivered one by one (#6858): the Aikido integration that
+        # delivered each finding, for its owner (integration.user_id); the token only lists the open
+        # and snoozed issues and reads one issue (GET /issues/export, GET /issues/{id}).
+        "integrations/providers/aikido/finding_states.py",
         # CTEM code findings readers (#5219 S3): each connected GitHub or GitLab integration the
         # signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
         # token only reads the open Dependabot and code scanning alerts and the GitLab dependency
@@ -299,7 +303,8 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/ctem/validation/retest.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
-        # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
+        # reads the delivered scenario's assertion flag (stamp_reachability_assertion). The state pass
+        # (#6858) lists the open findings and reads one finding as its reader_ids (reader_connection).
         "services/ctem_openaev_events.py",
         # CTEM evidence health pass (#1161): the one OpenCRQ integration an administrator
         # declared in the profile (evidence_health.integration), for the run-as user an

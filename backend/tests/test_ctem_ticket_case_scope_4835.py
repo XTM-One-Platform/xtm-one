@@ -154,8 +154,8 @@ async def test_a_created_ticket_answers_its_description(monkeypatch: pytest.Monk
     class Adapter:
         provider = "jira"
 
-        async def find(self, _correlation: str) -> None:
-            return None
+        async def find_all(self, _references: Any, *, since: Any = None) -> list[Any]:
+            return []
 
         async def create(self, draft: Any) -> Any:
             created.append(draft)
@@ -166,7 +166,14 @@ async def test_a_created_ticket_answers_its_description(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(versions, "ticket_scope", scope)
     monkeypatch.setattr(ctem_case_loop, "record_ticket", lambda *a, **k: None)
-    db: Any = SimpleNamespace(add=added.append)
+
+    async def commit() -> None:
+        """#6871: the creation is committed before the tracker is called."""
+
+    async def get(*_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
+
+    db: Any = SimpleNamespace(add=added.append, commit=commit, get=get)
     adapter: Any = Adapter()
     outcome = await ctem_ticketing.ensure_ticket(
         db, case, adapter, SimpleNamespace(priority_map={}, labels=[]), integration="jira", now=NOW

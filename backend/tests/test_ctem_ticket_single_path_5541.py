@@ -191,7 +191,7 @@ async def test_adopt_brings_a_hand_written_ticket_onto_the_case(monkeypatch: pyt
     )
     assert out.action == "adopted"
     correlation = tk.correlation_of(case)
-    assert {"xtm-ctem", correlation} <= set(adapter.labels["SEC-9"])
+    assert adapter.labels["SEC-9"] == ["xtm-ctem"]
     assert f"https://x.example/ctem/cases/{case.id}" in adapter.comments[-1][1]
     assert correlation in adapter.comments[-1][1]
     ticket = tk.managed_ticket(case)

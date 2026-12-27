@@ -51,6 +51,7 @@ import logging
 from typing import Any
 
 from app.core.module_versions import RegisteredVersionFn
+from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.http import RefreshFn, parse_compound_token
 from app.integrations.short_id import install_short_id_guard
 from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
@@ -92,6 +93,9 @@ from .testing import register as register_testing
 from .threat_arsenal import register as register_threat_arsenal
 
 logger = logging.getLogger(__name__)
+
+# Its findings arrive by delivery: the state of each is read back in OpenAEV.
+register_finding_states("openaev", FindingStates(module=f"{__name__}.finding_states"))
 
 __all__ = [
     "_aev_link",

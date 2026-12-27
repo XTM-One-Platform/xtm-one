@@ -10,7 +10,7 @@ import type { AssetGroupRecord, CanonicalAssetSummary } from "@/hooks/api/useInv
 import CtemAssetGroupDetail from "./CtemAssetGroupDetail";
 
 const calls = vi.hoisted(() => [] as { q?: string; offset: number; limit: number; filters?: Record<string, readonly string[]> }[]);
-const state = vi.hoisted(() => ({ unresolved: 0, missing: false, findings: 0, cases: 0 }));
+const state = vi.hoisted(() => ({ unresolved: 0, missing: false, findings: 0, cases: 0, ended: null as string[] | null }));
 const scoped = vi.hoisted(() => ({ findings: [] as unknown[], cases: [] as unknown[] }));
 
 const GROUP = {
@@ -55,7 +55,7 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
       finding_key: `CVE-2026-000${i}`,
       kind: i === 1 ? "exposure" : "vulnerability",
       severity: "high",
-      state: "open",
+      state: state.ended?.[i] ?? "open",
       fixed_at: null,
       title: null,
       source_link: null,
@@ -74,7 +74,7 @@ vi.mock("@/hooks/api/useInventoryApi", async (importOriginal) => ({
       isLoading: false,
       isError: false,
       refetch: () => undefined,
-      data: { items, total: items.length, offset: 0, limit: 25, counts: { open: items.length, fixed: 0 } },
+      data: { items, total: items.length, offset: 0, limit: 25, counts: Object.fromEntries(["open", "ignored", "deleted", "fixed"].map((s) => [s, items.filter((f) => f.state === s).length])) },
     };
   },
 }));
@@ -107,6 +107,18 @@ function renderPage() {
 }
 
 describe("CtemAssetGroupDetail", () => {
+  it.each([
+    [["ignored", "deleted"], 2],
+    [["open", "fixed", "fixed", "ignored", "ignored", "deleted"], 6],
+  ])("counts and lists the findings its source ignored or deleted, %o (#6858)", (ended, count) => {
+    Object.assign(state, { findings: count, ended });
+    renderPage();
+    expect(screen.getAllByTestId("ctem-asset-finding-row")).toHaveLength(count);
+    expect(screen.queryByText("No finding on the assets of this group.")).toBeNull();
+    expect(document.getElementById("asset-findings")?.textContent).toBe(`Findings${count}`);
+    Object.assign(state, { findings: 0, ended: null });
+  });
+
   it("shows the group's open cases and findings before its assets, read by group id and paged (#5204)", () => {
     state.unresolved = 0;
     state.missing = false;

@@ -77,6 +77,15 @@ describe("caseLoopMarks", () => {
     expect(marks).toMatchObject({ closedOnRetest: false, closedAtSource: true, closedAt: "y", closedProvider: "Aikido Security" });
     expect(caseLoopMarks({ state: "remediating", validations: rescan, sla_breached_at: null }).closedAtSource).toBe(false);
   });
+  it("marks a case whose source ignored or deleted the finding as closed at source, with no validation behind it (#6858)", () => {
+    const dropped = { state: "resolved" as const, resolution_kind: "closed_at_source", state_since: "z", sla_breached_at: null };
+    const said = { closedAtSource: true, closedOnRetest: false, closedAt: "z", closedProvider: null };
+    expect(caseLoopMarks({ ...dropped, validations: [] })).toMatchObject(said);
+    // An older passing re-test did not close it.
+    expect(caseLoopMarks({ ...dropped, validations: passed })).toMatchObject(said);
+    expect(caseLoopMarks({ ...dropped, state: "remediating", validations: [] }).closedAtSource).toBe(false);
+    expect(caseLoopMarks({ ...dropped, resolution_kind: "fixed", validations: [] }).closedAtSource).toBe(false);
+  });
 });
 
 describe("re-test of a member", () => {

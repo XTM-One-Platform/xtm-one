@@ -86,6 +86,58 @@ async def test_an_ask_reaches_the_owner_agent_once_and_is_noted() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("premise_read", ["not_opened", "fails", "finished_meanwhile"])
+async def test_a_recheck_goes_on_after_a_premise_read_that_committed(premise_read: str) -> None:
+    """#6871: opening a ticket commits, so the read of the premise lets the item go: it is read and locked again."""
+    writer = person_writer(is_admin=False)
+    async with _temp_database() as sessions:
+        async with sessions() as session:
+            person = await _make_user(session, email="premise@example.com")
+            owner = await _make_agent(session, name="Mobilize desk")
+            item = _row(
+                person,
+                title="open the ticket",
+                owner_agent_id=owner.id,
+                status="blocked",
+                description="brief",
+                correlation_key=f"ctem:f1:case-mobilize:{uuid.uuid4()}",
+                payload={"ticketing_premise": {"create_on": "manual", "refusal": "create_on_manual"}},
+            )
+            session.add(item)
+            await session.commit()
+            item_id = str(item.id)
+
+        async def _recheck(db: object, row: WorkItem, **_kwargs: object) -> dict[str, str]:
+            await db.commit()  # type: ignore[attr-defined]
+            if premise_read == "fails":
+                row.title = "never written"
+                raise RuntimeError("the tracker is down")
+            if premise_read == "finished_meanwhile":
+                async with sessions() as other:
+                    held = await other.get(WorkItem, row.id)
+                    assert held is not None
+                    held.status = "done"
+                    await other.commit()
+            return {"outcome": "not_opened"}
+
+        async with _pointed_at_db(sessions):
+            spawn = AsyncMock(return_value=object())
+            with (
+                patch("app.services.sub_agent.create_sub_agent_task", spawn),
+                patch("app.services.ctem_mobilize_premise.recheck", _recheck),
+            ):
+                asked = wi_service.ask_work_item(item_id, user_id=str(person.id), action="recheck", writer=writer)
+                if premise_read == "finished_meanwhile":
+                    with pytest.raises(wi_service.WorkItemAskRefusedError, match="changed while it was read"):
+                        await asked
+                    assert spawn.await_count == 0
+                    return
+                sent = await asked
+    assert sent is not None and sent["via"] == "run" and spawn.await_count == 1
+    assert sent["item"]["title"] == "open the ticket" and sent["item"]["payload"]["_ask"]["action"] == "recheck"
+
+
+@pytest.mark.asyncio
 async def test_an_ask_on_an_item_a_live_run_holds_keeps_the_claim_and_steers_the_holder() -> None:
     """Do it on an in_progress item whose holder is alive: no unclaim, no second run (#782 review)."""
     writer = person_writer(is_admin=False)

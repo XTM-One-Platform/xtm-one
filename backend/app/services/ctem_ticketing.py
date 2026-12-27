@@ -32,6 +32,7 @@ No model call. Design: ``dev-docs/ctem-ticketing.md``.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import re
 import time
@@ -362,14 +363,19 @@ PROPOSED_STEPS_DONE_LINE = "The steps are done; XTM One then checks the case aga
 LINKS_HEADING = "## Links"
 #: The link text of the case page on every ticket and comment (#5688).
 CASE_LINK_TEXT = "Open the case in XTM One"
-#: The footer line naming the correlation (#5688): XTM One also finds the ticket by its label.
+#: The footer line naming the correlation (#5688): XTM One finds the ticket again by it (#6871).
 REFERENCE_PREFIX = "XTM One reference: "
 _TITLE_TOKEN = re.compile(r"[^\w.-]+")
 
 
 def reference_line(correlation: str) -> str:
-    """The footer of a ticket body (#5688): the correlation as inline code, which the label also carries."""
+    """The footer of a ticket body (#5688): the correlation as inline code."""
     return f"{REFERENCE_PREFIX}`{correlation}`"
+
+
+def ticket_labels(sync: Any) -> tuple[str, ...]:
+    """The labels the sync writes on a ticket (#6871, pure): the ones of the settings, then the one every ticket has."""
+    return tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), ownership.TICKET_LABEL]))
 
 
 def case_url(base_url: str, case_id: object) -> str:
@@ -540,7 +546,7 @@ def draft_of(
         block = _steps_lines(steps, room if steps_room is None else min(room, steps_room))
         elsewhere = PROPOSED_STEPS_ON_CASE_LINE if proposed else STEPS_ON_CASE_LINE
         lines[steps_at:steps_at] = [*(block or [elsewhere]), ""]
-    labels = tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), "xtm-ctem"]))
+    labels = ticket_labels(sync)
     fields: tuple[tuple[str, str], ...] = ()
     assignee = ""
     if system.takes_mapped_fields:
@@ -833,9 +839,9 @@ def shared_draft(
     The summary is :func:`shared_title`; the body opens with a line saying the ticket covers several
     cases, then one section per case in a stable order (its title linked to its own page, its own
     Why / Steps / Done when / Links and its own reference), then the ticket's correlation as the footer.
-    Priority, due date and fields are those of the most severe case; the labels carry ``xtm-ctem`` and
-    every case's correlation. *plans* (#6448) are the approved steps of each case by its id, listed in its own
-    section, the room the description limit leaves shared between them. Preconditions and asset lists stay on
+    Priority, due date, labels and fields are those of the most severe case. *plans* (#6448) are the approved
+    steps of each case by its id, listed in its own section, the room the description limit leaves shared between
+    them. Preconditions and asset lists stay on
     each case's page. *shown* (#6865) are the shown priorities of the cases with no severity, by case id.
     #6870: past the description limit whole sections go, the last ones first, never their heading, which links the
     case, and :data:`SECTIONS_CUT_LINE` says so.
@@ -883,13 +889,11 @@ def shared_draft(
         [["", *_demoted(draft.description), ""] for draft in drafts],
         system.description_limit - len("\n".join(footer)) - 2,
     )
-    labels = tuple(dict.fromkeys([*drafts[lead].labels, "xtm-ctem", *(correlation_of(c) for c in ordered)]))
     return replace(
         drafts[lead],
         title=shared_title(ordered, system.title_limit),
         description=body + "\n\n" + "\n".join(footer),
         correlation=correlation,
-        labels=labels,
         facts=_facts_digest(d.facts for d in drafts),
     )
 
@@ -1206,7 +1210,7 @@ async def _render_group(
         plans=[p for (_m, entry), p in zip(group, held, strict=True) if _looked_at(entry)],
     )
     if shared:
-        await _label_shared(adapter, key, draft)
+        await _add_labels(adapter, key, draft.labels)
     if not kept:
         _stamp_group(
             db,
@@ -1440,9 +1444,9 @@ async def _release_marks(
 ) -> str:
     """Take the marks of the cases *gone* off a ticket the *group* still follows (#6692); why it failed, else ``""``.
 
-    The labels of those cases alone are removed, in both forms (:func:`own_references`). When the ticket's
-    reference is one of theirs, it moves to the oldest case of the *group*, on the ticket and on every record
-    together. A refusal moves nothing.
+    The labels written before #6871 for those cases alone are removed, in both forms (:func:`own_references`). When
+    the ticket's reference is one of theirs, it moves to the oldest case of the *group*, on the ticket and on every
+    record together. A refusal moves nothing.
     """
     release = getattr(adapter, "release_marks", None)
     if release is None or not group or not gone:
@@ -1477,15 +1481,17 @@ async def _release_marks(
     return ""
 
 
-async def _label_shared(adapter: Any, key: str, draft: TicketDraft) -> None:
-    """Add every case's correlation to a shared ticket's labels (#5937), never removing one; best effort."""
+async def _add_labels(adapter: Any, key: str, labels: Sequence[str]) -> str:
+    """Add *labels* to the ticket *key*, never removing one (#5937, #6871); why they are not written, else ``""``."""
     add_labels = getattr(adapter, "add_labels", None)
     if add_labels is None:
-        return
+        return ""
     try:
-        await add_labels(key, list(draft.labels))
+        await add_labels(key, list(labels))
     except TicketingError as exc:
-        logger.warning("CTEM shared ticket %s labels not written: %s", key, exc)
+        logger.warning("CTEM ticket %s labels not written: %s", key, exc)
+        return str(exc)
+    return ""
 
 
 def is_retired(ticket: object) -> bool:
@@ -1758,11 +1764,22 @@ def retry_due(ticket: dict[str, Any], now: datetime) -> bool:
     return due is None or due <= now
 
 
-def _record_failed_creation(
+#: #6871: how long before a recorded creation its ticket is looked for: a tracker reads a date in its own time zone.
+ATTEMPT_MARGIN = timedelta(days=1)
+#: #6871: how far the clock of a tracker may be behind the platform's.
+ATTEMPT_SKEW = timedelta(minutes=2)
+
+
+def is_creation_under_way(ticket: object) -> bool:
+    """Whether a ticket entry is a first creation sent and not answered yet (#6871): no ticket and no failure to show."""
+    return is_pending_creation(ticket) and not cast(dict[str, Any], ticket)["sync"].get("error")
+
+
+def _record_creation(
     case: CtemCase,
     adapter: Any,
     correlation: str,
-    exc: TicketingError,
+    exc: TicketingError | None,
     *,
     integration: str,
     now: datetime,
@@ -1772,8 +1789,13 @@ def _record_failed_creation(
     pinned: bool = False,
     replaces: str = "",
     stands: Sequence[str] = (),
+    attempted_at: str = "",
 ) -> None:
-    """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
+    """Keep a creation that failed after the Mobilize decision on the case, as a pending entry (#2888).
+
+    #6871: the same entry is written before the ticketing system is called, with no *exc*: it keeps the error of an
+    earlier failure, if any. *attempted_at* is when the first creation nobody knows the outcome of was sent: the ticket
+    may exist, so the next pass looks for it, once the retry delay ran out, before it creates another.
 
     One entry per case, replaced at each failure: no key (nothing was created),
     ``sync.state`` ``error`` with the error, the typed fix and its code, the
@@ -1784,8 +1806,13 @@ def _record_failed_creation(
     The caller commits.
     """
     previous = pending_creation(case, target)
-    attempts = int(((previous or {}).get("sync") or {}).get("attempts") or 0) + 1
-    replaces = replaces or str(((previous or {}).get("sync") or {}).get("replaces") or "")
+    before = (previous or {}).get("sync") or {}
+    attempts = int(before.get("attempts") or 0) + (exc is not None)
+    replaces = replaces or str(before.get("replaces") or "")
+    if exc is not None:
+        failed = {"error": str(exc)[:500], "fix": exc.fix, "fix_code": exc.fix_code}
+    else:
+        failed = {k: before[k] for k in ("error", "fix", "fix_code") if before.get(k)}
     entry = {
         "integration": (integration or "").strip()[:80],
         "key": "",
@@ -1793,16 +1820,15 @@ def _record_failed_creation(
         "status": "open",
         "at": (previous or {}).get("at") or now.isoformat(),
         "sync": _sync_record(
-            "error",
+            "error" if failed else "creating",
             now,
             adapter,
             correlation,
             pending_create=True,
-            error=str(exc)[:500],
-            fix=exc.fix,
-            fix_code=exc.fix_code,
+            **failed,
             attempts=attempts,
-            next_retry_at=(now + retry_delay(attempts)).isoformat(),
+            next_retry_at=(now + retry_delay(attempts if exc is not None else attempts + 1)).isoformat(),
+            **({"attempted_at": attempted_at} if attempted_at else {}),
             preconditions=[str(p) for p in preconditions if str(p).strip()],
             steps=clean_steps(steps),
             **({"steps_proposed": True} if isinstance(steps, ProposedSteps) else {}),
@@ -1903,6 +1929,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: them; ``fields_written`` the value it last wrote on each field, ``fields_asked`` what the case asked of them then.
 #: ``whole_check``: :data:`WHOLE_CHECK`.
 #: #6983: ``stands_for`` are the behaviours whose devices the ticket carries, its own first (:func:`stands_for`).
+#: #6871: ``reopen_asked_at`` is when the new ticket of a reopened case was asked, until it is known (:func:`_open_again`).
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1933,6 +1960,7 @@ _PIN_KEYS = (
     "title_refused",
     "title_noted",
     "description_outdated",
+    "reopen_asked_at",
     *_ORIGIN_KEYS,
 )
 
@@ -2333,6 +2361,81 @@ class SyncOutcome:
     remote_title: str = ""
 
 
+async def _find_ticket(
+    case: CtemCase, adapter: TicketingAdapter, reference: str, *, waiting: Mapping[str, Any], target: str
+) -> tuple[RemoteTicket | None, bool]:
+    """The ticket *case* already has on the tracker (#6871), and whether an earlier call of the sync opened it.
+
+    Every ticket carrying the *reference* is read. A ticket can be older than the case that joined it, so the search has
+    no start date, unless *waiting* records a creation nobody knows the outcome of: its ticket is not older than that
+    call, and carries the reference recorded then. That call is what proves who opened it: a ticket created since, whose
+    own text names the reference.
+    """
+    attempted = _when(waiting.get("attempted_at"))
+    references = [reference]
+    if attempted is not None and waiting.get("correlation"):
+        references = list(dict.fromkeys([reference, str(waiting["correlation"])]))
+    entries = [t for t in case.tickets or [] if isinstance(t, dict)]
+    # #4935: a ticket detached from the case (closed by its owner, or by a person) is never taken back.
+    # #6692: nor is the one another behaviour holds: both name the case.
+    left = {
+        str(t.get("key") or "")
+        for t in entries
+        if is_detached(t) or bool(target and t.get("sync") and not is_retired(t))
+    }
+    retired = {str(t.get("key") or "") for t in entries if is_retired(t)}
+    since = attempted - ATTEMPT_MARGIN if attempted is not None else None
+    found = [r for r in await adapter.find_all(references, since=since) if r.key not in left]
+
+    def _ours(remote: RemoteTicket) -> bool:
+        made = _when(remote.created_at)
+        return attempted is not None and remote.referenced and made is not None and made >= attempted - ATTEMPT_SKEW
+
+    def _rank(remote: RemoteTicket) -> tuple[bool, bool, bool, datetime]:
+        made = _when(remote.created_at) or datetime.min.replace(tzinfo=UTC)
+        return _ours(remote), remote.key not in retired, remote.status in ("open", "in_progress"), made
+
+    chosen = max(found, key=_rank, default=None)
+    return chosen, chosen is not None and _ours(chosen)
+
+
+async def _known_of(db: AsyncSession, case: CtemCase, provider: str, integration: str, key: str) -> dict[str, Any]:
+    """What the records say of the ticket *key* a case is about to follow (#6871), its origin first.
+
+    The case's own earlier record (:func:`_earlier_record`), else the record of another case that follows it. With
+    neither it is a person's ticket: its marks prove nothing, anyone can type them. The origin is left out, for the
+    ticket itself to say (:func:`ticket_origin`), when the record of the other case is older than the origin, and on a
+    system whose reference people do not write.
+    """
+    known = _earlier_record(case, key)
+    if ownership.origin_of({"sync": known}):
+        return known
+    others = await linked_cases(db, case, {"integration": integration, "key": key})
+    origin = ownership.shared_origin(
+        entry for c in others if (entry := _linked_ticket(c, integration, key)) is not None
+    )
+    if not origin and not others and not ticketing_provider(provider).private_reference:
+        origin = ownership.LINKED
+    return {**known, **({"origin": origin} if origin else {})}
+
+
+async def _create_and_relock(
+    db: AsyncSession, case: CtemCase, adapter: TicketingAdapter, draft: TicketDraft
+) -> RemoteTicket:
+    """Open the ticket of a creation just committed, then read *case* again, locked (#6871).
+
+    That commit gave the row lock back: what another write left on the case while the ticketing system answered is
+    read before the answer, a ticket or a refusal, is written on it.
+    """
+    try:
+        remote = await adapter.create(draft)
+    except TicketingError:
+        await case_loop.locked_case(db, case.id)
+        raise
+    await case_loop.locked_case(db, case.id)
+    return remote
+
+
 async def ensure_ticket(
     db: AsyncSession,
     case: CtemCase,
@@ -2353,7 +2456,11 @@ async def ensure_ticket(
     replaces: str = "",
     stands: Sequence[str] = (),
 ) -> SyncOutcome:
-    """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
+    """Give *case* its ticket, once: the managed ticket, else one found by its reference, else a new one.
+
+    #6871: the creation is recorded on the case and COMMITTED before the ticketing system is called, so a ticket whose
+    answer is lost is found again, never opened twice. The caller holds no savepoint and no lock it still needs, the
+    case's own aside: it is taken again once the system answered (:func:`_create_and_relock`).
 
     A refused creation is kept on the case as a pending entry with its error and
     fix (#2888), which the scheduled pass retries; a success replaces it. The new
@@ -2388,6 +2495,13 @@ async def ensure_ticket(
     elif managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
         outcome.notes.append("already linked")
         return outcome
+    unanswered = str(waiting.get("attempted_at") or "")
+    if unanswered and not retry_due({"sync": waiting}, now):
+        outcome.error = (
+            "a ticket was asked and the answer never came: it is looked for again after "
+            f"{waiting.get('next_retry_at')}, before another one is opened"
+        )
+        return outcome
     from app.services import ctem_case_versions
 
     # #4331, #4835: the ticket lists the case's own affected members, as the case page builds them.
@@ -2411,37 +2525,36 @@ async def ensure_ticket(
     )
     if target:
         draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
+    record = functools.partial(
+        _record_creation,
+        case,
+        adapter,
+        draft.correlation,
+        integration=integration,
+        now=now,
+        preconditions=preconditions,
+        steps=steps,
+        target=target,
+        pinned=pinned,
+        replaces=replaces,
+        stands=stands,
+    )
+    sent = False
     try:
-        remote = await adapter.find(draft.correlation)
-        # #4935: a ticket detached from the case (closed by its owner, or by a person) is never taken back.
-        # #6692: nor is the one another behaviour holds: a shared ticket carries the case's own label.
-        if remote is not None and any(
-            str(t.get("key") or "") == remote.key
-            and (is_detached(t) or bool(target and t.get("sync") and not is_retired(t)))
-            for t in case.tickets or []
-            if isinstance(t, dict)
-        ):
-            remote = None
+        remote, ours = await _find_ticket(case, adapter, draft.correlation, waiting=waiting, target=target)
         if remote is None:
-            remote = await adapter.create(draft)
+            unanswered = unanswered or now.isoformat()
+            record(None, attempted_at=unanswered)
+            await db.commit()
+            sent = True
+            remote = await _create_and_relock(db, case, adapter, draft)
             outcome.created = True
     except TicketingError as exc:
         outcome.error = str(exc)
         logger.warning("CTEM ticket for case %s not created: %s", case.id, exc)
-        _record_failed_creation(
-            case,
-            adapter,
-            draft.correlation,
-            exc,
-            integration=integration,
-            now=now,
-            preconditions=preconditions,
-            steps=steps,
-            target=target,
-            pinned=pinned,
-            replaces=replaces,
-            stands=stands,
-        )
+        # A refusal of the creation leaves nothing to look for. A search that failed asked for no ticket: what is still
+        # unanswered is the creation before it, if any.
+        record(exc, attempted_at="" if sent and exc.refused else unanswered)
         return outcome
     _drop_pending_creation(case, target)
     # #6448: a ticket this call opened is the sync's own; one found by its label keeps what the case knew of it,
@@ -2461,7 +2574,11 @@ async def ensure_ticket(
             **_plan_record(steps),
         }
         if outcome.created
-        else _earlier_record(case, remote.key)
+        # #6871: the ticket of a creation whose answer was lost. Its text is the one that call wrote, or a person's
+        # since: nothing says which, so no digest claims it.
+        else {"origin": ownership.CREATED, "body_format": BODY_FORMAT, **_plan_record(steps)}
+        if ours
+        else await _known_of(db, case, adapter.provider, integration, remote.key)
     )
     case_loop.record_ticket(
         db,
@@ -2484,7 +2601,7 @@ async def ensure_ticket(
             stands_for=stands,
         ),
     )
-    if outcome.created and attachment:
+    if (outcome.created or ours) and attachment:
         await attach_assets(adapter, remote.key, attachment, now=now, link=draft.link)
     if outcome.created:
         outcome.description = draft.description
@@ -2617,6 +2734,44 @@ async def _tell_linked(
     )
 
 
+async def _open_again(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    adapter: TicketingAdapter,
+    draft: TicketDraft,
+    now: datetime,
+) -> RemoteTicket:
+    """The new ticket of a case reopened with ``on_reopen: linked``, opened once (#6871).
+
+    As in :func:`ensure_ticket`, the creation is recorded on the ticket it follows and committed before the ticketing
+    system is called. With no answer, the ticket is looked for after the retry delay before another one is opened.
+    """
+    target = ticket_target(ticket)
+    asked = str((ticket.get("sync") or {}).get("reopen_asked_at") or "")
+    sent_at = _when(asked)
+    if sent_at is not None:
+        if now < sent_at + retry_delay(1):
+            raise TicketingError(
+                "a new ticket was asked and the answer never came: it is looked for before another one is opened",
+                fix="wait for the next pass",
+                fix_code="check_integration",
+            )
+        found, ours = await _find_ticket(
+            case, adapter, draft.correlation, waiting={"attempted_at": asked}, target=target
+        )
+        if found is not None and ours:
+            return found
+    _stamp_sync(case, ticket, reopen_asked_at=asked or now.isoformat())
+    await db.commit()
+    try:
+        return await _create_and_relock(db, case, adapter, draft)
+    except TicketingError as exc:
+        if exc.refused:
+            _stamp_sync(case, managed_ticket(case, target) or ticket, reopen_asked_at="")
+        raise
+
+
 async def push_case_state(
     db: AsyncSession,
     case: CtemCase,
@@ -2724,7 +2879,11 @@ async def push_case_state(
         if reopen and on_reopen == "linked":
             plan = await _whole_plan(db, case, recorded_plan(ticket) or [])
             fresh = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now, steps=plan)
-            linked = await adapter.create(fresh)
+            # #6871: the ticket is found again by the reference it carries: the one of its own behaviour.
+            if behaviour := ticket_target(ticket):
+                fresh = targeted_draft(case, fresh, target=behaviour)
+            linked = await _open_again(db, case, ticket, adapter, fresh, now)
+            ticket = managed_ticket(case, target) or ticket
             await adapter.comment(
                 linked.key, f"Reopened from {ticket.get('key')}. {reopen_comment(case, base_url=base_url)}"
             )
@@ -2741,7 +2900,7 @@ async def push_case_state(
                     "in_sync",
                     now,
                     adapter,
-                    correlation,
+                    fresh.correlation,
                     external_status=linked.external_status,
                     priority=linked.priority,
                     **_target_extra(ticket_target(ticket)),
@@ -2754,6 +2913,11 @@ async def push_case_state(
                     title_written=fresh.title,
                     **_plan_record(plan),
                 ),
+            )
+            _stamp_sync(
+                case,
+                next((t for t in case.tickets or [] if isinstance(t, dict) and t.get("key") == ticket["key"]), ticket),
+                reopen_asked_at="",
             )
             await _note_refused_fields(db, case, adapter, linked, now, comment=True)
             outcome.created = True
@@ -2771,6 +2935,7 @@ async def push_case_state(
             except TicketingError as exc:
                 logger.warning("CTEM ticket %s reopened without its comment: %s", ticket.get("key"), exc)
     except TicketingError as exc:
+        ticket = managed_ticket(case, target) or ticket
         fix, fix_code = exc.fix, exc.fix_code
         if others:
             # #5937: never a fix hint (a status mapping) that would move a ticket other cases follow.
@@ -4673,8 +4838,9 @@ def with_read_age(
     A read that failed is stored ``out_of_date`` with its ``error`` and ``fix_code`` and never carries
     ``read_overdue``, so a late read and a failed read stay apart. *lap* defaults to the one this process
     last read (:func:`refresh_sync_lap`); None reads the floor threshold. The stored record is never changed.
+    #6871: a creation the ticketing system has not answered yet is no ticket, and is left out.
     """
-    tickets = [dict(t) if isinstance(t, dict) else t for t in (case.tickets or [])]
+    tickets = [dict(t) if isinstance(t, dict) else t for t in (case.tickets or []) if not is_creation_under_way(t)]
     if case.state not in OPEN_STATES:
         return tickets
     now = now or datetime.now(UTC)
@@ -4724,7 +4890,7 @@ async def sync_case(
     Otherwise pull the ticket's status, and a ticket that reached done queues
     the re-test. A creation that failed after the decision (a pending entry,
     #2888) is retried by any call once its back-off ran out, until it succeeds
-    or the case leaves the open states; ``find(correlation)`` keeps it to one ticket.
+    or the case leaves the open states; the search by reference (:func:`_find_ticket`) keeps it to one ticket.
     *hand_steps* (#6448) are approved steps for the ticket the case already has (:func:`deliver_steps`); a
     plan refused earlier is handed over again without them.
     """
@@ -4870,7 +5036,7 @@ async def relink_ticket(
     it is gone (:func:`ticket_is_gone`) or *replace* is asked; otherwise it stays followed
     status-only (:func:`followed_tickets`), so its Done still asks the re-test. Without:
     the managed ticket is retired and :func:`ensure_ticket` opens a new one, its
-    ``find(correlation)`` keeping it to one ticket; a refused creation stays a
+    search by reference keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
     ticket; a linked ticket is taken on any case. A recreate opens a ticket as
     :func:`sync_case` does: unless *by_person*, the eligibility policy (#4904) and
@@ -4920,7 +5086,8 @@ async def relink_ticket(
         )
         # #6448: whose ticket it is, before anything is written: what the case already knew of it, else what the
         # ticket proves. A failed read leaves the origin out, and the next sync asks again before any write.
-        known = _earlier_record(case, remote.key)
+        linked_in = integration or str((current or {}).get("integration") or "")
+        known = await _known_of(db, case, adapter.provider, linked_in, remote.key)
         if not ownership.origin_of({"sync": known}):
             read = getattr(adapter, "read_body", None)
             try:
@@ -4948,7 +5115,7 @@ async def relink_ticket(
         elif current is not None:
             _follow(case, current)
         _drop_pending_creation(case)
-        linked_in = integration or str((current or {}).get("integration") or "")
+        unlabelled = await _add_labels(adapter, remote.key, ticket_labels(sync))
         case_loop.record_ticket(
             db,
             case,
@@ -4972,6 +5139,8 @@ async def relink_ticket(
         if target:
             _put_last(case, target, remote.key)
         notes = [f"the case is linked to {remote.key}"]
+        if unlabelled:
+            notes.append(f"the labels of {remote.key} are not written: {unlabelled}")
         if ownership.origin_of({"sync": known}) == ownership.LINKED:
             notes.append(f"{remote.key} was written outside the sync: its text, fields and status are left as they are")
         if current is not None:
@@ -6061,7 +6230,7 @@ async def adopt_case_ticket(
     """Bring a ticket written outside the sync onto *case* (#5541). The caller commits.
 
     *reference* is the ticket's URL or key. The ticket is read on the behaviour that can hold it,
-    gets the ``xtm-ctem`` label, the behaviour's labels and the case's correlation label (where the
+    gets the ``xtm-ctem`` label and the behaviour's labels (:func:`ticket_labels`, where the
     tracker takes labels) and a comment with the correlation and the case link, then becomes the
     case's managed ticket for that behaviour, pinned. A managed ticket of the same behaviour is
     retired from the sync (left as it is on its tracker). Idempotent: a ticket already managed
@@ -6102,12 +6271,11 @@ async def adopt_case_ticket(
     except TicketingError as exc:
         return SyncOutcome(error=str(exc), notes=[f"{key} could not be read"], code="key_unreadable")
     correlation = correlation_for(correlation_of(case), target.id)
-    labels = [*(getattr(target.sync, "labels", []) or []), "xtm-ctem", correlation]
     notes: list[str] = []
     try:
         add_labels = getattr(adapter, "add_labels", None)
         if add_labels is not None:
-            await add_labels(remote.key, labels)
+            await add_labels(remote.key, list(ticket_labels(target.sync)))
         await adapter.comment(
             remote.key,
             f"Linked by XTM One to {case_reference(case, base_url)}. "

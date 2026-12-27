@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.signal_resync import SignalResync, register_signal_resync
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -42,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 # The open issues a CTEM resync replays.
 register_signal_resync("aikido", SignalResync("Aikido open issues", f"{__name__}.signal_resync"))
+# Its findings arrive by delivery: the state of each is read back at Aikido.
+register_finding_states("aikido", FindingStates(module=f"{__name__}.finding_states"))
 # The CTEM trigger paths its webhook fires.
 register_signal_sources(
     "aikido",

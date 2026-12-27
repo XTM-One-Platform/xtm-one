@@ -141,7 +141,7 @@ def _matching(flt: Any) -> set[str]:
     for mapped in F.metadata.tables.values():
         mapped.to_metadata(copy)
     table = copy.tables[F.__tablename__]
-    table.c.other_issues.type = JSON()  # SQLite has no JSONB (#6859)
+    table.c.other_issues.type = table.c.ended_issues.type = JSON()  # SQLite has no JSONB (#6859, #6858)
     table.create(engine)
     rows = [
         ("a1", "host-a", "CVE-X", []),

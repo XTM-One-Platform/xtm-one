@@ -259,27 +259,32 @@ async def sweep(
     ticketing system already created. A decision left open gets ``checked_at``
     on its premise, which moves it behind the others in the next sweep.
     """
+    from app.models.work_item import WorkItem
+
     counts = {"read": 0, "lifted": 0, "still_refused": 0, "errors": 0, "deferred": 0}
-    items = await open_mobilize_decisions(db)
-    for index, item in enumerate(items):
+    ids = [item.id for item in await open_mobilize_decisions(db)]
+    for index, item_id in enumerate(ids):
         if deadline is not None and time.monotonic() >= deadline:
-            counts["deferred"] = len(items) - index
+            counts["deferred"] = len(ids) - index
             break
-        premise = filed_premise(item)
+        # Read again: the rollback of a decision that failed expired every row the session held.
+        item = await db.get(WorkItem, item_id)
+        premise = filed_premise(item) if item is not None else None
         if premise is None:
             continue
         counts["read"] += 1
         stamp = (now or datetime.now(UTC)).isoformat()
         try:
-            async with db.begin_nested():
-                outcome = await recheck(db, item, base_url=base_url, now=now, events=events)
-                if outcome["outcome"] != "lifted":
-                    recorded = (item.payload or {}).get(PREMISE_KEY) or premise
-                    item.payload = {**(item.payload or {}), PREMISE_KEY: {**recorded, "checked_at": stamp}}
+            # No savepoint (#6871): opening the ticket commits the creation before the ticketing system is called.
+            outcome = await recheck(db, item, base_url=base_url, now=now, events=events)
+            if outcome["outcome"] != "lifted":
+                recorded = (item.payload or {}).get(PREMISE_KEY) or premise
+                item.payload = {**(item.payload or {}), PREMISE_KEY: {**recorded, "checked_at": stamp}}
         except Exception:
             counts["errors"] += 1
-            logger.warning("Mobilize decision %s: premise re-check failed", getattr(item, "id", None), exc_info=True)
-            outcome = {"outcome": "error"}
+            logger.warning("Mobilize decision %s: premise re-check failed", item_id, exc_info=True)
+            await db.rollback()
+            continue
         await db.commit()
         if outcome["outcome"] in ("lifted", "still_refused"):
             counts[outcome["outcome"]] += 1

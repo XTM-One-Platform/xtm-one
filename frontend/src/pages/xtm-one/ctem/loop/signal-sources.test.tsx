@@ -439,6 +439,23 @@ describe("the findings reader of a source (#5219)", () => {
       </MemoryRouter>,
     );
 
+  it("says how the findings of a source read one by one close, or that nothing closes them (#6858)", async () => {
+    const last_check = { finished_at: "2026-12-27T10:00:00Z", error: "HTTP 401" };
+    readSources([{ ...DEFENDER, findings_reader: false, findings_close: "check", last_check }]);
+    const { unmount } = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-findings-close")).toHaveTextContent("checked at the source every hour");
+    expect(screen.getByTestId("ctem-signal-source-check-error")).toHaveTextContent("Last check failed: HTTP 401");
+    unmount();
+    readSources([{ ...DEFENDER, findings_reader: false, findings_close: "none", last_check: null }]);
+    const never = renderSource();
+    expect(await screen.findByTestId("ctem-signal-source-findings-close")).toHaveTextContent("never close by themselves");
+    never.unmount();
+    readSources([{ ...DEFENDER, findings_close: "read" }]);
+    renderSource();
+    await screen.findByTestId("ctem-signal-source-activity");
+    expect(screen.queryByTestId("ctem-signal-source-findings-close")).toBeNull();
+  });
+
   it("says when no reader ran, never 0 with no error", async () => {
     readSources([{ ...DEFENDER, last_run: null, assets_from_findings: "match_only" }]);
     renderSource();

@@ -66,14 +66,19 @@ class Tracker:
         status = self.issues[key].status
         return tk.RemoteTicket(key=key, url=f"https://t/{key}", status=status, external_status=status)
 
-    async def find(self, correlation: str) -> tk.RemoteTicket | None:
-        return next((self._remote(k) for k, i in self.issues.items() if correlation in i.labels), None)
+    async def find_all(self, references: list[str], *, since: Any = None) -> list[Any]:
+        wanted = set(references)
+        return [
+            self._remote(key)
+            for key, issue in self.issues.items()
+            if wanted & {*issue.labels, *ownership.references_in(adf_to_marked_text(markdown_to_adf(issue.body)))}
+        ]
 
     async def create(self, draft: tk.TicketDraft) -> tk.RemoteTicket:
         if self.refuse_create:
             raise tk.TicketingError("the tracker refused the ticket")
         key = f"{self.prefix}-{len(self.issues) + 1}"
-        self.issues[key] = Issue(draft.title, draft.description, [*draft.labels, draft.correlation])
+        self.issues[key] = Issue(draft.title, draft.description, list(draft.labels))
         return self._remote(key)
 
     async def update(self, key: str, draft: tk.TicketDraft, *, status: str | None = None) -> tk.RemoteTicket:
@@ -102,8 +107,7 @@ class Tracker:
     async def release_marks(self, key: str, left: list[str], reference: str) -> None:
         if self.refuse_marks:
             raise tk.TicketingError("the tracker refused the labels")
-        kept = [label for label in self.issues[key].labels if label not in left]
-        self.issues[key].labels = [*kept, *([reference] if reference and reference not in kept else [])]
+        self.issues[key].labels = [label for label in self.issues[key].labels if label not in left]
 
     async def read_status(self, key: str) -> tk.RemoteTicket:
         return self._remote(key)
@@ -118,6 +122,12 @@ class Session:
 
     def add(self, row: object) -> None:
         self.added.append(row)
+
+    async def commit(self) -> None:
+        """#6871: the creation is committed before the tracker is called."""
+
+    async def get(self, *_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
 
     async def execute(self, statement: Any) -> Any:
         sql = statement.compile()
@@ -287,7 +297,9 @@ async def _share(world: World, *, digest: bool = True, target: str = "") -> None
         case.tickets = [{**first, "sync": {k: v for k, v in first["sync"].items() if k != "plan_steps"}}]
     assert await tk.render_shared(world.db, a, a.tickets[0], tracker, SYNC, base_url=BASE, now=NOW)
     (issue,) = tracker.issues.values()
-    issue.labels.append("set-by-a-person")
+    # The labels a release before #6871 wrote, one per case and per behaviour: they go with their case.
+    former = {ref for case in world.cases for ref in tk.own_references(case, case.tickets[0])}
+    issue.labels += ["set-by-a-person", *sorted(former)]
     assert "(and 2 more CTEM cases)" in issue.title and all(step in issue.body for step in STEPS.values())
     if not digest:
         for case in world.cases:
@@ -300,7 +312,8 @@ def _assert_off(issue: Issue, left: CtemCase, *remaining: CtemCase) -> None:
     assert str(left.id) not in issue.body and left.title not in issue.body and left.title not in issue.title
     assert not any(label.startswith(tk.correlation_of(left)) for label in issue.labels)
     assert tk.correlation_of(left) not in issue.body
-    assert {"xtm-ctem", "set-by-a-person", *(tk.correlation_of(c) for c in remaining)} <= set(issue.labels)
+    assert {"xtm-ctem", "set-by-a-person"} <= set(issue.labels)
+    assert all(tk.managed_ticket(case) is not None for case in remaining)
     assert any(str(left.id) in text and "no longer follows this ticket" in text for text in issue.comments)
 
 
@@ -382,7 +395,9 @@ async def test_a_new_ticket_is_opened_by_the_behavior_of_the_one_it_replaces(wor
     assert answer["action"] == "created" and answer["ticket"]["key"] == "INFRA-2" and world.its.issues == {}
     assert answer["ticket"]["integration"] == "int-infra" and tk.ticket_target(answer["ticket"]) == "infra"
     assert bool(_record(a).get("pinned")) is pinned
-    assert tt.correlation_for(tk.correlation_of(a), "infra") in world.infra.issues["INFRA-2"].labels
+    new = world.infra.issues["INFRA-2"]
+    assert new.labels == ["xtm-ctem"]
+    assert ownership.references_in(new.body) == {tt.correlation_for(tk.correlation_of(a), "infra")}
     _assert_off(issue, a, b, c)
     assert issue.status == "open"
     assert [cast(dict[str, Any], tk.managed_ticket(case))["key"] for case in (b, c)] == ["INFRA-1", "INFRA-1"]
@@ -815,7 +830,7 @@ async def test_jira_removes_the_named_labels_alone_in_one_write(monkeypatch: pyt
 
     monkeypatch.setattr(adapter, "_call", _call)
     await adapter.release_marks("ITS-1", ["xtm-ctem-a", "xtm-ctem-a--infra"], "xtm-ctem-c")
-    assert writes == [{"update": {"labels": [{"remove": "xtm-ctem-a"}, {"add": "xtm-ctem-c"}]}}]
+    assert writes == [{"update": {"labels": [{"remove": "xtm-ctem-a"}]}}]
     await adapter.release_marks("ITS-1", ["xtm-ctem-gone"], "")
     assert len(writes) == 1
 
@@ -831,10 +846,7 @@ async def test_github_removes_the_named_labels_alone(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(adapter, "_call", _call)
     await adapter.release_marks("acme/app#4", ["xtm-ctem-a", "xtm-ctem-a--infra"], "xtm-ctem-b")
-    assert calls[1:] == [
-        ("post", "repos/acme/app/issues/4/labels"),
-        ("delete", "repos/acme/app/issues/4/labels/xtm-ctem-a"),
-    ]
+    assert calls[1:] == [("delete", "repos/acme/app/issues/4/labels/xtm-ctem-a")]
 
 
 @pytest.mark.asyncio

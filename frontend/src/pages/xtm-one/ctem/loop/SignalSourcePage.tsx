@@ -164,6 +164,38 @@ const ASSETS_FROM_FINDINGS_HELP = {
 } as const satisfies Record<AssetsFromFindings, string>;
 
 /**
+ * How the findings of a source that never lists them whole close (#6858): each is checked at the source every hour,
+ * with the last check or its error, or nothing closes them. A source read whole says it on its reader's card.
+ */
+function FindingsClose({ source }: { source: CtemAddedSource }) {
+  const { t_i18n } = useFormatter();
+  const checked = source.findings_close === "check" && Boolean(source.integration_id);
+  if (!checked && source.findings_close !== "none") return null;
+  const run = checked ? (source.last_check ?? null) : null;
+  return (
+    <div className="mt-4 space-y-2 content-compact text-default-secondary" data-testid="ctem-signal-source-findings-close">
+      <p>
+        {checked
+          ? t_i18n("Each finding is checked at the source every hour: one fixed, ignored or deleted there closes here, one open again reopens.")
+          : t_i18n("The findings of this source never close by themselves: it has no closed state to read.")}
+      </p>
+      {run && !run.error && (
+        <p className="flex flex-wrap items-center gap-1.5">
+          <span>{t_i18n("Last check")}</span>
+          <DateTimeCell value={run.finished_at} />
+        </p>
+      )}
+      {run?.error && (
+        <p className="flex min-w-0 items-start gap-1.5 text-feedback-error-primary" data-testid="ctem-signal-source-check-error">
+          <Icon name="circle-alert" size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <span className="min-w-0 break-words">{t_i18n("Last check failed: {error}", { error: run.error })}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * The findings reader of a source (#5219): it reads the source's findings on its own schedule, whatever inventory
  * sync is configured, then reconciles them in the inventory. Its last run (read, kept, skipped, then matched, on no
  * asset, assets created and removed, or its error) and the source's "Assets from findings" option.
@@ -697,6 +729,7 @@ export default function SignalSourcePage() {
                   <DateTimeCell value={source.last_seen_at ?? null} />
                 </Fact>
               </dl>
+              <FindingsClose source={source} />
             </CardContent>
           </Card>
 

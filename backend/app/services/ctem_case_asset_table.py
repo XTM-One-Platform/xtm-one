@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.exposure_finding import UNFIXED_STATES
 from app.services import ctem_old_reading as old_reading
 from app.services.inventory import systems
 
@@ -142,6 +143,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_builds": [],
         "_by_build": False,
         "_closed_on": [],
+        # #6858: the readings that are only the version of a finding its source closed; dropped before it is served.
+        "_closed_readings": [],
         # #6721: every product of the case was read on the device at this time or later; ``None``: not known.
         "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
@@ -326,13 +329,14 @@ def _case_product_of(finding: Mapping[str, Any], case_products: Iterable[str], *
 
 #: What a source says of a finding, the word that wins first: it reports it open, it stopped listing it with no proof
 #: of a fix (#6632, a held finding, ``exposure_finding_holds``), it only lists the asset with nothing read open on it
-#: (#6698, ``ctem_exposure_hold.flag_listed``), it reports it fixed.
-_SOURCE_RANK = {"open": 0, "not_proven": 1, "listed": 2, "fixed": 3}
+#: (#6698, ``ctem_exposure_hold.flag_listed``), it ignored or deleted it (#6858, no proof of a fix), it reports it
+#: fixed.
+_SOURCE_RANK = {"open": 0, "not_proven": 1, "listed": 2, "ignored": 3, "deleted": 4, "fixed": 5}
 
 
 def _source_state(finding: Mapping[str, Any]) -> str:
-    if finding.get("state") != "open":
-        return "fixed"
+    if (state := finding.get("state")) != "open":
+        return str(state) if state in UNFIXED_STATES else "fixed"
     if finding.get("held_at") or finding.get("not_assessed"):
         return "not_proven"
     return "listed" if finding.get("listed_only") else "open"
@@ -455,6 +459,9 @@ def _with_source(
         row["_closed_on"].append(version)
     if row["_builds"] and _names_system(finding):
         version = None  # #6721: a device runs one system, the build the inventory reads
+    from_source = not finding.get("inventory_version")
+    if from_source and entry["state"] in UNFIXED_STATES:
+        version = None  # #6858: a finding its source dropped no longer says what the device runs
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
         if (
@@ -464,6 +471,8 @@ def _with_source(
         ):
             row["running_versions"].append(label)
             row["_readings"].append((label, version, _case_product_of(finding, products, package=package)))
+            if from_source and entry["state"] == "fixed":
+                row["_closed_readings"].append(label)
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
     if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):
         row["fixed_version"] = entry["fixed_version"]
@@ -478,7 +487,9 @@ def _sub_state(sub: Mapping[str, Any]) -> str:
     said = {s["state"] for s in sub.get("sources") or ()}
     if "open" in said:
         return "exposed"
-    return "not_proven" if "not_proven" in said else "fixed"
+    if "not_proven" in said:
+        return "not_proven"
+    return next((state for state in UNFIXED_STATES if state in said), "fixed")
 
 
 def _newest(sources: Iterable[Mapping[str, Any]]) -> str | None:
@@ -612,7 +623,7 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
     by = check["provider"] or "a check"
     # #6632: a source that stopped listing the finding with no proof of a fix keeps its last word. #6698: one that
     # only lists the asset says nothing against a check.
-    open_sources = [s for s in row.get("sources") or () if s["state"] not in {"fixed", "listed"}]
+    open_sources = [s for s in row.get("sources") or () if s["state"] in {"open", "not_proven"}]
     if result == evidence.FAILED:
         if any(s["state"] == "open" for s in open_sources) and not validated.get("status"):
             return None
@@ -620,7 +631,7 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
             return "exposed", f"{by} tested it and the test failed", at
         active = "active check " if check["source_mode"] == "active" else ""
         return "exposed", f"{by} {active}proved the exposure", at
-    if any(_sub_state(o) != "fixed" for o in row.get("other_products") or ()):
+    if any(_sub_state(o) in {"exposed", "not_proven"} for o in row.get("other_products") or ()):
         return None
     if result in evidence.CLEARED:
         newest_open = _newest(open_sources)
@@ -796,6 +807,9 @@ def row_state(
         return "fixed", _fixed_reason(fixed_sources[0]), newest_fixed
     if status == "not_affected" or (row.get("in_inventory") and row.get("apart_reason") == "product_not_seen"):
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
+    # #6858: neither exposed nor fixed: the source dropped the finding, nothing else reads the asset.
+    if dropped := _dropped_reason(row):
+        return "no_data", dropped, None
     if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
         # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
         by = next((s["provider"] for s in row.get("sources") or () if s["state"] == "listed"), None)
@@ -819,6 +833,12 @@ def row_state(
     if row.get("unread_reason") == "no_software_listed":
         return "no_data", NO_SOFTWARE_REASON, None
     return "no_data", "no source reports this product on the device", None
+
+
+def _dropped_reason(row: Mapping[str, Any]) -> str | None:
+    """What a row says when its source ignored or deleted the finding (#6858, pure); ``None`` when none did."""
+    source = next((s for s in row.get("sources") or () if s["state"] in UNFIXED_STATES), None)
+    return f"{source['provider']} {source['state']} the finding, no fix is proven" if source else None
 
 
 def no_product_fix_reason(readings: Sequence[str]) -> str:
@@ -927,6 +947,17 @@ def _reported_open(row: Mapping[str, Any]) -> bool:
     )
 
 
+def _dropped(row: Mapping[str, Any]) -> bool:
+    """Whether *row* has no data only because its source ignored or deleted the finding (#6858, pure)."""
+    reason = row.get("state_reason")
+    return bool(row["state"] == "no_data" and reason and reason == _dropped_reason(row) and not _reported_open(row))
+
+
+def _to_act_on(row: Mapping[str, Any], *, closed: bool) -> bool:
+    """Whether *row* still asks something of a person; on a *closed* case, not one its source dropped (#6858, pure)."""
+    return row["state"] not in SETTLED_STATES and not (closed and _dropped(row))
+
+
 def holds_close(row: Mapping[str, Any], *, led_by_checks: bool = False) -> bool:
     """Whether the close waits for *row*, a device that is not on the case (pure, #6724).
 
@@ -956,7 +987,7 @@ def _added_sentence(
     ``added_validation``); ``added_free`` is how many it does not wait for, the old readings set aside left out.
     ``added_left`` is how many are still to act on, whatever they hold.
     """
-    left = [r for r in added if r["state"] not in SETTLED_STATES]
+    left = [r for r in added if _to_act_on(r, closed=closed)]
     counts = {"added_left": len(left) + joined_more, **dict.fromkeys(_ADDED_COUNTS, 0)}
     if closed:
         count = counts["added_left"]
@@ -1058,7 +1089,8 @@ def closing(
     device proven exposed or still to check is a condition of the close, never a decision to set it apart.
 
     #6724: a closed case (``closed`` true) waits for nothing: the sentence says it is closed, and ``case_left`` is how
-    many of its own devices are still to act on all the same.
+    many of its own devices are still to act on all the same. #6858: the ones whose source ignored or deleted the
+    finding are not, ``case_dropped`` counts them and the sentence says nothing proves it fixed there.
     """
     every_row = list(rows)
     rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
@@ -1125,6 +1157,7 @@ def closing(
             "added_fix_unknown": 0,
             "closed": False,
             "case_left": 0,
+            "case_dropped": 0,
             "not_listed": past_cap,
             "checks": checks,
         }
@@ -1193,7 +1226,8 @@ def closing(
         blockers.append(NO_DEVICE_BLOCKER)
     closed = case_state in _CLOSED_STATES
     # What a closed case leaves to act on among its own devices, the ones without a row included.
-    case_left = sum(1 for r in rows if r["state"] not in SETTLED_STATES) + ids_only + past_cap
+    case_left = sum(1 for r in rows if _to_act_on(r, closed=closed)) + ids_only + past_cap
+    case_dropped = sum(1 for r in rows if _dropped(r)) if closed else 0
     closable = not (counts["fix_unknown"] or no_data or ambiguous or held or old["holding"] or past_cap or empty)
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
@@ -1202,6 +1236,8 @@ def closing(
         text = (
             f"The case is closed, but no check proves it fixed on {_devices(case_left)}."
             if case_left
+            else "The case is closed."
+            if case_dropped
             else "Every device of the case is fixed, not exposed or accepted: the case is closed."
         )
     elif closed:
@@ -1209,6 +1245,8 @@ def closing(
             f"The case is closed, but {_devices(case_left)} of the case {'is' if case_left == 1 else 'are'} "
             "still to act on."
             if case_left
+            else "The case is closed."
+            if case_dropped
             else "Every device of the case is fixed, not affected or accepted: the case is closed."
         )
     elif not parts and not blockers and added_holding:
@@ -1223,6 +1261,10 @@ def closing(
     else:
         lead = "No device left to fix" if checks is None else "No device is proven exposed"
         text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
+    if case_dropped:
+        text += (
+            f" The source ignored or deleted the finding on {_devices(case_dropped)}: nothing proves it fixed there."
+        )
     silence = old["stale_after_days"]
     if old["released"] and silence is not None and not closed:
         one = old["released"] == 1
@@ -1286,6 +1328,7 @@ def closing(
         "added_fix_unknown": no_fix,
         "closed": closed,
         "case_left": case_left if closed else 0,
+        "case_dropped": case_dropped,
         "not_listed": past_cap,
         "checks": checks,
     }
@@ -1837,6 +1880,11 @@ def fold(
         # (an open finding's installed version), is compared with that product's fix. #6694: the version is the one
         # the source gave, never the displayed label.
         by_source = key not in inventory_read
+        closed_readings = row.pop("_closed_readings")
+        if by_source and row["sources"] and all(s["state"] in UNFIXED_STATES for s in row["sources"]):
+            # #6858: beside a finding its source dropped, the version of one it closed is no reading of today either.
+            row["_readings"] = [r for r in row["_readings"] if r[0] not in closed_readings]
+            row["running_versions"] = [label for label, _v, _of in row["_readings"]]
         readings = row.pop("_readings") if by_source else [(v, v, None) for v in row["running_versions"]]
         row.pop("_readings", None)
         if per_product and not by_source and row["version_status"] == "below_fixed" and len(readings) > 1:
@@ -2015,7 +2063,8 @@ def fold(
     cap = case_versions.MAX_ASSETS if not_listed else None
     total = len(of_case) + not_listed
     listed = {r["key"] for r in (*of_case[:MAX_ROWS], *added[:MAX_ROWS])}
-    unsettled = sum(1 for r in of_case if r["state"] not in SETTLED_STATES)
+    case_closed = case_state in _CLOSED_STATES
+    unsettled = sum(1 for r in of_case if _to_act_on(r, closed=case_closed))
     return {
         "rows": [r for r in ordered if r["key"] in listed],
         "total": total,
@@ -2041,7 +2090,7 @@ def fold(
         "added": {
             "total": len(added) + joined_more,
             "more": max(0, len(added) - MAX_ROWS) + joined_more,
-            "to_act_on": sum(1 for r in added if r["state"] not in SETTLED_STATES) + joined_more,
+            "to_act_on": sum(1 for r in added if _to_act_on(r, closed=case_closed)) + joined_more,
             "affected_count": sum(1 for r in added if r["affected"]) + joined_more,
             "open_at_source": _open_count(added),
             "state_counts": {s: sum(1 for r in added if r["state"] == s) for s in STATES},

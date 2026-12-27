@@ -68,6 +68,8 @@ SPLIT_REASON = "its own device, listed until now under another of the same name"
 SOURCE_ENTRY_EVIDENCE = "source_entry"
 #: The decision key set (ISO 8601) on a case signal its source closed, removed when the source reopens it (#6580).
 CLOSED_AT_SOURCE = "closed_at_source"
+#: The decision key beside it: what the source closed the signal as, when that is no fix (#6858).
+ENDED_AS = "ended_at_source_as"
 _GHSA_ID = re.compile(r"\bGHSA(?:-[0-9a-z]{4}){3}\b", re.IGNORECASE)
 #: The evidence keys a source names an advisory id in.
 _ADVISORY_KEYS: tuple[str, ...] = ("ghsa_id", "cve", "cve_id", "cves")
@@ -225,14 +227,32 @@ async def open_member_like(db: AsyncSession, signal: CtemSignal, case_id: uuid.U
     return next((row for row in rows if member_identity(row, devices) == own), None)
 
 
-def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None) -> None:
+def mark_source_state(signal: CtemSignal, *, closed_at: datetime | None, state: str = "fixed") -> None:
     """Record on *signal* that its source closed it, or (``None``) reopened it (#6580).
 
     A reopening is stored as a null, not as an absent key: absent means never recorded (:func:`open_at_source`).
+    #6858: *state* says what it became there; anything but ``fixed`` is kept (:func:`ended_unfixed`).
     """
     decision = dict(signal.decision) if isinstance(signal.decision, dict) else {}
     decision[CLOSED_AT_SOURCE] = closed_at.isoformat() if closed_at is not None else None
+    decision.pop(ENDED_AS, None)
+    if closed_at is not None and state != "fixed":
+        decision[ENDED_AS] = state
     signal.decision = decision
+
+
+def ended_unfixed(signal: Any) -> str:
+    """What the source closed *signal* as when that is no fix (``ignored``, ``deleted``), else ``""`` (pure, #6858)."""
+    decision = getattr(signal, "decision", None)
+    return str(decision.get(ENDED_AS) or "") if isinstance(decision, dict) else ""
+
+
+async def case_ended_unfixed(db: AsyncSession, case_id: uuid.UUID) -> str:
+    """``ignored`` or ``deleted`` when a source closed a signal of the case that way, else ``""`` (#6858)."""
+    ended = CtemSignal.decision[ENDED_AS].astext
+    found = await db.execute(select(ended).where(CtemSignal.case_id == case_id, ended.is_not(None)))
+    states = set(found.scalars())
+    return next((state for state in ("ignored", "deleted") if state in states), "")
 
 
 async def _row_of(db: AsyncSession, case_id: uuid.UUID, external_id: str) -> CtemCaseIssue | None:
@@ -316,10 +336,10 @@ async def open_at_source(db: AsyncSession, member: CtemCaseIssue) -> int:
         count += 1
         if CLOSED_AT_SOURCE not in decision:
             unrecorded.append(row)
-    return count - await _fixed_findings(db, unrecorded) if unrecorded else count
+    return count - await _ended_findings(db, unrecorded) if unrecorded else count
 
 
-async def _fixed_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
+async def _ended_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
     """How many of *signals* (one organization) have an exposure finding at source, none of them open."""
     from app.models.exposure_finding import ExposureFinding
     from app.services.exposure_findings import of_signals
@@ -340,7 +360,7 @@ async def _fixed_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
     for provider, external_id, state, others in found.all():
         for issue_id in (external_id, *(others or ())):
             states.setdefault((str(provider), str(issue_id)), set()).add(str(state))
-    return sum(states.get(pair) == {"fixed"} for pair in pairs)
+    return sum(pair in states and "open" not in states[pair] for pair in pairs)
 
 
 def fold_into_member(member: CtemSignal, signal: CtemSignal, *, now: datetime) -> None:
@@ -593,7 +613,7 @@ async def _open_on_its_own(db: AsyncSession, signal: CtemSignal, member: CtemCas
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     if decision.get(CLOSED_AT_SOURCE):
         return False
-    if CLOSED_AT_SOURCE not in decision and await _fixed_findings(db, [signal]):
+    if CLOSED_AT_SOURCE not in decision and await _ended_findings(db, [signal]):
         return False
     if member.open:
         return True

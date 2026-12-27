@@ -201,6 +201,11 @@ export function FindingFacts({
               <span>{when(f.fixed_at)}</span>
             </Fact>
           ),
+          f.ended_at && (f.state === "ignored" || f.state === "deleted") && (
+            <Fact key="ended-at" label={f.state === "ignored" ? t_i18n("Ignored on") : t_i18n("Deleted on")} testId="ctem-finding-detail-ended-at">
+              <span>{when(f.ended_at)}</span>
+            </Fact>
+          ),
         ]}
       </Group>
 

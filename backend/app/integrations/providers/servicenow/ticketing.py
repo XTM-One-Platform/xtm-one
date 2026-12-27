@@ -9,6 +9,8 @@ Design: ``dev-docs/ctem-ticketing.md``.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
+from datetime import datetime
 from typing import Any, ClassVar
 
 from app.services import ctem_ticket_ownership as ownership
@@ -20,6 +22,7 @@ from app.services.ctem_ticket_contract import (
     TicketingAdapter,
     TicketingError,
     TicketingProvider,
+    is_refusal,
     map_status,
     markdown_to_plain,
     sync_maps,
@@ -100,12 +103,13 @@ class ServiceNowAdapter:
     async def _call(self, method: str, url: str, action: str, **kwargs: Any) -> Any:
         from app.integrations.providers.servicenow._common import result_of, sn_request
 
-        resp, err = await sn_request(method, url, action, headers=self.headers, **kwargs)
+        resp, err = await sn_request(method, url, action, headers=self.headers, expected_statuses=set(), **kwargs)
         if err or resp is None:
             raise TicketingError(
                 err or f"ServiceNow did not answer to {action}",
                 fix="check the ServiceNow credentials",
                 fix_code="check_servicenow_credentials",
+                refused=is_refusal(resp.status_code if resp is not None else None),
             )
         return result_of(resp)
 
@@ -120,6 +124,7 @@ class ServiceNowAdapter:
             status=record_status(state, status_map=self.status_map, table=self.table),
             external_status=state,
             priority=str(rec.get("urgency") or ""),
+            created_at=str(rec.get("sys_created_on") or ""),
             title=str(rec.get("short_description") or ""),
         )
 
@@ -163,14 +168,15 @@ class ServiceNowAdapter:
             params={
                 "sysparm_query": query,
                 "sysparm_limit": 1,
-                "sysparm_fields": "sys_id,number,state,urgency,short_description",
+                "sysparm_fields": "sys_id,number,state,urgency,short_description,sys_created_on",
             },
         )
         return rows[0] if isinstance(rows, list) and rows else None
 
-    async def find(self, correlation: str) -> RemoteTicket | None:
-        row = await self._row(f"correlation_id={correlation}", "find the CTEM ticket")
-        return self._remote(row) if row else None
+    async def find_all(self, references: Sequence[str], *, since: datetime | None = None) -> list[RemoteTicket]:
+        """The record of each reference, by its own field: exact and indexed, so *since* narrows nothing (#6871)."""
+        rows = [await self._row(f"correlation_id={reference}", "find the CTEM ticket") for reference in references]
+        return [replace(self._remote(row), referenced=True) for row in rows if row]
 
     def _body(self, draft: TicketDraft) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -338,6 +344,8 @@ class ServiceNowTicketing(TicketingProvider):
 
     key: ClassVar[str] = "servicenow"
     name: ClassVar[str] = "ServiceNow"
+    #: The reference is the record's ``correlation_id``, which integrations write, not people.
+    private_reference = True
     #: The ``description`` column holds 4,000 characters by default, ``short_description`` 160.
     description_limit = DESCRIPTION_LIMIT
     title_limit = SHORT_DESCRIPTION_LIMIT

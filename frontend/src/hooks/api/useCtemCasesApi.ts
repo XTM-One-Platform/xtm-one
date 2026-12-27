@@ -812,8 +812,8 @@ export interface CtemCaseDetectionRule {
   outcome: string | null;
 }
 
-/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, or (#6632) it stopped listing the finding with no proof of a fix. */
-export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed";
+/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, (#6632) it stopped listing the finding with no proof of a fix, or (#6858) it ignored or deleted it. */
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed" | "ignored" | "deleted";
 
 export interface CtemCaseAssetSource {
   provider: string;
@@ -889,7 +889,7 @@ export interface CtemCaseAssetOtherProduct {
   sources: CtemCaseAssetSource[];
   installed_version: string | null;
   fixed_version: string | null;
-  state: "exposed" | "not_proven" | "fixed";
+  state: "exposed" | "not_proven" | "ignored" | "deleted" | "fixed";
 }
 
 /** #6338: the newest conclusive reading a retest made on the device, when one did. */
@@ -949,6 +949,8 @@ interface CtemCaseAssetClosing {
   /** The case is closed: it waits for nothing. `case_left` is how many of its own devices are still to act on all the same. */
   closed?: boolean;
   case_left?: number;
+  /** #6858: on a closed case, its devices whose source ignored or deleted the finding: nothing to act on, no fix proven. */
+  case_dropped?: number;
   /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
   not_listed?: number;
 }
