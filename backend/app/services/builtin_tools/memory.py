@@ -392,7 +392,7 @@ def build_memory_store_tool(
             return str(rejected)
         except Exception as e:
             logger.error("Failed to store memory: %s", format_exception_message(e), exc_info=True)
-            return "Failed to store memory. Please try again later."
+            return "Error: failed to store memory. Please try again later."
 
     async def _invalidate_memory(entry_id: str | None = None, subject_key: str | None = None) -> str:
         from app.core.database import async_session
@@ -426,7 +426,7 @@ def build_memory_store_tool(
                 await mem_db.commit()
         except Exception as e:
             logger.error("Failed to retire memory: %s", format_exception_message(e), exc_info=True)
-            return "Failed to retire memory. Please try again later."
+            return "Error: failed to retire memory. Please try again later."
         return _retirement_answer(outcome, entry_id=entry_id, subject_key=subject)
 
     executor = CallableToolExecutor()

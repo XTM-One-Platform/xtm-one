@@ -361,7 +361,7 @@ def build_intent_binding_tools(
             except Exception:
                 logger.exception("Agent tool bind of agent %s to intent %s failed", agent.id, target.id)
                 await db.rollback()
-                return "Failed to bind the agent to the intent. Please try again."
+                return "Error: failed to bind the agent to the intent. Please try again."
             line = binding_line(binding, target.name, user.id)
             not_listed = catalog_eligibility(agent)
             try:
@@ -450,7 +450,7 @@ def build_intent_binding_tools(
             except Exception:
                 logger.exception("Agent tool unbind of binding %s failed", binding.id)
                 await db.rollback()
-                return "Failed to remove the binding. Please try again."
+                return "Error: failed to remove the binding. Please try again."
         return f"Removed: {line}."
 
     handlers: dict[str, Callable[..., Awaitable[str]]] = {

@@ -3103,6 +3103,7 @@ async def _execute_wait_calls(
                 content=wait_result.message,
                 tool_call_id=wtc.id,
                 name=wtc.name,
+                is_error=is_wait_error,
                 # A pause cut by the worker stopping: what the resumed turn
                 # finishes it from (:func:`_continue_cut_wait`).
                 wait_cut=wait_result.cut,
@@ -5842,7 +5843,7 @@ def _digest_lines(messages: list[ChatMessage], max_tools: int) -> tuple[list[str
         entry = {
             "name": name,
             "preview": preview,
-            "error": _looks_like_tool_error(stripped),
+            "error": msg.is_error or _looks_like_tool_error(stripped),
             "count": 1,
         }
         seen[key] = entry
@@ -16875,6 +16876,7 @@ async def run_agent_loop(
                         content=_validation_error,
                         tool_call_id=tc.id,
                         name=tc.name,
+                        is_error=True,
                     )
                 )
                 _track_tool_result(tc.name, is_error=True, result_content=_validation_error)
@@ -17825,6 +17827,7 @@ async def run_agent_loop(
                             content=content,
                             tool_call_id=tc.id,
                             name=tc.name,
+                            is_error=True,
                         )
                     )
                     _record_breaker_answer(tc)
@@ -17914,6 +17917,7 @@ async def run_agent_loop(
                             content=content,
                             tool_call_id=tc.id,
                             name=tc.name,
+                            is_error=True,
                         )
                     )
                     _record_breaker_answer(tc)
@@ -18102,6 +18106,7 @@ async def run_agent_loop(
                             name=tc.name,
                             files=result.files,
                             attachment_sentence=getattr(result, "attachment_sentence", ""),
+                            is_error=bool(result.is_error),
                         )
                     )
                     _record_breaker_answer(tc)
@@ -18638,6 +18643,11 @@ async def run_agent_loop(
                             name=tc.name,
                             files=(None if isinstance(result, BaseException) else result.files),
                             attachment_sentence=getattr(result, "attachment_sentence", ""),
+                            is_error=(
+                                not result.success
+                                if isinstance(result, _DedupedCall)
+                                else isinstance(result, BaseException) or bool(result.is_error)
+                            ),
                         )
                     )
                     if _ri in _cache_hit_indices:
