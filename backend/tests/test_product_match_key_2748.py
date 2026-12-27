@@ -57,7 +57,10 @@ def test_suffixed_rows_match_their_product_and_nothing_else() -> None:
     assert not versions.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Firefox (x64 fr)")
     assert not versions.matches_case("Mozilla Thunderbird", "Mozilla", "Mozilla Thunderbird ESR (x64 fr)")
     assert not versions.matches_case("Windows", "Microsoft", "Windows Defender")
-    assert not versions.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows 11")
+    assert not versions.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows Server 2022")
+    assert not versions.matches_case("Microsoft Windows 10", "Microsoft", "Microsoft Windows 11")
+    # #6750: a system named with no release is every release of it, as macOS already was (#6694).
+    assert versions.matches_case("Microsoft Windows", "Microsoft", "Microsoft Windows 11")
     # A label naming a version is never folded: it does not widen to every row of the product.
     assert not versions.matches_case("Oracle VirtualBox 7.2.6", "Oracle", "Oracle VirtualBox 7.0.20")
 

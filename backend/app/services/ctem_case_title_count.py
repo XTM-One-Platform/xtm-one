@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.inventory import systems
+
 if TYPE_CHECKING:
     from app.services.ctem_case_devices import CaseDevices
     from app.services.ctem_case_loop import PendingEvents
@@ -78,8 +80,9 @@ _BREAKS = frozenset(
         "with",
     }
 )
-#: The words in ``s`` that qualify a device; any other plural is what the number counts (``30 days``, ``4 CVEs``).
-_QUALIFIERS = frozenset(("windows", "macos", "ios", "wireless"))
+#: The words in ``s`` that qualify a device: the systems it runs and ``wireless``. Any other plural is what the number
+#: counts (``30 days``, ``4 CVEs``).
+_QUALIFIERS = frozenset((*systems.PLATFORM_WORDS, "wireless"))
 
 
 def counted_devices(title: object) -> int | None:

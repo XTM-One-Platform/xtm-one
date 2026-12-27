@@ -185,18 +185,28 @@ _NOT_THE_TARGET_AFTER = re.compile(
 )
 
 
-def _version_after(title: str, product: str) -> str | None:
-    """The version *title* names right after *product* as the one to install, ``None`` in doubt (pure)."""
-    from app.services import ctem_fixed_version as fixed_versions
+def _version_after(title: str, product: str, fixes: Iterable[str]) -> str | None:
+    """The version *title* names right after *product* as the one to install, ``None`` in doubt (pure).
 
-    names = fixed_versions.MACOS_NAMES if fixed_versions.names_macos_alone(product) else ()
-    release = "|".join(re.escape(r) for r in fixed_versions.MACOS_RELEASES) if names else ""
+    A system's release name may come before its version (``macOS Tahoe 26.7.1``): one or two capitalised words, read as
+    one only when the version is on the release line of one of the *fixes*. ``macOS Server 5.12`` is another product.
+    """
+    from app.services.ctem_version_verdict import system_line
+    from app.services.inventory import systems
+
+    family = systems.bare(product)
+    names = systems.names_of(family) if family else ()
     words = "|".join(re.escape(n) for n in sorted({product, *names}, key=len, reverse=True))
-    found = re.search(rf"(?<!\w)(?:{words})\s+{f'(?:(?:{release})\\s+)?' if release else ''}", title, re.IGNORECASE)
+    release = r"(?P<release>(?-i:(?:[A-Z][a-z]+\s+){0,2}))" if family else "(?P<release>)"
+    found = re.search(rf"(?<!\w)(?:{words})\s+{release}", title, re.IGNORECASE)
     if found is None or _NOT_THE_TARGET.search(title[: found.start()]):
         return None
     version = _TITLE_VERSION.match(title, found.end())
-    return version[1] if version and not _NOT_THE_TARGET_AFTER.match(title[version.end() :]) else None
+    if version is None or _NOT_THE_TARGET_AFTER.match(title[version.end() :]):
+        return None
+    if found["release"] and system_line(version[1]) not in {system_line(fix) for fix in fixes}:
+        return None
+    return version[1]
 
 
 def title_version_gap(case: Any) -> dict[str, Any] | None:
@@ -208,6 +218,7 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     versions, a version that begins a known fix (``26.7`` for ``26.7.3``), one the devices run.
     """
     from app.services import ctem_fixed_version as fixed_versions
+    from app.services.inventory import systems
 
     title = " ".join(str(getattr(case, "title", None) or "").split())
     if getattr(case, "remediation_kind", None) != "patch" or len(_TITLE_VERSION.findall(title)) != 1:
@@ -215,12 +226,12 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     stored = fixed_versions.product_fixes(getattr(case, "fixed_versions", None))
     label = " ".join(str(getattr(case, "product_label", None) or "").split())
     one_fix = str(getattr(case, "fixed_version", None) or "").strip()
-    macos = fixed_versions.names_macos_alone
     for product in sorted({*stored, label} - {""}, key=lambda p: (-len(p), p != label, p)):
-        named = _version_after(title, product)
+        named = _version_after(title, product, [f for own in stored.values() for f in own])
         if named is None:
             continue
-        same = [p for p in stored if p.casefold() == product.casefold() or (macos(p) and macos(product))]
+        family = systems.bare(product)
+        same = [p for p in stored if p.casefold() == product.casefold() or (family and systems.bare(p) == family)]
         fixes = list(dict.fromkeys(f for p in same for f in stored[p]))
         if one_fix and one_fix not in fixes and (product == label or len(stored) <= 1):
             fixes.append(one_fix)
@@ -228,7 +239,7 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
             return None
         if any(fixed_versions.compare_versions(named, f) == 0 for f in fixes):
             return None
-        return {"product": "macOS" if macos(product) else product, "named": named, "fixes": fixes}
+        return {"product": systems.bare(product) or product, "named": named, "fixes": fixes}
     return None
 
 

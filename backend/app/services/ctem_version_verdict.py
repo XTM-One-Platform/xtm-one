@@ -520,11 +520,19 @@ def other_scale(version: str | None, bound: str | None) -> bool:
     return _other_scale(numbers(read_version(version)[0]), numbers(str(bound or "")))
 
 
+@lru_cache(maxsize=65536)
 def on_a_build(version: str | None) -> bool:
     """Whether *version* holds a build number, a numbering of its product alone (10.0.26200.9911)."""
     return any(_is_build(n, at) for at, n in enumerate(numbers(read_version(version)[0])))
 
 
+def says_revision(version: str | None) -> bool:
+    """Whether *version* goes on after its build: 10.0.26200.9911 does, 10.0.26200, 22H2 and 1809 do not."""
+    have = numbers(read_version(version)[0])
+    return any(_is_build(n, at) for at, n in enumerate(have[:-1]))
+
+
+@lru_cache(maxsize=65536)
 def build_line(version: str | None) -> Point | None:
     """The numbers of *version* up to its build (``10.0.26200.10251`` is on 10.0.26200), ``None`` without a build."""
     have = numbers(read_version(version)[0])
@@ -568,6 +576,18 @@ def release_lines(versions: Iterable[str]) -> dict[str, Point | str]:
 def system_line(version: str | None) -> Point | None:
     """The release line of an operating system's *version*: its build when it holds one, else its first number."""
     return build_line(version) or numbers(read_version(version)[0])[:1] or None
+
+
+def on_another_release(version: str | None, release: str) -> bool:
+    """Whether an operating system's *version* is a release number and says another one than *release* (#6694).
+
+    A build, ``22H2`` or no version does not say the release it is of.
+    """
+    have, want = numbers(read_version(version)[0]), numbers(release)
+    written = str(version or "").strip()
+    if not have or not want or on_a_build(written) or re.match(r"\d+[a-z]", written, re.IGNORECASE):
+        return False
+    return have[0] != want[0] and not _other_scale(have, want)
 
 
 def highest_per_system_line(fixes: Iterable[str]) -> list[str]:
@@ -645,12 +665,12 @@ def system_reading(said: Verdict, version: str | None) -> str:
     """What both places answer on the version of the device's own operating system.
 
     A release no fix or range speaks of may have its own fix or none: unknown. So may one that differs from the only
-    fix by its first number (26.5.2 and 27.2).
+    fix by its first number, older or newer (26.5.2 and 27.2, 16 and 15).
     """
     if said.reason in KEPT:
         return UNKNOWN
-    if said.status == BELOW and not said.stated and said.fix:
-        return BELOW if _shared(numbers(read_version(version)[0]), numbers(said.fix)) else UNKNOWN
+    if said.status in {BELOW, FIXED} and not said.stated and said.fix:
+        return said.status if _shared(numbers(read_version(version)[0]), numbers(said.fix)) else UNKNOWN
     return said.status
 
 
@@ -702,12 +722,13 @@ def case_verdict(
 ) -> CaseVerdict:
     """How *version* stands on the *fixes* of a case, those of all its flaws: every one of a line is needed.
 
-    *ranges*, *partial*: as :func:`verdict`. *system*, *own_os*: as :func:`case_reading` and :func:`system_reading`.
+    *ranges*, *partial*: as :func:`verdict`. *system*: as :func:`case_reading`. *own_os*: as :func:`system_reading`,
+    when the fixes are release numbers: builds side by side are told apart by :func:`case_reading`.
     *at_least*: the one fix is the version an upgrade asks for, so any later version on its numbering meets it.
     """
     known = list(fixes)
     said = verdict(version, known, ranges=ranges, partial=partial, every_fix=True)
-    if own_os:
+    if own_os and not any(on_a_build(f) for f in (*parts_of(known), *range_ends(ranges or {}))):
         status = system_reading(said, version)
         fix = said.fix if status != UNKNOWN or said.reason == INCOMPLETE else None
     else:

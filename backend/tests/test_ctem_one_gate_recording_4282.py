@@ -123,8 +123,11 @@ def test_a_build_below_the_fix_of_its_line_is_verified_below_fix() -> None:
 
 def test_a_build_at_or_above_the_fix_is_not_affected() -> None:
     index = pa.PrimaryAssetIndex(loaded=True, reachers=[_server("DC-02", "10.0.17763.9500")])
-    assert index.reach(["Windows"], fixed_version=FIXES) == []
-    assert index.totals(["Windows"], fixed_version=FIXES) == {}
+    # #6750: one rule for every system: the device is said not affected, as a Mac is (#6609), never dropped unsaid.
+    (hop,) = index.reach(["Windows"], fixed_version=FIXES)
+    assert (hop["version_not_affected"], hop["version_verified"]) == (True, False)
+    (row,) = index.totals(["Windows"], fixed_version=FIXES).values()
+    assert (row["assets"], row["not_affected"]) == (0, 1)
 
 
 def test_a_build_of_another_line_or_no_build_stays_unverified() -> None:
@@ -149,10 +152,12 @@ def test_the_gate_decides_a_family_only_reach_on_the_os_build() -> None:
     decided = gate.decide(_profile(), facts, primary_assets=below, today=TODAY)
     if decided.record["reconcile"].get("fixed_versions"):
         assert decided.record.get("reason_code") != "version_not_verified"
-        assert (
-            gate.decide(_profile(), facts, primary_assets=fixed, today=TODAY).record["reconcile"]["primary_assets"]
-            == []
-        )
+        settled = gate.decide(_profile(), facts, primary_assets=fixed, today=TODAY)
+        hops = settled.record["reconcile"]["primary_assets"]
+        assert [(h["asset"], h["version_not_affected"], h["version_verified"]) for h in hops] == [
+            ("DC-02", True, False)
+        ]
+        assert (settled.outcome, settled.record["reason_code"]) == ("discarded", gate.VERSION_NOT_AFFECTED_CODE)
     held = gate.decide(_profile(), facts, primary_assets=unknown, today=TODAY)
     assert held.outcome == "to_validate"
 

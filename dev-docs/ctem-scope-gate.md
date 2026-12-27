@@ -297,13 +297,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   evidence named no version giving its old key's family as its version; it runs
   once at boot per repair version (`run_upgrade_repair`, a Redis marker, one
   replica under an advisory lock), signals in a case or dismissed untouched.
-- The device's own operating system (#4282, #6609, #6750, version rule 6750): a bare
-  family reference (`Windows`) or macOS, its CPE included (`names_macos`), is compared on
+- The device's own operating system (#4282, #6609, #6750, version rule 6750): a reference
+  that says a system and no release (`Windows`, `macOS`, its CPE included,
+  `inventory/systems.py`), or a release of one numbered by releases, is compared on
   the version each device reports, by the comparison every product uses
   (`ctem_version_verdict`, see `ctem-cases.md`). Below the fix of its line the hop is
   `version_verified` with basis `below_fix`; at or above it the device counts in
   `not_affected` of the totals. A version on a line no fix or range speaks of, or one
-  whose missing number would decide (`Tahoe 26.7` against `26.7.2`), is unknown: the hop
+  whose missing number would decide (`Tahoe 26.7` against `26.7.2`, `22H2` against a
+  build), is unknown: the hop
   stays unverified. A device on another build than the one a reference names does not run
   that release (#5792); the build is read from the range its source states.
 - Fixes and ranges keep their product (#6609, #6750, `FlawVersions`): a reference is

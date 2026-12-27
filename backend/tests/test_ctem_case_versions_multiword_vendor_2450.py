@@ -35,7 +35,7 @@ def test_the_keys_of_a_multiword_vendor_label_cover_the_bare_product() -> None:
         "foundation node.js",
         "node.js",
     )
-    assert versions.product_keys("Microsoft Windows") == ("microsoft windows", "windows")
+    assert versions.product_keys("Microsoft Windows") == ("microsoft windows", "windows", "microsoft_windows")
     assert versions.product_keys("nginx") == ("nginx",)
     assert versions.product_keys("  ") == ()
 
