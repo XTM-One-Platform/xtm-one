@@ -3587,16 +3587,16 @@ wheels = [
 
 [[package]]
 name = "scalar-fastapi"
-version = "1.14.0"
+version = "1.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/26/d0/b978b85cdbea0b54a9f3de974aa448f8989239c652c41d99617125c9e058/scalar_fastapi-1.14.0.tar.gz", hash = "sha256:10b7fa3931f4f0a1127e30f59d0c0f916b73ede3e71d350f9aa27bd5c4c9f9b6", size = 12936, upload-time = "2026-12-10T12:50:16.241Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/22/077cfff247886b7887421f1d8fd414d01b0022309483fa43fc16cdac8189/scalar_fastapi-1.15.0.tar.gz", hash = "sha256:64ccc8ab14e235d9c7a67c10090498f1e485501a42cc44d02571a62d375505aa", size = 13876, upload-time = "2026-12-18T13:03:38.783Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/8b/8f590dd5e8634a419ef198d800b5be93aeaa417e460d3b3ba3303c499d72/scalar_fastapi-1.14.0-py3-none-any.whl", hash = "sha256:79ea382ce11a089cc338dfeb82ca55a24375ea823ae2a3b6f4e208029ab6865d", size = 9329, upload-time = "2026-12-10T12:50:15.023Z" },
+    { url = "https://files.pythonhosted.org/packages/11/93/3114b822ae57e33332f0cea08ce3189b6ef411572de4612c6ed9e3932235/scalar_fastapi-1.15.0-py3-none-any.whl", hash = "sha256:01493081d3ad8668d6b7aafb16d78d987d5104b97a901f7c48905a5c22cb6a05", size = 10062, upload-time = "2026-12-18T13:03:37.601Z" },
 ]
 
 [[package]]
@@ -4393,7 +4393,7 @@ requires-dist = [
     { name = "redis", extras = ["hiredis"], specifier = "==7.4.1" },
     { name = "resvg-py", specifier = "==0.5.0" },
     { name = "saq", specifier = "==0.26.5" },
-    { name = "scalar-fastapi", specifier = "==1.14.0" },
+    { name = "scalar-fastapi", specifier = "==1.15.0" },
     { name = "scipy", specifier = "==1.18.1" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = "==2.1.10" },
     { name = "stix2", specifier = "==3.0.2" },
