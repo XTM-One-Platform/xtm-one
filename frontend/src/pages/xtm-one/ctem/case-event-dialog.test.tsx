@@ -160,6 +160,20 @@ describe("CaseEventDialog", () => {
     expect(dialog.textContent).not.toContain("ioc-1");
   });
 
+  it("never prints the record a source's note keeps, its text alone (UX round 2 on #6881, B2)", () => {
+    const reason = "AttackIQ: Endpoint baseline was stopped on db-02.lab.example";
+    const evidence = JSON.stringify({ run: "f43bc563-0000-4a4a-8b8b-1234567890ab", simulation: "Endpoint baseline" });
+    const dialog = open(row(ev({ kind: "note", reason, evidence })), reason);
+    expect(within(dialog).getByTestId("ctem-case-event-note").textContent).toBe(reason);
+    expect(within(dialog).queryByTestId("ctem-case-event-evidence")).toBeNull();
+    expect(dialog.textContent).not.toContain("f43bc563");
+  });
+
+  it("keeps the evidence a person or an agent wrote in words on a note", () => {
+    const dialog = open(row(ev({ kind: "note", reason: "Checked.", evidence: "Change CHG-1042" })), "Added a note");
+    expect(within(dialog).getByTestId("ctem-case-event-evidence").textContent).toContain("Change CHG-1042");
+  });
+
   it("keeps What happened for any other row", () => {
     const dialog = open(row(ev({ kind: "retargeted" })), "Changed the target version");
     expect(within(dialog).getByTestId("ctem-case-event-what").textContent).toContain("rendered retargeted");

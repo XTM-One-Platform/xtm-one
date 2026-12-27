@@ -5163,7 +5163,7 @@ async def record_source_contradiction(
     """The source closed its object but the code says otherwise: keep the members open, tell the case (#4207).
 
     *kind* ``note`` (#6849): the source says something of its object that proves no fix (no longer observed), told
-    the same way.
+    the same way, once per *evidence* too: the same words about another run are news.
 
     One :data:`SOURCE_CONTRADICTION` event per open member of the signals *provider*
     recorded for *external_id*; nothing closes and the case state does not move. A member
@@ -5205,9 +5205,10 @@ async def record_source_contradiction(
         if member is None:
             continue
         issue = f"{SIGNAL_SOURCE}:{signal.id}"
-        last_reason = (
+        stored = json.dumps(dict(evidence or {}), default=str)[:2000]
+        last = (
             await db.execute(
-                select(CtemCaseEvent.reason)
+                select(CtemCaseEvent.reason, CtemCaseEvent.evidence)
                 .where(
                     CtemCaseEvent.case_id == signal.case_id,
                     CtemCaseEvent.kind == kind,
@@ -5216,8 +5217,8 @@ async def record_source_contradiction(
                 .order_by(CtemCaseEvent.at.desc())
                 .limit(1)
             )
-        ).scalar_one_or_none()
-        if last_reason == reason[:300]:
+        ).one_or_none()
+        if last is not None and last.reason == reason[:300] and (kind != "note" or last.evidence == stored):
             continue
         db.add(
             _event(
@@ -5227,7 +5228,7 @@ async def record_source_contradiction(
                 now,
                 issue=issue,
                 reason=reason[:300],
-                evidence=json.dumps(dict(evidence or {}), default=str)[:2000],
+                evidence=stored,
             )
         )
         written += 1

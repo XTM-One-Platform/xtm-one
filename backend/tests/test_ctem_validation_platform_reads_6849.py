@@ -372,7 +372,8 @@ async def test_a_control_that_holds_is_said_and_closes_nothing(monkeypatch: pyte
     _picus(monkeypatch, [("2", "COMPLETED", 90, [BLOCKED]), ("1", "COMPLETED", 40, [ACHIEVED])])
     read = await picus.read_account("t", (), "i-1")
     assert read.findings == {}
-    assert {o.reason for o in read.observations} == {"Picus Security: Mimikatz was stopped on WS-FIN-07 by run 2"}
+    assert {o.reason for o in read.observations} == {"Picus Security: Mimikatz was stopped on WS-FIN-07 in Ransomware"}
+    assert {o.evidence["run"] for o in read.observations} == {"2"}
 
 
 @pytest.mark.parametrize("status", ["RUNNING", "STOPPED", "NOT STARTED", "SCHEDULED", "WAITING FOR THE FIRST RUN"])
@@ -452,6 +453,8 @@ async def test_every_scenario_prevented_is_said_and_closes_nothing(monkeypatch: 
     _attackiq(monkeypatch, {"run-2": [_result("Prevented"), _result("Prevented", "Beacon")]})
     read = await attackiq.read_account("t", (), "i-1")
     assert not read.findings and len(read.observations) == 2
+    assert {o.reason for o in read.observations} == {"AttackIQ: Ransomware was stopped on ec2-app"}
+    assert {o.evidence["run"] for o in read.observations} == {"run-2"}
 
 
 @pytest.mark.parametrize("running", [True, None, "queued"])

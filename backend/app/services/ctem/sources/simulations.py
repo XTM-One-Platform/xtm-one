@@ -104,7 +104,8 @@ def compare(
             proven = finding_id("sim", integration_id, simulation.ref, machine_key, key)
             regressed = finding_id("reg", integration_id, simulation.ref, machine_key, key)
             if threat.outcome == HELD:
-                note = f"{label}: {threat.name} was stopped on {_first(machine)} by run {run.ref}"
+                named = f" in {simulation.name}" if simulation.name != threat.name else ""
+                note = f"{label}: {threat.name} was stopped on {_first(machine)}{named}"
                 evidence = {"run": run.ref, "simulation": simulation.name}
                 read.observations += [Observation(i, note[:_TEXT_CAP], evidence) for i in (proven, regressed)]
                 continue

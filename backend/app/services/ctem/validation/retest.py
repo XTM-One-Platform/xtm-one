@@ -115,14 +115,13 @@ def _folded(names: Iterable[Any]) -> set[str]:
     return {" ".join(str(n).split()).casefold() for n in names if str(n or "").strip()}
 
 
-def decide(gate: CaseGate | None, waits: bool, wanted: Wanted, label: object, spent: bool) -> Decision:
-    """What the gates of a case say of *wanted* (pure). *label*: the words of the option chosen on the card.
+def decide(gate: CaseGate | None, waits: bool, wanted: Wanted, spent: bool) -> Decision:
+    """What the gates of a case say of *wanted* (pure).
 
     *waits*: whether the validation gate waits for the fleet that owns the case. *spent*: the newest
-    answered decision already started a launch.
+    answered decision already started a launch. Only :data:`RUN` starts it: the card names every machine, so
+    an answer that asks for anything else approves nothing.
     """
-    from app.services.ctem_gate_answer import starts_work
-
     if gate is None:
         return Decision(refused=UNREAD_GATE)
     if gate.waiting is not None:
@@ -130,7 +129,7 @@ def decide(gate: CaseGate | None, waits: bool, wanted: Wanted, label: object, sp
     answered = gate.answered
     if answered is not None and wanted.covered_by(answered.payload) and not spent:
         answer = answered.payload.get("answer") or {}
-        if starts_work(answer.get("option"), label or answer.get("label")):
+        if answer.get("option") == RUN:
             return Decision(launch=True, item=answered.id)
         return Decision(refused=DECLINED.format(item=answered.id))
     return Decision(ask=True) if waits else Decision(launch=True)
@@ -303,15 +302,12 @@ async def authorise(db: AsyncSession, case: CtemCase, wanted: Wanted) -> Decisio
     """:func:`decide` for *case*, its gates, its fleet's level and its spent answers read now."""
     from app.services import ctem_copy_simulation as gates
     from app.services.ctem_case_asset_retire import autonomy_waits
-    from app.services.ctem_case_gate_records import option_label
 
     gate = await gates.case_gate(str(case.id), "Re-test gate (#6849)", every_platform=True)
-    label, spent = None, False
+    spent = False
     if gate is not None and gate.answered is not None and wanted.covered_by(gate.answered.payload):
-        answer = gate.answered.payload.get("answer") or {}
-        label = option_label(await gates.answered_card(gate.answered.id), answer.get("option"))
         spent = await is_spent(db, case, gate.answered.id)
-    return decide(gate, await autonomy_waits(db, case, GATE_KEY), wanted, label, spent)
+    return decide(gate, await autonomy_waits(db, case, GATE_KEY), wanted, spent)
 
 
 def claim(db: AsyncSession, case: CtemCase, wanted: Wanted, item: str, *, actor: str, now: datetime) -> str:

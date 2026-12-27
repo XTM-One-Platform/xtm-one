@@ -164,6 +164,12 @@ export function acceptedReasonFacts(event: CtemCaseEvent, t: Translate): string[
   return facts;
 }
 
+/** Whether an event's evidence is a record the platform keeps as JSON (ids and codes), not words to show (#6849). */
+export function isRecordEvidence(evidence: string | null | undefined): boolean {
+  const text = (evidence ?? "").trim();
+  return text.startsWith("{") && text.endsWith("}");
+}
+
 /** The kinds of event about one case member: each names that member (#1936, #4352). */
 const MEMBER_EVENT_KINDS: ReadonlySet<string> = new Set(["issue_added", "issue_closed", "split", "signal"]);
 

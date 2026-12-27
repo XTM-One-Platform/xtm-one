@@ -23,7 +23,7 @@ import { GATE_LABEL } from "./case-gates";
 import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, caseEventIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
-import { evidenceRequestStep } from "./case-events";
+import { evidenceRequestStep, isRecordEvidence } from "./case-events";
 import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
 import { caseRunHref } from "./case-run-href";
 
@@ -177,6 +177,8 @@ export function CaseEventDialog({
     event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change" &&
     // A threat package's page is its named link (#5355), never a raw URL.
     event.kind !== "threat_package" &&
+    // A note a source wrote keeps its ids as a JSON record; its text already says it in words (UX round 2 on #6881, B2).
+    !(event.kind === "note" && isRecordEvidence(event.evidence)) &&
     // An edited accepted reason says its previous words once, under What happened (UX round 1 on #6132, B1).
     event.kind !== "accepted_reason" &&
     // A request the platform closed says so in the title, never its stored marker (#4352).

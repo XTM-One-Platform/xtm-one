@@ -29,7 +29,10 @@ def text_of(value: Any) -> str:
 
 @dataclass(frozen=True)
 class Observation:
-    """What a source says of a finding without proving it gone: a note on its case, once per new wording."""
+    """What a source says of a finding without proving it gone: a note on its case, once per wording and evidence.
+
+    *reason* is what a person reads: words and names. The ids the source knows go in *evidence*, kept, never shown.
+    """
 
     external_id: str
     reason: str

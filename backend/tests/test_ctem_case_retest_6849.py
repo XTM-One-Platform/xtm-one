@@ -30,8 +30,8 @@ def _answered(option: str = "run", **over: Any) -> CaseGate:
     return CaseGate(GateItem("d-1", "open", payload, None), None)
 
 
-def _decide(gate: CaseGate | None, *, waits: bool = True, label: str = "Start the re-test", spent: bool = False) -> Any:
-    return retest.decide(gate, waits, WANTED, label, spent)
+def _decide(gate: CaseGate | None, *, waits: bool = True, spent: bool = False) -> Any:
+    return retest.decide(gate, waits, WANTED, spent)
 
 
 @pytest.mark.parametrize("waits", [True, False])
@@ -41,10 +41,11 @@ def test_an_unread_gate_and_a_waiting_decision_refuse_whatever_the_level_is(wait
     assert "d-9" in _decide(held, waits=waits).refused
 
 
-def test_the_answer_for_this_launch_starts_it_and_a_decline_refuses_it() -> None:
+@pytest.mark.parametrize("other", ["do_not_run", "rescope", "sample", "approve", ""])
+def test_only_the_run_option_starts_this_launch(other: str) -> None:
     said = _decide(_answered())
     assert said.launch and said.item == "d-1"
-    declined = _decide(_answered("do_not_run"), label="Do not start it", waits=False)
+    declined = _decide(_answered(other), waits=False)
     assert not declined.launch and not declined.ask and "d-1" in declined.refused
 
 
@@ -67,7 +68,7 @@ def test_an_openaev_answer_never_authorises_another_platform_nor_the_reverse() -
     openaev = CaseGate(
         GateItem("d-2", "open", {"approved_inject_ids": ["x"], "answer": {"option": "approve"}}, None), None
     )
-    assert _decide(openaev, label="Approve").ask
+    assert _decide(openaev).ask
     row = SimpleNamespace(
         id="d-1",
         status="open",

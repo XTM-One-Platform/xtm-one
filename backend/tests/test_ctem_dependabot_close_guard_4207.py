@@ -211,10 +211,14 @@ class _Session:
         value = self.reads.pop(0)
         if isinstance(value, _Rows):
             return SimpleNamespace(scalars=lambda: value)
-        return SimpleNamespace(scalar_one_or_none=lambda: value)
+        return SimpleNamespace(scalar_one_or_none=lambda: value, one_or_none=lambda: value)
 
     def add(self, obj: Any) -> None:
         self.added.append(obj)
+
+
+def _last(reason: str, evidence: str = "{}") -> SimpleNamespace:
+    return SimpleNamespace(reason=reason, evidence=evidence)
 
 
 async def test_a_contradiction_writes_one_event_per_open_member_and_moves_nothing() -> None:
@@ -236,17 +240,33 @@ async def test_a_contradiction_writes_one_event_per_open_member_and_moves_nothin
 async def test_the_same_contradiction_seen_again_writes_no_second_event() -> None:
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
     member = SimpleNamespace(open=True)
-    db = _Session([signal], [member, "still pinned"])
+    db = _Session([signal], [member, _last("still pinned", '{"a": 1}')])
     written = await ctem_case_loop.record_source_contradiction(
         db, organization_id=ORG, provider="gitlab", external_id="77:42", reason="still pinned"
     )
     assert written == 0 and db.added == []
 
 
+@pytest.mark.parametrize(("run", "written"), [("run-1", 0), ("run-2", 1)])
+async def test_a_note_in_the_same_words_is_news_only_for_another_run(run: str, written: int) -> None:
+    signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
+    db: Any = _Session([signal], [SimpleNamespace(open=True), _last("stopped on srv-1", '{"run": "run-1"}')])
+    said = await ctem_case_loop.record_source_contradiction(
+        db,
+        organization_id=ORG,
+        provider="attackiq",
+        external_id="sim-1:1",
+        reason="stopped on srv-1",
+        evidence={"run": run},
+        kind="note",
+    )
+    assert said == written == len(db.added)
+
+
 async def test_a_changed_contradiction_writes_a_new_event() -> None:
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
     member = SimpleNamespace(open=True)
-    db = _Session([signal], [member, "still pinned 4.17.20"])
+    db = _Session([signal], [member, _last("still pinned 4.17.20")])
     written = await ctem_case_loop.record_source_contradiction(
         db, organization_id=ORG, provider="gitlab", external_id="77:42", reason="still pinned 4.17.21"
     )

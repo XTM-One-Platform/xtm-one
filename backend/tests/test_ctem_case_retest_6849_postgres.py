@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.work_item import WorkItem
-from app.services import ctem_case_asset_retire, ctem_copy_simulation
+from app.services import ctem_case_asset_retire, ctem_copy_simulation, ctem_validation_scope_card
 from app.services import ctem_openaev_events as case_events
 from app.services.builtin_tools.ctem_retest import RETEST_TOOL, build_retest_tools
 from app.services.ctem.validation import retest
@@ -147,6 +147,24 @@ async def test_a_decline_starts_nothing_even_once_the_gate_is_lifted(case: _Case
     case.lifted = True
     assert "without starting this re-test" in await case.call()
     assert case.platform.launches == []
+
+
+async def test_the_card_gets_no_option_the_platform_cannot_honour(case: _Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _with_scopes(_db: Any, _key: object, ask: Any, **_kw: Any) -> Any:
+        added = {"key": ctem_validation_scope_card.RESCOPE_KEY, "label": ctem_validation_scope_card.RESCOPE_LABEL}
+        return {**ask, "options": [*ask["options"], added]}
+
+    monkeypatch.setattr(ctem_validation_scope_card, "complete_gate_ask", _with_scopes)
+    await case.call()
+    (item,) = await case.items()
+    assert [o["key"] for o in (item.ask or {})["options"]] == [retest.RUN, retest.DO_NOT_RUN]
+
+
+async def test_an_answer_that_asks_for_another_scope_starts_nothing(case: _Case) -> None:
+    await case.call()
+    await case.answer(ctem_validation_scope_card.RESCOPE_KEY, ctem_validation_scope_card.RESCOPE_LABEL)
+    assert "without starting this re-test" in await case.call()
+    assert case.platform.launches == [] and await case.runs() == []
 
 
 async def test_an_approval_does_not_cover_machines_added_since(case: _Case) -> None:
