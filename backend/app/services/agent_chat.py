@@ -8131,6 +8131,23 @@ async def run_agent_chat(
                 ),
             )
 
+            # A tool that starts an attack simulation runs only on the person's approval of the
+            # call or the lifted validation gate of the fleet this turn acts for (#6849).
+            from app.services.fleet_autonomy import turn_fleet_id as _launch_fleet_id
+            from app.services.launch_consent import hold_launches
+
+            await hold_launches(
+                db,
+                composite,
+                functools.partial(_launch_fleet_id, db, agent, _visited_agents),
+                can_ask=request_approval is not None or approvals_out is not None,
+                approved_call_ids=(
+                    _resumed_approvals(resume_proposals, resume_decisions)
+                    if resume_proposals and resume_decisions is not None
+                    else approved_call_ids
+                ),
+            )
+
             async def _grant_chat_standing_approval(proposal: dict, decision: dict | None) -> None:
                 """Persist the preference behind a chat's "Yes, always".
 
