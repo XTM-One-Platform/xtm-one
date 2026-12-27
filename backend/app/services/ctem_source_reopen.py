@@ -15,35 +15,48 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Iterable
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import String, and_, cast, literal, or_, select
+from sqlalchemy import String, and_, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
-#: Cases one statement of :func:`_source_closed` binds at most.
+#: Cases one statement of :func:`source_closed` binds at most.
 CASES_PER_STATEMENT = 1000
 #: How the reason of a source close starts (``ctem_case_loop.close_signal_members``).
 SOURCE_CLOSE = "closed at source"
 _MEMBER_EVENTS = ("issue_closed", "issue_reopened")
 
 
-def is_source_close(kind: str | None, actor: str | None, reason: str | None) -> bool:
+def is_source_close(
+    kind: str | None, actor: str | None, reason: str | None, *, at: datetime | None = None, mark: Any = None
+) -> bool:
     """Whether a member's newest close or reopen event is a source close (pure).
 
-    Read from the event, not from the signal's ``closed_at_source`` mark: a member closed before that mark existed
-    has none, and the mark of a member another module closed says nothing of that close.
+    Read from the event: a member closed before the signal's ``closed_at_source`` *mark* existed has none, and the mark
+    of a member another module closed says nothing of that close. A source close that wrote its own evidence instead of
+    the usual reason is told by the mark it left at the instant of the event, *at* (#6882). An archived asset is not
+    one: its source stopped reading it, nothing says the finding is gone.
     """
-    from app.services.ctem_cases import SYSTEM_ACTOR
+    from app.services.ctem_case_asset_retire import ARCHIVED
+    from app.services.ctem_cases import SYSTEM_ACTOR, as_utc
 
-    return kind == "issue_closed" and actor == SYSTEM_ACTOR and str(reason or "").startswith(SOURCE_CLOSE)
+    if kind != "issue_closed" or actor != SYSTEM_ACTOR:
+        return False
+    if (said := str(reason or "")).startswith(SOURCE_CLOSE):
+        return True
+    closed_at = as_utc(at)
+    return bool(mark) and closed_at is not None and mark == closed_at.isoformat() and not said.startswith(ARCHIVED)
 
 
-async def _source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, str]]) -> set[tuple[uuid.UUID, str]]:
+async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, str]]) -> set[tuple[uuid.UUID, str]]:
     """Which ``(case id, member ref)`` of *members* a source close closed last."""
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, SIGNAL_SOURCE
+
     refs = {ref for _case, ref in members}
     cases = sorted({case for case, _ref in members})
     out: set[tuple[uuid.UUID, str]] = set()
@@ -55,6 +68,15 @@ async def _source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, 
                 CtemCaseEvent.kind,
                 CtemCaseEvent.actor,
                 CtemCaseEvent.reason,
+                CtemCaseEvent.at,
+                CtemSignal.decision[CLOSED_AT_SOURCE].astext,
+            )
+            .outerjoin(
+                CtemSignal,
+                and_(
+                    CtemSignal.case_id == CtemCaseEvent.case_id,
+                    CtemCaseEvent.issue == func.concat(f"{SIGNAL_SOURCE}:", cast(CtemSignal.id, String)),
+                ),
             )
             .where(
                 CtemCaseEvent.case_id.in_(cases[start : start + CASES_PER_STATEMENT]),
@@ -66,8 +88,8 @@ async def _source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, 
         )
         out |= {
             (case, ref)
-            for case, ref, kind, actor, reason in found.all()
-            if ref in refs and is_source_close(kind, actor, reason)
+            for case, ref, kind, actor, reason, at, mark in found.all()
+            if ref in refs and is_source_close(kind, actor, reason, at=at, mark=mark)
         }
     return out
 
@@ -75,7 +97,7 @@ async def _source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, 
 async def closed_by_source(db: AsyncSession, member: CtemCaseIssue) -> bool:
     """Whether the newest close of *member* is a source close."""
     key = (member.case_id, f"{member.source}:{member.external_id}")
-    return key in await _source_closed(db, [key])
+    return key in await source_closed(db, [key])
 
 
 async def reopen_listed(
@@ -129,7 +151,7 @@ async def reopen_listed(
     )
     wanted = set(listed) | set(held)
     members = [(str(key), (case, f"{SIGNAL_SOURCE}:{ref}")) for key, case, ref in closed.all() if key in wanted]
-    by_source = await _source_closed(db, {ref for _key, ref in members}) if members else set()
+    by_source = await source_closed(db, {ref for _key, ref in members}) if members else set()
     keys = {key for key, ref in members if ref in by_source} | _in(marked.scalars().all(), wanted)
     reopened = 0
     for key in sorted(keys):

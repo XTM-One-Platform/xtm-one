@@ -188,13 +188,10 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     reason = str(event.reason or "")
     if reason.startswith(ARCHIVED):
         return False
-    if is_source_close(event.kind, event.actor, reason):
-        return True
     if reason.startswith((loop.COVERED_BY_INVENTORY, loop.VERSION_READ_BY_SOURCE)):
         return True
     mark = (getattr(signal, "decision", None) or {}).get(CLOSED_AT_SOURCE)
-    closed_at = rules.as_utc(event.at)
-    return bool(mark) and closed_at is not None and mark == closed_at.isoformat()
+    return is_source_close(event.kind, event.actor, reason, at=event.at, mark=mark)
 
 
 async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:
