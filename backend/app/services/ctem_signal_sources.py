@@ -465,10 +465,13 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
     not_configured = getattr(bound, "not_configured", None) or set()
     integrations = getattr(bound, "integrations", None) or {}
     excluded_integrations = getattr(bound, "excluded_integrations", None) or {}
+    from app.services.ctem_signal_listeners import webhook_events
+
     out: list[dict[str, Any]] = []
     for s in PATH_SOURCES.get(path, ()):
         pair = (s.provider, s.kind)
         own = _key_tuple(s.key)
+        events = webhook_events(s.provider, path, s.name) if s.kind == "listener" else []
         out.append(
             {
                 "provider": s.provider,
@@ -499,12 +502,53 @@ def path_sources(path: str, bound: set[tuple[str, str]] | None) -> list[dict[str
                 ],
                 # #2736: each integration this source reads, by name, with its own state and switch.
                 "integrations": [
-                    {**i, "used": i["id"] not in excluded_integrations.get(s.key, set())}
+                    {
+                        **{k: v for k, v in i.items() if k not in ("webhooks", "read_gaps")},
+                        "used": i["id"] not in excluded_integrations.get(s.key, set()),
+                        # #6860: the webhooks XTM One made that do not send this source's events, and what its
+                        # findings read could not read for it.
+                        "incomplete_webhooks": incomplete_webhooks(i.get("webhooks") or [], events),
+                        "managed_webhooks": len(i.get("webhooks") or []),
+                        "read_gap": (i.get("read_gaps") or {}).get(s.name, "") if s.name else "",
+                    }
                     for i in integrations.get(s.provider, [])
                 ],
+                # #6860: the webhook events this source reads, and every one its provider's sources read together.
+                "webhook_events": events,
+                "provider_webhook_events": webhook_events(s.provider) if events else [],
             }
         )
     return out
+
+
+def incomplete_webhooks(webhooks: list[dict[str, Any]], events: list[str]) -> list[dict[str, Any]]:
+    """#6860: the *webhooks* that do not send every one of *events*, each with what it leaves out (pure)."""
+    out = []
+    for hook in webhooks:
+        sent = set(hook["events"])
+        if "*" not in sent and (missing := [e for e in events if e not in sent]):
+            out.append({"hook_id": hook["hook_id"], "target": hook["target"], "missing": missing})
+    return out
+
+
+def managed_webhooks(integration: Any) -> list[dict[str, Any]]:
+    """#6860: the webhooks XTM One made for *integration* itself (never an assignment's), as recorded at creation."""
+    from app.core.security import decrypt_json
+
+    try:
+        extra = decrypt_json(integration.extra_config_enc) if integration.extra_config_enc else None
+    except Exception:  # an unread configuration never stops the Sources page
+        logger.debug("CTEM signal sources: managed webhooks not read", exc_info=True)
+        return []
+    return [
+        {
+            "hook_id": hook.get("hook_id"),
+            "target": str(hook.get("repo") or ""),
+            "events": [str(e) for e in hook.get("events") or []],
+        }
+        for hook in (extra.get("managed_webhooks") if isinstance(extra, dict) else None) or []
+        if isinstance(hook, dict) and hook.get("target", "integration") == "integration"
+    ]
 
 
 def parse_excluded(profile: Any) -> dict[str, set[tuple[str, ...]]]:
@@ -768,11 +812,13 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
     delivery is trusted with a signal only when signed with it) and ``last_delivery_at`` (the ISO
     time of its last verified delivery, :func:`note_delivery`; ``None`` before any). A provider
     whose OAuth default app is configured also lists that app under
-    :data:`OAUTH_DEFAULT_INTEGRATION`: the provider-level webhook route delivers on it.
+    :data:`OAUTH_DEFAULT_INTEGRATION`: the provider-level webhook route delivers on it. #6860: ``webhooks``
+    (:func:`managed_webhooks`) and ``read_gaps`` (the last findings read's), read per source by :func:`path_sources`.
     """
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
     from app.models.oauth_default import OAuthDefault
+    from app.services.exposure_findings import last_runs
     from app.services.trigger_provisioning import webhook_secret_state
 
     providers = sorted({s.provider for sources in PATH_SOURCES.values() for s in sources})
@@ -788,6 +834,7 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
         .all()
     )
     delivered = await last_deliveries(db, providers)
+    runs = await last_runs(db)
     out: dict[str, list[dict[str, Any]]] = {}
     for integration in rows:
         state = await webhook_secret_state(integration)
@@ -798,6 +845,8 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
                 "status": integration.status,
                 "webhook_secret_set": state.startswith("set"),
                 "last_delivery_at": delivered.get((integration.provider, str(integration.id).lower())),
+                "webhooks": managed_webhooks(integration),
+                "read_gaps": (runs.get(str(integration.id).lower()) or {}).get("gaps") or {},
             }
         )
     defaults = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider.in_(providers)))).scalars().all()

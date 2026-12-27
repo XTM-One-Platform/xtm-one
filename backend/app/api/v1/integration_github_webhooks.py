@@ -25,6 +25,7 @@ Endpoints
   POST /integrations/{id}/github-webhooks          – create a repo webhook
   DELETE /integrations/{id}/github-webhooks/{hook_id} – remove a repo webhook
   POST /integrations/{id}/github-webhooks/{hook_id}/ping – ask GitHub for a test delivery
+  POST /integrations/{id}/github-webhooks/{hook_id}/events – add the events the CTEM sources read and it lacks (#6860)
   POST /integrations/{id}/github-webhooks/secret – generate the webhook secret, answered once
 
 A webhook is created on a repository, or on an organization (``org``); ``ensure_secret`` generates
@@ -62,6 +63,7 @@ from app.integrations.providers.github import GITHUB_API
 from app.models.assignment import Assignment
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.ctem_signal_listeners import webhook_events
 from app.services.integration_credentials import require_oauth_credentials_usable
 from app.services.relays import integration_egress_route
 from app.services.vault import reveal_field, reveal_json_field
@@ -649,6 +651,99 @@ async def ping_github_webhook(
             status_code=422,
             detail=f"GitHub did not send the test delivery ({resp.status_code}): {_github_message(resp) or resp.text[:300]}",
         )
+
+
+# ---------------------------------------------------------------------------
+# Add the missing CTEM events to a managed webhook
+# ---------------------------------------------------------------------------
+
+
+@github_webhook_router.post(
+    "/{integration_id}/github-webhooks/{hook_id}/events",
+    response_model=ManagedWebhook,
+)
+async def complete_github_webhook_events(
+    integration_id: str,
+    hook_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Add to a managed webhook the events the CTEM GitHub sources read and it does not send (#6860).
+
+    Administrators only. The events it sends are read on GitHub first and all kept, the ones a person ticked there
+    included; its URL, secret and state are never sent, so GitHub leaves them as they are.
+    """
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only an administrator can update this webhook")
+    user_group_ids = await get_user_group_ids(db, user.id)
+    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
+    if integration.provider != "github":
+        raise HTTPException(status_code=400, detail="Not a GitHub integration")
+    cfg = _get_extra_config(integration)
+    hook_entry = next((h for h in cfg.get(_MANAGED_KEY, []) if h.get("hook_id") == hook_id), None)
+    if not hook_entry:
+        raise HTTPException(status_code=404, detail="Webhook not found in managed list")
+    if hook_entry.get("target", "integration") != "integration":
+        raise HTTPException(status_code=400, detail="This webhook feeds an assignment, not the CTEM sources")
+
+    repo = str(hook_entry.get("repo") or "")
+    token = await _resolve_token(integration, user)
+    gh_url = f"{GITHUB_API}/{'orgs' if hook_entry.get('org') else 'repos'}/{repo}/hooks/{hook_id}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    route = await integration_egress_route(db, integration)
+    async with egress_client(timeout=20, route=route) as client:
+        resp = await client.get(gh_url, headers=headers)
+        _raise_for_update(resp, repo, token)
+        sent = [str(e) for e in resp.json().get("events") or []]
+        added = [] if "*" in sent else [e for e in webhook_events("github") if e not in sent]
+        if added:
+            # GitHub replaces the list it is sent: the whole of it, the present ones first.
+            resp = await client.patch(gh_url, json={"events": [*sent, *added]}, headers=headers)
+            _raise_for_update(resp, repo, token)
+
+    hook_entry["events"] = [*sent, *added]
+    _save_extra_config(integration, cfg)
+    await db.flush()
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="integration",
+        entity_id=integration.id,
+        entity_name=integration.name,
+        summary=f"Updated GitHub webhook events on {repo}",
+        request=request,
+        details={"repo": repo, "hook_id": hook_id, "added": added},
+    )
+    # Commit before answering: the get_db teardown only commits after the response is sent.
+    await db.commit()
+    return ManagedWebhook(**hook_entry)
+
+
+def _raise_for_update(resp: httpx.Response, repo: str, token: str) -> None:
+    """Refuse with the one fix that applies when GitHub did not read or update a webhook (#6860)."""
+    if resp.status_code < 400:
+        return
+    if resp.status_code == 404:
+        raise HTTPException(
+            status_code=404,
+            detail=f"GitHub no longer has this webhook on '{repo}', or the integration cannot see it. "
+            "Remove it here and create it again, or check the integration's access.",
+        )
+    if resp.status_code == 403:
+        raise HTTPException(status_code=422, detail=_forbidden_detail(resp, repo, token))
+    if resp.status_code == 401:
+        raise HTTPException(
+            status_code=422,
+            detail="GitHub rejected the integration's credential (expired or revoked). "
+            "Re-authorize this integration, then retry.",
+        )
+    # Not 502: the frontend treats a 502 as "backend down" and drops the message.
+    raise HTTPException(
+        status_code=422,
+        detail=f"GitHub did not update the webhook ({resp.status_code}): {_github_message(resp) or resp.text[:300]}",
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -597,6 +597,7 @@ def run_status(
     running: bool = False,
     routed: int | None = None,
     resume_from: str = "",
+    gaps: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
@@ -606,6 +607,7 @@ def run_status(
     its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
     stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
     #5382: *resume_from* is the start of the cut read this run continues (:func:`resume_point`).
+    #6860: *gaps* says, per name of a signal source this read feeds too, what it could not read for it.
     """
     out: dict[str, Any] = {
         "started_at": started,
@@ -621,6 +623,8 @@ def run_status(
         out["routed"] = max(0, int(routed))
     if resume_from:
         out["resume_from"] = _text(resume_from, 40)
+    if told := {name: _text(gap, 300) for name, gap in (gaps or {}).items() if gap}:
+        out["gaps"] = told
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
     return out
@@ -960,6 +964,7 @@ async def record(
     written_before: int = 0,
     activity: Mapping[str, DeviceActivity] | None = None,
     settled: Mapping[str, Collection[str]] | None = None,
+    covers: Callable[[str], bool] | None = None,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
@@ -980,6 +985,9 @@ async def record(
 
     #6859: an issue read under a new key takes its row with it before anything is closed, a delivery adds its issue
     to its row and a whole read replaces the row's issues (``exposure_finding_issues``).
+
+    #6860: *covers* tells the source issues the read speaks of, for a source whose alerts come from several lists: an
+    issue it refuses is on a list that was not read whole, so it stays open behind its row.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -1027,6 +1035,7 @@ async def record(
                     asset_key=asset,
                     whole=close_gone,
                     now=at,
+                    covers=covers,
                 )
                 unique = placed.rows
                 for start in range(0, len(unique), UPSERT_BATCH):
@@ -1064,6 +1073,12 @@ async def record(
                         ExposureFinding.asset_key == asset,
                         ExposureFinding.finding_key.not_in(seen) if seen else true(),
                     )
+                    if covers is not None and (
+                        kept := await finding_issues.keep_uncovered(
+                            db, (*unlisted, ExposureFinding.state == "open"), covers, now=at
+                        )
+                    ):
+                        unlisted = (*unlisted, ExposureFinding.id.not_in(kept))
                     if done_with := sorted((settled or {}).get(asset) or ()):
                         ended = await db.execute(
                             update(ExposureFinding)
@@ -1104,14 +1119,17 @@ async def record(
         # provider-level webhook route wrote under ``oauth_default`` (a GitHub sync and its deliveries).
         try:
             async with db.begin_nested():
-                await db.execute(
-                    delete(ExposureFinding).where(
-                        ExposureFinding.organization_id == organization_id,
-                        ExposureFinding.source_provider == provider,
-                        ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
-                        ExposureFinding.asset_key.in_(written_assets),
-                    )
+                replaced: tuple[Any, ...] = (
+                    ExposureFinding.organization_id == organization_id,
+                    ExposureFinding.source_provider == provider,
+                    ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
+                    ExposureFinding.asset_key.in_(written_assets),
                 )
+                if covers is not None and (
+                    kept := await finding_issues.keep_uncovered(db, replaced, covers, now=at)
+                ):
+                    replaced = (*replaced, ExposureFinding.id.not_in(kept))
+                await db.execute(delete(ExposureFinding).where(*replaced))
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
     if written_assets and close_gone:
