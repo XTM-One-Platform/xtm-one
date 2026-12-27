@@ -21373,6 +21373,7 @@
   "Scheduled pass saved": "スケジュールスキャンを保存しました",
   "Source used on this path": "このパスでソースを使用します",
   "Source taken off this path": "このパスからソースを外しました",
+  "The source was not changed on this path": "このパスのソースは変更されませんでした",
   "No owned domain or address range is set: the pass has nothing to look up.": "所有ドメインまたはアドレス範囲が設定されていないため、スキャンで調べる対象がありません。",
   "A live listener runs while its integration is connected.": "ライブリスナーは統合が接続されている間動作します。",
   "Only an administrator can change the sources of a trigger path.": "トリガーパスのソースを変更できるのは管理者のみです。",

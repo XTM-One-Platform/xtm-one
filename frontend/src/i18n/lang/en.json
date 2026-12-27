@@ -21373,6 +21373,7 @@
   "Scheduled pass saved": "Scheduled pass saved",
   "Source used on this path": "Source used on this path",
   "Source taken off this path": "Source taken off this path",
+  "The source was not changed on this path": "The source was not changed on this path",
   "No owned domain or address range is set: the pass has nothing to look up.": "No owned domain or address range is set: the pass has nothing to look up.",
   "A live listener runs while its integration is connected.": "A live listener runs while its integration is connected.",
   "Only an administrator can change the sources of a trigger path.": "Only an administrator can change the sources of a trigger path.",

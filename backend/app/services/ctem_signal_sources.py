@@ -596,6 +596,18 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
         return parse_excluded(None)
 
 
+async def connected_integration_ids(db: AsyncSession, providers: tuple[str, ...]) -> dict[str, set[str]]:
+    """The platform's connected integration ids per provider, lower-case, OAuth default apps included."""
+    from app.models.oauth_default import OAuthDefault
+
+    out = {p: {str(i).lower() for i in v} for p, v in (await platform_connected_ids(db, providers)).items()}
+    for provider in (
+        await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))
+    ).scalars():
+        out.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
+    return out
+
+
 async def routed_maps(
     db: AsyncSession, organization_id: Any
 ) -> tuple[dict[str, set[tuple[str, ...]]], dict[str, set[str]]] | None:
@@ -610,7 +622,6 @@ async def routed_maps(
     no switch records more than before. *organization_id* ``None`` reads the primary organization.
     Raises on a read failure: the caller keeps its own fallback.
     """
-    from app.models.oauth_default import OAuthDefault
     from app.services import ctem_added_sources as added
     from app.services import ctem_signal_route_store as store
     from app.services.ctem_signal_routes import maps_from_routes
@@ -627,11 +638,7 @@ async def routed_maps(
     if not routes and not sources:
         return None
     providers = tuple(sorted({s.provider for row in PATH_SOURCES.values() for s in row}))
-    connected = {p: {str(i).lower() for i in v} for p, v in (await platform_connected_ids(db, providers)).items()}
-    for provider in (
-        await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))
-    ).scalars():
-        connected.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
+    connected = await connected_integration_ids(db, providers)
     flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
     excluded, taken_off = maps_from_routes(routes, flags, connected)
     from app.services.organization import profile as org_context

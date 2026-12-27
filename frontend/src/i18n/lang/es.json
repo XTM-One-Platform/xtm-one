@@ -21373,6 +21373,7 @@
   "Scheduled pass saved": "Pasada programada guardada",
   "Source used on this path": "Fuente usada en esta ruta",
   "Source taken off this path": "Fuente retirada de esta ruta",
+  "The source was not changed on this path": "No se modificó la fuente en esta ruta",
   "No owned domain or address range is set: the pass has nothing to look up.": "No hay ningún dominio ni rango de direcciones propio definido: la pasada no tiene nada que consultar.",
   "A live listener runs while its integration is connected.": "Un oyente en vivo funciona mientras su integración está conectada.",
   "Only an administrator can change the sources of a trigger path.": "Solo un administrador puede cambiar las fuentes de una ruta de activación.",
