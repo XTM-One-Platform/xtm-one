@@ -79,7 +79,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # The Windows service entry point (the service control dispatcher) and its
 # installation through the Service Control Manager.
-windows-service = "0.7"
+windows-service = "0.8"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
