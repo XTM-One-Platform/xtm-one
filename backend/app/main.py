@@ -4394,9 +4394,7 @@ for _knowledge_bases_router in (
     kb_import_github.router,
     knowledge_bases.router,
 ):
-    application.include_router(
-        _knowledge_bases_router, prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"]
-    )
+    application.include_router(_knowledge_bases_router, prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"])
 application.include_router(tasks.router, prefix="/api/v1/tasks", tags=["tasks"])
 application.include_router(annotations.router, prefix="/api/v1/annotations", tags=["annotations"])
 application.include_router(feedback_criteria.router, prefix="/api/v1/feedback-criteria", tags=["annotations"])

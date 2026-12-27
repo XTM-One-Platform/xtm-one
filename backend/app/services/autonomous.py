@@ -4866,13 +4866,8 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
     one repository typically hosts several skills, so the common case resolves
     (and decrypts) each credential once instead of once per skill.
     """
-    from app.services.skill_source import (
-        SkillCredentialError,
-        contents_api_url,
-        github_auth_headers,
-        parse_github_skill_url,
-        resolve_skill_credential,
-    )
+    from app.services import repository_hosts
+    from app.services.skill_source import SkillCredentialError, resolve_skill_credential
 
     # integration id -> resolved credential, or the error that resolving raised.
     resolved: dict[str, object] = {}
@@ -4896,7 +4891,7 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
             continue
 
         source_ref = getattr(skill, "source_ref", None)
-        source = parse_github_skill_url(skill.url, ref_override=source_ref)
+        source = repository_hosts.file_at(skill.url, ref_override=source_ref)
         if source is None:
             # A credential is bound but the URL is not a GitHub repository file
             # URL.  Refuse rather than attaching the token to an arbitrary host
@@ -4931,8 +4926,8 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
         plans.append(
             _SkillFetchPlan(
                 skill=skill,
-                url=contents_api_url(source, ref=source_ref),
-                headers=github_auth_headers(credential.token),
+                url=source.api_url(ref=source_ref),
+                headers=source.headers(credential.token),
                 source=source,
                 integration_name=credential.integration_name,
                 route=credential.route,
@@ -5035,7 +5030,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
     # the tick session. Skill mutations below are committed
     # explicitly at the end of this function.
     from app.core.database import release_db_connection_before_loop
-    from app.services.skill_source import classify_github_failure, diagnose_not_found
+    from app.services.repository_host_base import classify_failure
     from app.services.web_fetch import _redact_url_for_log, _redact_urls_in_text
 
     await release_db_connection_before_loop(db)
@@ -5112,10 +5107,10 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     # GitHub overloads its status codes: 403 doubles as "rate
                     # limit spent" and 404 hides "your credential cannot see
                     # this repository".  Classify before deciding the back-off.
-                    kind = classify_github_failure(status, e.response.headers)
+                    kind = classify_failure(status, e.response.headers)
                     if kind == "not_found" and plan.source is not None:
                         with egress_route(plan.route):
-                            kind = await diagnose_not_found(client, plan.source, plan.headers or {})
+                            kind = await plan.source.diagnose_not_found(client, plan.headers or {})
                 else:
                     # Unauthenticated URLs are classified by status alone:
                     # everything under 500 that is not 408/429 is a

@@ -56,17 +56,15 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.egress import EgressRoute, egress_client, egress_route
+from app.core.egress import egress_client, egress_route
 from app.core.utils import format_exception_message
 from app.models.custom_tool import CustomTool
 from app.models.custom_tool_source import CustomToolSource
 from app.services.custom_tool_versioning import record_custom_tool_version
+from app.services.repository_host_base import RepoAccess, RepoReader, SourceSyncError
+from app.services.repository_hosts import HOSTS
 
 logger = logging.getLogger(__name__)
-
-GITHUB_API = "https://api.github.com"
-GITHUB_RAW = "https://raw.githubusercontent.com"
-GITHUB_WEB = "https://github.com"
 
 #: The manifest file names, in order of preference within one directory.
 MANIFEST_NAMES = ("tool.yaml", "tool.yml")
@@ -76,12 +74,8 @@ DEFAULT_ENTRIES = ("main.py", "main.js", "index.js")
 DEFAULT_TEST_FILES = ("test_main.py", "main.test.js", "test.js")
 _LANGUAGE_BY_SUFFIX = {".py": "python", ".js": "javascript", ".cjs": "javascript", ".mjs": "javascript"}
 
-#: Largest file read from the repository.
-MAX_FILE_BYTES = 512 * 1024
 #: Most tools one source may produce.
 MAX_TOOLS_PER_SOURCE = 200
-#: Most tree pages read from GitLab (100 entries each).
-_MAX_GITLAB_TREE_PAGES = 100
 _HTTP_TIMEOUT = 30
 _MAX_BACKOFF_MINUTES = 360
 _INTERVALS: dict[str, timedelta] = {
@@ -90,10 +84,6 @@ _INTERVALS: dict[str, timedelta] = {
     "daily": timedelta(days=1),
     "weekly": timedelta(weeks=1),
 }
-
-
-class SourceSyncError(Exception):
-    """The source cannot be read at all (credential, repository, ref)."""
 
 
 class SourceSyncBusyError(Exception):
@@ -106,10 +96,10 @@ class SourceSyncBusyError(Exception):
 
 
 def normalize_repository(provider: str, repository: str) -> str:
-    """``owner/repo`` (GitHub) or ``group/.../project`` (GitLab) from a path or a URL.
+    """The repository a path or a URL names, as its host writes it (``owner/repo``, ``group/.../project``).
 
     Raises ``ValueError`` for anything else. A URL's host is not kept: the
-    host is github.com, gitlab.com, or the bound GitLab integration's.
+    host is the provider's own site, or the bound integration's instance.
     """
     text = (repository or "").strip()
     if "://" in text:
@@ -122,13 +112,7 @@ def normalize_repository(provider: str, repository: str) -> str:
     if "/-/" in text:
         text = text.split("/-/", 1)[0]
     segments = [s for s in text.split("/") if s]
-    if provider == "github":
-        if len(segments) >= 4 and segments[2] in ("tree", "blob"):
-            segments = segments[:2]
-        if len(segments) != 2:
-            raise ValueError("A GitHub repository is written owner/repository.")
-    elif len(segments) < 2:
-        raise ValueError("A GitLab project is written group/project (subgroups included).")
+    segments = HOSTS[provider].repository_segments(segments)
     if any(s in (".", "..") or not all(c.isalnum() or c in "-_." for c in s) for s in segments):
         raise ValueError("The repository path holds an invalid segment.")
     return "/".join(segments)
@@ -150,35 +134,16 @@ def normalize_subpath(path: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(slots=True)
-class RepoAccess:
-    """How to reach a source's repository. ``token`` is decrypted in memory only."""
-
-    provider: str
-    api_base: str
-    web_base: str
-    token: str | None = None
-    #: An OAuth token (``Authorization: Bearer``) rather than an access token
-    #: (GitLab's ``PRIVATE-TOKEN``).
-    oauth: bool = False
-    route: EgressRoute | None = None
-    integration_name: str | None = None
-
-
 async def resolve_access(db: AsyncSession, source: CustomToolSource) -> RepoAccess:
     """The credential and endpoints the sync of *source* uses.
 
     Like skill sources, there is no auto-discovery: only the integration an
     operator bound is used, never one substituted at sync time.
     """
-    from app.integrations.providers.gitlab import GITLAB_DEFAULT_URL, gitlab_api_base
-
-    if source.provider == "github":
-        access = RepoAccess(provider="github", api_base=GITHUB_API, web_base=GITHUB_WEB)
-    elif source.provider == "gitlab":
-        access = RepoAccess(provider="gitlab", api_base=f"{GITLAB_DEFAULT_URL}/api/v4", web_base=GITLAB_DEFAULT_URL)
-    else:
+    host = HOSTS.get(source.provider)
+    if host is None:
         raise SourceSyncError(f"Unknown repository provider '{source.provider}'.")
+    access = RepoAccess(provider=source.provider, api_base=host.api_base, web_base=host.web_base)
     if source.integration_id is None:
         return access
 
@@ -212,14 +177,12 @@ async def resolve_access(db: AsyncSession, source: CustomToolSource) -> RepoAcce
             access.oauth = True
         else:
             access.token = await reveal_field(integration, "api_key_enc")
-        if source.provider == "gitlab" and integration.extra_config_enc:
+        if host.has_instances and integration.extra_config_enc:
             extra = await reveal_json_field(integration, "extra_config_enc")
-            base_url = (extra.get("base_url") or "").strip() if isinstance(extra, dict) else ""
-            api_base = gitlab_api_base(base_url)
-            if api_base is None:
-                raise SourceSyncError(f"Integration '{integration.name}' has an invalid GitLab URL.")
-            access.api_base = api_base
-            access.web_base = api_base[: -len("/api/v4")]
+            bases = host.instance_bases(extra if isinstance(extra, dict) else {})
+            if bases is None:
+                raise SourceSyncError(f"Integration '{integration.name}' has an invalid {host.reader.label} URL.")
+            access.api_base, access.web_base = bases
     except SecretUnavailableError as exc:
         raise SourceSyncError(str(exc)) from None
     if not access.token:
@@ -230,209 +193,12 @@ async def resolve_access(db: AsyncSession, source: CustomToolSource) -> RepoAcce
 
 
 # ---------------------------------------------------------------------------
-# Repository readers
+# Repository readers (one per host: ``repository_host_<host>.py``)
 # ---------------------------------------------------------------------------
 
 
-def _http_error(access: RepoAccess, status: int, headers: Any, what: str) -> SourceSyncError:
-    from app.services.skill_source import classify_github_failure
-
-    host = "GitHub" if access.provider == "github" else "GitLab"
-    kind = classify_github_failure(status, headers)
-    if kind == "auth":
-        who = f"the credential of '{access.integration_name}'" if access.integration_name else "an anonymous request"
-        return SourceSyncError(f"{host} refused {who} (HTTP {status}) while reading {what}.")
-    if kind == "rate_limit":
-        return SourceSyncError(f"{host} is throttling requests (HTTP {status}). The next sync retries.")
-    if kind == "not_found":
-        hint = "" if access.integration_name else " A private repository needs a bound integration."
-        return SourceSyncError(f"{host} returned HTTP 404 for {what}.{hint}")
-    return SourceSyncError(f"{host} answered HTTP {status} while reading {what}.")
-
-
-class RepoReader:
-    """Reads one repository at one commit."""
-
-    def __init__(self, access: RepoAccess, repository: str, client: Any) -> None:
-        self.access = access
-        self.repository = repository
-        self.client = client
-
-    async def _get(self, url: str, what: str, *, params: dict | None = None, raw: bool = False) -> Any:
-        resp = await self.client.get(url, params=params, headers=self._headers(raw=raw))
-        if resp.status_code >= 400:
-            raise _http_error(self.access, resp.status_code, resp.headers, what)
-        return resp
-
-    def _headers(self, *, raw: bool) -> dict[str, str]:  # pragma: no cover - overridden
-        raise NotImplementedError
-
-    async def head_commit(self, ref: str | None) -> str:  # pragma: no cover - overridden
-        raise NotImplementedError
-
-    async def list_files(self, sha: str, subpath: str) -> list[str]:  # pragma: no cover - overridden
-        raise NotImplementedError
-
-    async def read_file(self, sha: str, path: str) -> bytes:  # pragma: no cover - overridden
-        raise NotImplementedError
-
-    def web_url(self, sha: str, path: str) -> str:  # pragma: no cover - overridden
-        raise NotImplementedError
-
-
-def _check_size(content: bytes, path: str) -> bytes:
-    if len(content) > MAX_FILE_BYTES:
-        raise ValueError(f"{path} is larger than {MAX_FILE_BYTES // 1024} KB.")
-    return content
-
-
-class GitHubReader(RepoReader):
-    def _headers(self, *, raw: bool) -> dict[str, str]:
-        headers = {
-            "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        if self.access.token:
-            headers["Authorization"] = f"Bearer {self.access.token}"
-        return headers
-
-    @property
-    def _repo_api(self) -> str:
-        owner, name = self.repository.split("/", 1)
-        return f"{self.access.api_base}/repos/{quote(owner, safe='')}/{quote(name, safe='')}"
-
-    async def head_commit(self, ref: str | None) -> str:
-        if not ref:
-            meta = (await self._get(self._repo_api, "the repository")).json()
-            ref = meta.get("default_branch") or "main"
-        resp = await self.client.get(
-            f"{self._repo_api}/commits/{quote(ref, safe='')}", headers=self._headers(raw=False)
-        )
-        if resp.status_code == 422:  # GitHub's answer for a ref that does not exist
-            raise SourceSyncError(f"The ref '{ref}' does not exist in {self.repository}.")
-        if resp.status_code >= 400:
-            raise _http_error(self.access, resp.status_code, resp.headers, f"the ref '{ref}'")
-        data = resp.json()
-        sha = data.get("sha") if isinstance(data, dict) else None
-        if not sha:
-            raise SourceSyncError(f"GitHub returned no commit for the ref '{ref}'.")
-        return str(sha)
-
-    async def _tree(self, tree_sha: str, what: str, *, recursive: bool) -> dict[str, Any]:
-        params = {"recursive": "1"} if recursive else None
-        data = (await self._get(f"{self._repo_api}/git/trees/{tree_sha}", what, params=params)).json()
-        return data if isinstance(data, dict) else {}
-
-    async def _subtree_sha(self, sha: str, subpath: str) -> str | None:
-        """The tree of *subpath* at commit *sha*, one directory level at a
-        time, or ``None`` when it does not exist."""
-        current = sha
-        walked: list[str] = []
-        for segment in subpath.split("/"):
-            data = await self._tree(current, f"the directory '{'/'.join(walked) or '/'}'", recursive=False)
-            entry = next(
-                (i for i in data.get("tree", []) if i.get("path") == segment and i.get("type") == "tree"), None
-            )
-            if entry is None:
-                if data.get("truncated"):
-                    raise SourceSyncError(
-                        f"The directory '{'/'.join(walked) or '/'}' is too large to list in one read."
-                    )
-                return None
-            current = str(entry["sha"])
-            walked.append(segment)
-        return current
-
-    async def list_files(self, sha: str, subpath: str) -> list[str]:
-        # The recursive read starts at the sub-directory, so a large monorepo
-        # syncs as long as the directory holding the tools fits in one read.
-        tree_sha = await self._subtree_sha(sha, subpath) if subpath else sha
-        if tree_sha is None:
-            return []
-        data = await self._tree(tree_sha, "the repository tree", recursive=True)
-        if data.get("truncated"):
-            raise SourceSyncError(
-                f"The sub-directory '{subpath}' is too large to list in one read. Set a narrower one."
-                if subpath
-                else "The repository is too large to list in one read. Set a sub-directory holding the tools."
-            )
-        prefix = f"{subpath}/" if subpath else ""
-        return [f"{prefix}{item['path']}" for item in data.get("tree", []) if item.get("type") == "blob"]
-
-    async def read_file(self, sha: str, path: str) -> bytes:
-        if self.access.token:
-            url = f"{self._repo_api}/contents/{quote(path)}"
-            resp = await self._get(url, path, params={"ref": sha}, raw=True)
-        else:
-            # Anonymous reads go to the raw host: the API's anonymous budget
-            # (60 requests an hour) would not cover a repository of tools.
-            url = f"{GITHUB_RAW}/{self.repository}/{sha}/{quote(path)}"
-            resp = await self.client.get(url)
-            if resp.status_code >= 400:
-                raise _http_error(self.access, resp.status_code, resp.headers, path)
-        return _check_size(resp.content, path)
-
-    def web_url(self, sha: str, path: str) -> str:
-        return f"{self.access.web_base}/{self.repository}/tree/{sha}/{quote(path)}"
-
-
-class GitLabReader(RepoReader):
-    def _headers(self, *, raw: bool) -> dict[str, str]:
-        headers = {"Accept": "*/*" if raw else "application/json"}
-        if self.access.token:
-            if self.access.oauth:
-                headers["Authorization"] = f"Bearer {self.access.token}"
-            else:
-                headers["PRIVATE-TOKEN"] = self.access.token
-        return headers
-
-    @property
-    def _project_api(self) -> str:
-        return f"{self.access.api_base}/projects/{quote(self.repository, safe='')}"
-
-    async def head_commit(self, ref: str | None) -> str:
-        if not ref:
-            meta = (await self._get(self._project_api, "the project")).json()
-            ref = meta.get("default_branch") or "main"
-        data = (
-            await self._get(f"{self._project_api}/repository/commits/{quote(ref, safe='')}", f"the ref '{ref}'")
-        ).json()
-        sha = data.get("id") if isinstance(data, dict) else None
-        if not sha:
-            raise SourceSyncError(f"GitLab returned no commit for the ref '{ref}'.")
-        return str(sha)
-
-    async def list_files(self, sha: str, subpath: str) -> list[str]:
-        files: list[str] = []
-        page = "1"
-        for _ in range(_MAX_GITLAB_TREE_PAGES):
-            params = {"ref": sha, "recursive": "true", "per_page": "100", "page": page}
-            if subpath:
-                params["path"] = subpath
-            resp = await self.client.get(
-                f"{self._project_api}/repository/tree", params=params, headers=self._headers(raw=False)
-            )
-            if resp.status_code == 404 and subpath:  # GitLab's answer for a missing directory
-                return []
-            if resp.status_code >= 400:
-                raise _http_error(self.access, resp.status_code, resp.headers, "the repository tree")
-            files.extend(item["path"] for item in resp.json() if item.get("type") == "blob")
-            page = resp.headers.get("x-next-page") or ""
-            if not page:
-                return files
-        raise SourceSyncError("The repository is too large to list. Set a sub-directory holding the tools.")
-
-    async def read_file(self, sha: str, path: str) -> bytes:
-        url = f"{self._project_api}/repository/files/{quote(path, safe='')}/raw"
-        resp = await self._get(url, path, params={"ref": sha}, raw=True)
-        return _check_size(resp.content, path)
-
-    def web_url(self, sha: str, path: str) -> str:
-        return f"{self.access.web_base}/{self.repository}/-/tree/{sha}/{quote(path)}"
-
-
 def make_reader(access: RepoAccess, repository: str, client: Any) -> RepoReader:
-    return (GitHubReader if access.provider == "github" else GitLabReader)(access, repository, client)
+    return HOSTS[access.provider].reader(access, repository, client)
 
 
 # ---------------------------------------------------------------------------
@@ -946,10 +712,8 @@ def detach_tool(tool: CustomTool) -> None:
 
 
 def source_web_url(source: CustomToolSource) -> str:
-    """The repository's web page (github.com, gitlab.com or the bound instance)."""
-    base = (source.last_sync_report or {}).get("web_base") or (
-        GITHUB_WEB if source.provider == "github" else "https://gitlab.com"
-    )
+    """The repository's web page (the host's own site, or the bound instance)."""
+    base = (source.last_sync_report or {}).get("web_base") or (HOSTS[source.provider].web_base)
     return f"{base}/{source.repository}"
 
 
@@ -957,6 +721,6 @@ def tool_web_url(source: CustomToolSource, tool: CustomTool) -> str | None:
     """The web page of *tool*'s directory at its active commit."""
     if not tool.source_commit_sha or tool.source_path is None:
         return None
-    marker = "tree" if source.provider == "github" else "-/tree"
+    marker = HOSTS[source.provider].tree_path
     path = f"/{quote(tool.source_path)}" if tool.source_path else ""
     return f"{source_web_url(source)}/{marker}/{tool.source_commit_sha}{path}"

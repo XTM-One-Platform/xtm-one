@@ -47,10 +47,6 @@
     "inventory_sources": {
       "what": "an inventory source or a product is named where any source is read or matched",
       "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
-    },
-    "content_sources": {
-      "what": "a document or code source is named where any source is synchronised or imported",
-      "replaced_by": "a source adapter behind one interface"
     }
   },
   "modules": {
@@ -227,28 +223,12 @@
         "opencti-custom-view": 1
       }
     },
-    "api/v1/custom_tool_sources.py": {
-      "family": "content_sources",
-      "literals": {
-        "github": 1,
-        "gitlab": 1
-      }
-    },
     "api/v1/dashboard_widget_packs.py": {
       "family": "suite_products",
       "literals": {
         "openaev": 2,
         "opencrq": 2,
         "opencti": 2
-      }
-    },
-    "api/v1/datasets.py": {
-      "family": "content_sources",
-      "literals": {
-        "/github-file": 1,
-        "/github-import": 1,
-        "/github-preview": 1,
-        "/github-tree": 1
       }
     },
     "api/v1/exposure_findings.py": {
@@ -355,23 +335,6 @@
         "VirusTotal": 1,
         "opencti": 1,
         "virustotal": 1
-      }
-    },
-    "api/v1/knowledge_bases.py": {
-      "family": "content_sources",
-      "literals": {
-        "/{kb_id}/sync/github": 1,
-        "/{kb_id}/sync/google-drive": 1,
-        "/{kb_id}/sync/microsoft-drive": 1,
-        "/{kb_id}/sync/notion": 1,
-        "drata": 1,
-        "github": 3,
-        "github_public": 1,
-        "google": 1,
-        "google-drive": 2,
-        "microsoft": 1,
-        "microsoft-drive": 2,
-        "notion": 5
       }
     },
     "api/v1/llm_proxy.py": {
@@ -624,14 +587,6 @@
         "Microsoft": 2
       }
     },
-    "core/utils.py": {
-      "family": "content_sources",
-      "literals": {
-        "github.com/": 1,
-        "http://github.com/": 1,
-        "https://github.com/": 1
-      }
-    },
     "enterprise/platform_license_validator.py": {
       "family": "suite_products",
       "literals": {
@@ -775,13 +730,6 @@
       "literals": {
         "openaev": 1,
         "opencti": 1
-      }
-    },
-    "models/custom_tool_source.py": {
-      "family": "content_sources",
-      "literals": {
-        "github": 1,
-        "gitlab": 1
       }
     },
     "models/dashboard_widget_pack.py": {
@@ -932,17 +880,6 @@
         "update_openaev_run_status": 6
       }
     },
-    "services/brand_asset_source.py": {
-      "family": "content_sources",
-      "literals": {
-        "X-GitHub-Api-Version": 1,
-        "github.com": 1,
-        "www.github.com": 1
-      },
-      "imports": [
-        "app.integrations.providers.github"
-      ]
-    },
     "services/builtin_tool_wiring.py": {
       "family": "builtin_tool_names",
       "literals": {
@@ -1071,23 +1008,6 @@
         "opencrq": 1,
         "opencti": 1
       }
-    },
-    "services/custom_tool_sources.py": {
-      "family": "content_sources",
-      "literals": {
-        "GitHub": 1,
-        "GitLab": 1,
-        "X-GitHub-Api-Version": 1,
-        "application/vnd.github.raw": 1,
-        "github": 7,
-        "gitlab": 3,
-        "https://api.github.com": 1,
-        "https://github.com": 1,
-        "https://gitlab.com": 1
-      },
-      "imports": [
-        "app.integrations.providers.gitlab"
-      ]
     },
     "services/dashboard_definition.py": {
       "family": "suite_products",
@@ -1911,48 +1831,6 @@
         "app.integrations.providers.virustotal"
       ]
     },
-    "services/kb_sync.py": {
-      "family": "content_sources",
-      "literals": {
-        "Notion-Version": 1,
-        "application/vnd.github.v3+json": 2,
-        "application/vnd.github.v3.raw": 1,
-        "application/vnd.google-apps.document": 1,
-        "application/vnd.google-apps.folder": 1,
-        "application/vnd.google-apps.presentation": 1,
-        "application/vnd.google-apps.spreadsheet": 1,
-        "drata": 6,
-        "github": 4,
-        "google": 1,
-        "google_drive": 2,
-        "https://app.drata.com/policy-center/": 1,
-        "https://github.com/": 1,
-        "https://notion.so/": 1,
-        "microsoft": 1,
-        "microsoft-drive": 1,
-        "notion": 3
-      },
-      "imports": [
-        "app.integrations.providers.drata",
-        "app.integrations.providers.github",
-        "app.integrations.providers.google",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.notion"
-      ]
-    },
-    "services/kb_sync_scheduler.py": {
-      "family": "content_sources",
-      "literals": {
-        "drata": 3,
-        "github": 3,
-        "github_public": 2,
-        "google": 1,
-        "google-drive": 2,
-        "microsoft": 1,
-        "microsoft-drive": 2,
-        "notion": 7
-      }
-    },
     "services/mail_send_guard.py": {
       "family": "free_text_words",
       "phrase_lists": [
@@ -2215,24 +2093,6 @@
       "family": "tool_name_words",
       "word_lists": [
         "_NODE_SCRIPT_VERBS"
-      ]
-    },
-    "services/skill_source.py": {
-      "family": "content_sources",
-      "literals": {
-        "GITHUB_SKILL_PROVIDER": 1,
-        "X-GitHub-Api-Version": 1,
-        "api.github.com": 1,
-        "application/vnd.github.v3.raw": 1,
-        "classify_github_failure": 1,
-        "github": 1,
-        "github.com": 1,
-        "github_auth_headers": 1,
-        "parse_github_skill_url": 1,
-        "www.github.com": 1
-      },
-      "imports": [
-        "app.integrations.providers.github"
       ]
     },
     "services/software_names.py": {

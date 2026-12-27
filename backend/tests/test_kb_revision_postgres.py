@@ -44,7 +44,7 @@ from app.models.agent import Agent
 from app.models.chat import Conversation
 from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
 from app.models.user import User
-from app.services import kb_helpers, kb_sync
+from app.services import kb_helpers, kb_source_github, kb_sync
 from app.services.builtin_tools import (
     build_agent_builder_tool,
     build_kb_document_update_tool,
@@ -439,7 +439,7 @@ def _github(monkeypatch, files: dict[str, str]) -> None:
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kwargs: _Client())
     monkeypatch.setattr(kb_sync.asyncio, "sleep", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
 
 
 @pytest.mark.asyncio
@@ -449,7 +449,7 @@ async def test_a_single_commit_sync_moves_the_revision_only_when_the_repository_
     async def _sync() -> int:
         async with scratch.sessions() as db:
             kb = await db.get(KnowledgeBase, world.kb.id)
-            await kb_sync.sync_github_repo(db, kb, world.user.id, "acme/docs", public=True)
+            await kb_source_github.sync_github_repo(db, kb, world.user.id, "acme/docs", public=True)
         return await _revision(scratch.sessions, world.kb.id)
 
     rotation = "# Key rotation\n\nRotate the signing keys every 90 days."

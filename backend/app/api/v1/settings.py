@@ -6153,7 +6153,7 @@ async def update_brand_asset_source(
     from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
     from app.services.brand_asset_source import (
         BrandAssetSourceError,
-        parse_github_folder_url,
+        parse_folder_url,
         resolve_source_credential,
     )
 
@@ -6162,7 +6162,7 @@ async def update_brand_asset_source(
     integration_uuid: uuid.UUID | None = None
     if url is not None:
         try:
-            parse_github_folder_url(url)
+            parse_folder_url(url)
         except BrandAssetSourceError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not body.integration_id:

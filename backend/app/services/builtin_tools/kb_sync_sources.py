@@ -55,9 +55,7 @@ KB_SYNC_SOURCE_TOOL_NAMES = frozenset({LIST_TOOL, UPDATE_TOOL, RESYNC_TOOL})
 
 #: The source types whose scope ``update_knowledge_base_source`` sets, as the
 #: sync engine declares them (``KBSource.scoped_by_folder``).
-DRIVE_SCOPE_SOURCE_TYPES = frozenset(
-    source_type for source_type, source in SOURCES.items() if source.scoped_by_folder
-)
+DRIVE_SCOPE_SOURCE_TYPES = frozenset(source_type for source_type, source in SOURCES.items() if source.scoped_by_folder)
 
 _ANONYMOUS_REFUSAL = "Knowledge base sync sources are not available for anonymous users."
 

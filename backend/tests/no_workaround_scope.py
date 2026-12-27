@@ -84,6 +84,25 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/snyk.py",
         "services/inventory/connectors/wiz.py",
     ),
+    "adapter: one knowledge base source's reader, reached through kb_source_registry": (
+        "services/kb_source_drata.py",
+        "services/kb_source_github.py",
+        "services/kb_source_google_drive.py",
+        "services/kb_source_microsoft_drive.py",
+        "services/kb_source_notion.py",
+        "services/kb_source_notion_pages.py",
+    ),
+    "adapter: one source's published routes, mounted by main": (
+        "api/v1/datasets_github.py",
+        "api/v1/kb_import_github.py",
+        "api/v1/kb_import_google_drive.py",
+        "api/v1/kb_import_microsoft_drive.py",
+        "api/v1/kb_import_notion.py",
+    ),
+    "adapter: one code host's repositories, reached through repository_hosts": (
+        "services/repository_host_github.py",
+        "services/repository_host_gitlab.py",
+    ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
         "services/dealhub_events.py",
@@ -424,7 +443,6 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "services/sandbox_workspace/detect.py": frozenset({"_NODE_CODEGEN", "_SCRIPT_STEP"}),
         "services/sandbox_workspace/reading.py": frozenset({"_DECLARATIONS"}),
         "services/skill_package_manager.py": frozenset({"_YAML_NON_STRING_WORDS"}),
-        "services/skill_source.py": frozenset({"_WEB_REF_MARKERS"}),
         "services/stix_extraction/iocs.py": frozenset({"_DEFANGED", "_PATTERNS"}),
         "services/structured_output.py": frozenset({"_LITERAL_WORDS", "_STRICT_UNSUPPORTED_KEYWORDS"}),
         "services/svg_raster.py": frozenset({"_CSS_BOUND_SAFE_PREFIXES", "_CSS_LENGTH", "_DATA_IMAGE"}),

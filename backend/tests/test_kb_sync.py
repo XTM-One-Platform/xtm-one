@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.core.utils import format_exception_message
-from app.services import kb_sync
+from app.services import kb_source_github, kb_sync
 
 
 class _AsyncNullContext:
@@ -604,7 +604,7 @@ async def test_resolve_github_default_branch_returns_default_branch():
     """Returns the 'default_branch' value from the GitHub /repos/{repo} API."""
     response = httpx.Response(200, json={"default_branch": "main"})
     client = SimpleNamespace(get=AsyncMock(return_value=response))
-    result = await kb_sync._resolve_github_default_branch(client, "owner/repo", {})
+    result = await kb_source_github._resolve_github_default_branch(client, "owner/repo", {})
     assert result == "main"
 
 
@@ -613,7 +613,7 @@ async def test_resolve_github_default_branch_returns_master():
     """Works for repos whose default branch is still 'master'."""
     response = httpx.Response(200, json={"default_branch": "master"})
     client = SimpleNamespace(get=AsyncMock(return_value=response))
-    result = await kb_sync._resolve_github_default_branch(client, "owner/repo", {})
+    result = await kb_source_github._resolve_github_default_branch(client, "owner/repo", {})
     assert result == "master"
 
 
@@ -622,7 +622,7 @@ async def test_resolve_github_default_branch_strips_whitespace():
     """Normalizes a padded default_branch value before returning it."""
     response = httpx.Response(200, json={"default_branch": "  develop  "})
     client = SimpleNamespace(get=AsyncMock(return_value=response))
-    result = await kb_sync._resolve_github_default_branch(client, "owner/repo", {})
+    result = await kb_source_github._resolve_github_default_branch(client, "owner/repo", {})
     assert result == "develop"
 
 
@@ -631,7 +631,7 @@ async def test_resolve_github_default_branch_returns_none_on_non_200():
     """Returns None when the API does not return a 200 response."""
     response = httpx.Response(403, json={"message": "Forbidden"})
     client = SimpleNamespace(get=AsyncMock(return_value=response))
-    result = await kb_sync._resolve_github_default_branch(client, "owner/repo", {})
+    result = await kb_source_github._resolve_github_default_branch(client, "owner/repo", {})
     assert result is None
 
 
@@ -639,7 +639,7 @@ async def test_resolve_github_default_branch_returns_none_on_non_200():
 async def test_resolve_github_default_branch_returns_none_on_exception():
     """Returns None if the HTTP request raises an exception."""
     client = SimpleNamespace(get=AsyncMock(side_effect=httpx.ConnectError("timeout")))
-    result = await kb_sync._resolve_github_default_branch(client, "owner/repo", {})
+    result = await kb_source_github._resolve_github_default_branch(client, "owner/repo", {})
     assert result is None
 
 
@@ -649,7 +649,7 @@ async def test_resolve_github_default_branch_returns_none_on_unusable_field(meta
     """Returns None when default_branch is missing, null, or blank."""
     response = httpx.Response(200, json=meta)
     client = SimpleNamespace(get=AsyncMock(return_value=response))
-    result = await kb_sync._resolve_github_default_branch(client, "owner/repo", {})
+    result = await kb_source_github._resolve_github_default_branch(client, "owner/repo", {})
     assert result is None
 
 
@@ -705,14 +705,14 @@ async def test_sync_github_repo_retries_with_resolved_branch_on_404(monkeypatch)
     )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
+    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -739,14 +739,14 @@ async def test_sync_github_repo_does_not_retry_on_non_404_errors(monkeypatch):
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_github,
         "_get_integration_token",
         AsyncMock(return_value="tok"),
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with pytest.raises(httpx.HTTPStatusError):
-        await kb_sync.sync_github_repo(
+        await kb_source_github.sync_github_repo(
             db=SimpleNamespace(),
             kb=kb,
             user_id=uuid.uuid4(),
@@ -772,14 +772,14 @@ async def test_sync_github_repo_no_retry_for_non_default_branch(monkeypatch):
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_github,
         "_get_integration_token",
         AsyncMock(return_value="tok"),
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with pytest.raises(httpx.HTTPStatusError) as excinfo:
-        await kb_sync.sync_github_repo(
+        await kb_source_github.sync_github_repo(
             db=SimpleNamespace(),
             kb=kb,
             user_id=uuid.uuid4(),
@@ -808,14 +808,14 @@ async def test_sync_github_repo_no_retry_when_resolved_branch_same(monkeypatch):
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_github,
         "_get_integration_token",
         AsyncMock(return_value="tok"),
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with pytest.raises(httpx.HTTPStatusError):
-        await kb_sync.sync_github_repo(
+        await kb_source_github.sync_github_repo(
             db=SimpleNamespace(),
             kb=kb,
             user_id=uuid.uuid4(),
@@ -842,14 +842,14 @@ async def test_sync_github_repo_no_retry_when_resolution_fails(monkeypatch):
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_github,
         "_get_integration_token",
         AsyncMock(return_value="tok"),
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with pytest.raises(httpx.HTTPStatusError) as excinfo:
-        await kb_sync.sync_github_repo(
+        await kb_source_github.sync_github_repo(
             db=SimpleNamespace(),
             kb=kb,
             user_id=uuid.uuid4(),
@@ -878,13 +878,13 @@ async def test_sync_github_repo_retry_hitting_empty_repo_returns_empty(monkeypat
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_github,
         "_get_integration_token",
         AsyncMock(return_value="tok"),
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=SimpleNamespace(),
         kb=kb,
         user_id=uuid.uuid4(),
@@ -912,14 +912,14 @@ async def test_sync_github_repo_strips_padded_branch(monkeypatch):
     )
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
+    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -943,14 +943,14 @@ async def test_sync_github_repo_blank_branch_falls_back_to_main(monkeypatch):
     client = _FakeAsyncClient([tree_response])
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
+    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -973,14 +973,14 @@ async def test_sync_github_repo_non_string_branch_falls_back_to_main(monkeypatch
     client = _FakeAsyncClient([tree_response])
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
+    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     db = SimpleNamespace(commit=AsyncMock())
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -1187,13 +1187,13 @@ def _github_sync_db():
 
 def _patch_github_sync_plumbing(monkeypatch, client):
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: client)
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="tok"))
-    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "_get_integration_token", AsyncMock(return_value="tok"))
+    monkeypatch.setattr(kb_source_github, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_source_github, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
     monkeypatch.setattr(kb_sync.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(
-        kb_sync,
+        kb_source_github,
         "_upsert_document",
         AsyncMock(return_value=(SimpleNamespace(id=uuid.uuid4()), True)),
     )
@@ -1215,7 +1215,7 @@ async def test_sync_github_repo_retries_file_fetch_on_transient_5xx(monkeypatch)
     _patch_github_sync_plumbing(monkeypatch, client)
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=_github_sync_db(),
         kb=kb,
         user_id=uuid.uuid4(),
@@ -1245,14 +1245,14 @@ async def test_sync_github_repo_skips_file_after_retries_exhausted(monkeypatch, 
         },
     )
     responses = [tree]
-    responses += [_make_raw_response(502, "Bad Gateway")] * kb_sync._GITHUB_FILE_RETRY_ATTEMPTS
+    responses += [_make_raw_response(502, "Bad Gateway")] * kb_source_github._GITHUB_FILE_RETRY_ATTEMPTS
     responses += [_make_raw_response(200, "fine content here")]
     client = _FakeAsyncClient(responses)
     _patch_github_sync_plumbing(monkeypatch, client)
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with caplog.at_level(logging.WARNING, logger=kb_sync.logger.name):
-        doc_ids = await kb_sync.sync_github_repo(
+        doc_ids = await kb_source_github.sync_github_repo(
             db=_github_sync_db(),
             kb=kb,
             user_id=uuid.uuid4(),
@@ -1262,7 +1262,7 @@ async def test_sync_github_repo_skips_file_after_retries_exhausted(monkeypatch, 
 
     # Only the healthy file made it in; the broken one was skipped, not fatal.
     assert len(doc_ids) == 1
-    assert len(client.calls) == 1 + kb_sync._GITHUB_FILE_RETRY_ATTEMPTS + 1
+    assert len(client.calls) == 1 + kb_source_github._GITHUB_FILE_RETRY_ATTEMPTS + 1
     # A transient failure that survived the retries is labelled as such.
     assert any("broken.md: fetch failed after retries" in r.getMessage() for r in caplog.records)
 
@@ -1293,7 +1293,7 @@ async def test_sync_github_repo_permanent_404_file_not_retried(monkeypatch, capl
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with caplog.at_level(logging.WARNING, logger=kb_sync.logger.name):
-        doc_ids = await kb_sync.sync_github_repo(
+        doc_ids = await kb_source_github.sync_github_repo(
             db=_github_sync_db(),
             kb=kb,
             user_id=uuid.uuid4(),
@@ -1319,7 +1319,7 @@ async def test_persist_resolved_default_branch_updates_config():
     source = SimpleNamespace(config={"repo": "owner/repo", "branch": "master"})
     db = SimpleNamespace(get=AsyncMock(return_value=source), flush=AsyncMock())
 
-    await kb_sync._persist_resolved_default_branch(db, str(uuid.uuid4()), "main")
+    await kb_source_github._persist_resolved_default_branch(db, str(uuid.uuid4()), "main")
 
     assert source.config["branch"] == "main"
     assert source.config["repo"] == "owner/repo"  # other keys untouched
@@ -1331,7 +1331,7 @@ async def test_persist_resolved_default_branch_is_best_effort():
     """A DB failure while persisting must not break the sync itself."""
     db = SimpleNamespace(get=AsyncMock(side_effect=RuntimeError("db down")), flush=AsyncMock())
     # Must not raise.
-    await kb_sync._persist_resolved_default_branch(db, str(uuid.uuid4()), "main")
+    await kb_source_github._persist_resolved_default_branch(db, str(uuid.uuid4()), "main")
 
 
 @pytest.mark.asyncio
@@ -1359,7 +1359,7 @@ async def test_sync_github_repo_persists_resolved_branch_to_source(monkeypatch):
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
-    await kb_sync.sync_github_repo(
+    await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -1381,7 +1381,7 @@ async def test_sync_github_repo_persists_resolved_branch_to_source(monkeypatch):
         get=AsyncMock(return_value=source),
     )
 
-    await kb_sync.sync_github_repo(
+    await kb_source_github.sync_github_repo(
         db=db2,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -1419,7 +1419,7 @@ async def test_sync_github_repo_without_source_id_does_not_touch_db_config(
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
@@ -1476,7 +1476,7 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
     )
     _patch_github_sync_plumbing(monkeypatch, client)
     apply_timeout = AsyncMock()
-    monkeypatch.setattr(kb_sync, "_apply_sync_statement_timeout", apply_timeout)
+    monkeypatch.setattr(kb_source_github, "_apply_sync_statement_timeout", apply_timeout)
 
     # _upsert_document: succeeds for the first file, raises a DB error for the
     # second, succeeds again for the third.
@@ -1491,7 +1491,7 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
         doc_id = pre_doc_id if upsert_call_count[0] == 1 else post_doc_id
         return SimpleNamespace(id=doc_id), True
 
-    monkeypatch.setattr(kb_sync, "_upsert_document", _upsert_side_effect)
+    monkeypatch.setattr(kb_source_github, "_upsert_document", _upsert_side_effect)
 
     # Build a db mock whose begin_nested simulates a failed ROLLBACK TO SAVEPOINT:
     # the first exception deactivates sync_session.is_active, as happens when
@@ -1532,7 +1532,7 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
     with caplog.at_level(logging.WARNING, logger=kb_sync.logger.name):
-        doc_ids = await kb_sync.sync_github_repo(
+        doc_ids = await kb_source_github.sync_github_repo(
             db=db,
             kb=kb,
             user_id=uuid.uuid4(),
@@ -1543,7 +1543,7 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
 
     # Both ids stay in the stale-delete keep-set (protecting the surviving
     # rows of rolled-back UPDATED docs from deletion) ...
-    keep_set = kb_sync._delete_stale_documents.await_args.args[3]
+    keep_set = kb_source_github._delete_stale_documents.await_args.args[3]
     assert {str(pre_doc_id), str(post_doc_id)} <= keep_set
 
     # ... but the returned document ids only contain rows that persisted:
@@ -1557,7 +1557,7 @@ async def test_sync_github_repo_db_error_recovers_session_for_subsequent_files(m
 
     # The rolled-back pre-failure embedding id was dropped — only the
     # post-recovery doc is enqueued for embedding.
-    kb_sync.enqueue_documents.assert_awaited_once_with([str(post_doc_id)])
+    kb_source_github.enqueue_documents.assert_awaited_once_with([str(post_doc_id)])
 
     # The expired kb instance was refreshed so subsequent kb.id / kb.name
     # reads don't raise MissingGreenlet on the async driver.
@@ -1602,7 +1602,7 @@ async def test_sync_github_repo_clean_savepoint_rollback_no_full_rollback(
             raise RuntimeError("unique constraint violation")
         return SimpleNamespace(id=good_doc_id), True
 
-    monkeypatch.setattr(kb_sync, "_upsert_document", _upsert_side_effect)
+    monkeypatch.setattr(kb_source_github, "_upsert_document", _upsert_side_effect)
 
     rollback_calls = [0]
 
@@ -1619,7 +1619,7 @@ async def test_sync_github_repo_clean_savepoint_rollback_no_full_rollback(
     )
 
     kb = SimpleNamespace(id=uuid.uuid4(), name="test-kb")
-    doc_ids = await kb_sync.sync_github_repo(
+    doc_ids = await kb_source_github.sync_github_repo(
         db=db,
         kb=kb,
         user_id=uuid.uuid4(),
