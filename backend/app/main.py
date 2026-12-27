@@ -118,6 +118,7 @@ from app.api.v1 import (
     knowledge_bases,
     learning,
     llm_proxy,
+    llm_proxy_messages,
     lmstudio,
     login_history,
     mcp_endpoint,
@@ -133,7 +134,6 @@ from app.api.v1 import (
     nova_rules,
     opencrq,
     openrouter,
-    organization_opencti,
     organization_profile,
     organizations,
     ovhcloud_ai_endpoints,
@@ -195,7 +195,6 @@ from app.channels import discord as discord_channel
 from app.channels import google_chat as googlechat_channel
 from app.channels import slack as slack_channel
 from app.channels import teams as teams_channel
-from app.channels import teams_graph_worker
 from app.channels import telegram as telegram_channel
 from app.channels import whatsapp as whatsapp_channel
 from app.core.base_path import BasePathMiddleware, route_path, with_base_path
@@ -232,7 +231,6 @@ from app.services.branding import (
     refresh_configured_branded_index_html,
 )
 from app.services.csp_reports import violation_log as csp_violation_log
-from app.services.office_addin import mount_office_addin
 from app.services.registered_platform_origins import (
     refresh_registered_platform_origins,
     registered_platform_origins,
@@ -298,15 +296,6 @@ if settings.oauth_token_dev_trusted_origins:
             "only. Unset OAUTH_TOKEN_DEV_TRUSTED_ORIGINS outside local testing.",
             ", ".join(settings.oauth_token_dev_trusted_origins),
         )
-
-#: The connection a channel keeps open next to its routes: its name -> how it is started, how it is stopped.
-CHANNEL_GATEWAYS: dict[str, tuple[Callable[[], Awaitable[None]], Callable[[], Awaitable[None]]]] = {
-    "Discord": (lambda: discord_channel.start_discord_gateway(), lambda: discord_channel.stop_discord_gateway()),
-}
-#: The worker process a channel runs its heavy work in: its name -> how it is stopped.
-CHANNEL_WORKERS: dict[str, Callable[[], None]] = {
-    "Teams Graph notification worker": lambda: teams_graph_worker.shutdown_teams_graph_worker(),
-}
 
 ROBOTS_DIRECTIVES = "noindex, nofollow, noarchive, nosnippet, noimageindex"
 
@@ -727,9 +716,7 @@ async def _seed_llm_providers_from_env() -> set[str]:
 
     _load_dotenv_files()
 
-    from app.llm.router import PROVIDER_MAP
-
-    compound_url_providers = {name for name, cls in PROVIDER_MAP.items() if cls.base_url_from_env_default}
+    compound_url_providers = {"custom_openai", "litellm", "tei"}
 
     from sqlalchemy import select as _sel
 
@@ -2260,20 +2247,20 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_ctem_repairs_task)
     _ctem_repairs_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
-    # Start the channel gateway bots (if configured).  Like the S3 / branding /
-    # telemetry blocks around it, a gateway is OPTIONAL: a failure here
+    # Start the Discord gateway bot (if configured).  Like the S3 / branding /
+    # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing
-    # client library) must not abort startup. Log and continue; the bot simply
+    # discord.py) must not abort startup. Log and continue; the bot simply
     # stays offline until the next boot retries.
-    for gateway_name, (start_gateway, _) in CHANNEL_GATEWAYS.items():
-        try:
-            await start_gateway()
-        except Exception:
-            logger.exception(
-                "Failed to start the %s gateway bot — continuing startup "
-                "without it (the bot stays offline until the next boot retries)",
-                gateway_name,
-            )
+    try:
+        from app.channels.discord import start_discord_gateway
+
+        await start_discord_gateway()
+    except Exception:
+        logger.exception(
+            "Failed to start the Discord gateway bot — continuing startup "
+            "without it (the bot stays offline until the next boot retries)"
+        )
 
     # Defender XDR alert events: the consumer of the tenants' Event Hubs
     # (Streaming API). Optional like the gateway above.
@@ -2629,9 +2616,10 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.debug("A2A background drain error", exc_info=True)
 
-    # Gracefully stop the channel gateways (no-op for one that was never started)
-    for _, stop_gateway in CHANNEL_GATEWAYS.values():
-        await stop_gateway()
+    # Gracefully stop the Discord gateway (no-op if it was never started)
+    from app.channels.discord import stop_discord_gateway
+
+    await stop_discord_gateway()
 
     from app.services.defender_stream import stop_defender_stream
 
@@ -2838,12 +2826,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.debug("Widget document reader shutdown error", exc_info=True)
 
-    # And the worker processes of the channels: never wait on a decision.
-    for worker_name, shutdown_worker in CHANNEL_WORKERS.items():
-        try:
-            shutdown_worker()
-        except Exception:
-            logger.debug("%s shutdown error", worker_name, exc_info=True)
+    # And the Teams Graph notification worker process: never wait on a decision.
+    try:
+        from app.channels.teams_graph_worker import shutdown_teams_graph_worker
+
+        shutdown_teams_graph_worker()
+    except Exception:
+        logger.debug("Teams Graph notification worker shutdown error", exc_info=True)
 
     from app.core.gc_policy import stop_gc_policy
 
@@ -4689,7 +4678,6 @@ application.include_router(
 )
 application.include_router(domain_settings.cases_router, prefix="/api/v1/cases", tags=["cases"])
 application.include_router(ticket_behaviors.router, prefix="/api/v1/cases/ticket-behaviors", tags=["cases"])
-application.include_router(organization_opencti.router, prefix="/api/v1/organizations", tags=["organizations"])
 application.include_router(
     organizations.router,
     prefix="/api/v1/organizations",
@@ -4702,6 +4690,7 @@ application.include_router(auth_sso.router, prefix="/api/auth", tags=["sso"])
 # --- OpenAI-compatible LLM proxy (authenticated with user API keys) ---
 if settings.is_copilot_like:
     application.include_router(llm_proxy.router, prefix="/v1", tags=["llm-proxy"])
+    application.include_router(llm_proxy_messages.router, prefix="/v1", tags=["llm-proxy"])
 
 # --- MCP Agent Endpoint (expose agents as MCP tools) ---
 application.include_router(mcp_endpoint.router, prefix="/mcp", tags=["mcp-endpoint"])
@@ -4999,9 +4988,45 @@ async def health_ready():
 # ---------------------------------------------------------------------------
 # Office Add-in static files (served at /office/)
 # Must be mounted BEFORE the frontend catch-all route below.
+# Checks two locations:
+#   1. office_addin_dist/ (Docker image, copied by Dockerfile)
+#   2. ../apps/microsoft-office/dist/ (local dev after `npm run build`)
 # ---------------------------------------------------------------------------
 
-mount_office_addin(application)
+_OFFICE_ADDIN_DIR = Path(__file__).resolve().parent.parent / "office_addin_dist"
+if not _OFFICE_ADDIN_DIR.is_dir():
+    _OFFICE_ADDIN_DIR = Path(__file__).resolve().parent.parent.parent / "apps" / "microsoft-office" / "dist"
+
+# The task pane loads Office.js from Microsoft's CDNs (which reports telemetry
+# to Microsoft) and its fonts from Google Fonts, is framed by Office on the web
+# and the new Outlook and opened top-level by the desktop hosts - none of which
+# CI can exercise, so its policy is only ever reported, never enforced.
+register_page_policy(
+    "/office",
+    PagePolicy(
+        sources={
+            "script-src": ("https://appsforoffice.microsoft.com", "https://ajax.aspnetcdn.com"),
+            "connect-src": (
+                "https://*.office.events.data.microsoft.com",
+                "https://browser.pipe.aria.microsoft.com",
+            ),
+            **GOOGLE_FONTS_SOURCES,
+        },
+        frame_ancestors="any",
+        always_report_only=True,
+    ),
+    include_subpaths=True,
+)
+
+if _OFFICE_ADDIN_DIR.is_dir():
+    from starlette.staticfiles import StaticFiles
+
+    application.mount(
+        "/office",
+        StaticFiles(directory=str(_OFFICE_ADDIN_DIR), html=True),
+        name="office-addin",
+    )
+    logger.info("Office Add-in mounted at /office/ from %s", _OFFICE_ADDIN_DIR)
 
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend_dist"
 

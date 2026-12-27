@@ -25,7 +25,6 @@ class LiteLLMProvider(OpenAICompatibleProvider):
     """LiteLLM — unified proxy for 100+ LLM providers."""
 
     provider_name = "litellm"
-    base_url_from_env_default = True
     error_packages = ("litellm",)
     default_model = "gpt-4o"
     embedding_validated_by_probe = True
@@ -104,10 +103,8 @@ class LiteLLMProvider(OpenAICompatibleProvider):
         except (openai.AuthenticationError, openai.PermissionDeniedError):
             raise
         except Exception:
-            # LiteLLM proxy may not be running yet
-            return [
-                "gpt-6-astra",
-                "gpt-4o",
-                "claude-sonnet-5",
-                "gemini-3.8-flash",
-            ]
+            # LiteLLM proxy may not be running yet: a model of each family it is mostly set up with.
+            from app.llm.router import PROVIDER_MAP
+
+            families = [cls.default_model for cls in PROVIDER_MAP.values() if cls.relay_form.model_family]
+            return ["gpt-6-astra", self.default_model, *(model for model in families if model)]
