@@ -54,7 +54,7 @@ async def test_the_worker_runs_every_repair_in_order(monkeypatch: Any) -> None:
 async def test_a_failing_repair_never_stops_the_next(monkeypatch: Any) -> None:
     calls: list[str] = []
     _fake_repairs(monkeypatch, calls, failing="ctem-past-due-repair")
-    assert await repairs.run_in_worker() == 38
+    assert await repairs.run_in_worker() == 37
     assert len(calls) == 38
 
 
