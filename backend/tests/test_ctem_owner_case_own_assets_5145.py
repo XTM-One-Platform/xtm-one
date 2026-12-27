@@ -24,7 +24,7 @@ from tests.test_ctem_case_owner import Session, _no_decider, _signal
 SAM = uuid.uuid4()
 INSTALLS = [f"lapt-fili-{i}" for i in range(15)]
 STALE = "asset group: All endpoints (15 of 15 affected assets)"
-OWN = "asset group: All endpoints (1 of 1 affected assets)"
+OWN = "asset group: All endpoints (1 of 1 devices of the case)"
 
 
 def _defender(**kw: Any) -> SimpleNamespace:

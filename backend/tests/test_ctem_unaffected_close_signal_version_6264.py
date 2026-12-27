@@ -108,6 +108,10 @@ async def test_the_close_pass_keeps_open_a_case_whose_signal_contradicts_the_inv
     async def software_known(_db: Any, _case: Any, asset_ids: Any) -> set[str]:
         return set(asset_ids)
 
+    async def none_beside(*_a: Any, **_kw: Any) -> list[close.Verdict]:
+        return []  # #6724: the findings on other devices, read on PostgreSQL in its own test
+
+    monkeypatch.setattr(close, "_open_beside", none_beside)
     monkeypatch.setattr(close, "_live_assets", live)
     monkeypatch.setattr(versions, "assets_with_known_software", software_known)
     case = SimpleNamespace(id=uuid.uuid4(), organization_id=None)  # no inventory to look the names up in

@@ -22,7 +22,7 @@ from tests.test_ctem_case_owner import Session, _sweep
 
 SAM = uuid.uuid4()
 STALE = "asset group: All endpoints (15 of 15 affected assets)"
-OWN = "asset group: All endpoints (1 of 1 affected assets)"
+OWN = "asset group: All endpoints (1 of 1 devices of the case)"
 
 
 def _case() -> SimpleNamespace:

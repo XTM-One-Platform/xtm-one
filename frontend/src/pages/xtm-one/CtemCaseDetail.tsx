@@ -987,7 +987,6 @@ export default function CtemCaseDetail() {
       {assetTable && (
         <CaseAssetsCard
           table={assetTable}
-          headerCount={kase.aggregates_restricted === true ? null : kase.asset_count}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
         />
       )}

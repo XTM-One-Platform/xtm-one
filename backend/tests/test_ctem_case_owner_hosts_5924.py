@@ -77,7 +77,7 @@ async def test_one_host_under_its_name_and_its_fqdn_is_one_device_and_one_of_one
     )
     route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), names)
     assert route.owner == IT
-    assert route.reason == "asset group: All endpoints (1 of 1 affected assets)"
+    assert route.reason == "asset group: All endpoints (1 of 1 devices of the case)"
     hosts = await _hosts(Session(), names)
     assert hosts == ["host-a"]
     assert titles.patch_case_title([CVE_A], hosts) == f"Patch {CVE_A} on host-a"
@@ -98,7 +98,7 @@ async def test_a_host_on_two_unreconciled_assets_never_reads_three_of_two_and_is
         owners={first: group, second: group, other: group},
     )
     route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), ["host-b", "host-c"])
-    assert route.reason == "asset group: All endpoints (2 of 2 affected assets)"
+    assert route.reason == "asset group: All endpoints (2 of 2 devices of the case)"
     basis = json.loads(route.evidence())["basis"]
     assert basis["assets"] == 2 and basis["affected"] == 2 and basis["unreconciled"] == ["host-b"]
 
@@ -113,7 +113,7 @@ async def test_two_spellings_reconciled_to_one_asset_are_one_host(monkeypatch: p
         owners={device: _eff(IT_REF, "asset")},
     )
     route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), names)
-    assert route.reason == "asset owner (1 of 1 affected assets)"
+    assert route.reason == "asset owner (1 of 1 devices of the case)"
     assert "unreconciled" not in json.loads(route.evidence())["basis"]
     assert await _hosts(Session(), names) == ["name-with-hyphens"]
     # The case read's asset_count folds the two names to the one inventory asset (#4295).
@@ -163,7 +163,7 @@ def test_the_hosts_join_names_sharing_an_asset_and_count_a_name_on_two_assets_on
 def test_the_numerator_never_exceeds_the_denominator() -> None:
     owners = {uuid.uuid4(): _eff(IT_REF, "asset") for _ in range(3)}
     choice = owner_of.pick_case_owner(owners, {})
-    assert owner_of.route_of(choice, {}, affected=2).reason == "asset owner (2 of 2 affected assets)"
+    assert owner_of.route_of(choice, {}, affected=2).reason == "asset owner (2 of 2 devices of the case)"
 
 
 @pytest.mark.asyncio

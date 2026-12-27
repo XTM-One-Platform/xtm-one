@@ -925,12 +925,36 @@ interface CtemCaseAssetClosing {
   accepted?: boolean;
   /** The day the acceptance ends (YYYY-MM-DD), null when the case carries none. */
   accepted_until?: string | null;
+  /**
+   * #6724: the devices that are not on the case and are still to act on, how many of them the close waits for (split by
+   * what added them) and how many it does not. Every other count here is about the devices of the case. Absent on an older API.
+   */
+  added_left?: number;
+  added_holding?: number;
+  added_joined?: number;
+  added_finding?: number;
+  added_validation?: number;
+  added_free?: number;
+  /** Those the close waits for whose state no fix alone settles, and among them the ones whose fix is not known. */
+  added_unsettled?: number;
+  added_fix_unknown?: number;
+  /** The case is closed: it waits for nothing. `case_left` is how many of its own devices are still to act on all the same. */
+  closed?: boolean;
+  case_left?: number;
+  /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
+  not_listed?: number;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */
 export interface CtemCaseAssetRow {
   name: string;
   asset_id: string | null;
+  /** #6724: false on a device listed beside the case, never counted in its total. Absent on an older API: every row is the case's. */
+  on_case?: boolean;
+  /** The inventory added the row: it runs the product below the fix and no issue of the case names it. */
+  joined?: boolean;
+  /** #6596: what else named a device no issue of the case names. */
+  added_by?: "finding" | "validation" | null;
   in_inventory: boolean;
   /** #6386: several inventory assets carry the name, `inventory_matches` of them, and none is picked. */
   ambiguous?: boolean;
@@ -978,8 +1002,14 @@ export interface CtemCaseAssetRow {
 }
 
 export interface CtemCaseAssetTable {
+  /** Every device, the ones beside the case included (`on_case` false). */
   rows: CtemCaseAssetRow[];
+  /** #6724: the devices of the case, its one device count. */
   total: number;
+  /** The devices of the case nothing settles yet, the ones past the cap included unless its risk is accepted. Absent on an older API. */
+  to_act_on?: number;
+  /** #6724: the devices listed beside the case; `unread`: the case is past one read, so the inventory was not searched for others. */
+  added?: { total: number; more: number; to_act_on: number; unread: boolean };
   /** Rows past the server's cap, counted, never listed. */
   more: number;
   affected_count: number;

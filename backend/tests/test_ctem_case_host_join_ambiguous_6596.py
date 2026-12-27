@@ -121,7 +121,7 @@ async def test_two_names_on_the_same_candidates_are_two_ambiguous_devices(monkey
     index = _index(FOUR, {"name-a": {A1, A2, A3, B1}, "name-b": {A1, A2, A3, B1}})
     _inventory(monkeypatch, index)
     count, reason, page = await _counts(index, ("name-a",), ("name-b",))
-    assert count == 2 and reason == "asset group: All endpoints (2 of 2 affected assets)"
+    assert count == 2 and reason == "asset group: All endpoints (2 of 2 devices of the case)"
     assert [i.assets for i in page.values()] == [("name-a",), ("name-b",)]
     route = await owner_of.route_case(_db(), ORG, ["name-a", "name-b"])
     basis = json.loads(route.evidence())["basis"]
@@ -132,7 +132,7 @@ async def test_an_ambiguous_name_never_bridges_two_devices(monkeypatch: pytest.M
     index = _index({X: "host-x", Y: "host-y"}, {"host": {X, Y}})
     _inventory(monkeypatch, index)
     count, reason, page = await _counts(index, ("host", "host-x", "host-y"))
-    assert count == 3 and reason == "asset group: All endpoints (3 of 3 affected assets)"
+    assert count == 3 and reason == "asset group: All endpoints (3 of 3 devices of the case)"
     assert page["signal:0"].assets == ("host", "host-x", "host-y") and page["signal:0"].asset_aliases == ()
 
 
@@ -151,7 +151,7 @@ async def test_one_ambiguous_name_beside_an_unknown_one_is_never_given_an_asset(
     _inventory(monkeypatch, index)
     count, reason, page = await _counts(index, ("name-a", "ghost"))
     # Nobody owns a device the inventory does not hold.
-    assert count == 2 and reason == "asset group: All endpoints (1 of 2 affected assets)"
+    assert count == 2 and reason == "asset group: All endpoints (1 of 2 devices of the case)"
     assert page["signal:0"].assets == ("name-a", "ghost")
 
 
@@ -162,7 +162,7 @@ async def test_an_ambiguous_name_settles_on_the_one_device_another_signal_of_the
     _inventory(monkeypatch, index)
     # ``host-y`` is named by another case of the list only: it settles nothing here.
     count, reason, page = await _counts(index, ("host",), ("host-x",))
-    assert count == 1 and reason == "asset group: All endpoints (1 of 1 affected assets)"
+    assert count == 1 and reason == "asset group: All endpoints (1 of 1 devices of the case)"
     assert page["signal:0"].assets == ("host-x",) and page["signal:0"].asset_aliases == (("host-x", ("host",)),)
 
 
@@ -217,7 +217,7 @@ async def test_a_device_whose_candidates_have_two_owners_counts_for_neither(monk
     _inventory(monkeypatch, index, owners={B1: cloud, X: GROUP, Y: cloud, A1: GROUP})
     route = await owner_of.route_case(_db(), ORG, ["name-a", "name-b", "host-x"])
     # Counted for both owners, the two unknown devices would have outvoted the one certain device.
-    assert route.owner == IT and route.reason == "asset group: All endpoints (1 of 3 affected assets)"
+    assert route.owner == IT and route.reason == "asset group: All endpoints (1 of 3 devices of the case)"
     assert route.contributors == () and route.unreconciled == ("name-a", "name-b")
 
 
@@ -237,7 +237,7 @@ async def test_a_device_known_by_another_identifier_alone_counts_for_its_owner(m
     index = _index({X: "host-x", Y: "host-y"}, {"alias-y": {Y}})
     _inventory(monkeypatch, index)
     route = await owner_of.route_case(_db(), ORG, ["host-x", "alias-y"])
-    assert route.reason == "asset group: All endpoints (2 of 2 affected assets)"
+    assert route.reason == "asset group: All endpoints (2 of 2 devices of the case)"
 
 
 # --- the stored title and basis of the live cases ----------------------------------------
@@ -289,7 +289,7 @@ async def test_the_sweep_retitles_and_reroutes_a_case_routed_by_version_8(swept:
     assert await owner_of.route_open_cases(cast("Any", db), now=datetime.now(UTC)) == 1
     assert swept.title == f"Patch {CVE} on 10 devices" and swept.owner_routed == "v11"
     (event,) = [r for r in db.added if isinstance(r, CtemCaseEvent) and r.kind == "owner"]
-    assert event.reason == "asset group: All endpoints (2 of 10 affected assets)"
+    assert event.reason == "asset group: All endpoints (2 of 10 devices of the case)"
     basis = owner_of.owner_details([event])["owner_basis"]
     assert basis["affected"] == 10 and basis["unreconciled_note"] == owner_of.UNRECONCILED_NOTE
 
