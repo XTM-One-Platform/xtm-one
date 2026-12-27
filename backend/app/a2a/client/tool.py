@@ -312,8 +312,12 @@ def render_result(
     partner_name: str,
     cancel_tool: str | None = None,
     run_may_end: bool = False,
+    delivered_here: bool = True,
 ) -> dict[str, Any]:
     """Shape a delegation outcome for the calling model.
+
+    ``delivered_here`` is False for a turn with no conversation: nothing brings
+    the answer back into it, so it is told how the answer is collected (#6786).
 
     Three shapes, matching the three things that can happen, because a single
     shape with optional fields makes the model guess which case it is in.
@@ -356,6 +360,15 @@ def render_result(
                 # re-sends the work, starting a second copy of it on the
                 # partner.
                 "The partner is still working and will notify this platform "
+                "when it finishes, but the answer is not delivered into this "
+                "turn. When you need it before you finish, call wait with this "
+                "collect_task_id in until, then call this tool again with that "
+                "task id in continue_task_id and NO message to collect it. "
+                "Otherwise finish, and say which task is still running. Do not "
+                "send this work again — a second call with a message starts a "
+                "second copy of it on the partner."
+                if result.awaiting_callback and not delivered_here
+                else "The partner is still working and will notify this platform "
                 "when it finishes; the answer will reach you without you "
                 "asking. Tell the user the work has started, and STOP. When "
                 "this run needs the answer before it ends, call wait with this "
