@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.channels.profile import channel_profiles
+from app.core.config import settings
 from app.services import decision_answer_links, decision_router, notify, work_item_notify
 from app.services.flow_catalog import NODE_KINDS
 
@@ -108,10 +109,10 @@ def test_an_ask_is_stored_named_and_keyed_as_its_channel_says(
     assert work_item_notify.normalize_notify_payload({"notify": spec}) == {"notify": stored}
     assert work_item_notify.target_label(stored) == label
     # The key is what the list of test recipients holds.
-    monkeypatch.setattr(work_item_notify.settings, "work_item_notify_test_recipients", key)
+    monkeypatch.setattr(settings, "work_item_notify_test_recipients", key)
     work_item_notify.refuse_test_recipient({"notify": stored}, correlation_key="test:x", title=None)
     if key != work_item_notify.SELF_CHAT_ID:
-        monkeypatch.setattr(work_item_notify.settings, "work_item_notify_test_recipients", "other")
+        monkeypatch.setattr(settings, "work_item_notify_test_recipients", "other")
         with pytest.raises(work_item_notify.NotifyError, match="a test work item"):
             work_item_notify.refuse_test_recipient({"notify": stored}, correlation_key="test:x", title=None)
 
@@ -239,8 +240,9 @@ async def test_a_channel_that_cannot_send_tells_the_owner_on_the_web(
     monkeypatch.setattr("app.channels.teams._get_teams_creds", AsyncMock(return_value=None))
     monkeypatch.setattr("app.channels.google_chat._get_googlechat_creds", AsyncMock(return_value=None))
     monkeypatch.setattr("app.channels.base.get_channel_bot", AsyncMock(return_value=None))
-    assignment = SimpleNamespace(id=uuid.uuid4(), name="Digest", trigger_config={"notify_via": notify_via})
-    await notify.deliver_notification(db, run, assignment, SimpleNamespace(name="Scout"))
+    assignment: Any = SimpleNamespace(id=uuid.uuid4(), name="Digest", trigger_config={"notify_via": notify_via})
+    agent: Any = SimpleNamespace(name="Scout")
+    await notify.deliver_notification(db, run, assignment, agent)
     web.assert_awaited_once_with("u1", "Scout", title, message, is_company=False)
 
 
@@ -249,6 +251,7 @@ async def test_a_company_run_is_broadcast_once_when_no_channel_sends_it(
     monkeypatch: pytest.MonkeyPatch, notify_via: str
 ) -> None:
     web, db, run = _delivery(monkeypatch, company=True)
-    assignment = SimpleNamespace(id=uuid.uuid4(), name="Digest", trigger_config={"notify_via": notify_via})
-    await notify.deliver_notification(db, run, assignment, SimpleNamespace(name="Scout"))
+    assignment: Any = SimpleNamespace(id=uuid.uuid4(), name="Digest", trigger_config={"notify_via": notify_via})
+    agent: Any = SimpleNamespace(name="Scout")
+    await notify.deliver_notification(db, run, assignment, agent)
     web.assert_awaited_once_with("u1", "Scout", "Digest", "Done.", is_company=True)

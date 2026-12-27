@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -162,7 +163,7 @@ async def test_a_work_item_ask_naming_a_space_gets_the_apps_card(monkeypatch):
 
 
 def _caller(answers: list, calls: list):
-    def factory(sender, integration):
+    def factory(sender: Any, integration: str) -> Any:
         @asynccontextmanager
         async def context():
             async def call(tool, arguments):
@@ -379,9 +380,9 @@ async def test_the_end_notification_goes_as_the_app_and_falls_back_to_the_user(m
     post = AsyncMock(return_value={"name": "spaces/ROOM/messages/1"})
     monkeypatch.setattr(cards, "post_message", post)
     item = _item({"channel": "google_chat", "space": "spaces/ROOM"})
-    await notify.send_notification(item, notify.notify_spec(item.payload), "done")
+    await notify.send_notification(item, notify.notify_spec(item.payload) or {}, "done")
     assert post.await_args.args == ("tok", "spaces/ROOM", {"text": "done"})
 
     post.return_value = None
     with pytest.raises(notify.PermanentNotifyError, match="no Google integration"):
-        await notify.send_notification(item, notify.notify_spec(item.payload), "done")
+        await notify.send_notification(item, notify.notify_spec(item.payload) or {}, "done")

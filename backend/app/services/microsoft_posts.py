@@ -102,7 +102,7 @@ async def record_todo_write(task: dict[str, Any]) -> None:
     if not task_id or not stamp:
         return
     try:
-        redis = await redis_client()
+        redis: Any = await redis_client()
         key = _todo_key(task_id)
         await redis.hset(key, stamp, posting_assignment() or TODO_WRITER_PLATFORM)
         await redis.expire(key, AGENT_POST_TTL_SECONDS)
@@ -131,7 +131,7 @@ async def is_own_todo_write(
 ) -> bool:
     """Whether a task change must not trigger *assignment_id*: its own run wrote it, or
     (*exclude_self*) any platform write did. ``False`` when it cannot be told."""
-    writer = await todo_writer(redis: Any, task_id, stamp)
+    writer = await todo_writer(redis, task_id, stamp)
     if writer is None:
         return False
     return exclude_self or writer == str(assignment_id)
@@ -184,7 +184,7 @@ async def is_agent_mail(redis: Any, integration_id: object, message: dict[str, A
     """
     if redis is None or not assignment_id or not isinstance(message, dict):
         return False
-    if await is_agent_post(redis: Any, "microsoft_mail_draft", message.get("id"), assignment_id=assignment_id):
+    if await is_agent_post(redis, "microsoft_mail_draft", message.get("id"), assignment_id=assignment_id):
         return True
     sent_at = _sent_epoch(message.get("sentDateTime"))
     recipients = graph_recipient_addresses(message)

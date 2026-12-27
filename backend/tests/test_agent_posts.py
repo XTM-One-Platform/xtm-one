@@ -348,5 +348,5 @@ async def test_the_orchestration_adapter_leaves_no_poster_bound_after_a_run(monk
 def test_both_slack_paths_use_one_lookup():
     from app.services import slack_events
 
-    assert slack_events.is_agent_slack_post is slack_posts.is_agent_slack_post
-    assert event_poller.is_agent_slack_post is slack_posts.is_agent_slack_post
+    assert vars(slack_events)["is_agent_slack_post"] is slack_posts.is_agent_slack_post
+    assert vars(event_poller)["is_agent_slack_post"] is slack_posts.is_agent_slack_post

@@ -14,6 +14,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -87,7 +88,15 @@ def store(monkeypatch):
     agent_posts.reset_posting_assignment(token)
 
 
-def _message(msg_id, subject, to, *, cc=(), sent=NOW, sender="me@corp.example"):
+def _message(
+    msg_id: str,
+    subject: str,
+    to: list[str],
+    *,
+    cc: Any = (),
+    sent: datetime = NOW,
+    sender: str = "me@corp.example",
+) -> dict[str, Any]:
     return {
         "id": msg_id,
         "subject": subject,

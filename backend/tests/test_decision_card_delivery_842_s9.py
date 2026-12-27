@@ -6,12 +6,13 @@ import asyncio
 import json
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from app.channels import microsoft_notify, teams_run_notice
 from app.channels import teams_decision_delivery as delivery
-from app.services import decision_router
+from app.services import decision_router, work_item_notify
 
 
 class _Redis:
@@ -84,8 +85,8 @@ def test_the_card_message_carries_the_card_and_the_question_as_preview():
     assert message.text == "Ship the fix tonight?"
 
 
-def _item(**fields):
-    values = {"id": uuid.uuid4(), "needs_human": True}
+def _item(**fields: Any) -> Any:
+    values: dict[str, Any] = {"id": uuid.uuid4(), "needs_human": True}
     values.update(fields)
     return SimpleNamespace(**values)
 
@@ -118,7 +119,7 @@ def test_the_accounts_own_chat_never_goes_to_the_bot(monkeypatch):
         raise AssertionError("not looked up")
 
     monkeypatch.setattr(delivery, "bot_conversation", _never)
-    spec = {"channel": "teams_dm", "chat_id": microsoft_notify.SELF_CHAT_ID}
+    spec = {"channel": "teams_dm", "chat_id": work_item_notify.SELF_CHAT_ID}
     assert asyncio.run(microsoft_notify._bot_target(spec)) is None
 
 
@@ -183,9 +184,10 @@ def test_a_paused_run_without_a_decision_keeps_its_text(monkeypatch):
         return None
 
     monkeypatch.setattr(decision_router, "open_decision", _none)
-    run = SimpleNamespace(id=uuid.uuid4())
+    db: Any = None
+    run: Any = SimpleNamespace(id=uuid.uuid4())
     ref = {"service_url": SERVICE, "conversation_id": "a:1"}
-    assert asyncio.run(teams_run_notice._send_run_decision_card(None, run, SimpleNamespace(), ref)) is False
+    assert asyncio.run(teams_run_notice._send_run_decision_card(db, run, SimpleNamespace(), ref)) is False
 
 
 def test_a_paused_run_sends_its_card_to_the_owner(monkeypatch):
@@ -203,7 +205,8 @@ def test_a_paused_run_sends_its_card_to_the_owner(monkeypatch):
 
     monkeypatch.setattr(decision_router, "open_decision", _open)
     monkeypatch.setattr(delivery, "send_decision_card", _send)
-    run = SimpleNamespace(id=uuid.uuid4())
+    db: Any = None
+    run: Any = SimpleNamespace(id=uuid.uuid4())
     ref = {"service_url": SERVICE, "conversation_id": "a:1"}
-    assert asyncio.run(teams_run_notice._send_run_decision_card(None, run, user, ref)) is True
+    assert asyncio.run(teams_run_notice._send_run_decision_card(db, run, user, ref)) is True
     assert calls == [(decision, "a:1", user)]

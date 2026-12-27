@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -111,11 +112,11 @@ class _Chat:
             monkeypatch.setattr(cards, name, stub)
 
 
-def _integration(answers: dict[str, tuple[bool, str]], seen: list[tuple[Any, str, str, dict[str, Any]]]):
+def _integration(answers: dict[str, tuple[bool, str]], seen: list[tuple[Any, str, str, dict[str, Any]]]) -> Any:
     """The agent's integration tools as a recorder: ``(sender, integration, tool, arguments)``."""
 
     @asynccontextmanager
-    async def factory(sender: Any, integration: str):
+    async def factory(sender: Any, integration: str) -> AsyncIterator[Any]:
         async def call(tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
             seen.append((sender, integration, tool, arguments))
             return answers.get(tool, (False, f"{tool} refused"))

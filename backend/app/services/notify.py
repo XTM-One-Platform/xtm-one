@@ -36,6 +36,7 @@ from app.core.utils import format_exception_message
 from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
+from app.models.user import User
 from app.services.assignment_helpers import is_interactive_run
 
 # ``Activity.title`` is String(500). Both halves of the title are unbounded on
@@ -323,12 +324,10 @@ async def _notify_web(
 
 async def load_run_user(db: AsyncSession, run: AssignmentRun) -> User | None:
     """Load the run's owning user, or ``None``."""
-    from app.models.user import User
-
     if not run.user_id:
         return None
-    result = await db.execute(select(User).where(User.id == run.user_id))
-    return result.scalar_one_or_none()
+    user: User | None = (await db.execute(select(User).where(User.id == run.user_id))).scalar_one_or_none()
+    return user
 
 
 async def tell_on_web(run: AssignmentRun, agent: Agent, title: str, message: str) -> None:
