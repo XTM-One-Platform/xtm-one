@@ -1425,6 +1425,8 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Microsoft Teams channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["team_id", "channel_id"],
+                #: Its tools hold a selection as a boundary; how the refusals name it.
+                "enforceable_as": "Microsoft Teams channels",
                 "multiple": True,
             },
         ],
@@ -1918,6 +1920,7 @@ PROVIDER_CATALOG = {
                 "description": "Select specific GitHub repositories to focus on (private repos listed, type public repo names manually)",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["full_name"],
+                "enforceable_as": "GitHub repositories",
                 "multiple": True,
                 "allow_manual_input": True,
             },
@@ -2112,6 +2115,7 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Slack channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["channel_id"],
+                "enforceable_as": "Slack channels",
                 "multiple": True,
             },
         ],
@@ -2419,7 +2423,6 @@ PROVIDER_CATALOG = {
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": ["crm"],
-        "supports_assignment_webhooks": True,
         "available_events": [
             {
                 "event": "entity_created",
@@ -2450,6 +2453,7 @@ PROVIDER_CATALOG = {
                 "description": "Scope the trigger to specific HubSpot entity types (Contact, Company, Deal, Ticket, ...). Leave empty to react to every entity type.",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["object_type"],
+                "enforceable_as": "HubSpot CRM object types",
                 "multiple": True,
             },
         ],
@@ -10984,8 +10988,6 @@ PROVIDER_CATALOG = {
         # Personal accounts: Sign In + Share on LinkedIn products.
         # Page (organization) accounts: Community Management API + full org scopes.
         "scopes": "r_verify openid profile w_member_social email r_profile_basicinfo",
-        # ``scopes_<value>`` for the value of this extra field, ``scopes`` without one.
-        "scopes_by_extra_field": "account_type",
         "scopes_personal": "r_verify openid profile w_member_social email r_profile_basicinfo",
         "scopes_page": "r_member_postAnalytics r_organization_followers r_organization_social rw_organization_admin r_organization_social_feed w_member_social r_member_profileAnalytics w_organization_social r_basicprofile w_organization_social_feed w_member_social_feed r_1st_connections_size",
         "authorize_url": "https://www.linkedin.com/oauth/v2/authorization",
