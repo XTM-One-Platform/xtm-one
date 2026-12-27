@@ -101,7 +101,7 @@ export function CompanyContextNotice({
         <ul className="flex flex-col gap-1" data-testid="ctem-context-gaps">
           {gaps.map((gap) => (
             <li key={gap.field} data-testid={`ctem-context-gap-${gap.field}`}>
-              <span className="font-medium text-default-primary">{t_i18n(gap.title)}.</span> {t_i18n(gap.effect)}{" "}
+              <span className="font-medium text-default-primary">{t_i18n("{sentence}.", { sentence: t_i18n(gap.title) })}</span> {t_i18n(gap.effect)}{" "}
               <Link asChild size="compact" className={cn(IN_APP_LINK_CLASS, "whitespace-nowrap")}>
                 <RouterLink to={gap.href}>{t_i18n(gap.action)}</RouterLink>
               </Link>
