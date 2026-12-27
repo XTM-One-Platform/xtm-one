@@ -21,7 +21,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from app.core.failures import FailureKind, kind_of
+from app.core.failures import FailureKind, kind_of, noting_failures, quoted_kind
 
 if TYPE_CHECKING:
     from app.llm.base import FileRef
@@ -3113,9 +3113,12 @@ class CallableToolExecutor:
             # Inject file_context if the handler accepts it (cached check)
             if self.file_context is not None and self._accepts_file_context.get(call.name, False):
                 kwargs["file_context"] = self.file_context
-            raw = await handler(**kwargs)
+            with noting_failures() as noted:
+                raw = await handler(**kwargs)
             if isinstance(raw, ToolResult):
                 raw.tool_call_id = call.id
+                if raw.is_error and raw.failure_kind is None:
+                    raw.failure_kind = quoted_kind(raw.content, noted)
                 return raw
             content = raw if isinstance(raw, str) else json.dumps(raw, default=str)
             # A handler that CAUGHT an upstream failure and RETURNED the error
@@ -3134,7 +3137,7 @@ class CallableToolExecutor:
                 content=content,
                 is_error=returned_error,
                 error_returned=returned_error,
-                failure_kind=kind_of(raw) if returned_error else None,
+                failure_kind=(kind_of(raw) or quoted_kind(content, noted)) if returned_error else None,
                 agent_tool_scope=getattr(raw, "tool_scope_agent_id", None),
             )
         except HumanInputRequestedError:
