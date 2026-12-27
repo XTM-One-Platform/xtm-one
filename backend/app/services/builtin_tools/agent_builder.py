@@ -14036,7 +14036,7 @@ def build_agent_builder_tool(
                             "JSON string with trigger configuration. For schedule: "
                             '\'{"cron": "0 9 * * 1-5"}\' (weekdays at 9am). For webhook: '
                             '\'{"path": "my-hook"}\'. For integration_event: '
-                            '\'{"provider": "PROVIDER", "event": "EVENT"}\', plus an '
+                            '\'{"provider": "PROVIDER", "event": "new_email"}\', plus an '
                             'optional "filter" object evaluated before any run or gate '
                             "(a dropped event creates no run and is counted). Each "
                             "provider's events and the filter keys each one takes are "
