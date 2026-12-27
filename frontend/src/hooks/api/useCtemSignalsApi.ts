@@ -395,6 +395,17 @@ export interface CtemSignalPathSource {
   last_error?: string | null;
   /** Each integration this source reads, by name, with its own state and "Use on this source" (#2736). */
   integrations?: CtemSourceIntegration[];
+  /** The webhook events this source reads, and every one the sources of its provider read together (#6860). */
+  webhook_events?: string[];
+  provider_webhook_events?: string[];
+}
+
+/** The repositories whose open alerts were not read for one reason: how many, the first ones, the permission to grant (#6860). */
+interface CtemSourceReadGap {
+  reason: string;
+  count: number;
+  names: string[];
+  permission?: string;
 }
 
 /**
@@ -409,6 +420,12 @@ export interface CtemSourceIntegration {
   webhook_secret_set: boolean;
   last_delivery_at: string | null;
   used: boolean;
+  /** The webhooks XTM One made for it that leave out an event of this source, with what is missing (#6860). */
+  incomplete_webhooks?: { hook_id: number; target: string; missing: string[] }[];
+  /** How many webhooks XTM One made for it; none while it delivers: its webhook was made by hand (#6860). */
+  managed_webhooks?: number;
+  /** Where the last findings read could not list the open alerts of this source, per reason; empty when it read all (#6860). */
+  read_gaps?: CtemSourceReadGap[];
 }
 
 /** One trigger path with the signals the caller sees on it (`GET /ctem-signals/paths`, CTEM-30). */
@@ -1329,6 +1346,24 @@ export function useChangeCtemRoutes() {
       return { removed, added };
     },
     onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/**
+ * Use a source on one trigger path, or take it off (#6987). The answer's `used` is the state the server read back, not
+ * the one asked for. Settles once the paths are read again, so the switch and the message agree.
+ */
+export function useSetCtemSourceUse() {
+  const qc = useQueryClient();
+  return useMutation<{ used: boolean }, Error, { trigger_path: string; source_key: string; used: boolean }>({
+    mutationFn: (body) => api.post("/ctem-signals/routes/use", body),
+    onSettled: async () => {
+      // The profile too: its lists may have changed, and a later save must not send the older ones back.
+      void qc.invalidateQueries({ queryKey: ["organization"], exact: true });
+      invalidateSources(qc);
+      await qc.refetchQueries({ queryKey: ["ctem-signals", "paths"], type: "active" });
+    },
     meta: { suppressGlobalErrorToast: true },
   });
 }

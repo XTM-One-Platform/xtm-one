@@ -49,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.health_analysis import HealthModuleAnalystHold, HealthModuleAnalystSpend
 from app.services.health.settings import HealthModuleAnalystSettings
 
-#: The role the seed gave the S14 Module Analyst (``identity.HealthRole``), kept as an
+#: The role the seed gave the S14 Module Analyst (``identity.HEALTH_ROLES``), kept as an
 #: alias of the module checkers' roles on rows written before S15 (section 13.1).
 MODULE_ANALYST_ROLE: Final = "module_analyst"
 

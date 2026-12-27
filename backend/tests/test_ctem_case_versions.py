@@ -36,7 +36,10 @@ def test_the_platform_read_binds_the_product_keys_never_the_asset_ids() -> None:
     compiled = statement.compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
     sql = str(compiled)
     assert "organization_asset_software" in sql
-    assert "organization_assets.id IN" not in sql
+    # The ids come from a subquery on the software rows: none is a bind parameter.
+    assert "organization_assets.id IN (SELECT organization_asset_software.asset_id" in sql
+    assert sql.count("organization_assets.id IN") == 1
+    assert not [name for name in compiled.params if name.startswith(("id_", "asset_id"))]
     # Bounded by the stored product keys, never by the assets.
     assert len(compiled.params) <= 8
 

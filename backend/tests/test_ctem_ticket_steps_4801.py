@@ -83,7 +83,7 @@ def test_no_steps_leaves_the_description_unchanged() -> None:
 def test_steps_past_the_limit_are_cut_and_the_case_link_kept(provider: str) -> None:
     case = _case()
     limit = contract.ticketing_provider(provider).description_limit
-    long_steps = [f"step {n} " + "x" * 990 for n in range(tk.MAX_STEPS)]
+    long_steps = [f"step {n} " + "x" * 990 for n in range(30)]
     if provider == "jira":  # 30 steps of 1,000 characters fit in Jira: lower its limit for the test.
         limit = 8000
     with pytest.MonkeyPatch.context() as patch:
@@ -101,7 +101,9 @@ def test_clean_steps_reads_a_list_or_a_text() -> None:
     assert tk.clean_steps(["1. Upgrade", "- Reboot", " ", 3]) == ["Upgrade", "Reboot"]
     assert tk.clean_steps("1) Upgrade\n\n* Reboot  now") == ["Upgrade", "Reboot now"]
     assert tk.clean_steps(None) == [] and tk.clean_steps({"a": 1}) == []
-    assert len(tk.clean_steps([f"s{n}" for n in range(99)])) == tk.MAX_STEPS
+    # #6870: nothing is cut here, neither a step nor the list: before, 30 steps of 1,000 characters without a word.
+    whole = [f"s{n} " + "x" * 2000 for n in range(99)]
+    assert tk.clean_steps(whole) == whole
 
 
 def test_steps_of_decision_prefers_the_chosen_option() -> None:

@@ -40,9 +40,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.core.suite_products import ProductId
 from app.services.investigation_packs import classify_subject, site_of
 
 logger = logging.getLogger(__name__)
+
+#: The product whose integration a run reads and records through; also the kind of its source.
+PRODUCT: ProductId = "opencti"
 
 #: Most observables one draft carries: a run's own findings, bounded.
 MAX_DRAFT_OBSERVABLES = 120
@@ -141,7 +145,7 @@ def _vouched_sites(seed: str, found: Sequence[Any]) -> set[str]:
         ref = _ref(step)
         if ref.get("kind") == "site_fingerprint" and _fingerprint_signals(step):
             sites.add(_site_key(str(ref.get("subject") or seed)))
-        elif ref.get("kind") == "opencti":
+        elif ref.get("kind") == PRODUCT:
             for item in _evidence(step):
                 label = str(item.get("label") or "")
                 if label.endswith(KNOWN_LABEL_SUFFIX):

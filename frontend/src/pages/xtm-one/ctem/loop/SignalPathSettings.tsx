@@ -39,6 +39,7 @@ import {
   type CtemWebhookSource,
   useCtemPlatformSources,
   useCtemWebhookSources,
+  useSetCtemSourceUse,
   useUpdateCtemWebhookSource,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
@@ -65,6 +66,7 @@ import {
   sourceKey,
   sourceStateIcon,
   noDeliveryYet,
+  webhookIncomplete,
   connectHref,
   connectNeedsAdmin,
   profilePassField,
@@ -107,11 +109,13 @@ function stateLabel(state: SourceState): string {
   return sourceStateIcon(state)?.label ?? "Not connected";
 }
 
-/** A webhook listener that reads On with no verified delivery yet says so (#2736): "On, no delivery yet". @i18n-keys */
-const DELIVERY_LABEL = { none_yet: "On, no delivery yet" } as const;
+/** What a webhook listener that reads On still lacks: a first verified delivery (#2736), or the event it reads (#6860). @i18n-keys */
+const DELIVERY_LABEL = { none_yet: "On, no delivery yet", incomplete: "Webhook incomplete" } as const;
 
 function rowStateLabel(row: { state: SourceState; source: CtemSignalPathSource }): string {
-  return row.state === "bound" && noDeliveryYet(row.source) ? DELIVERY_LABEL.none_yet : stateLabel(row.state);
+  if (row.state !== "bound") return stateLabel(row.state);
+  if (noDeliveryYet(row.source)) return DELIVERY_LABEL.none_yet;
+  return webhookIncomplete(row.source) ? DELIVERY_LABEL.incomplete : stateLabel(row.state);
 }
 
 function toggleSet(prev: ReadonlySet<string>, key: string): ReadonlySet<string> {
@@ -148,7 +152,11 @@ function useReasonLines(row: SourceTableRow, platformSources: readonly CtemPlatf
 /** The status of a row: the one state word of the path list (A4), with its reasons in its tooltip, one line each. */
 function SourceStatus({ row, platformSources }: { row: SourceTableRow; platformSources: readonly CtemPlatformSource[] }) {
   const { t_i18n } = useFormatter();
-  const icon = sourceStateIcon(row.state);
+  // A webhook that leaves out the event is a warning, never the green check of a source that works (#6860).
+  const icon =
+    rowStateLabel(row) === DELIVERY_LABEL.incomplete
+      ? ({ icon: "triangle-alert", className: "text-feedback-warning-primary" } as const)
+      : sourceStateIcon(row.state);
   const lines = useReasonLines(row, platformSources);
   // A one-word status wraps rather than being cut (UX round 1 on #2653, B3).
   const word = (
@@ -223,6 +231,22 @@ export function SignalPathSettings({
     );
   };
 
+  const sourceUse = useSetCtemSourceUse();
+  const onUse = (key: string, use: boolean) => {
+    if (!isAdmin) return;
+    sourceUse.mutate(
+      { trigger_path: path.id, source_key: key, used: use },
+      {
+        // Success is the state read back, never the write alone (#6987).
+        onSuccess: ({ used }) =>
+          used === use
+            ? toast({ title: use ? t_i18n("Source used on this path") : t_i18n("Source taken off this path"), variant: "success" })
+            : toast({ title: t_i18n("The source was not changed on this path"), variant: "error" }),
+        onError: (err) => toast({ title: t_i18n("The source was not changed on this path"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+
   const toggleHook = (id: string, enabled: boolean) =>
     updateHook.mutate(
       { id, enabled },
@@ -247,6 +271,7 @@ export function SignalPathSettings({
   }));
   // The header's summary (#2822): how many sources wait for their webhook and how many are not connected.
   const waitingCount = rows.filter((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source))).length;
+  const incompleteCount = rows.filter((r) => r.state === "bound" && !noDeliveryYet(r.source) && webhookIncomplete(r.source)).length;
   // #3040: counted per integration: a source with no integration counts one, and every integration of a source that is
   // not connected counts one more (a source fed by four integrations, one of them disconnected, reads "1 not connected").
   const notConnectedCount =
@@ -258,9 +283,12 @@ export function SignalPathSettings({
     ...(waitingCount
       ? [t_i18n("{count, plural, one {# source waiting for its webhook} other {# sources waiting for their webhook}}", { count: waitingCount })]
       : []),
+    ...(incompleteCount
+      ? [t_i18n("{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}", { count: incompleteCount })]
+      : []),
     ...(notConnectedCount ? [t_i18n("{count, plural, one {# not connected} other {# not connected}}", { count: notConnectedCount })] : []),
   ];
-  const firstToFix = rows.find((r) => r.state === "waiting" || (r.state === "bound" && noDeliveryYet(r.source)));
+  const firstToFix = rows.find((r) => r.state === "waiting" || (r.state === "bound" && (noDeliveryYet(r.source) || webhookIncomplete(r.source))));
   const columns: DataTableColumn<SourceTableRow>[] = [
     {
       key: "name",
@@ -532,8 +560,9 @@ export function SignalPathSettings({
                       labels={labels}
                       profile={profile}
                       isAdmin={isAdmin}
-                      saving={save.isPending}
+                      saving={save.isPending || sourceUse.isPending}
                       onSave={onSave}
+                      onUse={onUse}
                       platformSources={platformSources}
                       onEnable={setEnabling}
                       // A path chip opens that path with the same source's row opened (#2784).

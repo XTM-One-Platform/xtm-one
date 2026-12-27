@@ -35,6 +35,7 @@ from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.core.database import async_session, release_db_connection_before_loop
 from app.core.redis import redis_client
+from app.core.suite_products import PRODUCT_IDS
 from app.core.utils import format_exception_message, is_valid_uuid
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
@@ -49,6 +50,7 @@ from app.services.ctem_verticals import (
     CTEM_STAGE_AGENT_SLUGS,
     CTEM_VERTICALS,
     STAGE_FACTS,
+    STAGE_PRODUCTS,
     normalize_vertical,
 )
 from app.services.readable_ids import id_tokens, prose_damage, scrub_prose
@@ -57,7 +59,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_PRODUCTS = ("opencti", "openaev")
+#: The products a stage of the loop reads (``ctem_verticals.STAGE_PRODUCTS``), whatever the vertical. Also what a
+#: briefing's ``coverage`` names, as the run's auth failures name them.
+_POSTURE_PRODUCTS: tuple[str, ...] = tuple(
+    product
+    for product in PRODUCT_IDS
+    if any(
+        product in read for stages in STAGE_PRODUCTS.values() for parts in stages.values() for read in parts.values()
+    )
+)
 
 # Posture cache (stale-while-revalidate): a cached payload is served fresh within
 # the SOFT window; past it the cached copy is STILL served instantly while a
@@ -372,10 +382,12 @@ async def _build_posture_payload(
 
     now = datetime.now(UTC)
     products: dict[str, Any] = {}
-    for provider in _PRODUCTS:
+    for provider in PRODUCT_IDS:
         reg = reg_by_provider.get(provider)
+        read_for_posture = provider in _POSTURE_PRODUCTS
         products[provider] = {
-            "present": provider in present,
+            # A product no stage reads is present once it is registered.
+            "present": provider in present if read_for_posture else reg is not None,
             "url": reg.platform_url if reg else None,
             "title": reg.platform_title if reg else None,
             "version": reg.platform_version if reg else None,
@@ -386,21 +398,9 @@ async def _build_posture_payload(
             "healthy": reg.is_healthy(now) if reg else False,
             "last_sync": None,
         }
-    # OpenCRQ does not feed CTEM posture facts yet (no stage collectors), so
-    # "present" is registration-driven: a registered instance is live (url /
-    # version / health surfaced like the other products) and only an
-    # unregistered slot keeps the "coming soon" placeholder.
-    grc_reg = reg_by_provider.get("opencrq")
-    products["opencrq"] = {
-        "present": grc_reg is not None,
-        "url": grc_reg.platform_url if grc_reg else None,
-        "title": grc_reg.platform_title if grc_reg else None,
-        "version": grc_reg.platform_version if grc_reg else None,
-        "healthy": grc_reg.is_healthy(now) if grc_reg else False,
-        "last_sync": None,
-        # OpenCRQ is generally available: never a coming-soon module (#5185).
-        "coming_soon": False,
-    }
+        if not read_for_posture:
+            # Generally available: never a coming-soon module (#5185).
+            products[provider]["coming_soon"] = False
 
     blind_spots = [
         {"stage": s["key"], "label": s["label"], "missing_products": s["missing_products"]}
@@ -1723,10 +1723,6 @@ def _run_degraded_unassessed(run: Any, parsed: dict[str, Any]) -> bool:
     return str(parsed.get("score_read") or "").strip().lower() == "unknown"
 
 
-#: The products a briefing's ``coverage`` names, as the run's auth failures name them.
-_BRIEFING_PRODUCTS = ("opencti", "openaev")
-
-
 def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
     """Mark a product partially covered when the run hit a 401 / 403 on it (#5962).
 
@@ -1748,7 +1744,7 @@ def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(failure, dict):
             continue
         product = str(failure.get("integration") or "").lower()
-        if product not in _BRIEFING_PRODUCTS or product in listed:
+        if product not in _POSTURE_PRODUCTS or product in listed:
             continue
         tools = [t for t in failure.get("tools") or [] if t] or [failure.get("first_tool") or "a read"]
         status = str(failure.get("status") or "")
@@ -1760,7 +1756,7 @@ def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
         unread.append({"product": product, "source": ", ".join(str(t) for t in tools), "reason": reason})
         listed.add(product)
     coverage["unread"] = unread
-    coverage["partial"] = sorted(p for p in listed if p in _BRIEFING_PRODUCTS)
+    coverage["partial"] = sorted(p for p in listed if p in _POSTURE_PRODUCTS)
     return parsed
 
 

@@ -28,6 +28,7 @@ from app.services import ctem_accepted_risk_fixed as risk_fixed
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases as rules
+from app.services import exposure_finding_issues as issues
 from app.services import exposure_finding_states as states
 from app.services import exposure_findings as ef
 from app.services.ctem_accepted_risk_fill import fill_cases
@@ -225,6 +226,41 @@ async def test_a_finding_several_issues_stand_behind_ends_with_the_last_one(worl
     assert (row.state, set(row.other_issues or {}) | {row.external_id}, row.ended_issues) == ("open", {"1", "2"}, None)
 
 
+async def test_an_issue_open_again_finds_its_finding_by_index(world: _World) -> None:
+    await world.case("9")
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            sa.text(
+                "INSERT INTO exposure_findings (id, organization_id, source_provider, source_kind, integration_id,"
+                " asset_key, finding_key, kind, state, identity_keys, asset_quality, external_id, ended_issues,"
+                " first_seen_at, last_seen_at, created_at, updated_at)"
+                " SELECT gen_random_uuid(), :org, 'aikido', 'listener', :integration, 'repo-' || d,"
+                " 'CVE-2026-' || (10000 + f), 'vulnerability', 'open', '[]', 'weak', d || ':a:' || f,"
+                " CASE WHEN f = 1 THEN jsonb_build_object(d || ':b:' || f, 'ignored') END,"
+                " :now, :now, :now, :now FROM generate_series(1, 1000) AS d, generate_series(1, 40) AS f"
+            ),
+            {"org": world.org, "integration": MINE, "now": NOW},
+        )
+    async with world.engine.connect() as conn:
+        await (await conn.execution_options(isolation_level="AUTOCOMMIT")).execute(sa.text("ANALYZE exposure_findings"))
+    sent: list[tuple[str, Any]] = []
+
+    def seen(_conn: Any, _cursor: Any, statement: str, parameters: Any, _context: Any, _many: bool) -> None:
+        if statement.startswith("SELECT") and "ended_issues ?" in statement:
+            sent.append((statement, parameters))
+
+    sa.event.listen(world.engine.sync_engine, "before_cursor_execute", seen)
+    async with world.sessions() as session:
+        count = await issues.reopen_issues(
+            session, organization_id=world.org, provider="aikido", issue_id="5:b:1", integration_id=MINE, now=NOW
+        )
+        assert count == 1
+        [(statement, parameters)] = sent
+        conn = await session.connection()
+        plan = "\n".join(r[0] for r in (await conn.exec_driver_sql(f"EXPLAIN {statement}", parameters)).all())
+    assert "Seq Scan" not in plan and "ix_exposure_findings_ended_issues" in plan, plan
+
+
 async def test_a_case_with_an_ignored_finding_is_never_resolved_as_fixed(world: _World) -> None:
     await world.case("1", "2")
     await world.finding("1")
@@ -325,6 +361,8 @@ async def test_the_migration_lets_a_finding_end_unfixed_and_goes_back(world: _Wo
             await conn.run_sync(run, step)
         async with world.engine.connect() as conn:
             assert (await conn.execute(kept)).scalar_one() == expected, step
+            indexes = await conn.run_sync(lambda c: {i["name"] for i in sa.inspect(c).get_indexes("exposure_findings")})
+            assert ("ix_exposure_findings_ended_issues" in indexes) is (step == "upgrade"), step
     await world.check({"1": "open"})
     await world.check({"1": "deleted"})
     assert await world.state() == "deleted"

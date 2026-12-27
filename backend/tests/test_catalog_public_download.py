@@ -37,9 +37,10 @@ from app.models.agent_copy import (
     PUBLIC_DOWNLOAD_ENTRY_FIELDS,
     REDACTED_MCP_SERVER_ID,
     REDACTED_RUNNER_ID,
-    TRIGGER_CONFIG_INTERNAL_ID_KEYS,
     TRIGGER_CONFIG_PORTABLE_KEYS,
     strip_internal_ids_for_public_download,
+    strip_trigger_config_internal_ids,
+    trigger_config_internal_id_keys,
 )
 from app.models.agent_skill import AgentSkill
 from app.models.assignment import Assignment
@@ -327,7 +328,7 @@ async def test_a_public_download_carries_no_id_of_the_publishers_rows():
     trigger = assignment["trigger_config"]
     # The integration a trigger polls and the queue a work-item inbox drains
     # are the publisher's rows; the webhook secret is a live credential.
-    for key in (*TRIGGER_CONFIG_INTERNAL_ID_KEYS, "webhook_secret"):
+    for key in (*trigger_config_internal_id_keys(), "webhook_secret"):
         assert key not in trigger, key
     assert trigger["provider"] == "github" and trigger["event"] == "new_issue"
     assert trigger["filter"] == {"scope": {"github_repository": ["org/repo"]}}
@@ -603,9 +604,23 @@ def test_every_trigger_config_key_the_frontend_writes_is_classified():
     match = re.search(r"export interface TriggerConfig \{(.*?)\n\}", source, re.S)
     assert match, "TriggerConfig moved - point this test at it"
     keys = set(re.findall(r"^  (\w+)\??:", match.group(1), re.M))
-    classified = set(TRIGGER_CONFIG_PORTABLE_KEYS) | set(TRIGGER_CONFIG_INTERNAL_ID_KEYS) | {"webhook_secret"}
+    classified = set(TRIGGER_CONFIG_PORTABLE_KEYS) | trigger_config_internal_id_keys() | {"webhook_secret"}
     assert keys, "no TriggerConfig key parsed"
     assert keys - classified == set(), f"unclassified trigger_config key(s): {sorted(keys - classified)}"
+
+
+def test_no_provisioning_state_follows_a_copy() -> None:
+    """The ids a trigger provisioner wrote belong to the publisher's assignment, whatever the provider."""
+    provisioned = {
+        "opencti_provisioning": {"trigger_id": "t"},
+        "openaev_provisioning": {"notifier_id": "n"},
+        "jira_webhook": {"webhook_ids": [1]},
+        # Its endpoint id and signing secret travelled with a copy before #6761.
+        "wordsmith_webhook": {"endpoint_id": "e"},
+    }
+    config = {"provider": "opencti", "event": "new_report", "provision": {"fleet": "f"}}
+    assert set(provisioned) < trigger_config_internal_id_keys()
+    assert strip_trigger_config_internal_ids({**config, **provisioned}) == config
 
 
 # --- The download stays importable (no breaking change) ----------------------

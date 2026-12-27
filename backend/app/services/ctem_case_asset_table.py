@@ -143,6 +143,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "_builds": [],
         "_by_build": False,
         "_closed_on": [],
+        # #6858: the readings that are only the version of a finding its source closed; dropped before it is served.
+        "_closed_readings": [],
         # #6721: every product of the case was read on the device at this time or later; ``None``: not known.
         "_read_since": None,
         # #6721: the Windows build lines of a "Fix unknown" row the case holds no fix for (``10.0.26300``).
@@ -457,6 +459,9 @@ def _with_source(
         row["_closed_on"].append(version)
     if row["_builds"] and _names_system(finding):
         version = None  # #6721: a device runs one system, the build the inventory reads
+    from_source = not finding.get("inventory_version")
+    if from_source and entry["state"] in UNFIXED_STATES:
+        version = None  # #6858: a finding its source dropped no longer says what the device runs
     if version:
         label = f"{product} {version}" if product and not version.startswith(product) else version
         if (
@@ -466,6 +471,8 @@ def _with_source(
         ):
             row["running_versions"].append(label)
             row["_readings"].append((label, version, _case_product_of(finding, products, package=package)))
+            if from_source and entry["state"] == "fixed":
+                row["_closed_readings"].append(label)
     # A source's fix is shown only when it is a version of this product (never a KB of another update).
     if not row["fixed_version"] and entry["fixed_version"] and _is_version(entry["fixed_version"]):
         row["fixed_version"] = entry["fixed_version"]
@@ -1873,6 +1880,11 @@ def fold(
         # (an open finding's installed version), is compared with that product's fix. #6694: the version is the one
         # the source gave, never the displayed label.
         by_source = key not in inventory_read
+        closed_readings = row.pop("_closed_readings")
+        if by_source and row["sources"] and all(s["state"] in UNFIXED_STATES for s in row["sources"]):
+            # #6858: beside a finding its source dropped, the version of one it closed is no reading of today either.
+            row["_readings"] = [r for r in row["_readings"] if r[0] not in closed_readings]
+            row["running_versions"] = [label for label, _v, _of in row["_readings"]]
         readings = row.pop("_readings") if by_source else [(v, v, None) for v in row["running_versions"]]
         row.pop("_readings", None)
         if per_product and not by_source and row["version_status"] == "below_fixed" and len(readings) > 1:

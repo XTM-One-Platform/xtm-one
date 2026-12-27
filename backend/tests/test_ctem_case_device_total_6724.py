@@ -239,20 +239,27 @@ def test_a_closed_case_never_says_it_will_close(member: dict[str, Any], left: in
     assert (still_open["closed"], still_open["case_left"]) == (False, 0)
 
 
+#: What the finding a source dropped says of versions: nothing, or the one it was found on and its fix.
+ON_FINDING = [{"installed_version": None}, {"installed_version": "24.16.0", "fixed_version": FIX}]
+
+
 @pytest.mark.parametrize("ended", ["ignored", "deleted"])
 @pytest.mark.parametrize("kind", [None, "restore_control"])
+@pytest.mark.parametrize("said_on", ON_FINDING)
 def test_a_closed_case_leaves_nothing_to_act_on_where_its_source_dropped_the_finding(
-    ended: str, kind: str | None
+    ended: str, kind: str | None, said_on: dict[str, Any]
 ) -> None:
     """#6858: the source dropped the finding and the case closed on it: said as it is, never as work left nor a fix."""
 
     def fold(*assets: dict[str, Any], **over: Any) -> dict[str, Any]:
-        dropped = _finding("d-1", state=ended, installed_version=None)
+        dropped = _finding("d-1", state=ended, **said_on)
         return _fold(*assets, findings=[dropped], remediation_kind=kind, **over)
 
     said = "The source ignored or deleted the finding on 1 device: nothing proves it fixed there."
     out = fold(case_state="resolved")
-    assert [r["state"] for r in out["rows"]] == ["no_data"] and _sizes(out) == (1, 0, 0, 0)
+    row = out["rows"][0]
+    assert (row["state"], row["state_reason"]) == ("no_data", f"defender {ended} the finding, no fix is proven")
+    assert row["running_versions"] == [] and _sizes(out) == (1, 0, 0, 0)
     assert (out["closing"]["case_left"], out["closing"]["case_dropped"]) == (0, 1)
     assert out["closing"]["text"] == f"The case is closed. {said}"
     assert consistency.table_contradictions(out, remediation_kind=kind) == ([], {})
@@ -263,12 +270,40 @@ def test_a_closed_case_leaves_nothing_to_act_on_where_its_source_dropped_the_fin
     assert _sizes(still_open) == (1, 1, 0, 0) and still_open["closing"]["case_dropped"] == 0
 
 
-def test_a_closed_case_tells_what_is_left_from_what_its_source_dropped() -> None:
+@pytest.mark.parametrize("ended", ["ignored", "deleted"])
+def test_a_dropped_finding_never_hides_what_the_inventory_or_an_open_finding_reads(ended: str) -> None:
+    """#6858: only the dropped finding stops counting: every other reading of the device keeps its word."""
+    dropped = _finding("d-1", state=ended, fixed_version=FIX)
+    read = _fold(_asset("d-1", **BELOW), findings=[dropped], case_state="resolved")
+    assert read["rows"][0]["state"] == "exposed" and _sizes(read)[:2] == (1, 1)
+    assert read["closing"]["case_dropped"] == 0
+    on_fix = _fold(_asset("d-1", **FIXED), findings=[dropped])["rows"][0]
+    assert (on_fix["state"], on_fix["running_versions"]) == ("fixed", [f"Node.js {FIX}"])
+    still = _finding("d-1", id=str(uuid.uuid4()), source_provider="tenable")
+    assert _fold(findings=[dropped, still])["rows"][0]["state"] == "exposed"
+    # What the inventory reads on the current record of a replaced one (#6688) is a reading of today.
+    current = _fold(findings=[{**dropped, "inventory_version": True}])["rows"][0]
+    assert current["state"] == "exposed" and current["running_versions"] == ["Node.js 24.16.0"]
+
+
+@pytest.mark.parametrize("ended", ["ignored", "deleted"])
+@pytest.mark.parametrize("dropped_first", [True, False])
+def test_a_fixed_finding_beside_a_dropped_one_is_no_reading_below_the_fix(ended: str, dropped_first: bool) -> None:
+    """#6858: one source, two findings on a device: the version the closed one was found on is not run today."""
+    closed = _finding("d-1", id=str(uuid.uuid4()), state="fixed", fixed_version=FIX, fixed_at=LATE)
+    dropped = _finding("d-1", state=ended, installed_version="24.17.0", fixed_version=FIX)
+    row = _fold(findings=[dropped, closed] if dropped_first else [closed, dropped])["rows"][0]
+    assert (row["state"], row["state_reason"]) == ("no_data", f"defender {ended} the finding, no fix is proven")
+    assert _fold(findings=[closed])["rows"][0]["state"] == "fixed"
+
+
+@pytest.mark.parametrize("said_on", ON_FINDING)
+def test_a_closed_case_tells_what_is_left_from_what_its_source_dropped(said_on: dict[str, Any]) -> None:
     member = _asset("d-1")
     out = _fold(
         member,
         _asset("m-1", **BELOW),
-        findings=[_finding("d-1", state="ignored", installed_version=None)],
+        findings=[_finding("d-1", state="ignored", **said_on)],
         case_state="resolved",
     )
     assert _sizes(out)[:2] == (2, 1)

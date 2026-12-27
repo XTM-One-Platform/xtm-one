@@ -2476,6 +2476,8 @@ def end_trace(
     The ``usage`` argument is preserved for callers that want to attach
     an aggregate token total onto the root span's metadata (Langfuse will
     sum the child generations' tokens automatically), on an error end too.
+    Without it the durable trace takes the usage of the model calls it holds
+    (``tracing.span_usage``), so a cut run is never stored at cost 0.
     """
     if not ctx:
         return
@@ -2606,6 +2608,21 @@ def end_trace(
         normalized_usage = _normalize_usage(usage) if usage else None
         token_usage = _normalize_usage(_without_usage_details(usage)) if usage else None
         priced_parts = usage_parts(usage) if usage else None
+        # An end given no usage (an error, a cancel, the process's stop) reads
+        # it off the calls the trace holds, whichever exit it came from.
+        calls_usage = None
+        if not usage:
+            from app.services.tracing.span_usage import COST_BASIS_KEY, usage_from_generations
+
+            with contextlib.suppress(Exception):
+                calls_usage = usage_from_generations(ctx.get("local_spans") or [])
+        if calls_usage is not None:
+            normalized_usage = calls_usage.usage_details
+            token_usage = {
+                "input": calls_usage.input_tokens,
+                "output": calls_usage.output_tokens,
+                "total": calls_usage.total_tokens,
+            }
         local_output = _to_jsonable(output)
         # ``llm_traces.error_message`` is a Text column: keep the whole failure
         # text.  Error bodies are exactly what a post-incident audit reads, and
@@ -2662,6 +2679,9 @@ def end_trace(
             from app.services.tracing import turn_stages
 
             trace_metadata["rollup"].update(turn_stages.rollup_fields(ctx))
+
+        if calls_usage is not None:
+            trace_metadata[COST_BASIS_KEY] = calls_usage.cost_basis()
 
         trace_data = TraceData(
             id=ctx.get("local_trace_id") or uuid.uuid4(),

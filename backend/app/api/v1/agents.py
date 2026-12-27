@@ -3593,9 +3593,9 @@ async def copy_agent_for_user(
     Answers the copy, the number of assignments copied and the bindings left
     out per kind. The caller holds the provider config lock (shared).
     """
-    from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
     from app.services.builtin_tools.traces import agents_whose_traces_user_may_read
     from app.services.llm_provider_deletion import provider_reference_problem
+    from app.services.trigger_provisioning import provisioning_state_keys
 
     # A pin to a config that no longer exists, or that the copier may not use,
     # is not copied: the copy keeps the model, which the router
@@ -3731,11 +3731,12 @@ async def copy_agent_for_user(
         )
         if lost_trigger_integration:
             dropped["assignment_trigger_integration"] = dropped.get("assignment_trigger_integration", 0) + 1
-        # The ids of the OpenCTI / OpenAEV triggers the SOURCE's provisioning
-        # created belong to the source: a copy carrying them would remove or
-        # reuse them at its first provisioning tick (#9174).
+        # The ids of what the SOURCE's trigger provisioning created belong to
+        # the source: a copy carrying them would remove or reuse them at its
+        # first provisioning tick (#9174).
         if isinstance(new_wf.trigger_config, dict):
-            new_wf.trigger_config = {k: v for k, v in new_wf.trigger_config.items() if k not in PROVISIONING_STATE_KEYS}
+            state_keys = provisioning_state_keys()
+            new_wf.trigger_config = {k: v for k, v in new_wf.trigger_config.items() if k not in state_keys}
         # Explain the "Paused" badge the copy is born with: without a
         # stamp the duplicate is indistinguishable from an automation somebody
         # switched off, which is exactly the confusion this feature removes.

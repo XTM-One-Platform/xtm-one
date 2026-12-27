@@ -32,6 +32,7 @@ import { GENERIC_NOTICE_PREFIX, useNoticeDismissals } from "../notice-dismissal"
 import { useConfirmPathsOff } from "./ConfirmPathsOffDialog";
 import { SourceWebhookSetup, needsWebhookSetup } from "./SourceWebhookSetup";
 import { GitHubWebhookTargets } from "./GitHubWebhookTargets";
+import { SourceWebhookEvents } from "./SourceWebhookEvents";
 import { EvidenceHealthRunAsRow } from "./EvidenceHealthRunAsRow";
 import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
@@ -50,7 +51,7 @@ import {
   sourceKey,
   sourceReturnPath,
   sourceState,
-  withExclusion,
+  webhookIncomplete,
   withIntegrationUse,
 } from "./signal-sources";
 
@@ -155,6 +156,12 @@ function SourceIntegrationRows({
               </span>
             </span>
           )}
+          {/* What it does not send or could not read for this source (#6860), whatever else it delivers. */}
+          {i.used && state !== "disconnected" && (
+            <div className="col-span-4 empty:hidden">
+              <SourceWebhookEvents source={source} integration={i} isAdmin={isAdmin} />
+            </div>
+          )}
           {/* Its one next step, on its own row, full width (#2822): never a status alone. */}
           {needsWebhookSetup(i) && (
             <div className="col-span-4">
@@ -165,7 +172,7 @@ function SourceIntegrationRows({
               after the first delivery (#2962). */}
           {isAdmin && source.provider === "github" && i.id !== "oauth_default" && state !== "disconnected" && (
             <div className="col-span-4">
-              <GitHubWebhookTargets integration={i} firstSetupOpen={needsWebhookSetup(i)} />
+              <GitHubWebhookTargets integration={i} events={source.provider_webhook_events ?? []} firstSetupOpen={needsWebhookSetup(i)} />
             </div>
           )}
           </li>
@@ -306,6 +313,7 @@ export function SourceConfig({
   isAdmin,
   saving,
   onSave,
+  onUse,
   platformSources,
   onEnable,
   onOpenPath,
@@ -318,6 +326,8 @@ export function SourceConfig({
   isAdmin: boolean;
   saving: boolean;
   onSave: (next: Partial<OrganizationProfile>, done: string) => void;
+  /** Uses this source on the path, or takes it off (#6987). */
+  onUse: (sourceKey: string, use: boolean) => void;
   platformSources: readonly CtemPlatformSource[];
   onEnable: (source: CtemPlatformSource) => void;
   /** Opens another path of the panel with this source's row opened (#2784). */
@@ -391,11 +401,6 @@ export function SourceConfig({
         t_i18n("Scheduled pass saved"),
       );
   };
-  const toggleUse = (use: boolean) =>
-    onSave(
-      { signal_sources: withExclusion(profile?.signal_sources, path.id, key, !use, source.default_on !== false) },
-      use ? t_i18n("Source used on this path") : t_i18n("Source taken off this path"),
-    );
 
   // The row's header (name, kind, state, counts) is the table's: this is the source's configuration, its opened row.
   return (
@@ -409,6 +414,8 @@ export function SourceConfig({
               ? t_i18n("It records nothing until a signed webhook from one of its integrations reaches XTM One.")
               : state === "bound" && noDeliveryYet(source)
                 ? t_i18n("On, but no delivery has reached XTM One yet.")
+                : state === "bound" && webhookIncomplete(source)
+                ? t_i18n("On, but a webhook of its integrations does not send the event it reads.")
                 : state === "bound"
                   ? t_i18n("Each delivery from its integrations is recorded as it arrives.")
                   : t_i18n("Off: no integration is used on it.")}
@@ -547,7 +554,7 @@ export function SourceConfig({
               note={feeds.length > 1 ? t_i18n("Off here, it still feeds the other paths.") : t_i18n("It feeds this path only.")}
               checked={!source.excluded}
               disabled={!isAdmin || saving}
-              onCheckedChange={toggleUse}
+              onCheckedChange={(use) => onUse(key, use)}
               testId="ctem-path-source-use"
             />
           )}

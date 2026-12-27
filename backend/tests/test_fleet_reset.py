@@ -135,7 +135,7 @@ def _patches(
                 AsyncMock(return_value=({"xtm_one": [SEEDED_INTEGRATION]}, {SEEDED_KB}, set())),
             ),
             patch.object(fleet_reset, "_agent_specs", lambda: {}),
-            patch("app.agents.seed._is_anthropic_enabled", AsyncMock(return_value=False)),
+            patch("app.agents.seed._configured_model_providers", AsyncMock(return_value=frozenset())),
             patch("sqlalchemy.orm.attributes.flag_modified", lambda *_a: None),
             patch("app.services.agent_config_versioning.versioned_agent_values", lambda _a: {}),
             patch("app.services.agent_config_versioning.record_agent_version_changes", AsyncMock()),

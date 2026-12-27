@@ -93,6 +93,7 @@ from app.services.custom_dashboards import (
     serialize_version,
     sharing_fields,
 )
+from app.services.dashboard_interop.publishing import ExportFormat
 
 #: 404 while the Dashboard Studio is off: every dashboard route is the studio's,
 #: the dashboards an agent built included (nothing of them is offered then).
@@ -857,7 +858,7 @@ async def restore_custom_dashboard_version(
 @router.get("/{dashboard_id}/export")
 async def export_custom_dashboard(
     dashboard_id: str,
-    format: Literal["opencti", "opencti-custom-view", "openaev", "xtm"] = Query(...),
+    format: ExportFormat = Query(...),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -929,7 +930,8 @@ async def share_custom_dashboard_on_hub(
     with their own Hub account (its library upload right). The resource starts
     inactive: a person makes it visible on the XTM Hub.
     """
-    from app.services.dashboard_publish import PublishError, serialize_publication, share_on_hub
+    from app.services.dashboard_interop.xtm_hub_share import share_on_hub
+    from app.services.dashboard_publish import PublishError, serialize_publication
 
     dashboard, _tier = await _load(db, user, dashboard_id)
     try:

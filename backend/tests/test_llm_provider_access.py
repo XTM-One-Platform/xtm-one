@@ -411,14 +411,14 @@ def test_an_explicit_model_tells_no_access_from_no_such_model(audiences, instanc
 def test_the_anthropic_pass_through_refuses_a_matter_of_access_as_403(audiences):
     from fastapi import HTTPException
 
-    from app.api.v1 import llm_proxy
+    from app.api.v1 import llm_proxy_messages
 
     open_openai = _cfg(provider="openai", models=("gpt-5-mini",))
     team_b = _cfg(groups=[TEAM_B])
 
     def _config(user_id, model, configs):
         session = _Session(_Rows(configs))
-        return asyncio.run(llm_proxy._get_anthropic_config(session, model, user_id=user_id))
+        return asyncio.run(llm_proxy_messages._get_anthropic_config(session, model, user_id=user_id))
 
     assert _config(BOB, "claude-sonnet-4-6", [team_b]) is team_b
     with pytest.raises(HTTPException) as reserved:
