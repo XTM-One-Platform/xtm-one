@@ -1220,9 +1220,9 @@ def patch_products(case: Any) -> list[tuple[str, str | list[str]]]:
     return [(label, fixed)] if label and fixed else []
 
 
-#: #6325: the qualifier in words an advisory writes after a product name that is the same product (``Microsoft Edge
-#: (Chromium-based)``). A group with a number says a version or an architecture.
-_WORDED_QUALIFIER = re.compile(r"\s*\([^()\d]*\)\s*$")
+#: #6325: what an advisory says a product is built on, after its name (``Microsoft Edge (Chromium-based)``): the same
+#: product. Any other closing group may say another one (``Accessibility (WordPress plugin)``).
+_WORDED_QUALIFIER = re.compile(r"\s*\([a-z][\w.]*-based\)\s*$", re.IGNORECASE)
 
 
 def plain_name(product: str) -> str:
@@ -2326,7 +2326,7 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
             words = form.split(" ")
             for start in range(1, len(words)):
                 candidates.add(" ".join(words[start:]))
-        if (family := systems.bare(product_match_key(product_key))) and systems.published_by(family, vendor_key):
+        if family := _system_of_row(vendor_key, product_key):
             candidates.update(systems.names_of(family))
         # #6720: and the name compared without its separators, marked apart from a name as written.
         candidates.update(_RESPELLED + program for program in _program_candidates(vendor_key, product_key))
@@ -2337,8 +2337,16 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
 
 
 def _is_system_row(family: str, vendor_key: str | None, product_key: str) -> bool:
-    """Whether a stored (vendor, product) is the operating system *family* under any of its names (pure, #6694)."""
-    return systems.bare(product_match_key(product_key)) == family and systems.published_by(family, vendor_key)
+    """Whether a stored (vendor, product) is the operating system *family*, a release of it included (pure, #6694)."""
+    return _system_of_row(vendor_key, product_key) == family
+
+
+@lru_cache(maxsize=65536)
+def _system_of_row(vendor_key: str | None, product_key: str) -> str | None:
+    """The family a stored (vendor, product) names under any of its names, its server edition left out (pure)."""
+    name = product_match_key(product_key)
+    said = systems.named(name) or systems.named(f"{vendor_key} {name}" if vendor_key else None)
+    return said.family if said and not said.server and systems.published_by(said.family, vendor_key) else None
 
 
 #: Marks an index entry of :func:`_row_index` as a :func:`program_key`, never a name as written.

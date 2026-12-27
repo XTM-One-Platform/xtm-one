@@ -222,8 +222,9 @@ def platform_of_software(name: str | None, version: str | None, cpe: str | None)
                 named = systems.platforms_in(parts[index], cpe_field=True)
                 if len(named) == 1:
                     return next(iter(named))
-    named = systems.platforms_in(f"{name or ''} {version or ''}")
-    return next(iter(named)) if len(named) == 1 else None
+    text = f"{name or ''} {version or ''}"
+    named = systems.platforms_in(text)
+    return next(iter(named)) if len(named) == 1 and not systems.says_shared_name(text) else None
 
 
 def fixes_by_platform(fixes: Iterable[tuple[str | None, str | None]], installed: str | None) -> dict[str, str]:

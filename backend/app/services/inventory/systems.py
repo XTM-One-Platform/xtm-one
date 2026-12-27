@@ -192,7 +192,7 @@ FAMILY_WORDS: frozenset[str] = frozenset(
     for word in (
         *system.names,
         *(system.publishers if system.publisher_family else ()),
-        *(f"{p} {n}" for p in system.publishers for n in system.names),
+        *(f"{p} {n}" for p in system.publishers for n in system.names if n not in system.shared),
     )
 ) | {"unix"}
 #: The words that open the name of a system or of one of its releases, its publisher left out.
@@ -221,6 +221,12 @@ def platforms_in(text: str | None, *, cpe_field: bool = False) -> set[str]:
     """The families a text names as whole words. A shared name counts in the target field of a CPE only."""
     low = str(text or "").strip().lower()
     return {family for pattern, family, shared in _IN_TEXT if (cpe_field or not shared) and pattern.search(low)}
+
+
+def says_shared_name(text: str | None) -> bool:
+    """Whether *text* says a name two publishers use (``iOS and iPadOS``, ``Cisco IOS``): which one is not known."""
+    low = str(text or "").strip().lower()
+    return any(shared and pattern.search(low) for pattern, _family, shared in _IN_TEXT)
 
 
 @lru_cache(maxsize=4096)

@@ -525,6 +525,12 @@ def on_a_build(version: str | None) -> bool:
     return any(_is_build(n, at) for at, n in enumerate(numbers(read_version(version)[0])))
 
 
+def says_revision(version: str | None) -> bool:
+    """Whether *version* goes on after its build: 10.0.26200.9911 does, 10.0.26200, 22H2 and 1809 do not."""
+    have = numbers(read_version(version)[0])
+    return any(_is_build(n, at) for at, n in enumerate(have[:-1]))
+
+
 def build_line(version: str | None) -> Point | None:
     """The numbers of *version* up to its build (``10.0.26200.10251`` is on 10.0.26200), ``None`` without a build."""
     have = numbers(read_version(version)[0])

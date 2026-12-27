@@ -711,10 +711,14 @@ def reference_names(product: str, ref: str) -> bool | None:
 PACKAGE_SUFFIXES: frozenset[str] = frozenset(
     {"bin", "common", "data", "dev", "devel", "doc", "docs", "lib", "libs", "runtime", "utils"}
 )
-#: The ecosystem prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``.
-PACKAGE_PREFIXES: frozenset[str] = frozenset({"lib", "perl", "py", "python2", "python3"}).union(
-    *ECOSYSTEM_TARGETS.values()
-)
+#: The ecosystem prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``. They
+#: are the names of the languages, never the registry's own (``hex``, ``npm``) unless it opens with the language's.
+PACKAGE_PREFIXES: frozenset[str] = frozenset({"lib", "perl", "py", "python2", "python3"}) | {
+    word
+    for registry, words in ECOSYSTEM_TARGETS.items()
+    for word in words
+    if word not in ECOSYSTEM_TARGETS or any(registry.startswith(w) and w != registry for w in words)
+}
 
 
 def label_names(ref: str, label: str) -> bool | None:
@@ -2031,8 +2035,13 @@ def _own_os_basis(running: Iterable[str], ref: str, flaw: FlawVersions) -> str:
         if not bounds or not all(op in {"=", "=="} for op, _ in bounds):
             return ""
         return "exact" if any(all(_satisfies(v, op, want) for op, want in bounds) for v in reported) else ""
+    # Fixes numbered by builds say nothing of a version that leaves its revision out (``22H2``, ``10.0.26200``).
+    builds = any(map(versions_of.on_a_build, (*versions_of.parts_of(fixes), *versions_of.range_ends(ranges))))
     states = {
-        versions_of.system_reading(versions_of.verdict(v, fixes, ranges=ranges, partial=partial), v) for v in reported
+        versions_of.system_reading(versions_of.verdict(v, fixes, ranges=ranges, partial=partial), v)
+        if not builds or versions_of.says_revision(v)
+        else versions_of.UNKNOWN
+        for v in reported
     }
     if versions_of.BELOW in states:
         return "below_fix"
@@ -2096,7 +2105,9 @@ def finding_version_basis(
         versions = reacher.cve_versions.get(cve)
         if versions and system and not alone:
             versions = {v for v in versions if _OS_BUILD.fullmatch(v)}
-        if versions and below_fix(versions, flaw, ref=ref):
+        if versions and (
+            _own_os_basis(versions, ref, flaw) == "below_fix" if system else below_fix(versions, flaw, ref=ref)
+        ):
             return "below_fix"
     return ""
 

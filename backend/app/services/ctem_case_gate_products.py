@@ -53,13 +53,9 @@ _BELOW_FIX = "below_fix"
 #: names the release (``release_named``) or a version nobody read (``unread``) compared nothing.
 _AFFECTED_VERSION = frozenset({_BELOW_FIX, "exact", "range"})
 
-#: How a package manager writes the version of what it packages: an epoch, a package revision (``-427.85.1``, ``-r2``)
-#: or the tag of the distribution it is built for (``+deb12u1``, ``~bpo11``, a closing ``.el9_4``). A pre-release tag
-#: (``.rc1``, ``~beta2``) is the product's own.
-_PRE_RELEASE = r"(?!(?:alpha|beta|dev|pre|rc)\d)"
-_PACKAGE_BUILD = re.compile(
-    rf"^\d+:|-r?\d|[+~]{_PRE_RELEASE}[a-z]{{2,}}\d|\.{_PRE_RELEASE}[a-z]{{2,6}}\d+(?:_\d+)*(?:\.\d+)?$"
-)
+#: How a distribution writes the version of what it packages: an epoch, a package revision (``-427.85.1``, ``-r2``) or
+#: its own tag (``.el9_4``, ``+deb12u1``). Any other tag is the product's (``12.8.1.jre8``, ``9.0.sp2``).
+_PACKAGE_BUILD = re.compile(r"^\d+:|-r?\d|(?:^|[.+~_-])(?:el|fc|amzn|azl|cm|deb|sles?|lp|oe|mga)\d")
 
 State = dict[str, Any]
 
