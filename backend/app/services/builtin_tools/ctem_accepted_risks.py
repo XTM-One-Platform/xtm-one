@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -199,13 +200,19 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
                 return NOT_FOUND
         return row
 
-    async def _whole(db: AsyncSession, entry: CtemAcceptedRisk) -> dict[str, Any]:
+    async def _whole(db: AsyncSession, entry: CtemAcceptedRisk, view: Any = None) -> dict[str, Any]:
         from app.services import ctem_accepted_risk_edit as edits
         from app.services import ctem_accepted_risk_view as views
         from app.services import ctem_accepted_risks as ledger
 
         rows, _ = await views.read_rows(
-            db, entry.organization_id, entry.vertical, now=datetime.now(UTC), sees=lambda _rows: True, only=entry.id
+            db,
+            entry.organization_id,
+            entry.vertical,
+            now=datetime.now(UTC),
+            sees=lambda _rows: True,
+            only=entry.id,
+            view=view,
         )
         detail = views.detail_of(entry, rows[0], await views.names_in(db, entry))
         items = [ledger.item_of(raw) for raw in entry.covers or []]
@@ -277,6 +284,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
                 vertical,
                 now=now,
                 sees=lambda members: bool(view_of.visible_members(members, view)),
+                view=view,
             )
             size = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
             start = max(0, int(offset or 0))
@@ -294,8 +302,16 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
 
     async def _get(accepted_risk_id: str = "") -> str:
         async def read(db: AsyncSession) -> Any:
+            from app.services import ctem_cases_view as view_of
+
             entry = await _found(db, accepted_risk_id)
-            return entry if isinstance(entry, str) else await _whole(db, entry)
+            if isinstance(entry, str):
+                return entry
+            # As the page reads it: whether a flaw is known exploited, and what is still reported.
+            view = None
+            with suppress(view_of.ViewRebuildingError):
+                view = await view_of.viewer_view(db, str(scope), entry.vertical, stale_ok=True)
+            return await _whole(db, entry, view)
 
         return await _guarded(read, "read")
 

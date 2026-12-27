@@ -118,6 +118,12 @@ def says_no_reason(reason: object) -> bool:
     return text.startswith(before) and text.endswith(after)
 
 
+def corrected_reason(note: object) -> str:
+    """The reason :data:`REASON_CORRECTED_NOTE` gave back, ``""`` when *note* is another one (pure)."""
+    text = str(note or "")
+    return text.removeprefix(CORRECTED_HEAD) if text.startswith(CORRECTED_HEAD) else ""
+
+
 _ANSWERED_ACCEPT = re.compile(r"set by (.+) on behalf of \S+, decision ([0-9a-f-]{36})")
 
 
@@ -201,6 +207,8 @@ ACCEPT_NEEDS_REASON = "accepting the risk needs a reason"
 REASON_CORRECTED_NOTE = (
     "Accepted reason corrected: the card's proposed reason replaces the option text recorded at the accept. {reason}"
 )
+#: How that note starts, before the reason itself.
+CORRECTED_HEAD = REASON_CORRECTED_NOTE.partition("{reason}")[0]
 ACCEPT_NEEDS_DATE = "accepting the risk needs a review date (the day the case returns to New)"
 ACCEPT_NEEDS_PERSON = "only a person accepts risk"
 #: The refusals of an accept-risk card at filing (#6752, :func:`accept_card_problem`).
@@ -1639,9 +1647,12 @@ async def _correct_accepted_reason(db: AsyncSession, case: Any, gate_events: lis
     accepted. Only on a case in ``accepted_risk`` whose newest answer of that gate names a person and an
     option, whose ``accepted_reason`` still equals that option's effect or label, and whose decision card
     proposes a reason (:func:`proposed_reason`): the reason is rewritten and a ``note`` event says so.
-    Idempotent: once rewritten the reason no longer equals the effect or the label.
+    Idempotent: once rewritten the reason no longer equals the effect or the label. The entry of the case in the
+    accepted-risk ledger follows (#6840), unless its reason is another one by now.
     """
+    from app.models.ctem_accepted_risk import REASON_CARD
     from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_accepted_risks as ledger
     from app.services import ctem_cases as rules
     from app.services.ctem_gate_order import waited_item_keys
 
@@ -1680,6 +1691,11 @@ async def _correct_accepted_reason(db: AsyncSession, case: Any, gate_events: lis
             at=now,
         )
     )
+    entry = await ledger.entry_of_case(db, case.id)
+    if entry is not None and " ".join(entry.reason.split()) == current:
+        ledger.amend(
+            db, entry, actor=rules.SYSTEM_ACTOR, at=now, reason=case.accepted_reason, reason_source=REASON_CARD
+        )
     return True
 
 
