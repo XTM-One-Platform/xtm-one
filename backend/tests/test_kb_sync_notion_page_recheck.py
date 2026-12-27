@@ -6,8 +6,8 @@ from the skip list, so a page restored in Notion could only recover via a
 manual force re-sync.
 
 Now every ``_NOTION_PAGE_RECHECK_EVERY``-th run with a non-empty skip list
-bypasses the quarantine (``_is_notion_page_recheck_run``), and
-``_handle_notion_stale_pages(rechecked=True)`` removes recovered pages from
+bypasses the quarantine (``is_recheck_run``), and
+``track_missing_pages(rechecked=True)`` removes recovered pages from
 the skip list while keeping still-404 pages quarantined.
 """
 
@@ -15,14 +15,14 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services.kb_sync_scheduler import (
+from app.services.kb_source_notion_pages import (
     _NOTION_CFG_NOT_FOUND_COUNTS,
     _NOTION_CFG_PAGE_RECHECK_COUNTER,
     _NOTION_CFG_SKIPPED_PAGE_IDS,
     _NOTION_PAGE_RECHECK_EVERY,
-    _handle_notion_stale_pages,
-    _is_notion_page_recheck_run,
-    _reset_notion_stale_page_config,
+    is_recheck_run,
+    reset_missing_pages,
+    track_missing_pages,
 )
 
 _PAGE_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -34,19 +34,19 @@ def _make_source(config: dict) -> SimpleNamespace:
 
 
 # ---------------------------------------------------------------------------
-# _is_notion_page_recheck_run
+# is_recheck_run
 # ---------------------------------------------------------------------------
 
 
 def test_recheck_predicate_false_without_skip_list():
-    assert _is_notion_page_recheck_run({}) is False
-    assert _is_notion_page_recheck_run({_NOTION_CFG_SKIPPED_PAGE_IDS: []}) is False
+    assert is_recheck_run({}) is False
+    assert is_recheck_run({_NOTION_CFG_SKIPPED_PAGE_IDS: []}) is False
 
 
 def test_recheck_predicate_false_on_fresh_quarantine():
     """Counter absent (fresh quarantine) -> not a recheck run."""
     config = {_NOTION_CFG_SKIPPED_PAGE_IDS: [_PAGE_A]}
-    assert _is_notion_page_recheck_run(config) is False
+    assert is_recheck_run(config) is False
 
 
 def test_recheck_predicate_true_when_counter_at_boundary():
@@ -54,7 +54,7 @@ def test_recheck_predicate_true_when_counter_at_boundary():
         _NOTION_CFG_SKIPPED_PAGE_IDS: [_PAGE_A],
         _NOTION_CFG_PAGE_RECHECK_COUNTER: _NOTION_PAGE_RECHECK_EVERY - 1,
     }
-    assert _is_notion_page_recheck_run(config) is True
+    assert is_recheck_run(config) is True
 
 
 def test_recheck_predicate_tolerates_corrupt_counter():
@@ -64,14 +64,14 @@ def test_recheck_predicate_tolerates_corrupt_counter():
             _NOTION_CFG_SKIPPED_PAGE_IDS: [_PAGE_A],
             _NOTION_CFG_PAGE_RECHECK_COUNTER: corrupt,
         }
-        assert _is_notion_page_recheck_run(config) is False
+        assert is_recheck_run(config) is False
 
 
 def test_recheck_predicate_ignores_corrupt_skip_list():
     config = {_NOTION_CFG_SKIPPED_PAGE_IDS: "corrupt"}
-    assert _is_notion_page_recheck_run(config) is False
+    assert is_recheck_run(config) is False
     config = {_NOTION_CFG_SKIPPED_PAGE_IDS: [123, None]}
-    assert _is_notion_page_recheck_run(config) is False
+    assert is_recheck_run(config) is False
 
 
 def test_recheck_cadence_over_successive_runs():
@@ -80,18 +80,18 @@ def test_recheck_cadence_over_successive_runs():
     config = {_NOTION_CFG_SKIPPED_PAGE_IDS: [_PAGE_A]}
     recheck_runs = []
     for run in range(2 * _NOTION_PAGE_RECHECK_EVERY):
-        if _is_notion_page_recheck_run(config):
+        if is_recheck_run(config):
             recheck_runs.append(run)
-        # Mirror the counter advancement _handle_notion_stale_pages performs
+        # Mirror the counter advancement track_missing_pages performs
         # (page still 404s, stays quarantined).
         source = _make_source(dict(config))
-        _handle_notion_stale_pages(
+        track_missing_pages(
             source,
             [_PAGE_A],
             base_config=config,
             kb_id="kb",
             source_id="src",
-            rechecked=_is_notion_page_recheck_run(config),
+            rechecked=is_recheck_run(config),
         )
         config = source.config
     assert len(recheck_runs) == 2, (
@@ -100,7 +100,7 @@ def test_recheck_cadence_over_successive_runs():
 
 
 # ---------------------------------------------------------------------------
-# _handle_notion_stale_pages — rechecked runs
+# track_missing_pages — rechecked runs
 # ---------------------------------------------------------------------------
 
 
@@ -113,7 +113,7 @@ def test_recheck_removes_recovered_page_from_quarantine():
     source = _make_source(dict(config))
 
     # Page A still 404s; page B recovered.
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [_PAGE_A],
         base_config=config,
@@ -136,7 +136,7 @@ def test_recheck_removes_all_pages_and_drops_tracking_keys():
     }
     source = _make_source(dict(config))
 
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [],
         base_config=config,
@@ -159,7 +159,7 @@ def test_non_recheck_run_never_unquarantines():
     }
     source = _make_source(dict(config))
 
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [],
         base_config=config,
@@ -179,7 +179,7 @@ def test_counter_advances_on_quarantined_runs():
     }
     source = _make_source(dict(config))
 
-    _handle_notion_stale_pages(source, [], base_config=config, kb_id="kb", source_id="src")
+    track_missing_pages(source, [], base_config=config, kb_id="kb", source_id="src")
 
     assert source.config[_NOTION_CFG_PAGE_RECHECK_COUNTER] == 3
 
@@ -187,14 +187,14 @@ def test_counter_advances_on_quarantined_runs():
 def test_counter_not_created_when_quarantine_starts_this_run():
     """The cadence starts counting from the run AFTER the quarantine is
     created — the creating run itself does not write a counter."""
-    from app.services.kb_sync_scheduler import _NOTION_PAGE_STALE_THRESHOLD
+    from app.services.kb_source_notion_pages import _NOTION_PAGE_STALE_THRESHOLD
 
     config = {
         _NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: _NOTION_PAGE_STALE_THRESHOLD - 1},
     }
     source = _make_source(dict(config))
 
-    newly = _handle_notion_stale_pages(source, [_PAGE_A], base_config=config, kb_id="kb", source_id="src")
+    newly = track_missing_pages(source, [_PAGE_A], base_config=config, kb_id="kb", source_id="src")
 
     assert newly == [_PAGE_A]
     assert _PAGE_A in source.config[_NOTION_CFG_SKIPPED_PAGE_IDS]
@@ -208,6 +208,6 @@ def test_force_resync_clears_recheck_counter():
             _NOTION_CFG_PAGE_RECHECK_COUNTER: 3,
         }
     )
-    _reset_notion_stale_page_config(source)
+    reset_missing_pages(source)
     assert _NOTION_CFG_PAGE_RECHECK_COUNTER not in source.config
     assert _NOTION_CFG_SKIPPED_PAGE_IDS not in source.config

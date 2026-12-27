@@ -55,8 +55,8 @@ def is_recheck_run(config: dict[str, Any]) -> bool:
     """True when THIS run should probe quarantined Notion pages again.
 
     Shared trigger predicate between :func:`pages_to_skip` (decides whether
-    to bypass the skip list) and the scheduler (tells :func:`track` that
-    quarantined pages were probed so recovered ones can be unquarantined).  Both read the same persisted counter value, so the
+    to bypass the skip list) and the scheduler (tells
+    :func:`track_missing_pages` that quarantined pages were probed so recovered ones can be unquarantined).  Both read the same persisted counter value, so the
     decision is deterministic within one run.
     """
     _skip_raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
@@ -70,7 +70,7 @@ def is_recheck_run(config: dict[str, Any]) -> bool:
     return (counter + 1) % _NOTION_PAGE_RECHECK_EVERY == 0
 
 
-def track(
+def track_missing_pages(
     source: KBSyncSource,
     not_found_page_ids: list[str],
     *,
@@ -241,7 +241,7 @@ def pages_to_skip(config: dict[str, Any], *, source_id: str | None) -> frozenset
 
     A corrupted value (not a list, items that are not text) never crashes a
     sync, nor skips a page by mistake. Every Nth run reads the skipped pages
-    again: :func:`track` then removes the ones that came back, and the others
+    again: :func:`track_missing_pages` then removes the ones that came back, and the others
     stay quarantined.
     """
     raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
@@ -285,7 +285,7 @@ def alert(page_ids: list[str]) -> tuple[str, str]:
     return detail, summary
 
 
-def reset(source: KBSyncSource) -> None:
+def reset_missing_pages(source: KBSyncSource) -> None:
     """Remove per-page stale-tracking state from a Notion sync source config.
 
     Called on force-resync and re-enable to give all pages a fresh start so

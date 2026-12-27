@@ -1501,7 +1501,7 @@ class NotionSource(KBSource):
         source_id: str,
         rechecked: bool = False,
     ) -> list[str]:
-        return notion_pages.track(
+        return notion_pages.track_missing_pages(
             source, missing, base_config=base_config, kb_id=kb_id, source_id=source_id, rechecked=rechecked
         )
 
@@ -1509,7 +1509,7 @@ class NotionSource(KBSource):
         return notion_pages.alert(page_ids)
 
     def reset_missing_pages(self, source: KBSyncSource) -> None:
-        notion_pages.reset(source)
+        notion_pages.reset_missing_pages(source)
 
 
 NOTION = NotionSource()

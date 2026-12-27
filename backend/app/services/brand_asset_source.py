@@ -41,7 +41,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
 
 import httpx
 from sqlalchemy import select
@@ -49,12 +48,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
 from app.core.egress import egress_client, egress_route
-from app.integrations.providers.github import GITHUB_API
 from app.models.platform_settings import PlatformSettings
+from app.services import repository_hosts
+from app.services.repository_host_base import RepositoryFolder, classify_failure
 from app.services.skill_source import (
     SkillCredential,
     SkillCredentialError,
-    classify_github_failure,
     resolve_skill_credential,
 )
 from app.services.template_asset_seed import MAX_SEED_ASSET_BYTES, PACK_NAME_RE
@@ -82,22 +81,10 @@ DOWNLOAD_DEADLINE_SECONDS = 180
 
 _SUBJECT = "brand asset source"
 _REBIND_HINT = "in Settings > Platform"
-_GITHUB_WEB_HOSTS = frozenset({"github.com", "www.github.com"})
-_API_VERSION = "2022-11-28"
 
 
 class BrandAssetSourceError(Exception):
     """The source cannot be read: a bad URL, a credential, GitHub, the archive."""
-
-
-@dataclass(frozen=True, slots=True)
-class GitHubFolder:
-    """A folder of a GitHub repository; ``ref`` ``None`` is the default branch."""
-
-    owner: str
-    repo: str
-    ref: str | None = None
-    path: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,48 +103,14 @@ class BrandAssetSourceSync:
     setting: tuple[str, uuid.UUID | None] | None = None
 
 
-def parse_github_folder_url(url: str) -> GitHubFolder:
-    """``https://github.com/<owner>/<repo>[/tree/<ref>[/<path>]]`` as a :class:`GitHubFolder`.
-
-    The ref is the segment after ``tree``, as GitHub's own links read: a branch
-    whose name holds a ``/`` cannot be told from a path and is not supported.
-    Anything else (another host, a file link, a query) is refused.
-    """
+def parse_folder_url(url: str) -> RepositoryFolder:
+    """The repository folder *url* names; anything else is refused with what to write instead."""
     if len(url) > MAX_URL_LENGTH:
         raise BrandAssetSourceError(f"The URL is longer than {MAX_URL_LENGTH} characters.")
     try:
-        parsed = urlparse(url.strip())
+        return repository_hosts.folder_at(url)
     except ValueError as exc:
-        raise BrandAssetSourceError("The URL cannot be read.") from exc
-    # GitHub's links percent-encode a folder or a ref ("Brand%20Assets"): the
-    # archive names them decoded.
-    segments = [unquote(segment) for segment in parsed.path.split("/") if segment]
-    if (
-        parsed.scheme != "https"
-        or (parsed.hostname or "").lower() not in _GITHUB_WEB_HOSTS
-        or parsed.port is not None
-        or parsed.username
-        or parsed.query
-        or parsed.fragment
-        or len(segments) < 2
-        or (len(segments) > 2 and (segments[2] != "tree" or len(segments) < 4))
-        or any(segment in (".", "..") or "/" in segment or "\\" in segment for segment in segments)
-    ):
-        raise BrandAssetSourceError(
-            "Use a GitHub folder URL: https://github.com/OWNER/REPO, optionally followed by /tree/BRANCH_OR_TAG/FOLDER."
-        )
-    repo = segments[1].removesuffix(".git")
-    if not repo:
-        raise BrandAssetSourceError("The URL names no repository.")
-    if len(segments) == 2:
-        return GitHubFolder(owner=segments[0], repo=repo)
-    return GitHubFolder(owner=segments[0], repo=repo, ref=segments[3], path="/".join(segments[4:]))
-
-
-def zipball_url(folder: GitHubFolder) -> str:
-    """The REST URL of the repository archive at the folder's ref."""
-    base = f"{GITHUB_API}/repos/{quote(folder.owner, safe='')}/{quote(folder.repo, safe='')}/zipball"
-    return f"{base}/{quote(folder.ref, safe='')}" if folder.ref else base
+        raise BrandAssetSourceError(str(exc)) from exc
 
 
 async def resolve_source_credential(db: AsyncSession, integration_id: uuid.UUID | str | None) -> SkillCredential:
@@ -173,22 +126,18 @@ async def resolve_source_credential(db: AsyncSession, integration_id: uuid.UUID 
     return credential
 
 
-async def download_archive(folder: GitHubFolder, credential: SkillCredential, target: Path) -> None:
+async def download_archive(folder: RepositoryFolder, credential: SkillCredential, target: Path) -> None:
     """Write the repository archive at the folder's ref to *target*, refused past :data:`MAX_ARCHIVE_BYTES`.
 
     Streamed to disk, never held in memory. GitHub answers with a redirect to
     a short-lived codeload URL; httpx drops the ``Authorization`` header when it
     follows a redirect to another host, so the token never leaves api.github.com.
     """
-    headers = {
-        "Authorization": f"Bearer {credential.token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": _API_VERSION,
-    }
+    headers = folder.archive_headers(credential.token)
     try:
         async with egress_client(timeout=DOWNLOAD_TIMEOUT, follow_redirects=True) as client:
             with egress_route(credential.route):
-                async with client.stream("GET", zipball_url(folder), headers=headers) as resp:
+                async with client.stream("GET", folder.archive_url(), headers=headers) as resp:
                     if resp.status_code >= 400:
                         raise BrandAssetSourceError(_failure_message(resp, folder, credential))
                     size = 0
@@ -206,9 +155,9 @@ async def download_archive(folder: GitHubFolder, credential: SkillCredential, ta
         raise BrandAssetSourceError(f"GitHub could not be reached: {type(exc).__name__}.") from exc
 
 
-def _failure_message(resp: httpx.Response, folder: GitHubFolder, credential: SkillCredential) -> str:
+def _failure_message(resp: httpx.Response, folder: RepositoryFolder, credential: SkillCredential) -> str:
     where = f"{folder.owner}/{folder.repo}" + (f" at {folder.ref}" if folder.ref else "")
-    kind = classify_github_failure(resp.status_code, resp.headers)
+    kind = classify_failure(resp.status_code, resp.headers)
     if kind == "auth":
         return (
             f"GitHub rejected the token of integration '{credential.integration_name}' "
@@ -289,7 +238,7 @@ async def _read_configured_source() -> tuple[str | None, uuid.UUID | None]:
         return await configured_source(db)
 
 
-async def _source_and_credential() -> tuple[GitHubFolder, SkillCredential, tuple[str, uuid.UUID | None]] | None:
+async def _source_and_credential() -> tuple[RepositoryFolder, SkillCredential, tuple[str, uuid.UUID | None]] | None:
     """The configured folder, its credential and the setting read, in a session closed before any download."""
     from app.core.database import async_session
 
@@ -298,7 +247,7 @@ async def _source_and_credential() -> tuple[GitHubFolder, SkillCredential, tuple
         if not url:
             return None
         credential = await resolve_source_credential(db, integration_id)
-        return parse_github_folder_url(url), credential, (url, integration_id)
+        return parse_folder_url(url), credential, (url, integration_id)
 
 
 async def source_unchanged(sync: BrandAssetSourceSync) -> bool:

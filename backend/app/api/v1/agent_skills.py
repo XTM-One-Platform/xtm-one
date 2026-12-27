@@ -110,6 +110,7 @@ from app.models.custom_tool import CustomTool
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.models.skill_version import SkillVersion
 from app.models.user import User
+from app.services import repository_hosts
 from app.services.audit import log_audit
 from app.services.builtin_tools.skills import is_licence_file
 from app.services.custom_tool_versioning import record_custom_tool_version
@@ -139,7 +140,6 @@ from app.services.skill_package_manager import (
     validate_frontmatter_warnings,
 )
 from app.services.skill_source import (
-    GITHUB_SKILL_PROVIDER,
     SKILL_CONTENT_MAX_BYTES,
     SkillCredential,
     SkillCredentialError,
@@ -229,7 +229,7 @@ async def _resolve_source_credential(
         integration_id,
         is_admin=user.is_admin,
     )
-    if integration.provider != GITHUB_SKILL_PROVIDER:
+    if not repository_hosts.reads_urls(integration.provider):
         raise HTTPException(
             status_code=422,
             detail=(

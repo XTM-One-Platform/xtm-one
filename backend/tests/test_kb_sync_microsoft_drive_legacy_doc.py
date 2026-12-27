@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy import Delete
 
-from app.services import kb_sync
+from app.services import kb_source_microsoft_drive, kb_sync
 
 _DOC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00Board minutes: renew the SOC contract\x00" * 40
 _BASELINE_TEXT = _DOC.decode("utf-8", errors="replace").replace("\x00", "")
@@ -93,20 +93,20 @@ def _deleted_document_ids(db: MagicMock) -> list[uuid.UUID]:
 
 @pytest.fixture
 def drive(monkeypatch):
-    monkeypatch.setattr(kb_sync, "_get_integration_token", AsyncMock(return_value="token"))
+    monkeypatch.setattr(kb_source_microsoft_drive, "_get_integration_token", AsyncMock(return_value="token"))
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kw: _Client())
-    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
     monkeypatch.setattr(kb_sync, "_delete_embeddings_for_source_ids", AsyncMock())
     cancel = MagicMock()
     monkeypatch.setattr(kb_sync, "cancel_document_jobs_after_commit", cancel)
     enqueue = AsyncMock()
-    monkeypatch.setattr(kb_sync, "enqueue_documents", enqueue)
+    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", enqueue)
     return SimpleNamespace(cancel=cancel, enqueue=enqueue)
 
 
 async def _sync(db: MagicMock) -> list[str]:
     kb = SimpleNamespace(id=uuid.uuid4(), name="Board")
-    return await kb_sync.sync_microsoft_drive(db, kb, user_id=uuid.uuid4())
+    return await kb_source_microsoft_drive.sync_microsoft_drive(db, kb, user_id=uuid.uuid4())
 
 
 @pytest.mark.asyncio

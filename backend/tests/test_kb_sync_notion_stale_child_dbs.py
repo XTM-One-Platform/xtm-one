@@ -31,7 +31,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.services.kb_sync import (
+from app.services.kb_source_notion import (
     _NOTION_CHILD_DB_PRUNE_DAYS,
     _NOTION_CHILD_DB_RECHECK_DAYS,
     _NOTION_CHILD_DB_STALE_THRESHOLD,
@@ -287,7 +287,7 @@ async def _run_sync_notion_pages_with_stale(
     errors transition from non-404 (e.g. HTTP 400) to HTTP 404 across sync
     cycles.
     """
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -303,13 +303,13 @@ async def _run_sync_notion_pages_with_stale(
     )
 
     with (
-        patch("app.services.kb_sync._get_integration_token", return_value="tok"),
+        patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
-        patch("app.services.kb_sync._fetch_all_blocks", return_value=[_child_db_block()]),
-        patch("app.services.kb_sync._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
-        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
-        patch("app.services.kb_sync._recount_kb_stats"),
-        patch("app.services.kb_sync.enqueue_documents"),
+        patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
+        patch("app.services.kb_source_notion._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
+        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
+        patch("app.services.kb_source_notion._recount_kb_stats"),
+        patch("app.services.kb_source_notion.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -331,7 +331,7 @@ async def _run_sync_notion_pages_with_stale(
 async def test_child_db_404_below_threshold_emits_warning(caplog):
     """A 404 before the threshold emits the usual per-run WARNING."""
     stale: dict = {}  # no prior failures
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(stale, child_db_status=404)
 
     warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
@@ -353,7 +353,7 @@ async def test_child_db_404_at_threshold_emits_single_stale_warning(caplog):
             "last_failed_at": prior_ts,
         }
     }
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(stale, child_db_status=404)
 
     warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
@@ -376,7 +376,7 @@ async def test_child_db_skipped_when_stale(caplog):
     }
     count_before = stale[_CHILD_DB_ID]["count"]
 
-    with caplog.at_level(logging.DEBUG, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.DEBUG, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(stale, child_db_status=404)
 
     warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
@@ -404,7 +404,7 @@ async def test_child_db_recheck_allowed_after_window_expires(caplog):
         }
     }
     # Simulate the recheck succeeding — the child DB is available again
-    with caplog.at_level(logging.INFO, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.INFO, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(
             stale,
             child_db_status=200,
@@ -429,7 +429,7 @@ async def test_child_db_recheck_still_failing_emits_recheck_warning(caplog):
             "last_failed_at": old_ts,
         }
     }
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(stale, child_db_status=404)
 
     warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
@@ -445,7 +445,7 @@ async def test_non_404_error_does_not_accumulate_stale_count(caplog):
     """Non-404 exceptions emit a WARNING but do NOT increment the stale counter."""
     stale: dict = {}
     # Simulate a 500 error by patching _query_notion_database_pages to raise
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -463,21 +463,21 @@ async def test_non_404_error_does_not_accumulate_stale_count(caplog):
         )
 
     with (
-        patch("app.services.kb_sync._get_integration_token", return_value="tok"),
+        patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
-        patch("app.services.kb_sync._fetch_all_blocks", return_value=[_child_db_block()]),
-        patch("app.services.kb_sync._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
-        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
-        patch("app.services.kb_sync._recount_kb_stats"),
-        patch("app.services.kb_sync.enqueue_documents"),
-        patch("app.services.kb_sync._query_notion_database_pages", side_effect=_fail_with_500),
+        patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
+        patch("app.services.kb_source_notion._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
+        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
+        patch("app.services.kb_source_notion._recount_kb_stats"),
+        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_source_notion._query_notion_database_pages", side_effect=_fail_with_500),
     ):
         client_mock = MagicMock()
         client_mock.request = AsyncMock(return_value=_make_resp(200, _page_resp()))
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
 
-        with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+        with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
             await sync_notion_pages(
                 db,
                 kb,
@@ -508,7 +508,7 @@ async def test_non_404_error_resets_prior_stale_count(caplog):
             "last_failed_at": recent_ts,
         }
     }
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -526,14 +526,14 @@ async def test_non_404_error_resets_prior_stale_count(caplog):
         )
 
     with (
-        patch("app.services.kb_sync._get_integration_token", return_value="tok"),
+        patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
-        patch("app.services.kb_sync._fetch_all_blocks", return_value=[_child_db_block()]),
-        patch("app.services.kb_sync._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
-        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
-        patch("app.services.kb_sync._recount_kb_stats"),
-        patch("app.services.kb_sync.enqueue_documents"),
-        patch("app.services.kb_sync._query_notion_database_pages", side_effect=_fail_with_500),
+        patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
+        patch("app.services.kb_source_notion._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
+        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
+        patch("app.services.kb_source_notion._recount_kb_stats"),
+        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_source_notion._query_notion_database_pages", side_effect=_fail_with_500),
     ):
         client_mock = MagicMock()
         client_mock.request = AsyncMock(return_value=_make_resp(200, _page_resp()))
@@ -560,7 +560,7 @@ async def test_stale_tracking_disabled_when_none(caplog):
     (Repeated 404s for the SAME child DB within one run are deduplicated by
     run_404_child_db_ids regardless of stale tracking, so 'per-run' means
     one warning per child DB per sync cycle.)"""
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(None, child_db_status=404)  # type: ignore[arg-type]
 
     warning_msgs = [r.message for r in caplog.records if r.levelno == logging.WARNING]
@@ -608,7 +608,7 @@ async def test_non_404_streak_carried_into_404_counter_on_transition(
     stale_404: dict = {}  # no prior 404 tracking (first 404 run)
     stale_non404: dict = {_CHILD_DB_ID: non_404_prior}
 
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(
             stale_404,
             child_db_status=404,
@@ -696,7 +696,7 @@ async def test_partial_non_404_streak_requires_additional_404_runs(caplog) -> No
     stale_404: dict = {}
     stale_non404: dict = {_CHILD_DB_ID: non_404_prior}
 
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(
             stale_404,
             child_db_status=404,
@@ -725,7 +725,7 @@ async def test_pre_seeding_applies_over_corrupt_404_entry(caplog) -> None:
     stale_404: dict = {_CHILD_DB_ID: "corrupt"}
     stale_non404: dict = {_CHILD_DB_ID: non_404_prior}
 
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(
             stale_404,
             child_db_status=404,
@@ -760,7 +760,7 @@ async def test_pre_seeding_applies_over_corrupt_404_count(caplog) -> None:
     }
     stale_non404: dict = {_CHILD_DB_ID: non_404_prior}
 
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync_notion_pages_with_stale(
             stale_404,
             child_db_status=404,
@@ -792,8 +792,8 @@ async def test_pre_seeding_clamps_oversized_non_404_count(caplog) -> None:
     stale_non404: dict = {_CHILD_DB_ID: oversized}
 
     with (
-        caplog.at_level(logging.WARNING, logger="app.services.kb_sync"),
-        patch("app.services.kb_sync._NOTION_STALE_CHILD_DB_THRESHOLD", oversized + 10),
+        caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"),
+        patch("app.services.kb_source_notion._NOTION_STALE_CHILD_DB_THRESHOLD", oversized + 10),
     ):
         await _run_sync_notion_pages_with_stale(
             stale_404,

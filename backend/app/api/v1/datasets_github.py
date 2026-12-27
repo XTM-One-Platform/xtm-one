@@ -179,9 +179,7 @@ async def github_import_dataset(
     except github_import.GitHubImportError as exc:
         raise _github_refusal(exc) from None
     async with objects_deleted_on_failure(db) as stored_objects:
-        package = await datasets.import_dataset_package(
-            db, raw, user, stored_objects, source=f"GitHub ({repo.slug})"
-        )
+        package = await datasets.import_dataset_package(db, raw, user, stored_objects, source=f"GitHub ({repo.slug})")
         dataset = package.dataset
         dataset.import_source = github_import.import_source(
             repo, commit=body.commit, ref=body.ref, paths=body.paths, code=body.code, license_id=license_id

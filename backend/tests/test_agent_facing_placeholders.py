@@ -145,7 +145,7 @@ _LITERAL: dict[str, dict[str, str]] = {
         "<redacted-apikey>": "written in place of a secret",
         "<redacted-token>": "written in place of a secret",
     },
-    "app/services/kb_sync.py": {
+    "app/services/kb_source_microsoft_drive.py": {
         "<sharepoint host>": "a sync error shown to the source owner, never to a model",
         "The configured site_id appears to be a SharePoint sharing link (https://{}/:\u2026:/s/\u2026, link redacted), not a canonical site URL. SharePoint sharing links (the /:f:/s/\u2026, /:u:/s/\u2026, /:b:/s/\u2026 and similar /:<type>:/ formats) cannot be used as site identifiers. Provide the full SharePoint site URL (e.g. https://tenant.sharepoint.com/sites/my-site) or the full site ID (hostname,collection-id,site-id) instead.": "the SharePoint sharing-link format, in a sync error shown to the source owner, never to a model",
     },
@@ -488,7 +488,7 @@ def test_a_literal_exception_does_not_spare_a_new_string_with_the_same_token():
     """Occurrence scoping: an exception is pinned to its exact
     containing literal, not the bare token, so a NEW agent-facing string in the
     same module reusing that token is still flagged."""
-    allowed = _LITERAL["app/services/kb_sync.py"]
+    allowed = _LITERAL["app/services/kb_source_microsoft_drive.py"]
     assert any("<type>" in literal for literal in allowed)  # the token is excepted in one literal
     intruder = "Pass the widget as <type> to the tool."
     assert intruder not in allowed  # a different literal carrying the same token is not spared

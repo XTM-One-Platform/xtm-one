@@ -37,7 +37,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.services.kb_sync import (
+from app.services.kb_source_notion import (
     _NOTION_CHILD_DB_STALE_THRESHOLD,
     _NOTION_STALE_CHILD_DB_THRESHOLD,
     sync_notion_pages,
@@ -115,8 +115,8 @@ def _sync_patches(query_mock):
             "app.services.kb_sync._get_integration_token",
             new=AsyncMock(return_value="tok"),
         ),
-        patch("app.services.kb_sync._query_notion_database_pages", new=query_mock),
-        patch("app.services.kb_sync._persist_stale_child_dbs", new=AsyncMock()),
+        patch("app.services.kb_source_notion._query_notion_database_pages", new=query_mock),
+        patch("app.services.kb_source_notion._persist_stale_child_dbs", new=AsyncMock()),
         patch(
             "app.services.kb_sync._delete_stale_documents",
             new=AsyncMock(return_value=0),
@@ -139,7 +139,7 @@ async def _run_sync(
             stack.enter_context(p)
         stack.enter_context(
             patch(
-                "app.services.kb_sync._NotionRequestController.request",
+                "app.services.kb_source_notion._NotionRequestController.request",
                 new=fake_request,
             )
         )
@@ -195,7 +195,7 @@ async def test_quarantine_warning_at_threshold(
 ) -> None:
     """An elevated warning fires exactly when the count reaches the threshold."""
     stale: dict[str, int] = {_CHILD_DB_ID: _NOTION_STALE_CHILD_DB_THRESHOLD - 1}
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync(
             query_mock=AsyncMock(side_effect=_make_http_error(400)),
             stale=stale,
@@ -348,7 +348,7 @@ async def test_tracking_disabled_when_none(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """stale_child_databases=None disables tracking (backward compat)."""
-    with caplog.at_level(logging.WARNING, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.WARNING, logger="app.services.kb_source_notion"):
         await _run_sync(
             query_mock=AsyncMock(side_effect=_make_http_error(400)),
             stale=None,
@@ -419,7 +419,7 @@ async def _run_isolated_notion_sync(
     with (
         patch("app.core.database.async_session", session_factory),
         patch("app.services.kb_sync._apply_sync_statement_timeout", new=AsyncMock()),
-        patch("app.services.kb_sync.sync_notion_pages", new=_fake_sync_notion_pages),
+        patch("app.services.kb_source_notion.sync_notion_pages", new=_fake_sync_notion_pages),
     ):
         await _run_sync_in_isolated_session(
             source_type="notion",

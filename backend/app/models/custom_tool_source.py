@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""CustomToolSource - a GitHub or GitLab repository synced into custom tools.
+"""CustomToolSource - a repository of a code host synced into custom tools.
 
 One row per repository (and sub-directory). Each directory of the repository
 holding a ``tool.yaml`` manifest becomes one :class:`CustomTool` whose
@@ -24,9 +24,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
-#: Repository hosts a source can read.
-CUSTOM_TOOL_SOURCE_PROVIDERS = ("github", "gitlab")
-
 #: Sync cadences, the same vocabulary as KB and Nova rule sources.
 CUSTOM_TOOL_SOURCE_INTERVALS = ("manual", "6h", "12h", "daily", "weekly")
 
@@ -43,7 +40,7 @@ class CustomToolSource(Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
 
-    # "github" or "gitlab".
+    # The code host (``services/repository_hosts.HOSTS``).
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     # ``owner/repo`` on GitHub, ``group/subgroup/project`` on GitLab.
     repository: Mapped[str] = mapped_column(String(300), nullable=False)

@@ -24,13 +24,12 @@ import pytest
 from fastapi import HTTPException
 
 import app.services.brand_asset_source as mod
+from app.integrations.providers.github.repository_archive import GitHubFolder
 from app.services.brand_asset_source import (
     BrandAssetSourceError,
     BrandAssetSourceSync,
-    GitHubFolder,
     extract_packs,
-    parse_github_folder_url,
-    zipball_url,
+    parse_folder_url,
 )
 from app.services.skill_source import SkillCredential
 
@@ -63,7 +62,7 @@ def _credential() -> SkillCredential:
     ids=["repo", "dot-git", "ref", "ref-and-path", "percent-encoded"],
 )
 def test_a_github_folder_url_names_the_repository_ref_and_path(url, expected):
-    assert parse_github_folder_url(url) == expected
+    assert parse_folder_url(url) == expected
 
 
 @pytest.mark.parametrize(
@@ -76,6 +75,7 @@ def test_a_github_folder_url_names_the_repository_ref_and_path(url, expected):
         "https://github.com/acme/brand/tree",
         "https://github.com/acme/brand?tab=readme",
         "https://github.com:8443/acme/brand",
+        "https://github.com:port/acme/brand",
         "https://user@github.com/acme/brand",
         "https://github.com/acme/brand/tree/main/../secrets",
         "https://github.com/acme/brand/tree/main/%2E%2E/secrets",
@@ -90,6 +90,7 @@ def test_a_github_folder_url_names_the_repository_ref_and_path(url, expected):
         "tree-without-ref",
         "query",
         "port",
+        "unreadable-port",
         "userinfo",
         "dot-dot",
         "encoded-dot-dot",
@@ -99,13 +100,13 @@ def test_a_github_folder_url_names_the_repository_ref_and_path(url, expected):
 )
 def test_anything_but_a_github_folder_url_is_refused(url):
     with pytest.raises(BrandAssetSourceError):
-        parse_github_folder_url(url)
+        parse_folder_url(url)
 
 
 def test_the_archive_url_encodes_what_the_url_carried():
-    assert zipball_url(GitHubFolder("acme", "brand")) == "https://api.github.com/repos/acme/brand/zipball"
+    assert GitHubFolder("acme", "brand").archive_url() == "https://api.github.com/repos/acme/brand/zipball"
     assert (
-        zipball_url(GitHubFolder("acme", "brand", "release/1"))
+        GitHubFolder("acme", "brand", "release/1").archive_url()
         == "https://api.github.com/repos/acme/brand/zipball/release%2F1"
     )
 
