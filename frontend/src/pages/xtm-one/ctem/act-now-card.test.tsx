@@ -17,7 +17,6 @@ const state = vi.hoisted(() => ({
   approvals: { tools: [] as { tool_name: string; run_count: number; call_count: number }[], mixed: [], mixed_run_count: 0 },
   assessmentCalls: 0,
   isAdmin: true,
-  version: null as number | null,
   navigated: [] as string[],
   cases: [] as { id: string; title: string; state: string; severity: string | null; priority?: string; sla_due_at: string | null; sla_provisional?: boolean }[],
   decisions: [] as { id: string; correlation_key: string; needs_human: boolean; status: string }[],
@@ -35,10 +34,6 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 vi.mock("@/hooks/useAuth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useAuth")>()),
   useAuth: () => ({ isAdmin: state.isAdmin }),
-}));
-vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
-  useOrganizationContext: () => ({ data: { revision: state.version } }),
 }));
 
 vi.mock("@/hooks/api/useWorkItemApi", async (importOriginal) => ({
@@ -71,10 +66,15 @@ function row(id: string, priority: number, over: Partial<ActNowRow> = {}): ActNo
   };
 }
 
-function card(rows: ActNowRow[], briefingActions: string[] = [], aiLockReason: null | "ai_off" = null, onContentHeight?: (px: number) => void) {
+const CONTEXT = { state: "partial" as const, missing_fields: ["software"], gaps: ["software"], inventory_fed: false };
+
+function card(
+  rows: ActNowRow[], briefingActions: string[] = [], aiLockReason: null | "ai_off" = null, onContentHeight?: (px: number) => void,
+  context?: typeof CONTEXT,
+) {
   return renderWithProviders(
     <MemoryRouter>
-      <ActNowCard rows={rows} briefingActions={briefingActions} aiLockReason={aiLockReason} onContentHeight={onContentHeight} />
+      <ActNowCard rows={rows} briefingActions={briefingActions} aiLockReason={aiLockReason} onContentHeight={onContentHeight} context={context} />
     </MemoryRouter>,
   );
 }
@@ -87,7 +87,6 @@ beforeEach(() => {
   state.approvals = { tools: [], mixed: [], mixed_run_count: 0 };
   state.assessmentCalls = 0;
   state.isAdmin = true;
-  state.version = null;
   state.navigated = [];
   state.cases = [];
   state.decisions = [];
@@ -296,21 +295,21 @@ describe("ActNowCard", () => {
     expect(screen.queryByRole("button", { name: /All work/ })).toBeNull();
   });
 
-  it("says the module facts are generic, with the setup call to action for an administrator", () => {
-    card([row("kev", 95)]);
+  it("says the module facts are generic, with the link that fills the gap for an administrator", () => {
+    card([row("kev", 95)], [], null, undefined, CONTEXT);
     expect(screen.getByText("These actions are generic")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Set up organization context" }).getAttribute("href")).toBe("/settings/organization?setup=1");
+    expect(screen.getByRole("link", { name: "Connect an inventory source" }).getAttribute("href")).toBe("/ctem/inventory/sources");
   });
 
-  it("offers a review of the context when a profile exists, and only words it for anyone else", () => {
-    state.version = 1;
+  it("states the limit alone when no gap explains it, and to anyone else", () => {
     const { unmount } = card([row("kev", 95)]);
-    expect(screen.getByRole("link", { name: "Review organization context" })).toBeTruthy();
+    expect(screen.getByTestId("ctem-act-now-generic")).toHaveTextContent("module-wide figures");
+    expect(screen.queryByRole("link")).toBeNull();
     unmount();
     state.isAdmin = false;
-    card([row("kev", 95)]);
-    expect(screen.getByTestId("ctem-act-now-generic")).toHaveTextContent("An administrator can set it up");
-    expect(screen.queryByRole("link", { name: /organization context/ })).toBeNull();
+    card([row("kev", 95)], [], null, undefined, CONTEXT);
+    expect(screen.getByTestId("ctem-act-now-generic")).toHaveTextContent("module-wide figures");
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("shows no generic notice when a fact is tailored, or when only the reader's own work waits", () => {

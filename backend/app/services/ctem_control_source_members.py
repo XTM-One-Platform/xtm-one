@@ -24,6 +24,11 @@ was tried), so the case shows why its members did not fill (the permission named
 the advanced query) and its title names the control and its failing count. A refused or failed advanced
 query falls back on the secure configuration export (``SecureConfigurationsAssessmentByMachine``, the
 ``Vulnerability.Read.All`` permission the scanner sync already holds), streamed page by page.
+
+#6852: a sensor health read also asks for the last activity of each device, from the tables the sensor fills and
+never from a status table: Defender keeps writing status rows for a device whose sensor sends nothing. The answer
+kept is the activity alone; the silence threshold belongs to the organization, so the case applies it after the
+read (:func:`within_threshold`).
 """
 
 from __future__ import annotations
@@ -32,7 +37,8 @@ import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,16 +92,26 @@ class SourceRead:
     #: The read still runs past the sweep's wait (#5584 reopen 4): the next sweep takes its answer.
     pending: bool = False
     #: #5987: per device (folded name), what the source knows of it: ``device_id`` (the Defender machine id),
-    #: ``last_seen`` (the machine's lastSeen) and ``sensor_last_event`` (its last advanced hunting event).
+    #: ``last_seen`` (the machine's lastSeen, a check-in), ``sensor_last_event`` (its last sensor activity) or
+    #: ``no_activity_days`` (#6852: the days looked back over with no activity found).
     details: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: #5987: the devices left out because the EDR's own telemetry shows them reporting.
-    reporting: list[str] = field(default_factory=list)
-    #: #5987: why the telemetry cross-check did not run, ``""`` when it ran (the devices are then kept).
+    #: #6852: the devices the source lists whose last activity is within the threshold: idle at most, not silent.
+    left_out: list[str] = field(default_factory=list)
+    #: #6852: the days of sensor activity read, ``0`` when none was (the devices are then all kept).
+    lookback_days: int = 0
+    #: #6852: the silence threshold applied to ``devices`` and ``left_out``, ``0`` when none was.
+    threshold_days: int = 0
+    #: #5987: why the sensor activity was not read, ``""`` when it was (the devices are then kept).
     telemetry_error: str = ""
 
     @property
     def read(self) -> bool:
         return not self.error and not self.pending
+
+    @property
+    def listed(self) -> int:
+        """How many devices the source lists, the ones left out included (#6852)."""
+        return len(self.devices) + len(self.left_out)
 
 
 _CACHE: dict[str, tuple[float, SourceRead]] = {}
@@ -188,8 +204,23 @@ def refused_message(status: int, permission: str) -> str:
     )
 
 
-#: #5987: a device with an EDR event this recent is reporting, so it is no member of a sensor health case.
-TELEMETRY_WINDOW = "1h"
+#: #6852: the days of activity read. Advanced hunting holds no more, so a longer silence threshold is applied as this.
+ACTIVITY_LOOKBACK_DAYS = 30
+#: #6852: the tables the sensor fills. Never a status table (``DeviceInfo``, ``DeviceNetworkInfo``).
+ACTIVITY_TABLES = (
+    "DeviceProcessEvents",
+    "DeviceNetworkEvents",
+    "DeviceFileEvents",
+    "DeviceLogonEvents",
+    "DeviceImageLoadEvents",
+    "DeviceRegistryEvents",
+    "DeviceEvents",
+)
+#: #6852: the health states that say the sensor is silent, which its activity can deny. A device in impaired
+#: communication may still send activity, so its activity says nothing about the state it is listed for.
+SILENT_STATES = frozenset({"nosensordata", "inactive"})
+#: #6852: kept from the read's budget, so a slow activity query ends before the read does and the devices are kept.
+ACTIVITY_MARGIN_SECONDS = 2.0
 #: #5987: a Defender machine id, checked before it is written into a query.
 _MACHINE_ID = re.compile(r"^[0-9a-f]{16,64}$")
 #: #5987: the line a sensor health member says, so it is never read as a stale-device case.
@@ -200,7 +231,7 @@ STALE_POLICY_LINE = (
 
 
 def telemetry_query(machine_ids: list[str]) -> str:
-    """The KQL of the last EDR event of each of *machine_ids* within :data:`TELEMETRY_WINDOW` (#5987, pure).
+    """The KQL of the last sensor activity of each of *machine_ids* in :data:`ACTIVITY_LOOKBACK_DAYS` (#6852, pure).
 
     Each id is checked against a hexadecimal machine id before it is written into the query.
     """
@@ -209,7 +240,8 @@ def telemetry_query(machine_ids: list[str]) -> str:
         raise ValueError("no machine id")
     listed = ", ".join(f'"{i}"' for i in ids)
     return (
-        f"DeviceInfo | where Timestamp > ago({TELEMETRY_WINDOW}) | where DeviceId in ({listed})"
+        f"union {', '.join(ACTIVITY_TABLES)}"
+        f" | where Timestamp > ago({ACTIVITY_LOOKBACK_DAYS}d) | where DeviceId in ({listed})"
         " | summarize LastEvent = max(Timestamp) by DeviceId"
     )
 
@@ -232,24 +264,45 @@ def machine_details(machines: list[dict[str, Any]], row_of: Any) -> dict[str, di
     return out
 
 
-def without_reporting(
-    devices: list[str], details: dict[str, dict[str, str]], last_events: dict[str, str]
-) -> tuple[list[str], list[str]]:
-    """*devices* split into (silent, reporting) by the EDR's last event per machine id (#5987, pure).
+def note_activity(details: dict[str, dict[str, str]], last_events: dict[str, str]) -> None:
+    """Write on *details* the last activity of each device read, or the days with none (#6852).
 
-    A device whose machine id has an event in the window is reporting; the event time is kept on its details.
+    A device whose id could not be asked for gets neither: its activity is not known.
     """
-    silent: list[str] = []
-    reporting: list[str] = []
-    for device in devices:
-        info = details.get(device.lower()) or {}
-        event = last_events.get(str(info.get("device_id") or "").lower())
-        if event:
+    for info in details.values():
+        ident = str(info.get("device_id") or "").lower()
+        if event := last_events.get(ident):
             info["sensor_last_event"] = event
-            reporting.append(device)
-        else:
-            silent.append(device)
-    return silent, reporting
+        elif _MACHINE_ID.match(ident):
+            info["no_activity_days"] = str(ACTIVITY_LOOKBACK_DAYS)
+
+
+def _time(value: str) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+
+
+def within_threshold(answer: SourceRead, key: str, stale_days: int, *, now: datetime) -> SourceRead:
+    """*answer* without the devices whose last activity is within *stale_days* (#6852, pure).
+
+    The threshold is the one the sensor coverage pass applies to a known last activity
+    (``attack_surface.stale_after_days``). Past :data:`ACTIVITY_LOOKBACK_DAYS` it is applied as the lookback: a device
+    with no activity found stays a member, never left out on a guess. *answer* itself, which organizations share,
+    is not changed. An answer whose activity was not read, or a state activity cannot deny, keeps every device.
+    """
+    found = source_control(key)
+    if not answer.read or not answer.lookback_days or found is None or found[1] not in SILENT_STATES:
+        return answer
+    limit = now - timedelta(days=min(stale_days, answer.lookback_days))
+    silent: list[str] = []
+    left_out: list[str] = []
+    for device in answer.devices:
+        at = _time((answer.details.get(device.lower()) or {}).get("sensor_last_event", ""))
+        (left_out if at is not None and at >= limit else silent).append(device)
+    return replace(answer, devices=silent, left_out=left_out, threshold_days=stale_days)
 
 
 def _names(values: list[Any]) -> list[str]:
@@ -262,7 +315,8 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
 
     #5584 reopen 4: a configuration check is read by the advanced query; when Defender refuses it
     (the permission missing) or it fails, the secure configuration export is read instead, and an
-    error names both reasons in plain words.
+    error names both reasons in plain words. A sensor health read answers every device listed, with its last
+    activity; an activity query that is slow, refused or fails keeps them with the reason (#6852).
     """
     from urllib.parse import quote
 
@@ -271,6 +325,7 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
 
     headers = {"Authorization": f"Bearer {bearer}", "Accept": "application/json"}
     own = client is None
+    started = time.monotonic()
     http = client or egress_client(timeout=READ_TIMEOUT_SECONDS)
     try:
         if own:
@@ -284,11 +339,15 @@ async def read_defender(bearer: str, kind: str, value: str, *, client: Any = Non
             # #5987: by machine id, so name variants of one machine are one device; its id and lastSeen kept.
             details = machine_details(machines, mde.defender_machine_row)
             devices = _names(_first_names(machines, mde.defender_machine_row))
+            left = READ_TIMEOUT_SECONDS - ACTIVITY_MARGIN_SECONDS - (time.monotonic() - started)
             last_events, telemetry_error = await _last_events(
-                http, headers, [str(v.get("device_id") or "").lower() for v in details.values()]
+                http, headers, [str(v.get("device_id") or "").lower() for v in details.values()], timeout=left
             )
-            silent, reporting = without_reporting(devices, details, last_events)
-            return SourceRead(devices=silent, details=details, reporting=reporting, telemetry_error=telemetry_error)
+            if telemetry_error:
+                logger.warning("CTEM sensor health %s: every device kept: %s", value, telemetry_error)
+                return SourceRead(devices=devices, details=details, telemetry_error=telemetry_error)
+            note_activity(details, last_events)
+            return SourceRead(devices=devices, details=details, lookback_days=ACTIVITY_LOOKBACK_DAYS)
         query_error = await _advanced_query(http, headers, value)
         if isinstance(query_error, SourceRead):
             return query_error
@@ -317,10 +376,12 @@ def _first_names(machines: list[dict[str, Any]], row_of: Any) -> list[str]:
     return out
 
 
-async def _last_events(http: Any, headers: dict[str, str], machine_ids: list[str]) -> tuple[dict[str, str], str]:
-    """The last EDR event per machine id within the window, and why it was not read (#5987). Never raises.
+async def _last_events(
+    http: Any, headers: dict[str, str], machine_ids: list[str], *, timeout: float
+) -> tuple[dict[str, str], str]:
+    """The last sensor activity per machine id, and why it was not read (#5987). Never raises.
 
-    A read that fails keeps every device (``({}, why)``): a device is never dropped on a guess.
+    A read that fails or outlasts *timeout* keeps every device (``({}, why)``): a device is never dropped on a guess.
     """
     from app.services.inventory.connectors import microsoft as mde
 
@@ -328,20 +389,24 @@ async def _last_events(http: Any, headers: dict[str, str], machine_ids: list[str
     if not ids:
         return {}, ""
     try:
-        resp = await http.post(
-            f"{mde.MDE_BASE}{ADVANCED_QUERY_PATH}", headers=headers, json={"Query": telemetry_query(ids)}
+        resp = await asyncio.wait_for(
+            http.post(f"{mde.MDE_BASE}{ADVANCED_QUERY_PATH}", headers=headers, json={"Query": telemetry_query(ids)}),
+            timeout,
         )
+        if resp.status_code in (401, 403):
+            return {}, refused_message(resp.status_code, ADVANCED_QUERY_PERMISSION)
+        if resp.status_code >= 400:
+            return {}, f"{SOURCE_LABEL}: the activity query answered HTTP {resp.status_code}"
+        rows = resp.json()["Results"]
+        return {
+            str(row["DeviceId"]).lower(): str(row["LastEvent"])
+            for row in rows
+            if row.get("DeviceId") and row.get("LastEvent")
+        }, ""
+    except TimeoutError:
+        return {}, f"{SOURCE_LABEL}: the activity query took too long"
     except Exception as exc:
-        return {}, f"{SOURCE_LABEL}: the telemetry query failed ({type(exc).__name__})"
-    if resp.status_code in (401, 403):
-        return {}, refused_message(resp.status_code, ADVANCED_QUERY_PERMISSION)
-    if resp.status_code >= 400:
-        return {}, f"{SOURCE_LABEL}: the telemetry query answered HTTP {resp.status_code}"
-    out: dict[str, str] = {}
-    for row in (resp.json() or {}).get("Results") or []:
-        if isinstance(row, dict) and row.get("DeviceId") and row.get("LastEvent"):
-            out[str(row["DeviceId"]).lower()] = str(row["LastEvent"])
-    return out, ""
+        return {}, f"{SOURCE_LABEL}: the activity query failed ({type(exc).__name__})"
 
 
 async def _advanced_query(http: Any, headers: dict[str, str], scid: str) -> SourceRead | str:
@@ -420,8 +485,6 @@ async def read_source(db: AsyncSession, key: str, *, now: float | None = None) -
     connected Defender integration, the permission refused, a timeout) and is tried again after
     :data:`RETRY_SECONDS`; a read kept :data:`CACHE_SECONDS`.
     """
-    from datetime import UTC, datetime
-
     found = source_control(key)
     if found is None:
         return None

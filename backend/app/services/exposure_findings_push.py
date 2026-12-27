@@ -173,17 +173,17 @@ async def _run_opencti(
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
-        return OutboundPlan(platform="opencti", error=f"OpenCTI: {gql}"), ids
+        return cti.failed_plan(gql), ids
     if apply:
         await db.commit()  # #6495: no connection is held while OpenCTI's side is read
     taxonomy, err = await cti._taxonomy(gql)
     if err:
-        return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
+        return cti.failed_plan(err), ids
     current: dict[str, dict[str, Any]] = {}
     if ids:
         current, err = await cti._read_current(gql, sorted(set(ids.values())), taxonomy)
     if err:
-        return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
+        return cti.failed_plan(err), ids
     filters = dict(getattr(sync, "filters", None) or {})
     organization_id = await _organization_id(db)
     for key in [k for k, v in ids.items() if v not in current]:
@@ -194,7 +194,7 @@ async def _run_opencti(
         settings_row = await get_platform_settings(db)
         connector, err = await cti._register(gql, cti.connector_id(str(settings_row.id)))
         if err:
-            return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
+            return cti.failed_plan(err), ids
     total = OutboundPlan(platform="opencti")
     if organization_id is None or not cti.pushes_findings(filters):
         return total, ids

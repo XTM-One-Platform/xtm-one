@@ -70,6 +70,8 @@ SECTION_SCOPES: dict[str, tuple[str, ...]] = {
     "profile": (),
     "inventory": ("assets", "asset_groups", "software", "primary_assets"),
 }
+#: The sections whose rows bring software to the inventory: its own, and the devices an asset sync reads it on.
+INVENTORY_FEED_SECTIONS: tuple[str, ...] = ("assets", "software")
 #: How long the run lock lives without a refresh: a run of a worker that died frees it after this (#4329).
 LOCK_SECONDS = 300
 #: How often a live run refreshes its lock (#4329), well inside :data:`LOCK_SECONDS`, so a run of any length keeps it.
@@ -265,6 +267,26 @@ async def all_syncs(db: AsyncSession, scope: str = "") -> list[OrganizationConte
         (await db.execute(select(OrganizationContextSync).order_by(OrganizationContextSync.created_at))).scalars().all()
     )
     return sorted((r for r in rows if in_scope(r.section, scope)), key=lambda r: r.section != ALL_SECTIONS)
+
+
+async def inventory_fed(db: AsyncSession) -> bool:
+    """Whether a running inbound sync fills the assets or the software of the inventory (#6843).
+
+    An outbound sync writes to its platform, the ``all`` schedule only runs the others, and a sync
+    switched off or paused fills nothing.
+    """
+    sync = OrganizationContextSync
+    found = await db.execute(
+        select(sync.id)
+        .where(
+            sync.section.in_(INVENTORY_FEED_SECTIONS),
+            sync.direction == "inbound",
+            sync.enabled.is_(True),
+            sync.paused_reason == "",
+        )
+        .limit(1)
+    )
+    return found.first() is not None
 
 
 async def global_sync_exists(db: AsyncSession) -> bool:

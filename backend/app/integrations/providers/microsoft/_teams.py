@@ -21,6 +21,7 @@ from urllib.parse import quote as _url_encode
 from urllib.parse import unquote as _url_decode
 
 from app.core.config import settings
+from app.core.failures import FailureKind, failure
 from app.integrations.http import clip_text
 from app.integrations.providers.graph_path import _validate_path_segment
 from app.services.reaction_feedback import normalize_emoji
@@ -131,10 +132,11 @@ def _validate_teams_team_id(
     """
     tid = team_id.strip() if isinstance(team_id, str) else ""
     if _is_placeholder_teams_id(tid) or not _is_teams_path_id(tid):
-        return (
+        return failure(
             f"Error: team_id is missing or invalid ({team_id!r}). "
             f"Use list_microsoft_teams_and_channels to find a valid team ID "
-            f"before calling {tool_name}."
+            f"before calling {tool_name}.",
+            FailureKind.REFUSED,
         )
     return None
 
@@ -154,10 +156,11 @@ def _validate_teams_channel_ids(
         return err
     cid = channel_id.strip() if isinstance(channel_id, str) else ""
     if _is_placeholder_teams_id(cid) or not _is_teams_path_id(cid):
-        return (
+        return failure(
             f"Error: channel_id is missing or invalid ({channel_id!r}). "
             f"Use list_microsoft_teams_and_channels to find a valid channel ID "
-            f"before calling {tool_name}."
+            f"before calling {tool_name}.",
+            FailureKind.REFUSED,
         )
     return None
 
@@ -174,10 +177,11 @@ def _validate_teams_message_id(
     """
     mid = message_id.strip() if isinstance(message_id, str) else ""
     if _is_placeholder_id(mid, _INVALID_TEAMS_ID_PLACEHOLDERS | {"message_id"}) or not _is_teams_path_id(mid):
-        return (
+        return failure(
             f"Error: message_id is missing or invalid ({message_id!r}). "
             f"Use the message ID returned by send_microsoft_channel_message "
-            f"or list_microsoft_channel_messages before calling {tool_name}."
+            f"or list_microsoft_channel_messages before calling {tool_name}.",
+            FailureKind.REFUSED,
         )
     return None
 
@@ -216,9 +220,10 @@ def _validate_teams_chat_id(
     """Validate ``chat_id`` before making a Graph API call."""
     cid = chat_id.strip() if isinstance(chat_id, str) else ""
     if _is_placeholder_id(cid, _INVALID_TEAMS_ID_PLACEHOLDERS | {"chat_id"}) or not _is_teams_path_id(cid):
-        return (
+        return failure(
             f"Error: chat_id is missing or invalid ({chat_id!r}). "
-            f"Use list_microsoft_chats to find a valid chat ID before calling {tool_name}."
+            f"Use list_microsoft_chats to find a valid chat ID before calling {tool_name}.",
+            FailureKind.REFUSED,
         )
     return None
 

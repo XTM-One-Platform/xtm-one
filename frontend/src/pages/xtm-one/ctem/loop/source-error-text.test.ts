@@ -83,6 +83,12 @@ describe("source error lines (#2637, UX round 1 on #2653)", () => {
     expect(platformSourceFixRoute({ fix_route: "https://evil.example" })).toBeNull();
   });
 
+  it("names a missing context field by its form label, never by its contract path (#6843)", () => {
+    const line = sourceReasonLine({ reason_code: "organization_context_missing", reason_params: { fields: "pir_ids, sector" } }, null, t);
+    expect(line).toContain("Priority intelligence requirements (PIRs), Sector");
+    expect(line).not.toContain("pir_ids");
+  });
+
   it("has a fix for every reason code", () => {
     expect(Object.keys(PLATFORM_SOURCE_FIX).sort()).toEqual(Object.keys(PLATFORM_SOURCE_REASON).sort());
   });

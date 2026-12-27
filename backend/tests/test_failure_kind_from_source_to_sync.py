@@ -57,8 +57,13 @@ def _client(answer: Any) -> httpx.AsyncClient:
         (502, FailureKind.UNAVAILABLE),
         (503, FailureKind.UNAVAILABLE),
         (504, FailureKind.UNAVAILABLE),
-        (500, None),
-        (404, None),
+        (500, FailureKind.SERVER_ERROR),
+        (520, FailureKind.SERVER_ERROR),
+        (400, FailureKind.REFUSED),
+        (401, FailureKind.CREDENTIAL_REFUSED),
+        (403, None),
+        (404, FailureKind.REFUSED),
+        (422, FailureKind.REFUSED),
         (None, None),
         ("", None),
         ("429 throttled: timed out, no token", None),
@@ -110,9 +115,9 @@ def test_a_reworded_failure_keeps_the_kind_of_its_cause() -> None:
         ((429, {}, {}), FailureKind.THROTTLED),
         ((403, {"X-RateLimit-Remaining": "0"}, {}), FailureKind.THROTTLED),
         ((403, {}, {"message": "missing scope"}), None),
-        ((401, {}, {}), None),
-        ((404, {}, {}), None),
-        ((500, {}, {}), None),
+        ((401, {}, {}), FailureKind.CREDENTIAL_REFUSED),
+        ((404, {}, {}), FailureKind.REFUSED),
+        ((500, {}, {}), FailureKind.SERVER_ERROR),
         ((502, {}, {}), FailureKind.UNAVAILABLE),
         ((503, {}, {}), FailureKind.UNAVAILABLE),
         (httpx.ConnectError("refused"), FailureKind.UNREACHABLE),
@@ -145,6 +150,7 @@ async def test_the_openaev_and_opencrq_clients_keep_the_kind() -> None:
         (["DATABASE_ERROR", "LOCK_ERROR"], FailureKind.UNAVAILABLE),
         (["LOCK_ERROR", "FORBIDDEN_ACCESS"], None),
         (["VALIDATION_ERROR"], None),
+        (["AUTH_REQUIRED"], FailureKind.CREDENTIAL_REFUSED),
         ([None], None),
     ],
 )
@@ -166,7 +172,7 @@ async def test_an_opencti_refusal_passes_by_its_code(codes: list[str | None], ki
         ((429, {}, {}), FailureKind.THROTTLED),
         ((503, {}, {}), FailureKind.THROTTLED),
         ((504, {}, {}), FailureKind.UNAVAILABLE),
-        ((404, {}, {}), None),
+        ((404, {}, {}), FailureKind.REFUSED),
         ((403, {}, {}), None),
         (httpx.ReadTimeout(""), FailureKind.TIMEOUT),
         (httpx.ConnectError(""), FailureKind.UNREACHABLE),
@@ -249,11 +255,12 @@ async def test_a_reader_that_stops_on_an_exception_of_its_own_keeps_the_kind(mon
 
 
 @pytest.mark.parametrize("kind", list(FailureKind))
-def test_only_a_missing_credential_pauses_and_every_other_kind_is_tried_again(kind: FailureKind) -> None:
+def test_only_a_missing_credential_pauses_and_only_what_passes_is_tried_again(kind: FailureKind) -> None:
     error = FailureText("any words", kind)
     assert osync._pausing(error) is (kind is FailureKind.NO_CREDENTIAL)
     assert osync.is_transient(error) is (kind in PASSING)
-    assert osync._pausing(error) is not osync.is_transient(error)
+    waits = {FailureKind.REFUSED, FailureKind.CREDENTIAL_REFUSED, FailureKind.SERVER_ERROR, FailureKind.NO_CREDENTIAL}
+    assert (kind in PASSING) is (kind not in waits)
 
 
 @pytest.mark.parametrize("error", ["not connected, or no token", "HTTP 429", "statement timeout", "", None])

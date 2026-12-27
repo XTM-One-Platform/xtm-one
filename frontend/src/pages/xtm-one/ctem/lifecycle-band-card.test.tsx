@@ -11,12 +11,15 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemStage } from "@/types";
-import { LifecycleBandCard, ORGANIZATION_CONTEXT_SETUP, stageMetricValue, stageTrend } from "./LifecycleBandCard";
+import { LifecycleBandCard, stageMetricValue, stageTrend } from "./LifecycleBandCard";
 
 const state = vi.hoisted(() => ({
   assessments: [] as { data?: unknown }[],
   assessmentArgs: [] as unknown[][],
+  isAdmin: true,
 }));
+
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: state.isAdmin }) }));
 
 vi.mock("@/hooks/api/useCtemMetricsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useCtemMetricsApi")>()),
@@ -38,6 +41,8 @@ function stage(key: string, over: Partial<CtemStage> = {}): CtemStage {
     ...over,
   };
 }
+
+const CONTEXT = { state: "partial" as const, missing_fields: ["primary_assets", "software"], gaps: ["primary_assets", "software"], inventory_fed: false };
 
 const NOW = new Date("2026-11-09T12:00:00Z");
 const history = [
@@ -90,6 +95,7 @@ function column(key: string) {
 }
 
 beforeEach(() => {
+  state.isAdmin = true;
   state.assessments = [];
   state.assessmentArgs = [];
 });
@@ -158,12 +164,22 @@ describe("LifecycleBandCard, the exposure story strip", () => {
     expect(metric.textContent).toContain("+4");
   });
 
-  it("asks for the organization context instead of drawing an inner arc", () => {
-    band({ stages: [stage("scoping", { qualitative_score: null })] });
+  it("asks an administrator for the stage's first gap instead of drawing an inner arc", () => {
+    const props = { stages: [stage("scoping", { qualitative_score: null, context_gaps: ["primary_assets", "software"] })], context: CONTEXT };
+    const { unmount } = band(props);
     const scoping = column("scoping");
-    expect(within(scoping).getByRole("img", { name: "Scoping: measured 64, no organization context, add organization context" })).toBeTruthy();
-    const link = within(scoping).getByRole("link", { name: "Add organization context" });
-    expect(link.getAttribute("href")).toBe(ORGANIZATION_CONTEXT_SETUP);
+    expect(within(scoping).getByRole("img", { name: "Scoping: measured 64, no organization context" })).toBeTruthy();
+    const link = within(scoping).getByRole("link", { name: "Add primary assets" });
+    expect(link.getAttribute("href")).toBe("/ctem/inventory/business?card=primary_assets");
+    unmount();
+    state.isAdmin = false;
+    band(props);
+    expect(within(column("scoping")).queryByRole("link", { name: "Add primary assets" })).toBeNull();
+  });
+
+  it("never says the context is missing when it could not be read (#6843)", () => {
+    band({ stages: [stage("scoping", { qualitative_score: null })], context: { state: "unknown", missing_fields: [], gaps: [] } });
+    expect(within(column("scoping")).queryByRole("img", { name: /no organization context/ })).toBeNull();
   });
 
   it("draws -- and one connect link on a stage with no source, never a figure", () => {
@@ -273,13 +289,14 @@ describe("LifecycleBandCard, the exposure story strip", () => {
     band({
       opencrq: { url: "https://crq.example.com" },
       posture: { score: 58, band: "fair", qualitativeScore: null, qualitativeBand: "unknown" },
+      context: CONTEXT,
     });
     for (const key of ["scoping", "discovery", "governance"]) {
       const row = within(column(key)).getByTestId("ctem-story-delta");
       expect(row.children.length).toBeLessThanOrEqual(2);
     }
     const gov = within(column("governance")).getByTestId("ctem-story-delta");
-    expect(within(gov).getByRole("link", { name: "Add organization context" })).toBeTruthy();
+    expect(within(gov).getByRole("link", { name: "Add primary assets" })).toBeTruthy();
     expect(within(gov).queryByRole("link", { name: /Open in OpenCRQ/ })).toBeNull();
   });
 

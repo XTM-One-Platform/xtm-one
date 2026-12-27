@@ -6,7 +6,7 @@ On ctem.one the folded ``sensor-health-nosensordata`` case kept members Defender
 never joined devices that newly failed, and its card named the stale list. Now each control read:
 closes the member issue of a device the read shows healthy (with the read as evidence), reopens one
 it lists again, records and joins the devices it newly lists, and keeps per device the Defender
-machine id, lastSeen and the EDR's last event, so a device with recent telemetry is no member and a
+machine id, lastSeen and its last sensor activity (#6852: ``test_ctem_sensor_activity_6852.py``), and a
 name two inventory assets carry resolves by the machine id. The boot repair re-decides the open
 folded control cases on the current read.
 """
@@ -124,7 +124,8 @@ async def test_members_the_read_shows_healthy_close_with_the_read_as_evidence() 
     closed = [e for e in db.added if e.kind == "issue_closed"]
     assert len(closed) == 2
     for event in closed:
-        assert event.reason.startswith(loop.CONTROL_MEMBER_RECOVERED)
+        # #6852: a health state no longer listed is not sensor activity, so it is not called recovered.
+        assert event.reason.startswith(loop.SENSOR_MEMBER_LEFT)
         assert source.SOURCE_LABEL in event.reason and "2026-12-16T19:59:00" in event.reason
         assert "sensor-health-nosensordata" in event.reason
 
@@ -161,7 +162,10 @@ async def test_a_member_another_pass_closed_stays_closed_when_the_read_lists_it(
 async def test_a_listed_member_carries_the_device_id_last_seen_and_days_silent() -> None:
     signals, issues = _members(["mac-0.corp"])
     db = _Session(signals, issues)
-    await loop._reconcile_control_members(db, _case(), HEALTH_KEY, _read(["mac-0.corp"]), now=NOW)  # type: ignore[arg-type]
+    answer = _read(["mac-0.corp"])
+    # #6852: the silence counts from the last activity, never from lastSeen.
+    answer.details["mac-0.corp"]["sensor_last_event"] = "2026-12-10T07:00:00Z"
+    await loop._reconcile_control_members(db, _case(), HEALTH_KEY, answer, now=NOW)  # type: ignore[arg-type]
     evidence = signals[0].evidence
     assert evidence["device_id"] == IDS["mac-0.corp"]
     assert evidence["last_seen"] == "2026-12-10T08:00:00+00:00"
@@ -265,15 +269,17 @@ def _machines() -> list[dict[str, Any]]:
     ]
 
 
-async def test_a_device_with_telemetry_in_the_last_hour_is_not_a_member() -> None:
+async def test_a_device_with_recent_activity_is_not_a_member() -> None:
     events = {"Results": [{"DeviceId": IDS["mac-0.corp"], "LastEvent": "2026-12-16T19:45:00Z"}]}
     http = _Http(get=_Resp(200, {"value": _machines()}), post=_Resp(200, events))
     answer = await source.read_defender("t", "health", "nosensordata", client=http)
-    assert answer.read and answer.devices == ["mac-1.corp"]
-    assert answer.reporting == ["mac-0.corp"]
+    # #6852: the read answers every device with its activity; the organization's threshold leaves one out.
+    assert answer.read and answer.devices == ["mac-0.corp", "mac-1.corp"]
+    applied = source.within_threshold(answer, HEALTH_KEY, 14, now=NOW)
+    assert applied.devices == ["mac-1.corp"] and applied.left_out == ["mac-0.corp"]
     assert answer.details["mac-0.corp"]["sensor_last_event"] == "2026-12-16T19:45:00Z"
     assert answer.details["mac-1.corp"]["device_id"] == IDS["mac-1.corp"]
-    assert "ago(1h)" in http.posted[0] and IDS["mac-1.corp"] in http.posted[0]
+    assert "ago(30d)" in http.posted[0] and IDS["mac-1.corp"] in http.posted[0]
 
 
 async def test_a_refused_telemetry_query_keeps_every_device() -> None:

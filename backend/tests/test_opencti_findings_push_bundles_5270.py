@@ -13,16 +13,19 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
+from app.core.failures import FailureKind, failure
 from app.services import exposure_distribution as distribution
 from app.services.inventory import outbound_opencti as cti
 from app.services.organization import profile as oc
 
 ON = {cti.PUSH_FINDINGS_FILTER: True}
-TIMEOUT = (
+TIMEOUT = failure(
     "Error: OpenCTI request timed out while trying to execute GraphQL operation 'XtmStixBundlePush'. "
-    "The service may be slow or overloaded."
+    "The service may be slow or overloaded.",
+    FailureKind.TIMEOUT,
 )
 
 
@@ -199,29 +202,77 @@ async def test_the_destination_counts_only_the_findings_of_failed_bundles_as_rej
 
 def test_a_failure_before_any_bundle_rejects_the_whole_plan() -> None:
     plan, _ = _plan(_many(2, 2), hosts=2)
-    plan.error = "OpenCTI: Error: Could not connect to OpenCTI while trying to execute GraphQL operation 'Me'."
+    failed = cti.failed_plan(failure("Error: Could not connect to OpenCTI.", FailureKind.UNREACHABLE))
+    plan.error, plan.error_kind = failed.error, failed.error_kind
     stats = distribution._opencti_stats(plan, ON)
     assert stats is not None and stats.pushed == 0 and stats.rejected == len(plan.findings)
     assert stats.error_kind == "connection"
 
 
+async def _refusal(answer: Any) -> str:
+    """What the OpenCTI client answers to a bundle push when the service gives *answer*."""
+    from app.integrations.providers.opencti._common import _graphql
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = answer
+        return httpx.Response(status, json=body, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        _, err = await _graphql(client, "https://cti.test", {"Authorization": "Bearer t"}, cti._BUNDLE_PUSH)
+    assert err
+    return err
+
+
+def _errors(message: str, code: str) -> dict[str, Any]:
+    return {"errors": [{"message": message, "extensions": {"code": code}}]}
+
+
 @pytest.mark.parametrize(
-    ("error", "kind"),
+    ("answer", "kind", "sent"),
     [
-        (TIMEOUT, "timeout"),
-        (
-            "Error: OpenCTI server error (503) while trying to x. The service may be temporarily unavailable.",
-            "overload",
-        ),
-        ("Error: OpenCTI authentication failed — the token may be expired or revoked.", "auth"),
-        ("GraphQL error: You must be logged in to do this. (AUTH_REQUIRED)", "auth"),
-        ("Error: Could not connect to OpenCTI while trying to x — the service may be unreachable.", "connection"),
-        ("GraphQL error: Invalid bundle", "other"),
-        ("", ""),
+        (httpx.ReadTimeout(""), "timeout", 2),
+        ((500, {}), "overload", 2),
+        ((502, {}), "overload", 2),
+        ((503, {}), "overload", 2),
+        ((504, {}), "overload", 2),
+        ((429, {}), "overload", 2),
+        ((200, _errors("Execution timeout", "LOCK_ERROR")), "overload", 2),
+        ((401, {}), "auth", 1),
+        ((200, _errors("You must be logged in to do this.", "AUTH_REQUIRED")), "auth", 1),
+        (httpx.ConnectError(""), "connection", 1),
+        ((200, _errors("Invalid bundle", "VALIDATION_ERROR")), "other", 1),
+        ((200, _errors("The label 'timed out' is unreachable", "VALIDATION_ERROR")), "other", 1),
+        ((400, {}), "other", 1),
     ],
 )
-def test_error_kinds(error: str, kind: str) -> None:
-    assert cti.error_kind(error) == kind
+async def test_the_kind_and_the_retry_follow_what_opencti_answered(
+    monkeypatch: pytest.MonkeyPatch, answer: Any, kind: str, sent: int
+) -> None:
+    async def slept(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.integrations.http.asyncio.sleep", slept)
+    error = await _refusal(answer)
+    plan, ids = _plan(_many(2, 2), hosts=2)
+    gql = _Gql(fail={0}, error=error, times=5)
+    await cti._apply(gql, plan, ids, connector="c-1")
+    assert plan.error_kind == kind
+    assert sum("stixBundlePush" in q for q in gql.calls) == plan.bundles_total - 1 + sent
+
+
+def test_words_alone_say_nothing_and_no_error_has_no_kind() -> None:
+    assert cti.error_kind("authentication failed, timed out, could not connect") == "other"
+    assert cti.error_kind("") == ""
+
+
+def test_a_missing_token_points_at_the_credential_and_does_not_pause_the_sync() -> None:
+    from app.services.inventory import sync as osync
+
+    plan = cti.failed_plan(failure("no OpenCTI token could be minted", FailureKind.NO_CREDENTIAL))
+    assert plan.error_kind == "auth" and plan.error.startswith("OpenCTI: no OpenCTI token")
+    assert not osync._pausing(plan.error)
 
 
 def test_a_bundle_push_gets_a_longer_timeout_than_a_read() -> None:

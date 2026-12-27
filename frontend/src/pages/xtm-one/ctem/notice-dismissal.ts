@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The home dashboard's dismissible context notices (#11586): no permanent,
- * non-dismissible block on the command center. What a person closed is
+ * The dismissible context notices (#11586): no permanent, non-dismissible
+ * block on the command center. What a person closed is
  * stored on the user (`users.organization_context_notice_dismissed`), never
  * in localStorage, so it holds across reloads, browsers and devices:
  *
- * - the organization context fields that were missing when they closed the
- *   "organization context is incomplete" notice (contract paths): the notice
- *   comes back only when a field outside that list becomes missing;
+ * - the organization context fields the context notice asked for when they
+ *   closed it (contract paths; the home, a stage page and the briefing share
+ *   the list): it comes back only for a field outside that list;
  * - `generic:<notice id>` for a widget's "this is generic" qualifier closed.
- *
- * Briefs and stage pages never read this: their notice stays (it explains
- * the quality of the analysis to every reader).
  */
 import { useCallback, useMemo } from "react";
 
@@ -20,7 +17,7 @@ import { useAuth } from "@/hooks/useAuth";
 
 export const GENERIC_NOTICE_PREFIX = "generic:";
 
-/** Whether the incomplete-context notice shows: some missing field was not missing when it was closed. */
+/** Whether the context notice shows: some field it asks for was not asked for when it was closed. */
 export function contextNoticeVisible(missing: readonly string[], dismissed: readonly string[] | null | undefined): boolean {
   if (dismissed == null) return true;
   const closed = new Set(dismissed);

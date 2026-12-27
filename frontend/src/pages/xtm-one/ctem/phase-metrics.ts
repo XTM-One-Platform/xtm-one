@@ -10,6 +10,7 @@
  */
 import type { CtemStageKey } from "@/lib/constants";
 import type { CtemFact } from "@/types";
+import { profileFieldHref } from "@/lib/organization-profile-tabs";
 
 export type PhaseProduct = "opencti" | "openaev" | "opencrq";
 
@@ -24,14 +25,16 @@ export interface PhaseMetricSpec {
   /** The fact labels, in order (`ctem_verticals.py`). */
   facts: string[];
   /** The fact whose gap is the action of the widget; its value is the count still to do. */
-  gap?: { fact: string; text: string; href: string };
-  /** Also reads the organization context the ranking uses (its missing fields), from the posture. */
+  gap?: {
+    fact: string; text: string; href: string;
+    /** The link opens a setup page: administrators only (#6843). */
+    setup?: boolean;
+  };
+  /** Also reads the organization context the ranking uses: the gaps of its stage, for administrators. */
   context?: boolean;
   /** Reads the loop durations of `GET /ctem-cases/measures` and the overdue cases instead of stage facts. */
   loop?: boolean;
 }
-
-export const ORGANIZATION_SETUP_HREF = "/settings/organization?setup=1";
 
 /** Every text the widgets translate: titles, questions, fact labels, gap texts. @i18n-keys */
 const PHASE_METRIC_TEXT = [
@@ -49,7 +52,7 @@ const PHASE_METRIC_TEXT = [
   "CVEs tracked",
   "Priority intel requirements",
   "Observables",
-  "No priority intelligence requirement: add one to the organization context",
+  "No priority intelligence requirement: choose the ones to follow",
   "Threat-informed coverage",
   "How many of the techniques your threats use are simulated",
   "Threat techniques",
@@ -122,7 +125,7 @@ export const PHASE_METRICS: Record<CtemStageKey, [PhaseMetricSpec, PhaseMetricSp
       question: "What the loop knows about your software and priorities",
       product: "opencti",
       facts: ["Scope completeness", "CVEs tracked", "Priority intel requirements", "Observables"],
-      gap: { fact: "Priority intel requirements", text: "No priority intelligence requirement: add one to the organization context", href: ORGANIZATION_SETUP_HREF },
+      gap: { fact: "Priority intel requirements", text: "No priority intelligence requirement: choose the ones to follow", href: profileFieldHref("pir_ids"), setup: true },
     },
   ],
   discovery: [
@@ -216,14 +219,18 @@ export function phaseMetricRows(spec: PhaseMetricSpec, facts: readonly CtemFact[
   });
 }
 
-/** The action of a widget: connect its product, else its gap when the gap fact is above zero (or at zero for a PIR count). */
+/**
+ * The action of a widget: connect its product, else its gap when the gap fact is above zero (or at zero for a PIR
+ * count). A gap filled on a setup page is an action for an administrator only.
+ */
 export function phaseMetricAction(
   spec: PhaseMetricSpec,
   rows: readonly PhaseMetricRow[],
   connected: Record<PhaseProduct, boolean>,
+  isAdmin: boolean,
 ): { kind: "connect"; product: PhaseProduct } | { kind: "gap"; count: number | null; text: string; href: string } | null {
   if (!connected[spec.product]) return { kind: "connect", product: spec.product };
-  if (!spec.gap) return null;
+  if (!spec.gap || (spec.gap.setup && !isAdmin)) return null;
   const value = rows.find((r) => r.label === spec.gap!.fact)?.value ?? null;
   // A count of requirements is missing at zero; every other gap fact is work to do above zero.
   const isRequirement = spec.gap.fact === "Priority intel requirements";

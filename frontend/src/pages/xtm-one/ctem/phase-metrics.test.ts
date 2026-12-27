@@ -37,20 +37,22 @@ describe("phaseMetricRows", () => {
 describe("phaseMetricAction", () => {
   it("asks to connect the product that feeds the widget first", () => {
     const spec = PHASE_METRICS.validation[0];
-    expect(phaseMetricAction(spec, phaseMetricRows(spec, []), { ...ALL, openaev: false })).toEqual({ kind: "connect", product: "openaev" });
+    expect(phaseMetricAction(spec, phaseMetricRows(spec, []), { ...ALL, openaev: false }, false)).toEqual({ kind: "connect", product: "openaev" });
   });
 
   it("names the gap with its count and link when the gap fact is above zero", () => {
     const spec = PHASE_METRICS.discovery[0];
     const rows = phaseMetricRows(spec, [{ label: "Untested techniques", value: 17, unit: "", kind: "fact" }]);
-    expect(phaseMetricAction(spec, rows, ALL)).toMatchObject({ kind: "gap", count: 17, href: "/ctem/validation" });
+    expect(phaseMetricAction(spec, rows, ALL, false)).toMatchObject({ kind: "gap", count: 17, href: "/ctem/validation" });
     const none = phaseMetricRows(spec, [{ label: "Untested techniques", value: 0, unit: "", kind: "fact" }]);
-    expect(phaseMetricAction(spec, none, ALL)).toBeNull();
+    expect(phaseMetricAction(spec, none, ALL, false)).toBeNull();
   });
 
   it("treats no priority intelligence requirement as the gap of the scope context", () => {
     const spec = PHASE_METRICS.scoping[1];
     const rows = phaseMetricRows(spec, [{ label: "Priority intel requirements", value: 0, unit: "", kind: "fact" }]);
-    expect(phaseMetricAction(spec, rows, ALL)).toMatchObject({ kind: "gap", count: null, href: "/settings/organization?setup=1" });
+    expect(phaseMetricAction(spec, rows, ALL, true)).toMatchObject({ kind: "gap", count: null, href: "/ctem/cases/configuration?card=intelligence_policy" });
+    // A setup page is an administrator's (#6843).
+    expect(phaseMetricAction(spec, rows, ALL, false)).toBeNull();
   });
 });

@@ -17,7 +17,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * The guided CTEM loop setup (#1087, slice 3): six steps in one dialog, each
  * saved on its own (`PUT /fleets/setup/ctem-loop/steps`), opened on
  * the step `GET /fleets/setup/ctem-loop` says to resume on. It reuses the
- * existing pieces: Settings > Organization for the profile, the capability
+ * existing pieces: the pages that edit the organization context, the capability
  * slots card, the autonomy strip and the Enable fleet dialog, so nothing is
  * switched on before the last step and that step goes through the same
  * dry-run plan and Confirm as the fleet page.
@@ -29,12 +29,12 @@ import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ORGANIZATION_SETUP_PATH } from "@/components/layout/organization-setup-path";
 import { useRecordCtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { useCtemLoopSetupStatus, useFleet } from "@/hooks/api/useFleetApi";
 import { useRecordSetupStep } from "@/hooks/api/useOrganizationContextApi";
 import { StepBar } from "@/components/ui/step-bar";
 import { useFormatter } from "@/i18n";
+import { profileCardHref, type ProfileCard } from "@/lib/organization-profile-tabs";
 
 import { CtemSetupRunAs } from "./CtemSetupRunAs";
 import { CtemSetupGateChoice } from "./CtemSetupGateChoice";
@@ -59,6 +59,13 @@ import {
   type SetupStepKey,
 } from "./ctem-loop-setup";
 import { signalsHref } from "@/pages/xtm-one/ctem/loop/signals-route";
+
+/** The page of each input the organization step names. @i18n-keys */
+const ORGANIZATION_STEP_LINKS = {
+  primary_assets: "Open primary assets",
+  software: "Open software",
+  ticketing_targets: "Open ticketing",
+} as const satisfies Partial<Record<ProfileCard, string>>;
 
 export function CtemLoopSetupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t_i18n } = useFormatter();
@@ -214,9 +221,14 @@ export function CtemLoopSetupDialog({ open, onOpenChange }: { open: boolean; onO
                   {" · "}
                   {facts?.facts.ticketing_target ? t_i18n("ticketing target set") : t_i18n("no ticketing target")}
                 </p>
-                <Link to={ORGANIZATION_SETUP_PATH} className="text-accent hover:underline" onClick={() => onOpenChange(false)}>
-                  {t_i18n("Open Settings > Organization")}
-                </Link>
+                {/* Each input opens the page that edits it (#6843): none of them is in Settings any more. */}
+                <p className="flex flex-wrap gap-x-4 gap-y-1">
+                  {(Object.keys(ORGANIZATION_STEP_LINKS) as (keyof typeof ORGANIZATION_STEP_LINKS)[]).map((card) => (
+                    <Link key={card} to={profileCardHref(card)} className="text-accent hover:underline" onClick={() => onOpenChange(false)}>
+                      {t_i18n(ORGANIZATION_STEP_LINKS[card])}
+                    </Link>
+                  ))}
+                </p>
               </div>
             )}
             {step === "modules" && (
