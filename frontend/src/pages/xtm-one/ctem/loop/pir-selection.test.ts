@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
-import { pirSelection, SOURCE_NAME_LABEL, sourceKey, sourceKindText, withExclusion, withPirSelection } from "./signal-sources";
+import { pirSelection, SOURCE_NAME_LABEL, sourceKey, sourceKindText, withPirSelection } from "./signal-sources";
 
 const PIRS = [
   { pir_id: "p-threat", pir_type: "THREAT_LANDSCAPE" },
@@ -42,14 +42,5 @@ describe("signal source settings (#2436)", () => {
     for (const name of ["indicator_sighting", "code_scanning", "secret_scanning", "finding_created", "asset_created"] as const) {
       expect(SOURCE_NAME_LABEL[name]).toBeTruthy();
     }
-  });
-
-  it("switches a source off by default through `included`, and keeps `pirs` on every write", () => {
-    const current = { excluded: {}, pirs: { relevant_threat: ["p-threat"] } };
-    const on = withExclusion(current, "code_flaw", "github:listener:secret_scanning", false, false);
-    expect(on).toEqual({ excluded: {}, included: { code_flaw: ["github:listener:secret_scanning"] }, pirs: { relevant_threat: ["p-threat"] } });
-    expect(withExclusion(on, "code_flaw", "github:listener:secret_scanning", true, false)).toEqual(current);
-    // A source on by default still goes through `excluded`.
-    expect(withExclusion(on, "new_exposure", "gti:pass", true)).toMatchObject({ excluded: { new_exposure: ["gti:pass"] }, included: on.included, pirs: on.pirs });
   });
 });

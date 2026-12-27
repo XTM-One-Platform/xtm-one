@@ -39,6 +39,7 @@ import {
   type CtemWebhookSource,
   useCtemPlatformSources,
   useCtemWebhookSources,
+  useSetCtemSourceUse,
   useUpdateCtemWebhookSource,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
@@ -226,6 +227,22 @@ export function SignalPathSettings({
           toast({ title: done, variant: "success" });
         },
         onError: (err) => toast({ title: t_i18n("The organization profile was not saved"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+
+  const sourceUse = useSetCtemSourceUse();
+  const onUse = (key: string, use: boolean) => {
+    if (!isAdmin) return;
+    sourceUse.mutate(
+      { trigger_path: path.id, source_key: key, used: use },
+      {
+        // Success is the state read back, never the write alone (#6987).
+        onSuccess: ({ used }) =>
+          used === use
+            ? toast({ title: use ? t_i18n("Source used on this path") : t_i18n("Source taken off this path"), variant: "success" })
+            : toast({ title: t_i18n("The source was not changed on this path"), variant: "error" }),
+        onError: (err) => toast({ title: t_i18n("The source was not changed on this path"), description: err.message, variant: "error" }),
       },
     );
   };
@@ -543,8 +560,9 @@ export function SignalPathSettings({
                       labels={labels}
                       profile={profile}
                       isAdmin={isAdmin}
-                      saving={save.isPending}
+                      saving={save.isPending || sourceUse.isPending}
                       onSave={onSave}
+                      onUse={onUse}
                       platformSources={platformSources}
                       onEnable={setEnabling}
                       // A path chip opens that path with the same source's row opened (#2784).
