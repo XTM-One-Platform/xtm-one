@@ -781,6 +781,25 @@ _HINT_SEPARATOR = " \u2014 "
 _PROVIDER_GRAPHQL_LEAD_RE = re.compile(r"^error:\s*[\w .-]{1,40}?\s*graphql error:\s*")
 _PROVIDER_GRAPHQL_MARKER = "provider-graphql"
 _GRAPHQL_MESSAGE_VALUE_RE = re.compile(r"""['"]message['"]\s*:\s*['"]([^'"\n]*)""")
+# What a failure text repeats from its caller, on one line: a quoted value (a
+# branch, a path, a title; an apostrophe inside a word opens nothing) and the
+# action ``format_http_error`` / ``format_network_error`` write unquoted
+# ("... while trying to <action>.", "... the request to <action> — ...").
+_QUOTED_VALUE_RE = re.compile(r"(?<!\w)(?P<quote>['\"`])(?P<value>[^\n]{1,400}?)(?P=quote)(?!\w)")
+_CALLER_ACTION_RE = re.compile(
+    r"(?P<lead>\b(?:while trying|the request) to )(?P<action>[^\n]+?)(?=\.(?:\s|$)|\s[(\-\u2013\u2014]|:\s|\n|$)",
+    re.IGNORECASE,
+)
+# A quoted value is the upstream's own message, not the caller's, when the text
+# before it makes it a status (``_http_status_re``: "Client error '401
+# Unauthorized' for url ...") or when it ends what a colon introduces
+# (``{"message": "Bad credentials"}``).
+_COLON_BEFORE_RE = re.compile(r"[:=]\s*$")
+_VALUE_ENDS_CLAUSE_RE = re.compile(r"\s*(?:$|[\]}),;.\n])")
+# A failure the platform wrote inside a line, after a label ("- ada: Error: ...",
+# "Failed (1): <id>: GraphQL error in '...': ...").
+_EMBEDDED_FAILURE_RE = re.compile(r"(?:^|:\s+)(?=error:\s|" + _GRAPHQL_ERROR_KIND + ")")
+_LIST_MARKER_RE = re.compile(r"^[-*\u2022]\s+")
 
 
 def _graphql_messages(detail: str) -> list[str]:
@@ -789,6 +808,44 @@ def _graphql_messages(detail: str) -> list[str]:
     messages."""
     messages = _GRAPHQL_MESSAGE_VALUE_RE.findall(detail) or detail.split("; ")
     return [m.strip() for m in messages if m.strip()]
+
+
+def _states_failure_as_message(value: str) -> bool:
+    """Whether a quoted *value* reads as a failure message (``Bad credentials``,
+    ``401 Unauthorized``), not as a name holding the word
+    (``unauthorized-webhooks``)."""
+    lowered = value.strip().lower()
+    if not (" " in lowered or lowered.rstrip(".!").isalnum()):
+        return False
+    return lowered.startswith("401") or _AUTH_FAILURE_LEAD_RE.match(lowered) is not None
+
+
+def _without_caller_values(text: str) -> str:
+    """*text* with the auth words it only repeats from its caller blanked, lengths kept.
+
+    A failure names what it was asked for: ``no file 'docs/invalid token.md'``
+    says nothing about the credential (#7005).
+    """
+
+    def _blank_quoted(match: re.Match[str]) -> str:
+        value = match["value"]
+        if not is_auth_or_permission_error(value):
+            return match[0]
+        before = text[max(0, match.start() - 40) : match.start()]
+        if any(status.start() < len(before) for status in _HTTP_401_RE.finditer((before + match[0]).lower())):
+            return match[0]
+        if (
+            _COLON_BEFORE_RE.search(before)
+            and _VALUE_ENDS_CLAUSE_RE.match(text, match.end())
+            and _states_failure_as_message(value)
+        ):
+            return match[0]
+        return match["quote"] + "\u2026" * len(value) + match["quote"]
+
+    def _blank_action(match: re.Match[str]) -> str:
+        return match["lead"] + "\u2026" * len(match["action"])
+
+    return _CALLER_ACTION_RE.sub(_blank_action, _QUOTED_VALUE_RE.sub(_blank_quoted, text))
 
 
 def _split_error_statement(lowered: str) -> tuple[str, str, str | None]:
@@ -806,12 +863,15 @@ def _split_error_statement(lowered: str) -> tuple[str, str, str | None]:
                 return hint, messages[:at], "graphql"
             start = at + 1
         return "", messages, "graphql"
+    # ``format_http_error`` writes its marker on the first line; one further
+    # down belongs to the content that line introduces.
+    first_line = lowered.partition("\n")[0]
     cut: tuple[int, int, str | None] | None = None
     for marker in _QUOTED_DETAIL_MARKERS:
-        at = lowered.find(marker)
+        at = first_line.find(marker)
         if at != -1 and (cut is None or at < cut[0]):
             cut = (at, at + len(marker), marker)
-    fallback = _FALLBACK_STATEMENT_RE.search(lowered)
+    fallback = _FALLBACK_STATEMENT_RE.search(first_line)
     if fallback and (cut is None or fallback.end() - 1 < cut[0]):
         cut = (fallback.end() - 1, fallback.end(), None)
     if cut is None:
@@ -824,12 +884,15 @@ def _states_auth_failure(text: str) -> bool:
     :func:`is_auth_or_permission_error`) IS the auth failure: error-prefixed,
     leading with the phrase, or one short line that leads with it after a
     ``"<Provider>: "`` label or opens with a failure statement.  For an
-    error-prefixed text the phrase must be in the error's own statement; the
-    upstream detail it quotes counts only when the detail itself states the
-    failure."""
+    error-prefixed text the phrase must be in the error's own statement, its
+    first line; a line below it, or the upstream detail it quotes, counts only
+    when it states the failure itself."""
     if looks_like_tool_error(text):
         statement, detail, marker = _split_error_statement(text.lower())
-        if statement and is_auth_or_permission_error(statement):
+        first, _, below = statement.partition("\n")
+        if first and is_auth_or_permission_error(first):
+            return True
+        if any(_line_states_auth_failure(line) for line in below.split("\n")):
             return True
         detail = detail.strip()
         if not detail or not is_auth_or_permission_error(detail):
@@ -846,6 +909,23 @@ def _states_auth_failure(text: str) -> bool:
     if len(text) > _AUTH_MESSAGE_MAX_CHARS or "\n" in text:
         return False
     return bool(_AUTH_FAILURE_LABELLED_RE.match(first_line) or _AUTH_FAILURE_STATEMENT_RE.match(first_line))
+
+
+def _line_states_auth_failure(line: str) -> bool:
+    """Whether a lowercased *line* below an error's first one states an auth
+    failure: it leads with the phrase, opens with a failure statement, or
+    carries a failure the platform wrote after a label. An indented line, or
+    one behind a ``|`` or ``>``, is content the error shows, never its
+    statement (#7005)."""
+    if not line or line[0].isspace() or line[0] in "|>" or not is_auth_or_permission_error(line):
+        return False
+    line = _LIST_MARKER_RE.sub("", line).strip()
+    embedded = _EMBEDDED_FAILURE_RE.search(line)
+    if embedded:
+        return _states_auth_failure(line[embedded.end() :])
+    if _AUTH_FAILURE_LEAD_RE.match(line):
+        return True
+    return len(line) <= _AUTH_MESSAGE_MAX_CHARS and _AUTH_FAILURE_STATEMENT_RE.match(line) is not None
 
 
 def _auth_json_message(stripped: str) -> bool:
@@ -867,7 +947,7 @@ def _auth_json_message(stripped: str) -> bool:
             isinstance(value, str)
             and len(value) <= _AUTH_MESSAGE_MAX_CHARS
             and is_auth_or_permission_error(value)
-            and _states_auth_failure(value.strip())
+            and _states_auth_failure(_without_caller_values(value.strip()))
         ):
             return True
     return False
@@ -888,7 +968,8 @@ def is_auth_failure_result(content: str) -> bool:
     provider's GraphQL error counts only when a server message it quotes
     states the failure, also behind a short ``"<Section>: "`` label (#4134);
     so does a single-line ``Error: ...`` statement behind such a label (#4765).
-    A result that merely contains the words is data.
+    A result that merely contains the words is data, and so is a value the
+    failure repeats from its caller (a branch, a path, a title, #7005).
     Used for the ``is_error`` stamp (via :func:`is_error_shaped_result`) and
     by the agent loop to choose the auth cooldown for a failed call; any
     other caller that classifies rendered tool messages as a whole should use
@@ -896,7 +977,9 @@ def is_auth_failure_result(content: str) -> bool:
     """
     if not content or not is_auth_or_permission_error(content):
         return False
-    stripped = content.strip()
+    if _auth_json_message(content.strip()):
+        return True
+    stripped = _without_caller_values(content.strip())
     wrapped = _RAISED_ERROR_WRAPPER_RE.match(stripped)
     if wrapped:
         message = stripped[wrapped.end() :].split("\n\n", 1)[0].strip()
@@ -914,7 +997,7 @@ def is_auth_failure_result(content: str) -> bool:
         if not looks_like_tool_error(message) and _AUTH_FAILURE_STATEMENT_RE.match(lowered):
             return True
         return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(_HTTP_401_RE.search(lowered))
-    if _states_auth_failure(stripped) or _auth_json_message(stripped):
+    if _states_auth_failure(stripped):
         return True
     labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)
     if labelled:
