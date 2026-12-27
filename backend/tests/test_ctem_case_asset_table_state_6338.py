@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from app.services import ctem_case_asset_table as table
+from app.services.ctem_case_versions import CaseFlaw
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 EARLY = (NOW - timedelta(days=3)).isoformat()
@@ -45,6 +46,8 @@ def _row(out: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 NODE = [("Node.js", "24.22.1")]
+#: #6750: the affected range the source states says a later major is past it.
+NODE_FLAW = CaseFlaw((("Node.js 24.0.0", "<24.22.1"),))
 
 
 def test_a_finding_on_another_product_is_a_sub_line_and_keeps_the_device_exposed() -> None:
@@ -63,6 +66,7 @@ def test_a_finding_on_another_product_is_a_sub_line_and_keeps_the_device_exposed
         products=NODE,
         case_fixed_version="24.22.1",
         now=NOW,
+        flaw=NODE_FLAW,
     )
     row = _row(out, "lapt-1")
     # The case product is fixed; another product on the device is still open at the source.
@@ -147,6 +151,7 @@ def test_a_retest_newer_than_the_finding_wins_and_is_dated() -> None:
         products=[("Google Chrome", "153.0.8010.36")],
         validations=validations,
         now=NOW,
+        flaw=CaseFlaw((("Chrome 153.0.8010.36", "<153.0.8010.36"),)),
     )
     row = _row(out, "lapt-86")
     assert row["state"] == "fixed" and row["state_at"] == NOW.isoformat()

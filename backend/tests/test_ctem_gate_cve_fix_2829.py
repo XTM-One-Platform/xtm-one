@@ -169,7 +169,7 @@ async def test_read_cve_fixes_reads_remediates_then_courses_of_action(monkeypatc
         calls.append(query)
         if "vulnerabilities" in query:
             return {"vulnerabilities": {"edges": [{"node": {"id": "v1", "name": "CVE-2024-11477"}}]}}, None
-        if "CtemGateCveFixSoftware" in query:
+        if "CtemGateCveFixSoftware" in query or "CtemGateCveRanges" in query:
             assert variables["to"] == ["v1"]
             return {"stixCoreRelationships": {"edges": []}}, None
         return {"stixCoreRelationships": {"edges": [{"node": {"from": {"name": "Update 7-Zip to 24.09"}}}]}}, None
@@ -177,7 +177,8 @@ async def test_read_cve_fixes_reads_remediates_then_courses_of_action(monkeypatc
     monkeypatch.setattr("app.integrations.providers.opencti._common._graphql", fake_graphql)
     client: Any = None
     found = await ctem_cve_software.read_cve_fixes(client, "https://octi", {}, ["CVE-2024-11477"])
-    assert found == (("24.09",), "course_of_action") and len(calls) == 3
+    # The vulnerability, its fixes, its affected ranges (#6750), then the courses of action.
+    assert found == (("24.09",), "course_of_action") and len(calls) == 4
 
 
 @pytest.mark.asyncio

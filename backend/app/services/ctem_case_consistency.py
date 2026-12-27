@@ -86,7 +86,8 @@ def rests_on_old_check(row: Mapping[str, Any]) -> bool:
     Read from the dates and versions the row shows, in both directions: ``exposed`` on a check below the fix alone,
     ``fixed`` on one at the fix. A device last seen before its check contradicts nothing: it sent no newer reading.
     """
-    from app.services import ctem_fixed_version as fixed_versions
+    from app.services import ctem_version_verdict as verdicts
+    from app.services.ctem_case_asset_table import _device_build
 
     check, state = row.get("validated") or {}, row.get("state")
     said, at = check.get("status"), str(check.get("at") or "")
@@ -97,12 +98,12 @@ def rests_on_old_check(row: Mapping[str, Any]) -> bool:
     if row.get("last_seen") and str(row["last_seen"]) < at:
         return False
     labels = [str(v) for v in row.get("running_versions") or ()]
-    build = fixed_versions.windows_build(check.get("version"))
+    build = _device_build(check.get("version"), check.get("product"))
     if build:
-        lines = {line for v in labels if (line := fixed_versions.windows_build_line(v))}
+        lines = {line for v in labels if (line := verdicts.build_line(v))}
         if not lines:
             return False
-        elsewhere = fixed_versions.windows_build_line(build) not in lines
+        elsewhere = verdicts.build_line(build) not in lines
     else:
         product = " ".join(str(check.get("product") or "").replace("_", " ").split()).casefold()
         if not any(product in v.casefold() for v in labels):
