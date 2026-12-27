@@ -158,9 +158,7 @@ def test_parse_github_file_url_ignores_non_matching_override():
 
 def test_contents_api_url_uses_ref_from_url():
     source = GitHubFile(owner="sopra", repo="agent-skills", path="skills/SKILL.md", ref="main")
-    assert source.api_url() == (
-        "https://api.github.com/repos/sopra/agent-skills/contents/skills/SKILL.md?ref=main"
-    )
+    assert source.api_url() == ("https://api.github.com/repos/sopra/agent-skills/contents/skills/SKILL.md?ref=main")
 
 
 def test_contents_api_url_explicit_ref_wins():

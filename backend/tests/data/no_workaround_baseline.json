@@ -1584,50 +1584,6 @@
         "app.integrations.providers.opencrq"
       ]
     },
-    "services/inventory/platform_import.py": {
-      "family": "inventory_sources",
-      "literals": {
-        " x_opencti_owner": 1,
-        "OpenAEV: ": 1,
-        "OpenCRQ: ": 6,
-        "OpenCTI: ": 2,
-        "crowdstrike": 7,
-        "defender": 6,
-        "entra": 5,
-        "entra_type": 1,
-        "github": 6,
-        "gitlab": 5,
-        "intune": 8,
-        "kubernetes": 7,
-        "okta": 5,
-        "okta_type": 1,
-        "openaev": 18,
-        "opencrq": 9,
-        "opencti": 12,
-        "prisma_cloud": 7,
-        "qualys": 7,
-        "rapid7": 7,
-        "runzero": 7,
-        "sentinelone": 6,
-        "servicenow": 7,
-        "snyk": 5,
-        "tanium": 7,
-        "tenable": 7,
-        "wiz": 7,
-        "x_opencti_criticality": 2,
-        "x_opencti_environment": 2,
-        "x_opencti_internet_facing": 2,
-        "x_opencti_owner": 2,
-        "x_opencti_platform": 2,
-        "x_opencti_system_category": 3,
-        "x_opencti_system_subcategory": 3
-      },
-      "imports": [
-        "app.integrations.providers.openaev",
-        "app.integrations.providers.opencrq",
-        "app.integrations.providers.opencti"
-      ]
-    },
     "services/inventory/query.py": {
       "family": "inventory_sources",
       "literals": {
