@@ -35,7 +35,17 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 
 `ctem_accepted_risk_edit`: `impact` says what a change will do and writes nothing (signals held, signals judged again, current signals reached, case reopened); `apply` does it. Ending, narrowing or reaching the date sets `recheck_at`, and `ctem_settled_recheck.accepted_due` sends the held signals back through the gate. A change of date keeps a re-read already due; once it is done, `recheck_at` is the end date again. Moving a date, a reason or an owner moves no signal. Widening closes no open case. No delete: an ended entry stays readable.
 
-API `/api/v1/ctem-accepted-risks`: list (filters, search, sort, counts and facets on the server), read, add, `PATCH` (409 when the entry changed since it was read), `POST /{id}/impact`. Reading follows CTEM read access, and an entry of a case the reader does not see is counted in `hidden`. An entry of a case is changed by whoever may change that case; one of no case, or covering everywhere, by an administrator.
+API `/api/v1/ctem-accepted-risks`: list (scopes, filters, groups, search, sort, counts and facets on the server), read, add, `PATCH` (409 when the entry changed since it was read; `remove` and `add` change what it covers and keep the rest), `POST /{id}/impact`, `POST /impact` for an entry to add, `POST /bulk` and `/bulk/impact` to end or re-date several, each entry saved on its own. Reading follows CTEM read access, and an entry of a case the reader does not see is counted in `hidden`. An entry of a case is changed by whoever may change that case; one of no case, or covering everywhere, by an administrator.
+
+## The page
+
+CTEM > Cases > Accepted risks, `/ctem/cases/accepted-risks` and `/{id}`, opened from the header of Cases, from the case, from Governance and from the confirmation of an acceptance. No menu entry of its own.
+
+- **Still reported** is read item by item: `2 of 5 open` from the reader's own read of the sources, with its time, else from what the case last recorded. "Not known" when no source issue names the item, never "no".
+- Every dialog shows the figures `impact` read for that change before it is confirmed.
+- The whole state is in the URL (`ar_`): saved views, links and the notice open the same list.
+
+**The notice before the end** (`ctem_accepted_risk_notice`): one per person in the notification bell, never one per entry. It goes out when the first of theirs has 14 days left and names all that end within 30. The person is who accepted the risk, else its owner, else the first active member of the owning team. An entry given a later date is told again before that one.
 
 ## The agents' tools
 

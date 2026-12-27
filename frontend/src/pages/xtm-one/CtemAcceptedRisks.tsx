@@ -9,6 +9,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BackButton } from "@/components/ui/back-button";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn, type DataTableFilter, type DataTableGroupBy } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -27,6 +28,7 @@ import {
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { clearFilterParams, readTableState, storedPageSize, writeTableState, type DataTableDefaults } from "@/lib/data-table-state";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { acceptedRiskPath } from "@/lib/organization-profile-tabs";
 import { AcceptedRisksBulkActions, AddAcceptedRisk } from "./ctem/AcceptedRiskActions";
 import {
@@ -234,12 +236,12 @@ export default function CtemAcceptedRisks() {
       cell: (r) => reportedText(r, formatter),
       csv: (r) => reportedText(r, formatter),
     },
-    { key: "signals_held", header: "Signals held", hint: t_i18n("Signals that open no case because this risk is accepted."), hideable: true, hideBelow: "7xl", width: 112, align: "right", cell: (r) => intl.formatNumber(r.signals_held), sortValue: (r) => r.signals_held, csv: (r) => r.signals_held },
+    { key: "signals_held", header: "Signals held", hint: t_i18n("Signals that open no case because this risk is accepted."), hideable: true, hideBelow: "7xl", width: 112, align: "right", cell: (r) => <CompactFigure exact={exactCount(intl.locale, r.signals_held)}>{formatCount(intl.locale, r.signals_held)}</CompactFigure>, sortValue: (r) => r.signals_held, csv: (r) => r.signals_held },
     { key: "status", header: "Status", hideable: true, hideBelow: "3xl", width: 120, cell: (r) => <RiskStatusChip risk={r} />, sortValue: (r) => r.status, csv: (r) => t_i18n(RISK_VALUE_LABEL.status[r.status]) },
     { key: "flaws", header: "Flaws", hideable: true, defaultHidden: true, width: 176, cell: (r) => <TruncatedText text={[...r.cves, ...r.subjects].join(", ") || "-"} />, csv: (r) => [...r.cves, ...r.subjects].join(", ") },
     { key: "owner", header: "Owner", hideable: true, defaultHidden: true, width: 136, cell: (r) => r.owner?.name || t_i18n("Unassigned"), csv: (r) => r.owner?.name ?? "" },
-    { key: "cvss", header: "CVSS", hideable: true, defaultHidden: true, width: 88, align: "right", cell: (r) => (r.cvss === null ? "-" : intl.formatNumber(r.cvss)), sortValue: (r) => r.cvss, csv: (r) => r.cvss ?? "" },
-    { key: "epss", header: "EPSS", hideable: true, defaultHidden: true, width: 88, align: "right", cell: (r) => (r.epss === null ? "-" : intl.formatNumber(r.epss, { style: "percent", maximumFractionDigits: 1 })), sortValue: (r) => r.epss, csv: (r) => r.epss ?? "" },
+    { key: "cvss", header: "CVSS", hideable: true, defaultHidden: true, width: 88, align: "right", cell: (r) => (r.cvss === null ? "-" : formatCount(intl.locale, r.cvss)), sortValue: (r) => r.cvss, csv: (r) => r.cvss ?? "" },
+    { key: "epss", header: "EPSS", hideable: true, defaultHidden: true, width: 88, align: "right", cell: (r) => (r.epss === null ? "-" : `${formatCount(intl.locale, r.epss * 100)}%`), sortValue: (r) => r.epss, csv: (r) => r.epss ?? "" },
     { key: "updated_at", header: "Last change", hideable: true, defaultHidden: true, width: 144, cell: (r) => <DateTimeCell value={r.updated_at} />, sortValue: (r) => r.updated_at, firstSort: "desc", csv: (r) => day(r.updated_at) },
     { key: "changed_by", header: "Last changed by", hideable: true, defaultHidden: true, width: 136, cell: (r) => words("changed_by", r.changed_by, ""), csv: (r) => words("changed_by", r.changed_by, "") },
     { key: "ended_at", header: "Ended on", hideable: true, defaultHidden: true, width: 144, cell: (r) => <DateTimeCell value={r.ended_at} />, csv: (r) => day(r.ended_at) },

@@ -70,7 +70,7 @@ function endDateLine(end: EndChoice, of: "case" | "cases" | "signals", { t_i18n,
 }
 
 /** What a change does, in sentences, from the figures the server read for it. */
-export function impactLines(kind: RiskChangeKind | "add", read: AcceptedRiskImpact, end: EndChoice, onCase: boolean, formatter: Formatter): string[] {
+function impactLines(kind: RiskChangeKind | "add", read: AcceptedRiskImpact, end: EndChoice, onCase: boolean, formatter: Formatter): string[] {
   const { t_i18n } = formatter;
   const judged = t_i18n("{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}", { count: read.judged_again });
   const reached = [
@@ -312,6 +312,9 @@ function RiskChangeDialog({ risk, kind, onClose }: { risk: AcceptedRiskDetail; k
               selected={remove.what}
               onChange={(what) => setRemove({ ...remove, what })}
               placeholder={t_i18n("None")}
+              searchPlaceholder={t_i18n("Search...")}
+              emptyOptionsLabel={t_i18n("No match")}
+              noMatchLabel={t_i18n("No match")}
               aria-label={t_i18n("Flaws, products or findings to remove")}
             />
           </SettingsField>
@@ -323,6 +326,9 @@ function RiskChangeDialog({ risk, kind, onClose }: { risk: AcceptedRiskDetail; k
                 selected={remove.places}
                 onChange={(places) => setRemove({ ...remove, places })}
                 placeholder={t_i18n("None")}
+                searchPlaceholder={t_i18n("Search...")}
+                emptyOptionsLabel={t_i18n("No match")}
+                noMatchLabel={t_i18n("No match")}
                 aria-label={t_i18n("Devices, assets or groups to remove")}
               />
             </SettingsField>

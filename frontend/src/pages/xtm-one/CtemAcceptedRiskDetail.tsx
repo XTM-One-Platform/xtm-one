@@ -33,7 +33,7 @@ type Formatter = ReturnType<typeof useFormatter>;
 const RiskGlyph = ({ className }: { className?: string }) => <Icon name="circle-check" size={16} className={className} />;
 
 /** Who accepted what, where, until when, and what happens on that day. */
-export function riskSentence(risk: AcceptedRiskDetail, formatter: Pick<Formatter, "t_i18n" | "intl">): string {
+function riskSentence(risk: AcceptedRiskDetail, formatter: Pick<Formatter, "t_i18n" | "intl">): string {
   const { t_i18n } = formatter;
   const who = risk.accepted_by?.name || t_i18n("Not known");
   const where = coversLine(risk.covers, formatter);
@@ -49,7 +49,7 @@ export function riskSentence(risk: AcceptedRiskDetail, formatter: Pick<Formatter
 }
 
 /** The fields a history line names, English, translated where drawn. @i18n-keys */
-const FIELD_LABEL: Record<string, string> = {
+const FIELD_LABEL = {
   reason: "Reason",
   expires_at: "End date",
   owner_user_id: "Owner",
@@ -57,18 +57,21 @@ const FIELD_LABEL: Record<string, string> = {
   owner_name: "Owner",
   covers: "What it covers",
   title: "Title",
-};
+} as const satisfies Record<string, string>;
+const isField = (name: string): name is keyof typeof FIELD_LABEL => name in FIELD_LABEL;
 /** What a history line did, English, translated where drawn. @i18n-keys */
-const EVENT_LABEL: Record<string, string> = { created: "Accepted", edited: "Changed", ended: "Ended" };
+const EVENT_LABEL = { created: "Accepted", edited: "Changed", ended: "Ended", expired: "Expired" } as const satisfies Record<string, string>;
+const isEvent = (change: string): change is keyof typeof EVENT_LABEL => change in EVENT_LABEL;
 
 function eventText(event: AcceptedRiskEvent, formatter: Pick<Formatter, "t_i18n" | "intl">): string {
   const { t_i18n } = formatter;
-  const label = t_i18n(EVENT_LABEL[event.change] ?? "Changed");
+  const label = t_i18n(EVENT_LABEL[isEvent(event.change) ? event.change : "edited"]);
   if (event.change !== "edited" || !event.after) return label;
   const fields = [
     ...new Set(
       Object.keys(event.after)
-        .filter((name) => name in FIELD_LABEL && name !== "expires_at")
+        .filter(isField)
+        .filter((name) => name !== "expires_at")
         .map((name) => t_i18n(FIELD_LABEL[name])),
     ),
   ];

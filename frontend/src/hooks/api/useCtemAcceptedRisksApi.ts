@@ -81,7 +81,7 @@ export interface AcceptedRiskDetail extends AcceptedRisk {
   sources_read_at: string | null;
 }
 
-export interface AcceptedRiskFacet {
+interface AcceptedRiskFacet {
   value: string;
   label: string;
   count: number;
