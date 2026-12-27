@@ -257,6 +257,16 @@ The mapping is also available from the API (administrators): `GET` and `PUT /api
 
 A trace of a model with no price is stored without a cost, and every cost total leaves it out. Once a day, the administrators are told in the notification bell of the models the last 7 days of traces ran on without a price, once per model. Add the price in `Settings → Observability → Model pricing` with the date it applies from, then reprice with `Only from the price's effective date` to fill the cost of the traces since that date.
 
+### The cost of an interrupted run
+
+A turn or a run that ends on an error, a cancel or a server restart costs what its model calls used before the end. Its trace adds them up, each call at the price of the model that served it, sub-agents with a trace of their own left to theirs.
+
+- **A call was cut before it reported its usage.** The provider may still bill it, so the cost shown is a lower bound. The trace's metadata says so: `cost_basis` holds `lower_bound: true`, the number of model calls and how many of them reported no usage.
+- **No call reported a usage.** The cost is unknown: the trace has none, the cost totals leave it out and the figures count it among the traces with no known cost.
+- **No model call was made.** The cost is 0.
+
+Earlier versions stored these traces at 0. After the upgrade, the platform corrects the ones it still holds once, in the background, from the cost recorded with each model call, and rebuilds the daily totals of their days: the cost of past days rises. Nothing is priced again, and a trace whose model calls are no longer stored stays at 0. Quotas do not change.
+
 ### Group managers
 
 An administrator can make a user the **manager** of a group, so they follow how the group's members use AI without becoming an administrator. Open `Administration > Users and groups > Groups`, the group, then its `Managers` tab, and pick the people in `Add a manager`. A manager does not have to be a member of the group, and a group can have several managers. Adding and removing a manager is recorded in the audit log (`bind` and `unbind` on the group, with the role `manager`).

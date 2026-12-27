@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from app.models.assignment import Assignment
 from app.models.flow import FLOW_STATUS_ACTIVE, FLOW_STATUS_DRAFT, Flow
@@ -210,3 +212,70 @@ async def test_a_deleted_assignment_closes_its_watch_and_leaves_the_flow(sandbox
             assert shadow.assignment_id is None
             assert shadow.note == "The assignment was deleted after the switch-over; the flow stays."
             assert (await db.get(Flow, shadow.production_flow_id)).status == FLOW_STATUS_ACTIVE
+
+
+def _costing(cost: float, started_at: datetime, *, source: str, metadata: dict[str, Any] | None = None) -> Any:
+    from app.models.llm_trace import LLMTrace
+
+    return LLMTrace(
+        id=uuid.uuid4(), source=source, name="run", started_at=started_at, total_cost=cost, metadata_json=metadata
+    )
+
+
+async def test_a_baseline_stored_too_low_is_read_at_its_runs_cost_today(sandbox: FakeSandbox) -> None:
+    """The runs the baseline was taken on were cut and stored at 0, then corrected (#6985)."""
+    async with _database() as sessions:
+        seeded = await _seed(sessions, sandbox)
+        shadow_id = await _watching(sessions, seeded, failed=0, completed=10)
+        now = datetime.now(UTC)
+        async with sessions() as db:
+            shadow = await db.get(FlowShadow, shadow_id)
+            shadow.baseline = {"runs": 5, "failure_rate": 0.0, "cost_per_run": 0.2}
+            for i in range(5):
+                run = _assignment_run(seeded, created_at=now - timedelta(days=3, hours=i))
+                trace = _costing(1.0, run.created_at, source="assignment")
+                db.add(trace)
+                await db.flush()
+                run.llm_trace_id = trace.id
+                db.add(run)
+            for flow_run in (await db.execute(select(FlowRun))).scalars():
+                db.add(_costing(1.0, flow_run.created_at, source="flow", metadata={"flow_run_id": str(flow_run.id)}))
+            await db.commit()
+
+        assert await _advance(sessions, shadow_id) == SHADOW_STATUS_WATCHING
+
+
+async def test_a_flow_that_costs_more_than_its_corrected_baseline_is_still_rolled_back(sandbox: FakeSandbox) -> None:
+    async with _database() as sessions:
+        seeded = await _seed(sessions, sandbox)
+        shadow_id = await _watching(sessions, seeded, failed=0, completed=10)
+        async with sessions() as db:
+            shadow = await db.get(FlowShadow, shadow_id)
+            shadow.baseline = {"runs": 5, "failure_rate": 0.0, "cost_per_run": 0.2}
+            for flow_run in (await db.execute(select(FlowRun))).scalars():
+                db.add(_costing(1.0, flow_run.created_at, source="flow", metadata={"flow_run_id": str(flow_run.id)}))
+            await db.commit()
+
+        assert await _advance(sessions, shadow_id) == SHADOW_STATUS_ROLLED_BACK
+
+
+async def test_a_changed_flow_is_watched_against_its_corrected_baseline(sandbox: FakeSandbox) -> None:
+    from types import SimpleNamespace
+
+    from app.services.health.flow_proposals import flow_graph_watch
+
+    async with _database() as sessions:
+        seeded = await _seed(sessions, sandbox)
+        shadow_id = await _watching(sessions, seeded, failed=0, completed=20)
+        async with sessions() as db:
+            flow_id = (await db.get(FlowShadow, shadow_id)).production_flow_id
+            for flow_run in (await db.execute(select(FlowRun))).scalars():
+                db.add(_costing(1.0, flow_run.created_at, source="flow", metadata={"flow_run_id": str(flow_run.id)}))
+            await db.commit()
+            proposal = SimpleNamespace(
+                target_id=flow_id,
+                applied_at=datetime.now(UTC) - timedelta(hours=10, minutes=30),
+                apply_state={"baseline": {"runs": 10, "failure_rate": 0.0, "cost_per_run": 0.2}},
+            )
+            verdict = await flow_graph_watch(db, proposal)
+            assert verdict.regressed is False, verdict.note

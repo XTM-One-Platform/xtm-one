@@ -470,6 +470,16 @@ export function usePingGitHubWebhook() {
   });
 }
 
+/** Adds to a managed webhook the events the CTEM sources read and it does not send (#6860). */
+export function useCompleteGitHubWebhookEvents() {
+  const qc = useQueryClient();
+  return useMutation<ManagedWebhook, Error, { integrationId: string; hookId: number }>({
+    mutationFn: ({ integrationId, hookId }) => api.post(`/integrations/${integrationId}/github-webhooks/${hookId}/events`, {}),
+    onSuccess: (_data, vars) => qc.invalidateQueries({ queryKey: ["github-webhooks", vars.integrationId] }),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
 /** Generates the integration's webhook secret, answered once, for a webhook made by hand on GitHub (#2822). */
 export function useGenerateGitHubWebhookSecret() {
   return useMutation<{ webhook_secret: string }, Error, { integrationId: string }>({

@@ -56,6 +56,8 @@ from app.services.improvement_proposals import (
 logger = logging.getLogger(__name__)
 
 FLOW_GRAPH_TYPES = ("flow_repair", "flow_optimization")
+#: How far back a flow's own runs are read for the baseline its change is watched against.
+_BASELINE_WINDOW = timedelta(days=30)
 _GENERIC_INVALID = "This proposal's change cannot be applied as it stands."
 
 
@@ -251,7 +253,7 @@ class FlowGraphHandler:
             is_company_managed=bool(target.is_company_managed),
         )
         now = datetime.now(UTC)
-        baseline = await flow_live_metrics(db, target.id, since=now - timedelta(days=30))
+        baseline = await flow_live_metrics(db, target.id, since=now - _BASELINE_WINDOW)
         proposal.apply_state = {
             "base_graph": target.graph or {},
             "base_version": target.version_number,
@@ -311,11 +313,13 @@ class FlowGraphHandler:
 
 async def flow_graph_watch(db: AsyncSession, proposal: Any) -> LiveVerdict:
     """Live watch of a repaired or optimized flow against its own runs before the change."""
-    from app.services.health.flow_switch_over import flow_live_metrics, watch_decision
+    from app.services.health.flow_switch_over import baseline_at_current_costs, flow_live_metrics, watch_decision
 
     since = proposal.applied_at or datetime.now(UTC)
     current = await flow_live_metrics(db, proposal.target_id, since=since)
-    regressed, note = watch_decision(current, (proposal.apply_state or {}).get("baseline"))
+    before = await flow_live_metrics(db, proposal.target_id, since=since - _BASELINE_WINDOW, until=since)
+    baseline = baseline_at_current_costs((proposal.apply_state or {}).get("baseline"), before)
+    regressed, note = watch_decision(current, baseline)
     return LiveVerdict(regressed=regressed, note=note)
 
 

@@ -6,9 +6,9 @@ The repository asset sync (``organization_context_code.read_repositories``) read
 dependencies only. The open findings of a code source are read here, on their own daily schedule, with each
 connected integration's own credential, whether or not a repository sync is configured:
 
-- GitHub: the open Dependabot and code scanning alerts of every repository the integration reaches, keyed by
-  the repository's full name (the asset key its webhook deliveries write, so a read alert and a delivered one
-  are the same finding);
+- GitHub: the open Dependabot, code scanning and secret scanning (#6860) alerts of every repository the
+  integration reaches, keyed by the repository's full name (the asset key its webhook deliveries write, so a read
+  alert and a delivered one are the same finding); each list is read, reported and closed on its own;
 - GitLab: the vulnerabilities of each project's dependency list (GitLab Ultimate), keyed by the project id.
 
 Each integration's run (started, read, written, skipped, error) is kept on its intake row
@@ -84,6 +84,11 @@ def unread_error(unread: dict[str, str]) -> str:
     """
     if not unread:
         return ""
+    return f"findings of {len(unread)} repository(ies) not readable by the integration: {reasons(unread)}"
+
+
+def reasons(unread: dict[str, str]) -> str:
+    """Each reason of *unread* with its count and its first repositories, most frequent first (pure)."""
     by_reason: dict[str, list[str]] = {}
     for repository, reason in sorted(unread.items()):
         by_reason.setdefault(reason or "not readable", []).append(repository)
@@ -91,7 +96,23 @@ def unread_error(unread: dict[str, str]) -> str:
     for reason, repositories in sorted(by_reason.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         named = ", ".join(repositories[:_NAMED]) + (", ..." if len(repositories) > _NAMED else "")
         parts.append(f"{reason} on {len(repositories)} ({named})")
-    return f"findings of {len(unread)} repository(ies) not readable by the integration: " + "; ".join(parts)
+    return "; ".join(parts)
+
+
+def gap_items(unread: dict[str, str], permission: str) -> list[dict[str, Any]]:
+    """#6860: *unread* (repository: reason code) as the source's row words it, most frequent reason first (pure)."""
+    by_reason: dict[str, list[str]] = {}
+    for repository, reason in sorted(unread.items()):
+        by_reason.setdefault(reason, []).append(repository)
+    return [
+        {
+            "reason": reason,
+            "count": len(repositories),
+            "names": repositories[:_NAMED],
+            **({"permission": permission} if reason == "permission" else {}),
+        }
+        for reason, repositories in sorted(by_reason.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    ]
 
 
 async def sync_provider(
@@ -103,15 +124,16 @@ async def sync_provider(
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.inventory.connectors.code import token_api
+    from app.services.inventory.connectors.code import SECRET_SCANNING, SECRET_SCANNING_PERMISSION, token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    spec = ctem_code_findings.spec_of(provider)
     connected = await platform_connected_ids(db, (provider,))
     taken_off = await excluded_integrations(db, organization_id)
     intake = await exposure_findings.intake_states(db)
     # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
     options = await exposure_finding_inventory.modes(db)
+    # #6860: the last run of each integration, read before this pass overwrites it: a routing cut short is continued.
+    previous = await exposure_findings.last_runs(db)
     for integration_id in sorted(connected.get(provider) or set()):
         if only and str(integration_id).lower() != only.lower():
             continue
@@ -140,20 +162,57 @@ async def sync_provider(
                 db, integration_id, provider, exposure_findings.run_status(started, error=read.error)
             )
             continue
-        done = await ctem_code_findings.record_findings(
-            db,
-            read.findings,
-            organization_id=organization_id,
-            spec=spec,
-            # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
-            software=read.software if spec is ctem_code_findings.GITLAB else None,
-            integration_id=integration_id,
-            layer_committed=True,
-        )
-        await db.commit()
-        counts["recorded"] += int(done.get("recorded", 0))
-        counts["closed"] += int(done.get("closed", 0))
+        gaps = {SECRET_SCANNING: gap_items(read.secrets_unread, SECRET_SCANNING_PERMISSION)}
         found = sum(len(items) for items in read.findings.values())
+        resume = exposure_findings.resume_point(previous.get(str(integration_id).lower()))
+        resume_from = resume.isoformat() if resume is not None else ""
+        progress = {"routed": 0}
+
+        async def _batch(
+            routed: int,
+            _iid: str = integration_id,
+            _started: str = started,
+            _found: int = found,
+            _resume: str = resume_from,
+            _gaps: dict[str, list[dict[str, Any]]] = gaps,
+            _progress: dict[str, int] = progress,
+        ) -> None:
+            _progress["routed"] = routed
+            status = exposure_findings.run_status(
+                _started, read=_found, running=True, routed=routed, resume_from=_resume, gaps=_gaps
+            )
+            await exposure_findings.record_run(db, _iid, provider, status)
+
+        written = skipped = 0
+        error = ""
+        cut = False
+        # #6860: one record per spec of the source, each closing only what its own lists were read for.
+        for spec in ctem_code_findings.specs_of(provider):
+            findings, covers = ctem_code_findings.of_spec(read, spec)
+            done = await ctem_code_findings.record_findings(
+                db,
+                findings,
+                organization_id=organization_id,
+                spec=spec,
+                # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
+                software=read.software if spec is ctem_code_findings.GITLAB else None,
+                integration_id=integration_id,
+                layer_committed=True,
+                batch_size=spec.batch_size,
+                on_batch=_batch,
+                resume_after=resume,
+                covers=covers,
+            )
+            if done.get("error"):
+                await db.rollback()
+                cut = cut or bool(progress["routed"])
+            else:
+                await db.commit()
+            counts["recorded"] += int(done.get("recorded", 0))
+            counts["closed"] += int(done.get("closed", 0))
+            written += int(done.get("layer_written", sum(len(items) for items in findings.values())))
+            skipped += int(done.get("layer_skipped", 0))
+            error = error or str(done.get("error") or done.get("layer_error") or "")
         reconciled = await exposure_finding_inventory.reconcile(
             db,
             organization_id,
@@ -168,12 +227,14 @@ async def sync_provider(
             exposure_findings.run_status(
                 started,
                 read=found,
-                written=int(done.get("layer_written", found)),
-                skipped=int(done.get("layer_skipped", 0)),
-                error=str(
-                    done.get("error") or done.get("layer_error") or unread_error(read.unread) or reconciled.error
-                ),
+                written=written,
+                skipped=skipped,
+                error=error or unread_error(read.unread) or reconciled.error,
                 reconciled=reconciled.as_run(),
+                # #6860: a routing cut by an error keeps what its batches did, and the next read continues it.
+                routed=progress["routed"] if cut else None,
+                resume_from=resume_from if cut else "",
+                gaps=gaps,
             ),
         )
     return counts

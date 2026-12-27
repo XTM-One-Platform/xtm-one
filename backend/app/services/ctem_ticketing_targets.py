@@ -21,12 +21,15 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import uuid
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.services.ctem_ticket_behaviors import DEFAULT_ID, Behavior, TicketBehaviors
+
+logger = logging.getLogger(__name__)
 
 #: A per-target correlation suffix keeps one ticket per (case, target): ``xtm-ctem-<case16>`` + ``-<target>``.
 TARGET_SEPARATOR = "-"
@@ -52,6 +55,8 @@ class AssetFacts:
     repository: str = ""
     #: The inventory asset id, so the ticket links the asset page (#5688); ``""`` when the inventory holds none.
     asset_id: str = ""
+    #: Whether the ticket lists it (#6983): on a coverage case a device that recovered is routed, not listed.
+    listed: bool = True
 
 
 @dataclass
@@ -118,18 +123,18 @@ def correlation_for(case_correlation: str, target_id: str) -> str:
     return case_correlation if target_id == DEFAULT_ID else f"{case_correlation}{TARGET_SEPARATOR}{target_id}"
 
 
-def grouped_by_owner(assets: Iterable[AssetFacts]) -> list[tuple[str, list[str]]]:
-    """The asset names grouped by owner label, owners sorted by name, ``No owner`` last; names sorted, once each."""
-    groups: dict[str, list[str]] = {}
+def grouped_by_owner(assets: Iterable[AssetFacts]) -> list[tuple[str, list[AssetFacts]]]:
+    """The assets grouped by owner label, owners sorted by name, ``No owner`` last; assets sorted by name.
+
+    Each device once: two assets of one name are two entries (#6983).
+    """
+    groups: dict[str, dict[tuple[str, str], AssetFacts]] = {}
     for asset in assets:
-        label = asset.owner_label or NO_OWNER
-        names = groups.setdefault(label, [])
-        if asset.name not in names:
-            names.append(asset.name)
+        groups.setdefault(asset.owner_label or NO_OWNER, {}).setdefault((asset.name, asset.asset_id), asset)
     order = sorted((k for k in groups if k != NO_OWNER), key=str.casefold)
     if NO_OWNER in groups:
         order.append(NO_OWNER)
-    return [(label, sorted(groups[label], key=str.casefold)) for label in order]
+    return [(o, sorted(groups[o].values(), key=lambda a: (a.name.casefold(), a.name, a.asset_id))) for o in order]
 
 
 def assets_csv(assets: Iterable[AssetFacts]) -> str:
@@ -137,11 +142,8 @@ def assets_csv(assets: Iterable[AssetFacts]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(["owner", "asset", "type", "repository"])
-    for label, names in grouped_by_owner(assets):
-        by_name = {a.name: a for a in assets if (a.owner_label or NO_OWNER) == label}
-        for name in names:
-            a = by_name.get(name)
-            writer.writerow([label, name, a.asset_type if a else "", a.repository if a else ""])
+    for label, rows in grouped_by_owner(assets):
+        writer.writerows([label, a.name, a.asset_type, a.repository] for a in rows)
     return buf.getvalue()
 
 
@@ -152,13 +154,15 @@ def assets_block(
 
     Within the limit: every asset inline and no CSV. Past it: the first *limit*
     names inline, one line naming how many more the case lists, and the CSV of every
-    asset. With *base_url* (#5688) each name the inventory knows links its asset page.
+    asset. With *base_url* (#5688) each asset the inventory holds links its own page.
     #6865: the line never points to the CSV, which says the assets of the day the ticket was opened.
     """
     from app.services.ctem_ticketing import asset_url, md_link
 
-    pages = {a.name: asset_url(base_url, a.asset_id) for a in assets if a.asset_id} if base_url else {}
-    groups = [(label, [md_link(n, pages.get(n, "")) for n in names]) for label, names in grouped_by_owner(assets)]
+    groups = [
+        (label, [md_link(a.name, asset_url(base_url, a.asset_id) if base_url and a.asset_id else "") for a in rows])
+        for label, rows in grouped_by_owner(assets)
+    ]
     total = sum(len(names) for _, names in groups)
     if total == 0:
         return [], ""
@@ -182,57 +186,59 @@ def uses_team_behaviors(behaviors: TicketBehaviors) -> bool:
     return any(b.configured for b in behaviors.teams)
 
 
-def _norm(value: object) -> str:
-    return " ".join(str(value or "").split()).casefold()
+class AssetsUnreadError(Exception):
+    """The devices of a case could not be read (#6983): never taken for a case with no asset, or with no owner."""
+
+
+def listed(assets: Iterable[AssetFacts]) -> list[AssetFacts]:
+    """The *assets* a ticket lists (pure): the ones the title of the case counts."""
+    return [a for a in assets if a.listed]
 
 
 async def case_asset_facts(db: Any, case: Any) -> list[AssetFacts]:
-    """What routing reads of *case*'s assets (#5153): names from its signals, owner, groups and type from the inventory.
+    """What routing reads of *case*'s devices (#5153, #6983): one entry per device the case page counts.
 
-    The names are the ones the case page reads (``ctem_case_owner.case_signal_asset_names``);
-    the finding source is the signal's provider and the repository its evidence's. An
-    asset the inventory does not hold keeps its name, source and repository: it routes on
-    rules and the default. A store that cannot be read answers the names alone.
+    The devices are the ones of its title (``ctem_case_devices.case_devices``): the former names of a computer are
+    one entry under the name the page shows, two devices of one name are two. The owner, groups, type and link are
+    read by the inventory asset, never by the name; a name nothing settles keeps no owner and no link.
+    Every device is routed, and the ticket lists the ones the title counts (``listed``): the open ones on a coverage
+    case, all of them on any other. A product member whose assets no reader recorded adds none and holds nothing back.
+    Raises :class:`AssetsUnreadError` when the signals or the inventory cannot be read: that is neither "no asset" nor
+    "no owner", so nothing is routed, listed, opened or moved on it.
     """
-    import logging
+    from app.services.ctem_case_devices import case_devices
+    from app.services.ctem_case_title_count import counts_open_devices
 
-    from sqlalchemy import select
-
-    from app.models.ctem_signal import CtemSignal
-    from app.services.ctem_case_owner import case_signal_asset_names
-
-    case_id = getattr(case, "id", None)
-    if case_id is None:
+    if getattr(case, "id", None) is None:
         return []
-    facts: dict[str, AssetFacts] = {}
+    await db.flush()
     try:
         async with db.begin_nested():
-            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-    except Exception:  # the store never breaks a ticket
-        logging.getLogger(__name__).info("CTEM case %s routing facts unavailable", case_id, exc_info=True)
-        return []
-    for signal in signals:
-        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-        repository = str(evidence.get("repository") or "").strip()
-        for name in case_signal_asset_names(signal):
-            facts.setdefault(
-                name,
-                AssetFacts(name=name, finding_source=str(signal.source_provider or ""), repository=repository),
-            )
-    if not facts:
-        return []
-    try:
-        async with db.begin_nested():
-            return await _with_inventory(db, getattr(case, "organization_id", None), list(facts.values()))
-    except Exception:  # the inventory never breaks a ticket
-        logging.getLogger(__name__).info("CTEM case %s inventory facts unavailable", case_id, exc_info=True)
-        return list(facts.values())
+            devices = await case_devices(db, case)
+            if not devices.read:
+                raise AssetsUnreadError
+            assets = devices.assets()
+            held = await _inventory_facts(db, case.organization_id, {a.asset_id for a in assets if a.asset_id})
+    except AssetsUnreadError:
+        raise
+    except Exception as exc:  # the store never breaks a ticket
+        logger.warning("CTEM case %s: its devices could not be read for its tickets", case.id, exc_info=True)
+        raise AssetsUnreadError from exc
+    open_only = counts_open_devices(case)
+    return [
+        replace(
+            held.get(a.asset_id) or AssetFacts(a.name),
+            name=a.name,
+            finding_source=a.source,
+            repository=a.repository,
+            listed=a.open or not open_only,
+        )
+        for a in assets
+    ]
 
 
-async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts]) -> list[AssetFacts]:
-    """*assets* with the owner group, owner label, asset groups and type the inventory holds for each name."""
-    from dataclasses import replace
-
+async def _inventory_facts(db: Any, organization_id: Any, asset_ids: Iterable[str]) -> dict[str, AssetFacts]:
+    """Per asset id the inventory still holds: its name, owner group and label, asset groups and type."""
     from sqlalchemy import select
 
     from app.models.group import Group
@@ -241,20 +247,21 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
     from app.models.user import User
     from app.services.inventory.asset_owners import effective_owners
 
-    if organization_id is None:
-        return assets
-    by_key = {_norm(a.name): a for a in assets}
-    rows = (
-        await db.execute(
-            select(OrganizationAsset.id, OrganizationAsset.name_key).where(
-                OrganizationAsset.organization_id == organization_id,
-                OrganizationAsset.name_key.in_(list(by_key)),
+    wanted = [uuid.UUID(asset_id) for asset_id in sorted(asset_ids)]
+    if organization_id is None or not wanted:
+        return {}
+    names = {
+        asset_id: str(name or "")
+        for asset_id, name in (
+            await db.execute(
+                select(OrganizationAsset.id, OrganizationAsset.name).where(
+                    OrganizationAsset.organization_id == organization_id, OrganizationAsset.id.in_(wanted)
+                )
             )
-        )
-    ).all()
-    ids = {asset_id: str(key) for asset_id, key in rows}
-    if not ids:
-        return assets
+        ).all()
+    }
+    if not names:
+        return {}
     types: dict[Any, str] = {}
     groups: dict[Any, set[str]] = {}
     for asset_id, category, group_id in (
@@ -267,14 +274,15 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
             .outerjoin(
                 OrganizationAssetGroupMember, OrganizationAssetGroupMember.record_id == OrganizationAssetRecord.id
             )
-            .where(OrganizationAssetRecord.asset_id.in_(list(ids)))
+            .where(OrganizationAssetRecord.asset_id.in_(list(names)))
+            .order_by(OrganizationAssetRecord.id)
         )
     ).all():
         if category and category != "generic_asset":
             types.setdefault(asset_id, str(category))
         if group_id is not None:
             groups.setdefault(asset_id, set()).add(str(group_id))
-    owners = await effective_owners(db, organization_id, list(ids))
+    owners = await effective_owners(db, organization_id, list(names))
     group_ids = {o.owner.group_id for o in owners.values() if o.owner is not None and o.owner.group_id is not None}
     user_ids = {
         o.owner.user_id
@@ -286,23 +294,110 @@ async def _with_inventory(db: Any, organization_id: Any, assets: list[AssetFacts
         labels.update((await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))).all())
     if user_ids:
         labels.update((await db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids)))).all())
-    out = dict(by_key)
-    for asset_id, key in ids.items():
-        base = by_key.get(key)
-        if base is None:
-            continue
+    out: dict[str, AssetFacts] = {}
+    for asset_id, name in names.items():
         owner = owners.get(asset_id)
         ref = owner.owner if owner is not None else None
         ref_id = (ref.group_id if ref.group_id is not None else ref.user_id) if ref is not None else None
-        out[key] = replace(
-            base,
+        out[str(asset_id)] = AssetFacts(
+            name=name,
             owner_group=str(ref.group_id) if ref is not None and ref.group_id is not None else "",
             owner_label=str(labels.get(ref_id) or "") if ref_id is not None else "",
             groups=tuple(sorted(groups.get(asset_id, ()))),
-            asset_type=types.get(asset_id, base.asset_type),
+            asset_type=types.get(asset_id, ""),
             asset_id=str(asset_id),
         )
-    return list(out.values())
+    return out
+
+
+# --- The tickets opened before their devices were resolved (#6983) ---------------
+
+
+async def targets_by_name(db: Any, case: Any, behaviors: TicketBehaviors) -> tuple[set[str], set[str]]:
+    """The behaviours *case* routed to while its devices were matched by name alone: for certain, and possibly.
+
+    Read once per ticket opened before #6983, to tell a routing our reading corrected from an owner that changed. A
+    name several assets of different teams share took any of them: its behaviours are possible, none is certain.
+    Raises :class:`AssetsUnreadError`, as :func:`case_asset_facts`.
+    """
+    from sqlalchemy import select
+
+    from app.models.ctem_signal import CtemSignal
+    from app.models.organization_asset import OrganizationAsset
+    from app.services.ctem_case_assets import asset_key
+    from app.services.ctem_case_owner import case_signal_asset_names
+
+    case_owner = str(getattr(case, "owner_group_id", None) or "")
+    try:
+        async with db.begin_nested():
+            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
+            keys = sorted({asset_key(name) for signal in signals for name in case_signal_asset_names(signal)})
+            rows = (
+                await db.execute(
+                    select(OrganizationAsset.id, OrganizationAsset.name_key).where(
+                        OrganizationAsset.organization_id == case.organization_id, OrganizationAsset.name_key.in_(keys)
+                    )
+                )
+            ).all()
+            held = await _inventory_facts(db, case.organization_id, {str(asset_id) for asset_id, _key in rows})
+    except Exception as exc:  # the store never breaks a ticket
+        logger.warning("CTEM case %s: its former routing could not be read", case.id, exc_info=True)
+        raise AssetsUnreadError from exc
+    named: dict[str, list[AssetFacts]] = {}
+    for asset_id, name_key in rows:
+        if (facts := held.get(str(asset_id))) is not None:
+            named.setdefault(str(name_key), []).append(facts)
+    if not keys:
+        only = {part.target.id for part in route(behaviors, [], case_owner)}
+        return only, only
+    certain: set[str] = set()
+    possible: set[str] = set()
+    for name in keys:
+        chosen = (target_for(behaviors, a, case_owner)[0] for a in named.get(name) or [AssetFacts(name)])
+        found = {behavior.id for behavior in chosen if behavior is not None}
+        possible |= found
+        if len(found) == 1:
+            certain |= found
+    return certain, possible
+
+
+def corrected_shares(
+    wanted: Sequence[str], held: Sequence[str], pending: Iterable[str], before: tuple[set[str], set[str]]
+) -> dict[str, list[str]]:
+    """Per behaviour of *held* (the tickets opened before #6983), the ones whose devices its ticket carries (pure).
+
+    *wanted* are the behaviours the devices route to now, *before* what :func:`targets_by_name` answers. A ticket whose
+    behaviour took the case by name and no longer does stands for the ones that take it now: only our reading of the
+    names changed. So does a ticket for a behaviour that never took the case before and holds none: the Default's,
+    else the oldest. Any other difference is an owner that changed, and moves a ticket as before (#5153).
+    """
+    certain, possible = before
+    out: dict[str, list[str]] = {target: [target] for target in held}
+    for target in held:
+        if target not in wanted and target in possible:
+            out[target] += wanted
+    known = {t for stands in out.values() for t in stands} | set(pending) | certain
+    if held and (left := [t for t in wanted if t not in known]):
+        out[DEFAULT_ID if DEFAULT_ID in out else held[0]] += left
+    return out
+
+
+def carried(routed: Sequence[Routed], held: Mapping[str, Sequence[str]]) -> dict[str, list[AssetFacts]]:
+    """Per behaviour of *held*, the assets its ticket carries (pure, #6983).
+
+    *held* maps the behaviour of each ticket of the case to the ones it stands for. The assets of a behaviour go on its
+    own ticket, else on the one that stands for it, else on a ticket whose behaviour takes nothing any more and that
+    is kept until the new team has its own: the case has no other place that says them.
+    """
+    wanted = {part.target.id for part in routed}
+    leaving = [t for t, stands in held.items() if not wanted.intersection(stands)]
+    out: dict[str, list[AssetFacts]] = {target: [] for target in held}
+    for part in routed:
+        target = part.target.id
+        standing = [t for t, stands in held.items() if target in stands]
+        for taker in [target] if target in held else (standing or leaving)[:1]:
+            out[taker] += part.assets
+    return out
 
 
 def repository_of(routed: Routed) -> str:
