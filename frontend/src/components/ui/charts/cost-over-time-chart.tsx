@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { ChartScroller, PINNED_AXIS_WIDTH, PLOT_X_PADDING } from "@/components/ui/charts/chart-scroller";
+import { ChartScroller, PINNED_COST_AXIS_WIDTH, PLOT_X_PADDING } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { MaskedCost, COST_DATA_UNAVAILABLE_I18N_KEY } from "@/components/ui/masked-cost";
 import { Area, AreaChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -9,7 +9,7 @@ import { formatChartCurrency } from "@/lib/number-format";
 import { formatShortDate } from "@/lib/utils";
 import type { TraceAnalyticsCostOverTimeResponse } from "@/types";
 import { TOTAL_KEY, getStackKeys, longestFigure, pivotCostSeries, stackTotals, valueLabelLayout } from "@/pages/analytics/chart-data";
-import { formatUsd } from "@/pages/analytics/format";
+import { exactUsd } from "@/pages/analytics/format";
 import { drawValueLabel } from "@/pages/analytics/value-label";
 import { useFormatter } from "@/i18n";
 
@@ -21,7 +21,7 @@ const X_AXIS_HEIGHT = 30;
  * Cost over time per model (agent Observability tab, OpenRouter usage), on the
  * one cost scale of the product (#10476): the compact chart figures
  * (`formatChartCurrency`, `$41`, `$61.2K`, fr `41 $US`) on the axis and over
- * every point (the day's total), the full `formatUsd` figure in the shared
+ * every point (the day's total), the exact amount (`exactUsd`) in the shared
  * tooltip, and the pinned Y axis scroller when the figures need more than the card.
  */
 export default function CostOverTimeChart({
@@ -73,11 +73,12 @@ export default function CostOverTimeChart({
             minWidth={labels.minWidth}
             heightClassName="h-[280px]"
             onPlotWidth={setPlotWidth}
+            axisWidth={PINNED_COST_AXIS_WIDTH}
             axis={
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={rows} margin={{ ...margin, right: 0 }}>
                   <XAxis dataKey="date" tick={false} axisLine={false} tickLine={false} height={X_AXIS_HEIGHT} padding={{ left: PLOT_X_PADDING, right: PLOT_X_PADDING }} />
-                  <YAxis tickFormatter={(value) => chartUsd(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_AXIS_WIDTH} />
+                  <YAxis tickFormatter={(value) => chartUsd(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_COST_AXIS_WIDTH} />
                   {modelKeys.map((key) => (
                     <Area key={key} dataKey={key} stackId="cost" stroke="transparent" fill="transparent" isAnimationActive={false} activeDot={false} />
                   ))}
@@ -102,7 +103,7 @@ export default function CostOverTimeChart({
                 <Tooltip
                   {...CHART_TOOLTIP_PROPS}
                   labelFormatter={(label) => formatShortDate(String(label))}
-                  formatter={(value, key) => [formatUsd(Number(value)), String(key)]}
+                  formatter={(value, key) => [exactUsd(Number(value)), String(key)]}
                   cursor={{ stroke: "color-mix(in srgb, var(--text-default-primary) calc(0.2 * 100%), transparent)", strokeWidth: 1 }}
                 />
                 {modelKeys.map((key, index) => (

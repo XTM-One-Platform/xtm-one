@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartCard, ChartPlaceholder } from "@/components/ui/charts/chart-card";
-import { ChartScroller, PINNED_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
+import { ChartScroller, PINNED_AXIS_WIDTH, PINNED_COST_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { MaskedCost, COST_DATA_UNAVAILABLE_I18N_KEY } from "@/components/ui/masked-cost";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
@@ -103,6 +103,7 @@ export default function UsageOverTimeCard({
   // One scale for the header, the axis, the figures over the bars and the legend; the tooltips name the exact figure.
   const format = metric === "cost" ? formatUsd : formatCount;
   const exact = metric === "cost" ? exactUsd : exactCount;
+  const axisWidth = metric === "cost" ? PINNED_COST_AXIS_WIDTH : PINNED_AXIS_WIDTH;
   // The figures are laid out from the room each bucket really has and the longest figure.
   const longest = longestFigure(drawn.map((row) => format(Number(row[TOTAL_KEY]) || 0)));
   const labels = valueLabelLayout(drawn.length, { plotWidth, longest, boxWidth: plotWidth });
@@ -152,7 +153,7 @@ export default function UsageOverTimeCard({
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={drawn} margin={{ ...margin, right: 0 }}>
           <XAxis dataKey="date" tick={false} axisLine={false} tickLine={false} height={X_AXIS_HEIGHT} />
-          <YAxis tickFormatter={(value) => format(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_AXIS_WIDTH} />
+          <YAxis tickFormatter={(value) => format(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={axisWidth} />
           {barKeys.map((key) => (
             <Bar key={key} dataKey={key} stackId="usage" fill="transparent" isAnimationActive={false} />
           ))}
@@ -171,6 +172,7 @@ export default function UsageOverTimeCard({
           minWidth={labels.minWidth}
           heightClassName="h-[300px]"
           axis={axis}
+          axisWidth={axisWidth}
           testId="usage-over-time-scroller"
           onPlotWidth={setPlotWidth}
         >
