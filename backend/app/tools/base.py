@@ -1143,6 +1143,31 @@ class WriteReadBack:
 
 
 @dataclass(frozen=True)
+class StartsTest:
+    """A tool whose call starts, resumes or arranges an attack simulation on live systems (#6849).
+
+    Read by ``services/launch_consent``, which decides per turn what lets such a call run.
+    """
+
+    #: True: outside a fleet whose validation gate waits, the tool runs as any other write. False: a
+    #: person's approval of the very call, or a lifted fleet gate, is needed on every surface.
+    unattended: bool = False
+    #: The argument that makes the call a launch; empty when every call is one.
+    when: str = ""
+    #: What a call leaving that argument out does.
+    by_default: bool = False
+
+    def launches(self, arguments: Any) -> bool:
+        """Whether a call with *arguments* starts a test (arguments that cannot be read do)."""
+        if not self.when or not isinstance(arguments, Mapping):
+            return True
+        value = arguments.get(self.when)
+        if value is None:
+            return self.by_default
+        return str(value).strip().lower() not in ("", "false", "0", "no")
+
+
+@dataclass(frozen=True)
 class ToolDefinition:
     """A tool the LLM may call during an agentic loop.
 
@@ -1414,6 +1439,8 @@ class ToolDefinition:
     #: (an integration's spec or credentials): the loop reloads its tool list
     #: through the caller's refresher at the end of that step (#1874).
     changes_tool_surface: bool = False
+    #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
+    starts_test: StartsTest | None = None
 
 
 def declared_cosmetic_arguments(definitions: Iterable[ToolDefinition] | None) -> dict[str, frozenset[str]]:
@@ -3338,6 +3365,8 @@ class CompositeToolExecutor:
         self._consent_screens: dict[str, ConsentScreen] = {}
         self._consent_approved: set[str] = set()
         self._consent_spent: set[str] = set()
+        # Calls this turn may not make, decided on their arguments: see ``refuse_calls``.
+        self._call_refusals: dict[str, Callable[[ToolCall], str | None]] = {}
         # Functions the agent carries that this turn leaves out on purpose:
         # name -> why. See ``withhold``.
         self._withheld: dict[str, str] = {}
@@ -3630,6 +3659,15 @@ class CompositeToolExecutor:
             self._consent_screens[name] = screen
         self._consent_approved |= set(approved_call_ids or ())
 
+    def refuse_calls(self, tool_names: Iterable[str], refusal: Callable[[ToolCall], str | None]) -> None:
+        """Answer a call of *tool_names* with the text *refusal* gives for it, instead of running it.
+
+        For a call that needs a person's approval where the turn can ask nobody. Unlike ``withhold``
+        the tool stays offered: *refusal* answers ``None`` for a call that may run.
+        """
+        for name in tool_names:
+            self._call_refusals[name] = refusal
+
     async def prepare_consent(self, calls: list[ToolCall]) -> None:
         """Let the consent screens of *calls* load what they decide on.
 
@@ -3829,6 +3867,10 @@ class CompositeToolExecutor:
             # canonical name, so a recovered name cannot route around it.
             call = replace(call, name=canonical)
             executor = self._executors[canonical]
+
+        call_refusal = self._call_refusals.get(call.name)
+        if call_refusal is not None and (refused := call_refusal(call)):
+            return ToolResult(tool_call_id=call.id, content=refused, is_error=True)
 
         # Approval gate. Deliberately placed AFTER name resolution: a
         # reordered or aliased name must not be able to route around gating, so

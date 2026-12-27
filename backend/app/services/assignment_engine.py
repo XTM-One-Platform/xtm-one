@@ -8887,6 +8887,21 @@ async def execute_assignment_run(
                             )
                         )
 
+                # A tool that starts an attack simulation runs only on a person's approval of the
+                # call or a lifted validation gate (#6849); a run that asks nobody refuses it.
+                from app.services.launch_consent import hold_launches
+
+                async def _launch_fleet_id() -> Any:
+                    return getattr(_run_fleet, "fleet_id", None)
+
+                await hold_launches(
+                    db,
+                    composite,
+                    _launch_fleet_id,
+                    can_ask=bool(_gate_on) and _suppressed_outcome != OUTCOME_APPROVALS_DISABLED,
+                    approved_call_ids=_approved_ids,
+                )
+
                 # Apply approval decisions now that tools can actually run.
                 # Deferred from the resume block above, which executes
                 # before the composite executor exists.

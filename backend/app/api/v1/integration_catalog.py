@@ -9902,6 +9902,46 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "horizon3": {
+        "name": "Horizon3 NodeZero",
+        "description": "Autonomous pentesting (Horizon3 NodeZero) - pentests with their weaknesses, attack paths, captured credentials, hosts, security control events, action logs and reports, weaknesses tracked across pentests, asset groups, templates, schedules, runners, Rapid Response advisories and tripwire alerts; writes: start, re-run, pause and cancel pentests, 1-Click Verify, templates, schedules, asset authorization and weakness annotations",
+        "logo": "/logos/horizon3.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["adversarial_validation", "vulnerability_management"],
+        # An API key exchanged on POST /v1/auth for a one-hour JWT.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "region": "Region of your NodeZero Portal: us, eu or au (default us)",
+        },
+        "setup_guide": {
+            "title": "Horizon3 NodeZero API Key Setup",
+            "url": "https://docs.horizon3.ai/api/getting_started/authenticate/",
+            "steps": [
+                "In the NodeZero Portal, open Settings > API Keys and create an API key.",
+                "Give it a read-only role to read pentests and feed CTEM; a role that may run pentests is needed to start one or to re-test a weakness.",
+                "Paste the key into the API Key field below and set region to us, eu or au, as your portal.",
+                "Click Test Connection (logs in and reads the account).",
+                "For tripwire alerts: in the NodeZero Portal, open Settings > Integrations > Add Integration > Tripwires Webhook, paste the webhook URL of this integration, add a header named X-XTM-Token with the webhook secret, then create a route for the Tripwires data set.",
+            ],
+            "permissions": [
+                {"scope": "Read-only role", "description": "Read pentests, weaknesses, attack paths and reports"},
+                {
+                    "scope": "User role",
+                    "description": "Start pentests and 1-Click Verify, manage templates and schedules",
+                },
+                {"scope": "Org Admin (portal)", "description": "Create the Tripwires Webhook connector"},
+            ],
+            "notes": (
+                "Horizon3 accepts a webhook only to a domain on its approved list: ask your Horizon3 "
+                "representative to add the domain of this platform. Starting a pentest or a re-test attacks "
+                "live systems and waits for a person's approval; bind the integration read-only to withhold "
+                "every write tool."
+            ),
+        },
+    },
     "prisma_cloud": {
         "name": "Prisma Cloud",
         "description": "Cloud security posture (Prisma Cloud CSPM) - alerts on cloud resources with their policy, resource and history, policies, onboarded cloud accounts, compliance posture per standard, the asset inventory, config RQL search over cloud resources, vulnerabilities by RQL and the proposed remediation commands; writes: dismiss, snooze and reopen alerts, remediate an alert, enable or disable a policy",
@@ -11591,6 +11631,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "kubernetes": "https://dummy.example.com||||__dummy__",
     # Censys' token is organization_id||personal_access_token (the id optional).
     "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
+    # NodeZero's token is region||api_key.
+    "horizon3": "us||__dummy__",
     # Prisma Cloud's token is api_url||access_key_id||secret_key.
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
     # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.

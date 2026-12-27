@@ -41,7 +41,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 
 _PROVIDER = "AttackIQ"
 _DEFAULT_TIMEOUT = 30
@@ -1140,6 +1140,7 @@ def build_tools(
             },
             source=src,
             priority=1,
+            starts_test=StartsTest(unattended=True),
         ),
         ToolDefinition(
             name="manage_attackiq_assessment",

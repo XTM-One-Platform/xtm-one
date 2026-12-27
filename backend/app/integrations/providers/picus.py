@@ -56,7 +56,7 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -1588,6 +1588,7 @@ def build_tools(
             },
             source=src,
             priority=1,
+            starts_test=StartsTest(unattended=True, when="run_now", by_default=True),
         ),
         ToolDefinition(
             name="run_picus_simulation",
@@ -1603,6 +1604,7 @@ def build_tools(
             },
             source=src,
             priority=1,
+            starts_test=StartsTest(unattended=True),
         ),
         ToolDefinition(
             name="manage_picus_simulation",
