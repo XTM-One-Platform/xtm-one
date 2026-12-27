@@ -66,7 +66,7 @@ class Tracker:
         status = self.issues[key].status
         return tk.RemoteTicket(key=key, url=f"https://t/{key}", status=status, external_status=status)
 
-    async def find_all(self, references: list[str], *, since: Any = None) -> list[tk.RemoteTicket]:
+    async def find_all(self, references: list[str], *, since: Any = None) -> list[Any]:
         wanted = set(references)
         return [
             self._remote(key)
@@ -294,7 +294,9 @@ async def _share(world: World, *, digest: bool = True, target: str = "") -> None
         case.tickets = [{**first, "sync": {k: v for k, v in first["sync"].items() if k != "plan_steps"}}]
     assert await tk.render_shared(world.db, a, a.tickets[0], tracker, SYNC, base_url=BASE, now=NOW)
     (issue,) = tracker.issues.values()
-    issue.labels.append("set-by-a-person")
+    # The labels a release before #6871 wrote, one per case and per behaviour: they go with their case.
+    former = {ref for case in world.cases for ref in tk.own_references(case, case.tickets[0])}
+    issue.labels += ["set-by-a-person", *sorted(former)]
     assert "(and 2 more CTEM cases)" in issue.title and all(step in issue.body for step in STEPS.values())
     if not digest:
         for case in world.cases:
@@ -307,7 +309,8 @@ def _assert_off(issue: Issue, left: CtemCase, *remaining: CtemCase) -> None:
     assert str(left.id) not in issue.body and left.title not in issue.body and left.title not in issue.title
     assert not any(label.startswith(tk.correlation_of(left)) for label in issue.labels)
     assert tk.correlation_of(left) not in issue.body
-    assert {"xtm-ctem", "set-by-a-person", *(tk.correlation_of(c) for c in remaining)} <= set(issue.labels)
+    assert {"xtm-ctem", "set-by-a-person"} <= set(issue.labels)
+    assert all(tk.managed_ticket(case) is not None for case in remaining)
     assert any(str(left.id) in text and "no longer follows this ticket" in text for text in issue.comments)
 
 
@@ -389,7 +392,9 @@ async def test_a_new_ticket_is_opened_by_the_behavior_of_the_one_it_replaces(wor
     assert answer["action"] == "created" and answer["ticket"]["key"] == "INFRA-2" and world.its.issues == {}
     assert answer["ticket"]["integration"] == "int-infra" and tk.ticket_target(answer["ticket"]) == "infra"
     assert bool(_record(a).get("pinned")) is pinned
-    assert tt.correlation_for(tk.correlation_of(a), "infra") in world.infra.issues["INFRA-2"].labels
+    new = world.infra.issues["INFRA-2"]
+    assert new.labels == ["xtm-ctem"]
+    assert ownership.references_in(new.body) == {tt.correlation_for(tk.correlation_of(a), "infra")}
     _assert_off(issue, a, b, c)
     assert issue.status == "open"
     assert [cast(dict[str, Any], tk.managed_ticket(case))["key"] for case in (b, c)] == ["INFRA-1", "INFRA-1"]

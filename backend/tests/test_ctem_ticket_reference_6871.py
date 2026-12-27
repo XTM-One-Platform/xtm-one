@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -27,6 +27,8 @@ from app.models.ctem_case import CtemCase
 from app.services import ctem_ticket_ownership as ownership
 from app.services import ctem_ticketing as tk
 from app.services import ctem_ticketing_targets as tt
+from app.services.ctem_ticket_behaviors import DEFAULT_ID
+from app.services.ctem_ticket_contract import RemoteTicket, TicketDraft, TicketingError, is_refusal
 from app.services.organization.profile import TicketingSync
 from tests.test_ctem_ticket_ownership_6448 import NOW, Session, _case, _no_reads  # noqa: F401
 
@@ -60,11 +62,11 @@ class _Store:
 
     def open(self, title: str, body: str, labels: list[str]) -> int:
         if self.answer == "refused":
-            raise tk.TicketingError("HTTP 422", refused=True)
+            raise TicketingError("HTTP 422", refused=True)
         self.creates += 1
         number = self.write(title, body, labels)
         if self.answer == "lost":
-            raise tk.TicketingError("the tracker did not answer")
+            raise TicketingError("the tracker did not answer")
         return number
 
     def search(self, labels: set[str]) -> list[int]:
@@ -134,8 +136,8 @@ class Jira(jira_tk.JiraAdapter):
             },
         }
 
-    async def resolve_priority(self, draft: tk.TicketDraft) -> str:
-        return draft.priority
+    async def resolve_priority(self, draft: TicketDraft) -> str:
+        return str(draft.priority)
 
     async def _call(self, method: str, path: str, action: str, **kwargs: Any) -> Any:
         if path == "search/jql":
@@ -156,7 +158,7 @@ class Jira(jira_tk.JiraAdapter):
                 held["labels"].append(change["add"])
         return self._row(number)
 
-    async def create(self, draft: tk.TicketDraft) -> tk.RemoteTicket:
+    async def create(self, draft: TicketDraft) -> RemoteTicket:
         self.draft = draft
         return await super().create(draft)
 
@@ -196,7 +198,7 @@ async def _open(case: CtemCase, tracker: Any, target: str, now: datetime = NOW, 
 
 
 def _reference(case: CtemCase, target: str) -> str:
-    return tt.correlation_for(tk.correlation_of(case), target or tt.DEFAULT_ID)
+    return tt.correlation_for(tk.correlation_of(case), target or DEFAULT_ID)
 
 
 def _held(case: CtemCase, target: str) -> dict[str, Any]:
@@ -233,7 +235,7 @@ async def test_a_relink_says_the_labels_the_tracker_refused(tracker: Any, monkey
     number = tracker.store.write("Theirs", "By hand", [])
 
     async def _refused(_key: str, _labels: list[str]) -> None:
-        raise tk.TicketingError("HTTP 403")
+        raise TicketingError("HTTP 403")
 
     monkeypatch.setattr(tracker, "add_labels", _refused)
     outcome = await tk.relink_ticket(
@@ -251,10 +253,10 @@ async def test_the_creation_is_committed_before_the_call_and_shows_no_ticket(tra
     seen: list[Any] = []
     create = tracker.create
 
-    async def _create(draft: tk.TicketDraft) -> tk.RemoteTicket:
+    async def _create(draft: TicketDraft) -> RemoteTicket:
         # What another worker, the case page and the daily cap read while the tracker answers.
         seen.append((tracker_db.saved[-1], tk.with_read_age(case, now=NOW), list(tracker_db.added)))
-        return cast(tk.RemoteTicket, await create(draft))
+        return cast(RemoteTicket, await create(draft))
 
     tracker.create = _create
     tracker_db = Added(case)
@@ -314,8 +316,8 @@ async def test_a_creation_that_never_reached_the_tracker_is_sent_again_after_the
     case = _case()
     create = tracker.create
 
-    async def _cut(_draft: tk.TicketDraft) -> tk.RemoteTicket:
-        raise tk.TicketingError("the connection was cut")
+    async def _cut(_draft: TicketDraft) -> RemoteTicket:
+        raise TicketingError("the connection was cut")
 
     monkeypatch.setattr(tracker, "create", _cut)
     await _open(case, tracker, target)
@@ -342,8 +344,8 @@ async def test_a_search_that_fails_keeps_what_is_still_unanswered(
     tracker.store.answer = "lost"
     await _open(case, tracker, target)
 
-    async def _down(_references: list[str], *, since: Any = None) -> list[tk.RemoteTicket]:
-        raise tk.TicketingError("HTTP 401", refused=True)
+    async def _down(_references: list[str], *, since: Any = None) -> list[RemoteTicket]:
+        raise TicketingError("HTTP 401", refused=True)
 
     with monkeypatch.context() as patched:
         patched.setattr(tracker, "find_all", _down)
@@ -563,8 +565,6 @@ async def test_servicenow_finds_and_proves_as_before(monkeypatch: pytest.MonkeyP
     "status, refused", [(400, True), (403, True), (404, True), (408, False), (502, False), (None, False)]
 )
 def test_only_an_answer_that_says_no_is_a_refusal(status: int | None, refused: bool) -> None:
-    from app.services.ctem_ticket_contract import is_refusal
-
     assert is_refusal(status) is refused
     assert jira_tk.jira_failure(status, "x").refused is refused
 
@@ -587,4 +587,3 @@ def test_a_reference_is_read_whole() -> None:
     assert ownership.references_in(f"XTM One reference: `{base}-infra`") == {f"{base}-infra"}
     assert ownership.references_in(f"Correlation: {base} (keep it: XTM One finds this ticket by it)") == {base}
     assert ownership.references_in(f"see {base}") == set()
-    assert NOW.tzinfo is UTC

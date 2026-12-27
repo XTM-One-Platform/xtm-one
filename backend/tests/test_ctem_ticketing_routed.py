@@ -41,7 +41,7 @@ class FakeAdapter:
         self.comments: list[tuple[str, str]] = []
         self.attached: list[tuple[str, str]] = []
 
-    async def find_all(self, references: list[str], *, since: Any = None) -> list[tk.RemoteTicket]:
+    async def find_all(self, references: list[str], *, since: Any = None) -> list[Any]:
         keys = [self.by_correlation[r] for r in references if r in self.by_correlation]
         return [self.tickets[key] for key in keys if key in self.tickets]
 

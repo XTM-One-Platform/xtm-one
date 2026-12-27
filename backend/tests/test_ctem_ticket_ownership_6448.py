@@ -62,7 +62,7 @@ class Tracker:
     def _remote(self) -> tk.RemoteTicket:
         return tk.RemoteTicket(key=KEY, url=f"https://t/{KEY}", status=self.status, external_status=self.status)
 
-    async def find_all(self, references: list[str], *, since: Any = None) -> list[tk.RemoteTicket]:
+    async def find_all(self, references: list[str], *, since: Any = None) -> list[Any]:
         named = {*self.labels, *ownership.references_in(self.body)}
         return [self._remote()] if named & set(references) else []
 
