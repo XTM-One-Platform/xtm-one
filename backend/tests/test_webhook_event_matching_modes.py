@@ -89,6 +89,14 @@ def test_no_selection_admits_every_event(selected):
     assert webhooks._event_selected("push", selected)
 
 
+def test_a_private_vulnerability_report_reaches_only_a_trigger_that_names_it() -> None:
+    """#6860: the CTEM webhooks deliver it too; a trigger that selects no event never receives its text."""
+    assert not webhooks._event_selected("repository_advisory.reported", None)
+    assert webhooks._event_selected("repository_advisory.published", None)
+    assert webhooks._event_selected("repository_advisory.reported", "repository_advisory")
+    assert webhooks._event_selected("repository_advisory.reported", None, events_filter=["repository_advisory"])
+
+
 @pytest.mark.parametrize("selected", [[], {}, 0, False])
 def test_an_empty_value_that_is_not_none_or_blank_admits_nothing(selected):
     assert not webhooks._event_selected("push", selected)
@@ -440,7 +448,7 @@ async def test_hubspot_fan_out(mode, monkeypatch):
     wf = _assignment(agent, "integration_event", _config(mode, provider="hubspot", event="entity"))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    await webhooks._handle_webhook_batch(
+    await webhooks._handle_hubspot_webhook(
         str(integration.id),
         integration,
         b"[]",
@@ -456,7 +464,7 @@ async def test_hubspot_per_assignment(mode, monkeypatch):
     wf = _assignment(agent, "integration_event", _config(mode, provider="hubspot", event="entity"))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    await webhooks._handle_assignment_webhook_batch(
+    await webhooks._handle_hubspot_assignment_webhook(
         str(integration.id),
         integration,
         b"[]",
