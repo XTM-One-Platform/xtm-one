@@ -38,10 +38,12 @@ Every process has the stall guard of ``tests/stall_guard.py``
 (``PYTEST_STALL_SECONDS``, 300 s unless set). The seconds the selection weighs are
 read from ``tests/shard_durations.json`` (:mod:`tests.sharding`) and printed. A
 selection heavier than ``--budget`` seconds (``BUDGET_SECONDS`` by default) is not
-run in one call: the script names the parts and exits 3; ``--part=i/n`` runs one
-share, dealt out by :func:`tests.sharding.shard_files` so the parts weigh about the
-same. The pre-push guard counts the parts 1/n to n/n passed on one tree as the whole
-run (``parts_option`` in ``.xtm-one/checks.toml``).
+run whole in one call: the script runs the selected files closest to the change, up to
+the budget (:func:`closest`, :func:`first_run`, #6798), says how many it left out, names
+the parts and exits 3; ``--part=i/n`` runs one share, dealt out by
+:func:`tests.sharding.shard_files` so the parts weigh about the same. The pre-push guard
+counts the parts 1/n to n/n passed on one tree as the whole run (``parts_option`` in
+``.xtm-one/checks.toml``); a first run that passed never does.
 
 Usage, from ``backend/``::
 
@@ -50,10 +52,11 @@ Usage, from ``backend/``::
     python -m scripts.queue_tests --part=1/3 app/x.py
     python -m scripts.queue_tests --budget=0 app/x.py   # no budget: the whole selection
 
-Exit: 0 when every pytest process passed, else the first failure's; 0 when nothing
-is selected or with ``--list``; 2 on an unknown or malformed option, and on ``--part``
-or ``--budget`` with no changed file (a run was asked for, nothing would be tested);
-3 when the selection is over the budget and no part is named.
+Exit: 0 when every pytest process passed, else the first failure's (1 for pytest's own 3,
+an internal error: 3 is this script's); 0 when nothing is selected or with ``--list``; 2 on
+an unknown or malformed option, and on ``--part`` or ``--budget`` with no changed file (a run
+was asked for, nothing would be tested); 3 when the selection is over the budget, no part is
+named and the first run did not fail: the rest was not run.
 """
 
 from __future__ import annotations
@@ -61,10 +64,15 @@ from __future__ import annotations
 import math
 import os
 import posixpath
+import re
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tests.selection import Graph
 
 #: What the queue's unit job passes besides the files (``ci.yml``, Run unit tests).
 PYTEST = ("-m", "pytest", "-m", "not integration", "-q")
@@ -84,6 +92,12 @@ GATE_BATCH = 1
 BUDGET_SECONDS = 900.0
 #: The unit job's stall bound (``ci.yml``): a hung test ends its worker with its stacks.
 STALL_SECONDS = "300"
+#: The selection is over the budget and the rest of it was not run (``parts_exit`` in ``.xtm-one/checks.toml``).
+PARTS_EXIT = 3
+#: Why a selected file is close to the change, closest first (:func:`closest`).
+CLOSEST = ("changed", "names a changed file", "imports a changed module")
+#: A dotted name a string starts with: ``"app.services.x"``, ``"app.services.x.function"``.
+_QUOTED = re.compile(r"""["']((?:app|scripts|tests)(?:\.\w+)+)""")
 SCOPE = (
     "queue_tests: the merge queue's backend selection (tests/selection.py) over {n} changed file(s) "
     "of the repository; deleted files are not seen."
@@ -138,8 +152,12 @@ def parse_args(args: list[str]) -> Options:
     return options
 
 
-def unit_files(changed: list[str]) -> tuple[str | None, dict[str, str], list[str]]:
-    """``(why every file runs or None, {selected file: reason}, the files the unit job runs)``.
+#: ``(why every file runs or None, {selected file: reason}, the files the unit job runs, the closest of them)``.
+Selected = tuple[str | None, dict[str, str], list[str], dict[str, str]]
+
+
+def unit_files(changed: list[str]) -> Selected:
+    """What the queue selects for *changed*, and which of it the unit job runs.
 
     *changed* are paths from ``backend/``, as the check hands them (``../x`` for a file outside it).
     The selection is made in a process of its own: its graph of every source left about 750 MB in this one,
@@ -151,16 +169,59 @@ def unit_files(changed: list[str]) -> tuple[str | None, dict[str, str], list[str
         return pool.submit(_select, changed).result()
 
 
-def _select(changed: list[str]) -> tuple[str | None, dict[str, str], list[str]]:
+def _select(changed: list[str]) -> Selected:
     """:func:`unit_files`, in the calling process."""
     from tests.selection import Graph, _marks_whole_file, select_backend
 
     graph = Graph.read()
     selection = select_backend([repo_path(path) for path in changed], graph)
     if selection.full:
-        return selection.full, {}, []
+        return selection.full, {}, [], {}
     run = [path for path in selection.files if not _marks_whole_file(graph.sources.get(path, ""))]
-    return None, dict(selection.reasons), run
+    return None, dict(selection.reasons), run, closest(changed, graph, run)
+
+
+def closest(changed: list[str], graph: Graph, run: list[str]) -> dict[str, str]:
+    """The files of *run* one step from *changed* -> which step of ``CLOSEST`` (#6798).
+
+    - it is a changed test file;
+    - it names a changed file: its name and its directory (``services/x.py``, or ``"services" / "x.py"``), or a
+      changed module as a string of its own (``"app.services.x"``). These read the module's source or list it by
+      name, which no import shows;
+    - it imports a changed module, or writes one of its attributes as a string (a ``monkeypatch`` target).
+
+    A submodule of a changed package names the submodule, not the package: ``"app.services.x.y"`` is not a name of
+    ``app/services/x/__init__.py`` when ``app/services/x/y.py`` exists.
+    """
+    from tests.selection import module_name
+
+    modules = {name for path in changed if (name := module_name(path)) is not None}
+    named: set[str] = set()
+    for path in map(repo_path, changed):
+        directory, name = posixpath.split(path)
+        folder = posixpath.basename(directory)
+        named |= graph.tests_naming(name) & graph.tests_naming(folder) if folder else graph.tests_naming(name)
+    close: dict[str, str] = {}
+    for path in run:
+        if path in changed:
+            close[path] = CLOSEST[0]
+        elif path in named or modules & set(_QUOTED.findall(graph.sources[path])):
+            close[path] = CLOSEST[1]
+        elif modules & graph.names[path]:
+            close[path] = CLOSEST[2]
+    return close
+
+
+def first_run(close: dict[str, str], seconds: dict[str, float], budget: float) -> list[str]:
+    """The files of *close* that fit in *budget* seconds: the closest step first, the lightest first within a step."""
+    taken: list[str] = []
+    left = budget
+    for path in sorted(close, key=lambda path: (CLOSEST.index(close[path]), weight([path], seconds), path)):
+        cost = weight([path], seconds)
+        if cost <= left:
+            taken.append(path)
+            left -= cost
+    return taken
 
 
 def repo_path(path: str) -> str:
@@ -194,7 +255,10 @@ def is_gate(path: str) -> bool:
 
 
 def run_files(python: str, files: list[str]) -> int:
-    """Run *files* in pytest processes one after the other, bounded in memory; the first failure's exit code."""
+    """Run *files* in pytest processes one after the other, bounded in memory; the first failure's exit code.
+
+    Never ``PARTS_EXIT``: pytest exits 3 on an internal error, which the pre-push guard would read as "over the budget".
+    """
     from scripts.batch_pytest import NO_TESTS, batches, exit_code
 
     gates = {path for path in files if is_gate(path)}
@@ -218,6 +282,7 @@ def run_files(python: str, files: list[str]) -> int:
             if code not in (0, NO_TESTS):
                 failed.append(f"{index} ({shown}, exit {code})")
     final = exit_code(codes)
+    final = 1 if final == PARTS_EXIT else final
     said = f"failed: {'; '.join(failed)}" if failed else "every process passed"
     print(f"queue_tests: {len(files)} file(s) in {len(groups)} pytest process(es), {said}. Exit {final}.", flush=True)
     return final
@@ -237,7 +302,7 @@ def main(argv: list[str] | None = None, *, python: str = sys.executable) -> int:
     if not options.files:
         print("queue_tests: no changed file, the queue selects no backend test for it.")
         return 0
-    full, reasons, run = unit_files(options.files)
+    full, reasons, run, close = unit_files(options.files)
     if full:
         print(f"queue_tests: the queue runs the whole backend suite: {full}. Not run here; CI runs it.")
         return 0
@@ -261,14 +326,37 @@ def main(argv: list[str] | None = None, *, python: str = sys.executable) -> int:
         if not run:
             return 0
     elif 0 < options.budget < total:
-        parts = math.ceil(total / options.budget)
-        print(
-            f"queue_tests: the selection is over the {options.budget:.0f} s budget: run it in {parts} parts, "
-            f'args ["--part=1/{parts}"] to ["--part={parts}/{parts}"] (or ["--budget=0"] for one call). '
-            "Nothing run."
-        )
-        return 3
+        return run_over_budget(python, run, close, seconds, options.budget)
     return run_files(python, run)
+
+
+def run_over_budget(
+    python: str, run: list[str], close: dict[str, str], seconds: dict[str, float], budget: float
+) -> int:
+    """Run the files of *run* closest to the change, up to *budget*, then name the parts of the whole selection."""
+    first = first_run(close, seconds, budget)
+    parts = math.ceil(weight(run, seconds) / budget)
+    code = 0
+    if first:
+        print(
+            f"queue_tests: the selection is over the {budget:.0f} s budget. First run, NOT the whole selection: the "
+            f"{len(first)} selected file(s) closest to the change, about {weight(first, seconds):.0f} s."
+        )
+        for path in first:
+            print(f"- first run: {path}: {close[path]}")
+        code = run_files(python, first)
+        said = f"the first run {'failed' if code else 'passed'}"
+    elif close:
+        said = "no first run: each file close to the change is over the budget by itself"
+    else:
+        said = "no first run: no selected file is changed, names a changed file or imports a changed module"
+    print(
+        f"queue_tests: {said}; {len(run) - len(first)} of the {len(run)} selected file(s) were not run, "
+        f"{len(close) - len(first)} of them close to the change. The selection is over the {budget:.0f} s budget: "
+        f'run it in {parts} parts, args ["--part=1/{parts}"] to ["--part={parts}/{parts}"] '
+        '(or ["--budget=0"] for one call).'
+    )
+    return code or PARTS_EXIT
 
 
 if __name__ == "__main__":
