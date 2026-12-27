@@ -36,7 +36,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_verdict as versions_of
-from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+from app.services.ctem_product_identity import DISTRIBUTION_PREFIXES
 from app.services.inventory import systems
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
@@ -711,14 +711,8 @@ def reference_names(product: str, ref: str) -> bool | None:
 PACKAGE_SUFFIXES: frozenset[str] = frozenset(
     {"bin", "common", "data", "dev", "devel", "doc", "docs", "lib", "libs", "runtime", "utils"}
 )
-#: The ecosystem prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``. They
-#: are the names of the languages, never the registry's own (``hex``, ``npm``) unless it opens with the language's.
-PACKAGE_PREFIXES: frozenset[str] = frozenset({"lib", "perl", "py", "python2", "python3"}) | {
-    word
-    for registry, words in ECOSYSTEM_TARGETS.items()
-    for word in words
-    if word not in ECOSYSTEM_TARGETS or any(registry.startswith(w) and w != registry for w in words)
-}
+#: The prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``.
+PACKAGE_PREFIXES: frozenset[str] = frozenset().union(*DISTRIBUTION_PREFIXES.values())
 
 
 def label_names(ref: str, label: str) -> bool | None:

@@ -74,6 +74,7 @@ VOCABULARIES: dict[tuple[str, str], str] = {
     ("services/ctem_dependabot_close_guard.py", "is_declaration_manifest"): "manifest file names of each ecosystem",
     ("services/ctem_identity_risk.py", "_GRAPH"): "address of the source's API",
     ("services/ctem_pqc_compliance.py", "REQUIREMENTS"): "the published requirements and their text",
+    ("services/ctem_product_identity.py", "DISTRIBUTION_PREFIXES"): "package name prefixes of the distributions",
     ("services/ctem_product_identity.py", "ECOSYSTEM_TARGETS"): "purl types and the CPE target_sw words of each",
     ("services/ctem_signals.py", "PROVIDER_NAMES"): "display name of each source",
 }

@@ -57,6 +57,18 @@ ECOSYSTEM_TARGETS: dict[str, frozenset[str]] = {
     "swift": frozenset({"swift"}),
     "conda": frozenset({"python", "conda"}),
 }
+#: The prefixes a Linux distribution writes before a library's own name (``python3-requests``, ``golang-x-net``), by
+#: ecosystem. Not the words of :data:`ECOSYSTEM_TARGETS`: ``Java Runtime`` or ``go-git`` is a full product name (#6810).
+DISTRIBUTION_PREFIXES: dict[str, frozenset[str]] = {
+    "pypi": frozenset({"py", "python", "python2", "python3"}),
+    "npm": frozenset({"node"}),
+    "gem": frozenset({"ruby"}),
+    "cargo": frozenset({"rust"}),
+    "golang": frozenset({"golang"}),
+    "composer": frozenset({"php"}),
+    "cpan": frozenset({"perl"}),
+    "generic": frozenset({"lib"}),
+}
 _UNSET = frozenset({"", "*", "-"})
 
 
