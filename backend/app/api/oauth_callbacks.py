@@ -16,7 +16,7 @@ import contextlib
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import httpx
@@ -334,7 +334,7 @@ async def _complete_integration_callback(
     # to sync to, and clearing them would break the next authorization.
     catalog = PROVIDER_CATALOG.get(provider, {})
     if not own_account and not integration_owns_oauth_scopes(provider):
-        catalog_scopes = requested_scopes(catalog, integration.extra_config_enc) or ""
+        catalog_scopes = requested_scopes(cast("dict[str, Any]", catalog), integration.extra_config_enc) or ""
         integration.scopes = catalog_scopes or None
 
     apply_oauth_token_expiry(target, tokens)

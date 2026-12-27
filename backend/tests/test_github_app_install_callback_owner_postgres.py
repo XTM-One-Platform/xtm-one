@@ -23,6 +23,7 @@ import pytest
 from sqlalchemy import select, update
 
 import app.api.oauth_callbacks as callbacks
+import app.integrations.providers.github.app_installations as installs
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.core.security import decrypt_value, encrypt_value
 from app.models.audit_log import AuditLog
@@ -111,9 +112,9 @@ def _route(monkeypatch, on_user=None):
         kwargs.pop("limits", None)
         return real_client(*args, transport=httpx.MockTransport(handler), **kwargs)
 
-    monkeypatch.setattr(callbacks.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(httpx, "AsyncClient", _client)
     # The limiter has its own tests; this request is a stand-in with no client address.
-    monkeypatch.setattr(callbacks, "enforce_rate_limit", AsyncMock())
+    monkeypatch.setattr(installs, "enforce_rate_limit", AsyncMock())
 
 
 async def _installations(sessions, integration_id) -> list[str]:

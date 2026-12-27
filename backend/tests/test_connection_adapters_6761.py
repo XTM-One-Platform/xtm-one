@@ -10,6 +10,7 @@ fact by accident, fails here and not at a person's sign-in.
 
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -50,11 +51,11 @@ def _declaring(fact: str) -> set[str]:
         ("register", {"entra_a2a", "google_a2a", "lmstudio", "nova", "oauth_a2a", "openapi"}),
     ],
 )
-def test_each_connection_fact_belongs_to_the_providers_it_was_written_for(fact, providers):
+def test_each_connection_fact_belongs_to_the_providers_it_was_written_for(fact: str, providers: set[str]) -> None:
     assert _declaring(fact) == providers
 
 
-def test_a_provider_without_a_module_connects_the_standard_way():
+def test_a_provider_without_a_module_connects_the_standard_way() -> None:
     standard = connection_adapter("a-provider-nobody-wrote")
     assert standard.scope_param == "scope"
     assert not standard.authorize_params
@@ -63,7 +64,7 @@ def test_a_provider_without_a_module_connects_the_standard_way():
     assert tool_build_adapter("a-provider-nobody-wrote").builder_options is None
 
 
-def test_every_adapter_module_is_named_after_a_catalog_provider():
+def test_every_adapter_module_is_named_after_a_catalog_provider() -> None:
     assert {provider for provider, _ in connection_adapters()} <= set(PROVIDER_CATALOG)
 
 
@@ -77,7 +78,9 @@ def test_every_adapter_module_is_named_after_a_catalog_provider():
         ("microsoft", {"scope": "a b", "prompt": "select_account"}),
     ],
 )
-async def test_the_authorize_url_carries_what_the_provider_asks_for(monkeypatch, provider, expected):
+async def test_the_authorize_url_carries_what_the_provider_asks_for(
+    monkeypatch: pytest.MonkeyPatch, provider: str, expected: dict[str, str]
+) -> None:
     store = AsyncMock()
     monkeypatch.setattr(oauth, "redis_client", AsyncMock(return_value=store))
     monkeypatch.setattr(oauth, "decrypt_value", lambda value: value)
@@ -109,14 +112,15 @@ async def test_the_authorize_url_carries_what_the_provider_asks_for(monkeypatch,
         ("unknown", "account.docusign.com"),
     ],
 )
-def test_docusign_signs_in_on_the_host_of_its_environment(environment, host):
+def test_docusign_signs_in_on_the_host_of_its_environment(environment: str, host: str) -> None:
     environment_url = connection_adapter("docusign").environment_url
+    assert environment_url is not None
     url = environment_url("https://account.docusign.com/oauth/token", {"environment": environment})
     assert url == f"https://{host}/oauth/token"
     assert environment_url(None, {}) is None
 
 
-def test_the_element_types_a_provider_lists():
+def test_the_element_types_a_provider_lists() -> None:
     listed = {(provider, kind) for provider, adapter in connection_adapters() for kind in adapter.element_listers}
     assert listed == {
         ("microsoft", "teams_channel"),
@@ -128,7 +132,7 @@ def test_the_element_types_a_provider_lists():
     }
 
 
-def test_the_element_types_held_as_a_boundary():
+def test_the_element_types_held_as_a_boundary() -> None:
     # A list: the refusal of an unknown type names them in this order.
     assert list(enforceable_scope_labels().items()) == [
         ("github:repository", "GitHub repositories"),
@@ -138,7 +142,7 @@ def test_the_element_types_held_as_a_boundary():
     ]
 
 
-def test_the_scope_readers_use_the_keys_the_catalog_declares():
+def test_the_scope_readers_use_the_keys_the_catalog_declares() -> None:
     from app.integrations.providers.github.scope import GITHUB_REPOSITORY_SCOPE_KEY
     from app.integrations.providers.hubspot_scope import HUBSPOT_OBJECT_TYPE_SCOPE_KEY
     from app.integrations.providers.microsoft.teams_scope import TEAMS_CHANNEL_SCOPE_KEY
@@ -152,7 +156,7 @@ def test_the_scope_readers_use_the_keys_the_catalog_declares():
     }
 
 
-def test_the_company_directory():
+def test_the_company_directory() -> None:
     assert directory_providers() == frozenset({"hibob"})
 
 
@@ -160,33 +164,41 @@ def test_the_company_directory():
     ("extra", "key"),
     [({"account_type": "page"}, "scopes_page"), ({"account_type": "personal"}, "scopes_personal"), ({}, "scopes")],
 )
-def test_linkedin_asks_for_the_scopes_of_its_account_type(monkeypatch, extra, key):
+def test_linkedin_asks_for_the_scopes_of_its_account_type(
+    monkeypatch: pytest.MonkeyPatch, extra: dict[str, str], key: str
+) -> None:
     monkeypatch.setattr("app.core.security.decrypt_json", lambda _value: extra)
-    entry = PROVIDER_CATALOG["linkedin"]
+    entry: Any = PROVIDER_CATALOG["linkedin"]
     assert requested_scopes(entry, "stored") == entry[key]
 
 
-def test_the_providers_without_agent_tools_register_with_the_integrations_router():
+def test_the_providers_without_agent_tools_register_with_the_integrations_router() -> None:
     import app.api.v1.integrations  # noqa: F401 - registers them
 
     assert connectivity.has_connectivity_probe("nova")
 
 
-def test_the_channels_whose_bots_hear_shared_channels():
+def test_the_channels_whose_bots_hear_shared_channels() -> None:
     profiles = channel_profiles().values()
     assert {p.bot_provider for p in profiles if p.hears_shared_channels} == {"slack_bot", "teams_bot", "discord_bot"}
     assert [p.bot_provider for p in profiles if p.subscription_health is not None] == ["teams_bot"]
 
 
-def test_the_log_fields_of_a_resolved_integration():
+def test_the_log_fields_of_a_resolved_integration() -> None:
     assert tool_build_log_fields() == ("github_installation_ids", "github_account_logins", "github_account_types")
 
 
-def _build(**changes) -> ToolBuild:
+async def _options(provider: str, build: ToolBuild) -> dict[str, Any] | None:
+    builder_options = tool_build_adapter(provider).builder_options
+    assert builder_options is not None
+    return await builder_options(build)
+
+
+def _build(**changes: Any) -> ToolBuild:
     async def _extra(name: str) -> str:
         return f"<{name}>"
 
-    facts = {
+    facts: dict[str, Any] = {
         "db": None,
         "integration_id": "integration-1",
         "integration": None,
@@ -227,23 +239,27 @@ def _build(**changes) -> ToolBuild:
         ),
     ],
 )
-async def test_what_a_provider_s_builder_takes(provider, changes, names):
-    options = await tool_build_adapter(provider).builder_options(_build(**changes))
+async def test_what_a_provider_s_builder_takes(
+    provider: str, changes: dict[str, Any], names: set[str]
+) -> None:
+    options = await _options(provider, _build(**changes))
+    assert options is not None
     assert set(options) == names
 
 
 @pytest.mark.asyncio
-async def test_an_openapi_integration_without_a_document_offers_no_tools():
-    assert await tool_build_adapter("openapi").builder_options(_build()) is None
+async def test_an_openapi_integration_without_a_document_offers_no_tools() -> None:
+    assert await _options("openapi", _build()) is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("read_only", "live"), [(False, True), (True, False)])
-async def test_live_writes_follow_the_setting_and_never_a_read_only_binding(read_only, live):
+async def test_live_writes_follow_the_setting_and_never_a_read_only_binding(read_only: bool, live: bool) -> None:
     async def _on(_name: str) -> str:
         return "on"
 
-    options = await tool_build_adapter("opencti").builder_options(_build(read_only=read_only, extra_value=_on))
+    options = await _options("opencti", _build(read_only=read_only, extra_value=_on))
+    assert options is not None
     assert options.get("live_writes", False) is live
 
 
@@ -257,16 +273,19 @@ async def test_live_writes_follow_the_setting_and_never_a_read_only_binding(read
         ("hubspot", "object_type_scope", "hubspot:crm_object_type"),
     ],
 )
-async def test_every_run_builds_the_tools_under_its_scope(provider, option, key):
-    builder_options = tool_build_adapter(provider).builder_options
-    assert option not in await builder_options(_build())
+async def test_every_run_builds_the_tools_under_its_scope(provider: str, option: str, key: str) -> None:
+    unscoped = await _options(provider, _build())
+    assert unscoped is not None
+    assert option not in unscoped
     # A selection narrowed to nothing is a boundary that allows nothing, never no boundary.
-    narrowed = await builder_options(_build(element_scope={key: []}))
+    narrowed = await _options(provider, _build(element_scope={key: []}))
+    assert narrowed is not None
     assert option in narrowed
     assert narrowed[option] is not None
 
 
 @pytest.mark.asyncio
-async def test_the_mail_send_guard_is_given_the_agent_of_the_run():
-    options = await tool_build_adapter("microsoft").builder_options(_build(context={"agent_id": "agent-1"}))
+async def test_the_mail_send_guard_is_given_the_agent_of_the_run() -> None:
+    options = await _options("microsoft", _build(context={"agent_id": "agent-1"}))
+    assert options is not None
     assert options["agent_id"] == "agent-1"

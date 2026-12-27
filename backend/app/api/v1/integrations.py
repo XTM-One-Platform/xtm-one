@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
+from typing import cast as typing_cast
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -3231,7 +3232,7 @@ async def start_oauth(
     catalog_scopes: str | None = None
     if not integration_owns_oauth_scopes(integration.provider):
         catalog = PROVIDER_CATALOG.get(integration.provider, {})
-        catalog_scopes = requested_scopes(catalog, integration.extra_config_enc) or ""
+        catalog_scopes = requested_scopes(typing_cast("dict[str, Any]", catalog), integration.extra_config_enc) or ""
 
     # An OpenAPI integration signs in the way its spec's option says: a
     # redirect returning a code or the token itself (implicit), or a code the
@@ -4943,7 +4944,7 @@ def _to_response(
     managed_by_platform = r.provider in platform_governed
     requires_approval = r.provider not in platform_exempt if managed_by_platform else bool(r.requires_approval)
 
-    required_scopes = requested_scopes(catalog, r.extra_config_enc)
+    required_scopes = requested_scopes(typing_cast("dict[str, Any]", catalog), r.extra_config_enc)
 
     # Someone acting with their own account sees its state, never the
     # holder's: its status and token, and no scopes (theirs are not recorded).
