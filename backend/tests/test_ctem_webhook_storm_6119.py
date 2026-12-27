@@ -135,7 +135,7 @@ class _Db:
 
     async def execute(self, stmt: Any) -> Any:
         self.statements.append(stmt)
-        return SimpleNamespace(rowcount=1)
+        return SimpleNamespace(rowcount=1, all=list)
 
 
 async def test_a_delivery_write_never_reads_the_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
