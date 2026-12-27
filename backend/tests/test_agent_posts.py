@@ -18,7 +18,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.services import agent_posts, event_poller, slack_posts
+from app.integrations.poll_adapters import slack as slack_polls
+from app.services import agent_posts, graph_event_polls
 from app.tools.base import CallableToolExecutor
 
 CHANNEL, AGENT_TS, TYPED_TS = "C123", "1700000000.000100", "1700000000.000200"
@@ -246,7 +247,7 @@ async def test_the_slack_poller_skips_its_own_post_and_keeps_the_typed_message(s
         ],
     }
     wf = SimpleNamespace(id=POSTER)
-    events = await event_poller._poll_slack_messages("xoxp", [CHANNEL], wf, store, _Http(history))
+    events = await slack_polls._poll_slack_messages("xoxp", [CHANNEL], wf, store, _Http(history))
     assert [e["message_id"] for e in events] == [f"{CHANNEL}:{TYPED_TS}"]
 
 
@@ -255,7 +256,7 @@ async def test_another_assignment_still_runs_on_the_post(store):
     await agent_posts.record_agent_post("slack", CHANNEL, AGENT_TS)
     history = {"ok": True, "messages": [{"ts": AGENT_TS, "user": "U-a", "text": "the weekly digest"}]}
     watcher = SimpleNamespace(id=uuid.uuid4())
-    events = await event_poller._poll_slack_messages("xoxp", [CHANNEL], watcher, store, _Http(history))
+    events = await slack_polls._poll_slack_messages("xoxp", [CHANNEL], watcher, store, _Http(history))
     assert [e["message_id"] for e in events] == [f"{CHANNEL}:{AGENT_TS}"]
 
 
@@ -293,18 +294,16 @@ async def test_the_teams_poller_skips_its_own_post_only(store):
         ]
     }
     channels = [f"{TEAM}:{TEAMS_CHANNEL}"]
-    own = await event_poller._poll_microsoft_teams("tok", channels, SimpleNamespace(id=POSTER), store, _Http(listing))
+    own = await graph_event_polls.poll_teams("tok", channels, SimpleNamespace(id=POSTER), store, _Http(listing))
     assert [e["message_id"] for e in own] == ["m-typed"]
-    other = await event_poller._poll_microsoft_teams(
-        "tok", channels, SimpleNamespace(id=uuid.uuid4()), store, _Http(listing)
-    )
+    other = await graph_event_polls.poll_teams("tok", channels, SimpleNamespace(id=uuid.uuid4()), store, _Http(listing))
     assert [e["message_id"] for e in other] == ["m-agent", "m-typed"]
 
 
 async def test_a_record_from_before_the_poster_was_kept_triggers_as_before(store):
     """A value that names no assignment (the earlier "1") never skips anything."""
     store.values[agent_posts.agent_post_key("slack", CHANNEL, AGENT_TS)] = "1"
-    assert await slack_posts.is_agent_slack_post(store, CHANNEL, AGENT_TS, POSTER) is False
+    assert await agent_posts.is_agent_slack_post(store, CHANNEL, AGENT_TS, POSTER) is False
 
 
 async def test_an_unreadable_store_lets_every_message_through():
@@ -312,9 +311,9 @@ async def test_an_unreadable_store_lets_every_message_through():
     redis.values[agent_posts.agent_post_key("slack", CHANNEL, AGENT_TS)] = POSTER
     history = {"ok": True, "messages": [{"ts": AGENT_TS, "user": "U-a", "text": "x"}]}
     wf = SimpleNamespace(id=POSTER)
-    events = await event_poller._poll_slack_messages("xoxp", [CHANNEL], wf, redis, _Http(history))
+    events = await slack_polls._poll_slack_messages("xoxp", [CHANNEL], wf, redis, _Http(history))
     assert len(events) == 1
-    assert await slack_posts.is_agent_slack_post(None, CHANNEL, AGENT_TS, POSTER) is False
+    assert await agent_posts.is_agent_slack_post(None, CHANNEL, AGENT_TS, POSTER) is False
 
 
 async def test_the_orchestration_adapter_leaves_no_poster_bound_after_a_run(monkeypatch):
@@ -348,5 +347,5 @@ async def test_the_orchestration_adapter_leaves_no_poster_bound_after_a_run(monk
 def test_both_slack_paths_use_one_lookup():
     from app.services import slack_events
 
-    assert vars(slack_events)["is_agent_slack_post"] is slack_posts.is_agent_slack_post
-    assert vars(event_poller)["is_agent_slack_post"] is slack_posts.is_agent_slack_post
+    assert slack_events.is_agent_slack_post is agent_posts.is_agent_slack_post
+    assert slack_polls.is_agent_slack_post is agent_posts.is_agent_slack_post

@@ -14,12 +14,11 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.services import agent_posts, event_poller, mail_send_guard, microsoft_posts
+from app.services import agent_posts, graph_event_polls, mail_send_guard
 from app.tools.base import CallableToolExecutor
 
 MAILBOX, OTHER_MAILBOX = str(uuid.uuid4()), str(uuid.uuid4())
@@ -79,7 +78,6 @@ class _Redis:
 def store(monkeypatch):
     redis = _Redis()
     monkeypatch.setattr(agent_posts, "redis_client", AsyncMock(return_value=redis))
-    monkeypatch.setattr(microsoft_posts, "redis_client", AsyncMock(return_value=redis))
     # The send guard shares the fake; the tools below are built
     # without an agent, so it guards nothing and no request is added.
     monkeypatch.setattr(mail_send_guard, "redis_client", AsyncMock(return_value=redis))
@@ -88,15 +86,7 @@ def store(monkeypatch):
     agent_posts.reset_posting_assignment(token)
 
 
-def _message(
-    msg_id: str,
-    subject: str,
-    to: list[str],
-    *,
-    cc: Any = (),
-    sent: datetime = NOW,
-    sender: str = "me@corp.example",
-) -> dict[str, Any]:
+def _message(msg_id, subject, to, *, cc=(), sent=NOW, sender="me@corp.example"):
     return {
         "id": msg_id,
         "subject": subject,
@@ -115,21 +105,17 @@ def _message(
 
 
 async def test_a_recorded_draft_is_the_agents(store):
-    await microsoft_posts.record_mail_draft("draft-1")
-    assert await microsoft_posts.is_agent_mail(store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), POSTING)
-    assert not await microsoft_posts.is_agent_mail(
-        store, MAILBOX, _message("draft-2", "Re: hi", ["a@x.example"]), POSTING
-    )
+    await agent_posts.record_mail_draft("draft-1")
+    assert await agent_posts.is_agent_mail(store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), POSTING)
+    assert not await agent_posts.is_agent_mail(store, MAILBOX, _message("draft-2", "Re: hi", ["a@x.example"]), POSTING)
 
 
 async def test_a_recorded_send_is_the_agents_in_the_mailbox_that_sent_it(store):
-    await microsoft_posts.record_mail_send(
-        MAILBOX, "Weekly  Digest", ["B@X.example", "a@x.example"], now=NOW.timestamp()
-    )
+    await agent_posts.record_mail_send(MAILBOX, "Weekly  Digest", ["B@X.example", "a@x.example"], now=NOW.timestamp())
     sent_copy = _message(
         "sent-1", "weekly digest", ["a@x.example"], cc=["b@x.example"], sent=NOW + timedelta(seconds=40)
     )
-    assert await microsoft_posts.is_agent_mail(store, MAILBOX, sent_copy, POSTING)
+    assert await agent_posts.is_agent_mail(store, MAILBOX, sent_copy, POSTING)
 
 
 @pytest.mark.parametrize(
@@ -147,24 +133,22 @@ async def test_a_recorded_send_is_the_agents_in_the_mailbox_that_sent_it(store):
     ],
 )
 async def test_a_mail_that_is_not_the_recorded_send_still_triggers(store, mailbox, message):
-    await microsoft_posts.record_mail_send(MAILBOX, "Weekly digest", ["a@x.example"], now=NOW.timestamp())
-    assert not await microsoft_posts.is_agent_mail(store, mailbox, message, POSTING)
+    await agent_posts.record_mail_send(MAILBOX, "Weekly digest", ["a@x.example"], now=NOW.timestamp())
+    assert not await agent_posts.is_agent_mail(store, mailbox, message, POSTING)
 
 
 async def test_another_assignment_on_the_same_mailbox_still_triggers(store):
-    await microsoft_posts.record_mail_draft("draft-1")
-    await microsoft_posts.record_mail_send(MAILBOX, "Digest", ["a@x.example"], now=NOW.timestamp())
-    assert not await microsoft_posts.is_agent_mail(
-        store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), OTHER
-    )
-    assert not await microsoft_posts.is_agent_mail(store, MAILBOX, _message("sent-1", "Digest", ["a@x.example"]), OTHER)
+    await agent_posts.record_mail_draft("draft-1")
+    await agent_posts.record_mail_send(MAILBOX, "Digest", ["a@x.example"], now=NOW.timestamp())
+    assert not await agent_posts.is_agent_mail(store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), OTHER)
+    assert not await agent_posts.is_agent_mail(store, MAILBOX, _message("sent-1", "Digest", ["a@x.example"]), OTHER)
 
 
 async def test_mail_sent_outside_an_assignment_run_is_not_recorded(store):
     token = agent_posts.set_posting_assignment(None)
     try:
-        await microsoft_posts.record_mail_send(MAILBOX, "Digest", ["a@x.example"], now=NOW.timestamp())
-        await microsoft_posts.record_mail_draft("draft-chat")
+        await agent_posts.record_mail_send(MAILBOX, "Digest", ["a@x.example"], now=NOW.timestamp())
+        await agent_posts.record_mail_draft("draft-chat")
     finally:
         agent_posts.reset_posting_assignment(token)
     assert store.zsets == {}
@@ -172,22 +156,21 @@ async def test_mail_sent_outside_an_assignment_run_is_not_recorded(store):
 
 
 async def test_nothing_is_recorded_without_the_mailbox_or_recipients(store):
-    await microsoft_posts.record_mail_send(None, "s", ["a@x.example"])
-    await microsoft_posts.record_mail_send(MAILBOX, "s", [])
+    await agent_posts.record_mail_send(None, "s", ["a@x.example"])
+    await agent_posts.record_mail_send(MAILBOX, "s", [])
     assert store.zsets == {}
 
 
 async def test_the_store_is_fail_open_both_ways(monkeypatch):
     redis = _Redis(fail=True)
     monkeypatch.setattr(agent_posts, "redis_client", AsyncMock(return_value=redis))
-    monkeypatch.setattr(microsoft_posts, "redis_client", AsyncMock(return_value=redis))
     token = agent_posts.set_posting_assignment(POSTING)
     try:
-        await microsoft_posts.record_mail_send(MAILBOX, "s", ["a@x.example"])
-        await microsoft_posts.record_mail_draft("d")
+        await agent_posts.record_mail_send(MAILBOX, "s", ["a@x.example"])
+        await agent_posts.record_mail_draft("d")
     finally:
         agent_posts.reset_posting_assignment(token)
-    assert not await microsoft_posts.is_agent_mail(redis, MAILBOX, _message("d", "s", ["a@x.example"]), POSTING)
+    assert not await agent_posts.is_agent_mail(redis, MAILBOX, _message("d", "s", ["a@x.example"]), POSTING)
 
 
 # ---------------------------------------------------------------------------
@@ -206,8 +189,8 @@ class _Http:
 
 
 async def test_the_poller_skips_the_agents_mail_and_keeps_the_rest(store):
-    await microsoft_posts.record_mail_draft("draft-agent")
-    await microsoft_posts.record_mail_send(MAILBOX, "Digest", ["boss@x.example"], now=NOW.timestamp())
+    await agent_posts.record_mail_draft("draft-agent")
+    await agent_posts.record_mail_send(MAILBOX, "Digest", ["boss@x.example"], now=NOW.timestamp())
     listing = {
         "value": [
             _message("draft-agent", "Re: question", ["client@x.example"]),
@@ -218,7 +201,7 @@ async def test_the_poller_skips_the_agents_mail_and_keeps_the_rest(store):
     }
     http = _Http(listing)
     wf = SimpleNamespace(id=POSTING)
-    events = await event_poller._poll_microsoft_emails("tok", wf, store, http, integration_id=MAILBOX)
+    events = await graph_event_polls.poll_emails("tok", wf, store, http, integration_id=MAILBOX)
     # Graph lists the latest first; the poller returns them oldest first.
     assert [e["message_id"] for e in events] == ["inbound", "typed"]
     # sentDateTime read for the check stays out of the payload; to / cc are the
@@ -245,10 +228,10 @@ async def test_the_poller_skips_the_agents_mail_and_keeps_the_rest(store):
 
 
 async def test_the_poller_advances_its_cursor_past_a_skipped_mail(store):
-    await microsoft_posts.record_mail_draft("draft-agent")
+    await agent_posts.record_mail_draft("draft-agent")
     wf = SimpleNamespace(id=POSTING)
     listing = {"value": [_message("draft-agent", "Re: q", ["c@x.example"], sent=NOW + timedelta(minutes=3))]}
-    assert await event_poller._poll_microsoft_emails("tok", wf, store, _Http(listing), integration_id=MAILBOX) == []
+    assert await graph_event_polls.poll_emails("tok", wf, store, _Http(listing), integration_id=MAILBOX) == []
     assert store.values[f"event_cursor:{wf.id}"] == "2026-09-27T10:03:00Z"
 
 
@@ -277,7 +260,7 @@ async def test_a_sent_mail_is_recorded_for_its_mailbox(store, monkeypatch):
     handlers, _ = _tools(monkeypatch, [({}, None)], integration_id=MAILBOX)
     await handlers["send_microsoft_email"](to="a@x.example", subject="Digest", body="hi", cc="b@x.example")
     copy = _message("sent", "Digest", ["a@x.example"], cc=["b@x.example"], sent=datetime.now(UTC))
-    assert await microsoft_posts.is_agent_mail(store, MAILBOX, copy, POSTING)
+    assert await agent_posts.is_agent_mail(store, MAILBOX, copy, POSTING)
 
 
 async def test_a_failed_send_records_nothing(store, monkeypatch):
@@ -299,7 +282,7 @@ async def test_a_sent_draft_is_recorded_from_what_it_says(store, monkeypatch):
     assert "has been sent" in result
     assert [m for m, _ in calls] == ["get", "post"]
     copy = _message("sent", "Proposal", ["a@x.example"], sent=datetime.now(UTC))
-    assert await microsoft_posts.is_agent_mail(store, MAILBOX, copy, POSTING)
+    assert await agent_posts.is_agent_mail(store, MAILBOX, copy, POSTING)
 
 
 async def test_without_the_mailbox_a_sent_draft_records_nothing(store, monkeypatch):

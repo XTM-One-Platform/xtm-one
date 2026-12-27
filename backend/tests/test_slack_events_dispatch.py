@@ -21,7 +21,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.core.security import encrypt_value
-from app.services import slack_events
+from app.integrations.poll_adapters import slack as slack_polls
+from app.services import event_poll_pages, graph_event_polls, slack_events
 from app.services.ai_state import AI_DISABLED_CODE
 from app.services.slack_events import (
     SlackIdentity,
@@ -698,7 +699,7 @@ def test_the_poller_and_the_events_endpoint_name_a_message_the_same_way():
     from app.services import event_poller
 
     assert event_poller.event_seen_set_key is seen_set_key
-    assert event_poller.slack_message_key is slack_message_key
+    assert slack_polls.slack_message_key is slack_message_key
     assert slack_message_key(CHANNEL, TS) == f"{CHANNEL}:{TS}"
     assert seen_set_key("abc") == "event_seen:abc"
 
@@ -710,10 +711,9 @@ def test_the_poller_and_the_events_endpoint_name_a_message_the_same_way():
 
 def test_the_events_endpoint_and_the_poller_skip_messages_by_one_rule():
     from app.api.v1 import integration_notifications
-    from app.services import event_poller
 
     assert integration_notifications.slack_message_skipped is slack_events.slack_message_skipped
-    assert event_poller.slack_message_skipped is slack_events.slack_message_skipped
+    assert slack_polls.slack_message_skipped is slack_events.slack_message_skipped
 
 
 @pytest.mark.parametrize(
@@ -1050,11 +1050,10 @@ async def test_a_mailbox_backlog_larger_than_a_page_runs_every_email_once_in_ord
     """A backlog of more emails than one page is read page after
     page, oldest first, in the same tick - never one page per poll interval - and
     every email is dispatched once, in the order it arrived."""
-    from app.services import event_poller
 
-    poller, session, wf, mailbox = _mailbox_world(world, monkeypatch, event_poller._MICROSOFT_MAIL_PAGE + 5)
+    poller, session, wf, mailbox = _mailbox_world(world, monkeypatch, graph_event_polls._MICROSOFT_MAIL_PAGE + 5)
 
-    with caplog.at_level(logging.INFO, logger=poller.__name__):
+    with caplog.at_level(logging.INFO, logger=event_poll_pages.__name__):
         assert await poller.poll_integration_events(session) == len(mailbox.mails)
 
     assert world.poll_dispatched == [m["id"] for m in mailbox.mails]
@@ -1072,7 +1071,7 @@ async def test_a_backlog_past_the_pages_of_one_tick_is_read_on_the_next_tick_not
     and the next scheduler tick reads on from its cursor."""
     from app.services import event_poller
 
-    page = event_poller._MICROSOFT_MAIL_PAGE
+    page = graph_event_polls._MICROSOFT_MAIL_PAGE
     pages = event_poller._MAX_PAGES_PER_POLL
     poller, session, wf, mailbox = _mailbox_world(world, monkeypatch, page * pages + 3)
 
@@ -1088,9 +1087,8 @@ async def test_a_tick_past_its_time_budget_reads_no_further_page(world, monkeypa
     """A slow provider must not push a tick past the scheduler's interval:
     past the budget the poll stops after the page it read, unstamped, and the next
     tick reads on from its cursor - nothing is skipped or read twice."""
-    from app.services import event_poller
 
-    page = event_poller._MICROSOFT_MAIL_PAGE
+    page = graph_event_polls._MICROSOFT_MAIL_PAGE
     poller, session, wf, mailbox = _mailbox_world(world, monkeypatch, page * 2 + 3)
     monkeypatch.setattr(poller, "_POLL_TICK_BUDGET_SECONDS", 0.0)
 
@@ -1378,9 +1376,9 @@ async def test_the_webhook_receiver_keeps_its_own_overflow_policy(monkeypatch):
 
 _PUSHED_RECEIVERS = [
     ("app/api/v1/webhooks.py", "receive_provider_webhook"),
-    ("app/api/v1/webhooks.py", "_handle_webhook_batch"),
+    ("app/api/v1/webhooks.py", "_handle_hubspot_webhook"),
     ("app/api/v1/webhooks.py", "receive_integration_webhook"),
-    ("app/api/v1/webhooks.py", "_handle_assignment_webhook_batch"),
+    ("app/api/v1/webhooks.py", "_handle_hubspot_assignment_webhook"),
     ("app/api/v1/webhooks.py", "receive_assignment_webhook"),
     ("app/api/v1/integration_notifications.py", "microsoft_graph_notification"),
     ("app/api/v1/integration_notifications.py", "linkedin_social_action_notification"),

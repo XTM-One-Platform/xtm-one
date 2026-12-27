@@ -7,9 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.api.v1 import webhooks
-from app.integrations.webhook_adapters.openaev import normalize
+from app.integrations.poll_adapter import poll_adapter
 from app.services import openaev_trigger_provisioning as prov
-from app.services import trigger_provisioning
 
 NOW = datetime(2026, 11, 6, 6, 0, tzinfo=UTC)
 URL = "https://xtm.example/api/hooks/integrations/i1/assignments/a1"
@@ -54,7 +53,7 @@ class FakeOpenAEV:
 
 
 def test_the_provider_is_registered():
-    assert trigger_provisioning._PROVISIONERS["openaev"] == "app.services.openaev_trigger_provisioning"
+    assert poll_adapter("openaev").provisioner == "app.services.openaev_trigger_provisioning"
 
 
 @pytest.mark.parametrize(
@@ -252,7 +251,7 @@ def test_the_receiver_normalises_a_default_openaev_body():
             }
         ],
     }
-    assert normalize(payload) == "simulation_finished"
+    assert webhooks._normalize_openaev_payload(payload) == "simulation_finished"
     meta = payload["_openaev_event"]
     assert meta["event_type"] == "simulation_finished"
     assert meta["resource_type"] == "SIMULATION" and meta["resource_id"] == "sim-1"
@@ -261,7 +260,7 @@ def test_the_receiver_normalises_a_default_openaev_body():
 
 def test_a_foreign_openaev_delivery_keeps_its_operation():
     payload = {"notification_name": "Mine", "content": [{"events": [{"operation": "CREATE"}]}]}
-    assert normalize(payload) is None
+    assert webhooks._normalize_openaev_payload(payload) is None
     assert payload["_openaev_event"]["event_type"] == "create"
 
 
