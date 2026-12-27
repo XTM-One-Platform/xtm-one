@@ -8,6 +8,7 @@ nothing. No time-based close exists: nothing but a read or a source's own close 
 from __future__ import annotations
 
 import inspect
+import re
 import uuid
 from typing import Any
 
@@ -106,18 +107,18 @@ async def test_a_cut_read_or_a_delivery_closes_nothing(monkeypatch: Any) -> None
 def test_no_time_based_close_moves_a_finding_to_fixed() -> None:
     # Only a read (record, once more for the findings of a replaced record the current one settles, #6688, and
     # settle_device for a source that drops the findings of a silent device, #6632) and the source's own close
-    # (mark_fixed_at_source) write the fixed state.
+    # (mark_fixed_at_source, whose caller names another end when the source did, #6858) write the fixed state.
     source = inspect.getsource(ef)
+    fixed = re.compile(r'\bstate(?:: str = |=)"fixed"')
     writers = [
-        name
-        for name, fn in inspect.getmembers(ef, inspect.iscoroutinefunction)
-        if 'state="fixed"' in inspect.getsource(fn)
+        name for name, fn in inspect.getmembers(ef, inspect.iscoroutinefunction) if fixed.search(inspect.getsource(fn))
     ]
     assert sorted(writers) == ["mark_fixed_at_source", "record", "settle_device"]
     assert source.count("settle_device(") == inspect.getsource(ef.record).count("settle_device(") == 1
-    assert source.count('state="fixed"') == 3
+    assert len(fixed.findall(source)) == 3
 
 
-def test_the_source_table_sorts_its_state_open_first() -> None:
+def test_the_source_table_sorts_its_state_as_the_filter_lists_it() -> None:
     ascending = " ".join(_sql(c) for c in ef._source_order("state", "asc"))
-    assert "CASE WHEN (exposure_findings.state = 'open') THEN 0 ELSE 1 END ASC" in ascending
+    ranks = "WHEN 'open' THEN 0 WHEN 'ignored' THEN 1 WHEN 'deleted' THEN 2 WHEN 'fixed' THEN 3 ELSE 4"
+    assert f"CASE exposure_findings.state {ranks} END ASC" in ascending

@@ -59,8 +59,11 @@ from app.core.database import Base
 
 #: What a finding is.
 FINDING_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "secret", "misconfiguration", "exposure")
-#: Its state at the source.
-FINDING_STATES: tuple[str, ...] = ("open", "fixed")
+#: Its state at the source. #6858: ``ignored`` and ``deleted``: its source closed it with no proof of a fix.
+#: In the order every findings table sorts and filters them, open first.
+FINDING_STATES: tuple[str, ...] = ("open", "ignored", "deleted", "fixed")
+#: The states of a finding its source closed that is no remediation.
+UNFIXED_STATES: tuple[str, ...] = ("ignored", "deleted")
 #: How well its asset resolves: a stable identity key, or a name only.
 ASSET_QUALITIES: tuple[str, ...] = ("stable", "weak")
 
@@ -113,6 +116,13 @@ class ExposureFinding(Base):
             "other_issues",
             postgresql_using="gin",
             postgresql_where=text("other_issues IS NOT NULL"),
+        ),
+        # #6858: and by the issues that left it, to find the finding of one that opens again (``reopen_issues``).
+        Index(
+            "ix_exposure_findings_ended_issues",
+            "ended_issues",
+            postgresql_using="gin",
+            postgresql_where=text("ended_issues IS NOT NULL"),
         ),
         # #6303: the running versions the open endpoint findings recorded, per asset, answered from the index alone
         # (``ctem_primary_assets._endpoint_finding_versions``).
@@ -168,6 +178,8 @@ class ExposureFinding(Base):
     #: #6859: the other open issues of its source behind it, issue id -> its facts (``exposure_finding_issues``);
     #: null: one issue only.
     other_issues: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    #: #6858: the issues that left it, issue id -> the state they ended in; null: none.
+    ended_issues: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     #: A secret's fingerprint (sha256 of what the source names it by), never its value.
     secret_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: The asset's names and identity keys as the source gave them.
@@ -177,6 +189,7 @@ class ExposureFinding(Base):
     trigger_path: Mapped[str | None] = mapped_column(String(30), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    #: When it left the open state, whatever it ended in.
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: #6632: since when its source no longer lists it with no proof of a fix (``exposure_finding_holds``): the state
     #: stays ``open``. Null: listed at the last read, or fixed.

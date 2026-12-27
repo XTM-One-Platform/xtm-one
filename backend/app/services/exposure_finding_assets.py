@@ -293,8 +293,9 @@ def _sort_column(key: str) -> Any:
 
         return case({name: rank for rank, name in enumerate(SEVERITIES)}, value=F.severity, else_=9)
     if key == "state":
-        # Open first when ascending.
-        return case((F.state == "open", 0), else_=1)
+        from app.services.exposure_findings import state_sort_column
+
+        return state_sort_column()
     if key == "finding":
         # #5245: the value the column shows, never the hidden key (``id:``, ``check:`` sorted before the rest).
         from app.services.exposure_findings import finding_sort_column
@@ -333,6 +334,7 @@ async def list_for_assets(
     The counts by state ignore *states*, so the filter's choices keep their figures. *kinds* and *severities*
     narrow the page, the total and the counts alike (every CTEM findings table filters on them, #5284).
     """
+    from app.models.exposure_finding import FINDING_STATES
     from app.models.exposure_finding import ExposureFinding as F
     from app.models.organization_asset import OrganizationAsset as A
     from app.services import exposure_findings as ef
@@ -397,5 +399,5 @@ async def list_for_assets(
         "total": total,
         "offset": max(0, int(offset)),
         "limit": size,
-        "counts": {"open": counts.get("open", 0), "fixed": counts.get("fixed", 0)},
+        "counts": {state: counts.get(state, 0) for state in FINDING_STATES},
     }

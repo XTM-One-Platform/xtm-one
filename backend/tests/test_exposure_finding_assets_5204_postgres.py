@@ -222,7 +222,7 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
         await session.commit()
 
         page = await links.list_for_assets(session, org, srv1, limit=2)
-        assert page["total"] == 3 and page["counts"] == {"open": 2, "fixed": 1}
+        assert page["total"] == 3 and page["counts"] == {"open": 2, "fixed": 1, "ignored": 0, "deleted": 0}
         assert [f["state"] for f in page["items"]] == ["open", "open"]
         assert all(f["asset_name"] == "srv-1" for f in page["items"])
         second = await links.list_for_assets(session, org, srv1, limit=2, offset=2)
@@ -230,11 +230,11 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
         by_severity = await links.list_for_assets(session, org, srv1, sort="severity", order="asc")
         assert [f["severity"] for f in by_severity["items"]] == ["critical", "high", "low"]
         only_open = await links.list_for_assets(session, org, srv1, states=["open"])
-        assert only_open["total"] == 2 and only_open["counts"] == {"open": 2, "fixed": 1}
+        assert only_open["total"] == 2 and only_open["counts"] == {"open": 2, "fixed": 1, "ignored": 0, "deleted": 0}
         # #5284: the Kind and Severity filters narrow the page, its total and the state counts alike.
         critical = await links.list_for_assets(session, org, srv1, severities=["critical"])
         assert [f["finding_key"] for f in critical["items"]] == ["CVE-2026-0001"]
-        assert critical["total"] == 1 and critical["counts"] == {"open": 1, "fixed": 0}
+        assert critical["total"] == 1 and critical["counts"] == {"open": 1, "fixed": 0, "ignored": 0, "deleted": 0}
         no_secret = await links.list_for_assets(session, org, srv1, kinds=["secret"])
         assert no_secret["total"] == 0 and no_secret["items"] == []
         vulns = await links.list_for_assets(session, org, srv1, kinds=["vulnerability"], severities=["high", "low"])
@@ -262,7 +262,19 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
             session.add(OrganizationAssetGroupMember(group_id=group, record_id=record_id, source="manual"))
         await session.commit()
         grouped = await links.list_for_assets(session, org, store.assets_in_groups(org, [group]), limit=25)
-    assert grouped["total"] == 4 and grouped["counts"] == {"open": 3, "fixed": 1}
+        # #6858: one finding in each state sorts in the order the filter lists them.
+        for key, ended in (("CVE-2026-0001", "ignored"), ("CVE-2026-0002", "deleted")):
+            await session.execute(
+                update(ExposureFinding).where(ExposureFinding.finding_key == key).values(state=ended, fixed_at=AT)
+            )
+        await session.commit()
+        lifecycle = ["open", "ignored", "deleted", "fixed"]
+        for order, expected in (("asc", lifecycle), ("desc", lifecycle[::-1])):
+            assets = store.assets_in_groups(org, [group])
+            by_state = await links.list_for_assets(session, org, assets, sort="state", order=order)
+            assert [f["state"] for f in by_state["items"]] == expected
+            assert by_state["counts"] == dict.fromkeys(lifecycle, 1)
+    assert grouped["total"] == 4 and grouped["counts"] == {"open": 3, "fixed": 1, "ignored": 0, "deleted": 0}
     assert {f["asset_name"] for f in grouped["items"]} == {"srv-1", "srv-2"}
 
 
