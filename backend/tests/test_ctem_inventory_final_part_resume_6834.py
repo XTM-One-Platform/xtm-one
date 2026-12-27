@@ -44,6 +44,7 @@ WHOLE = {
         "kept_open": 0,
         "close_proposed": 0,
         "closed_through_held_gate": 0,
+        "members_closed": 0,
         "gates_cancelled": 0,
         "by_reason": {"sensor_back": CASES},
         "kept_open_by_reason": {},

@@ -866,16 +866,18 @@ async def _scanner_sync(deadline: float) -> None:
 _exposure_retention_at: float | None = None
 
 
-async def _exposure_findings_retention(_deadline: float) -> None:
+async def _exposure_findings_retention(deadline: float) -> None:
     """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly).
 
     #5204: the owed inventory asset links are resolved first (deliveries, the backfill, re-keyed or removed
     assets), committed on their own, so the retention that follows keeps every finding on an asset.
+
+    #6863: the stored findings whose asset is only what their signal is about go last, once their link was tried.
     """
     import time
 
     from app.core.database import async_session
-    from app.services import exposure_findings
+    from app.services import ctem_signal_listeners, exposure_findings
 
     global _exposure_retention_at
     if _exposure_retention_at is not None and time.monotonic() - _exposure_retention_at < 3600:
@@ -893,6 +895,9 @@ async def _exposure_findings_retention(_deadline: float) -> None:
         await db.commit()
     if gone:
         logger.info("Exposure findings expired: %s", gone)
+    on_no_asset = await ctem_signal_listeners.delete_subject_findings(deadline)
+    if on_no_asset:
+        logger.info("Exposure findings on no asset, only on their signal's subject, deleted by kind: %s", on_no_asset)
 
 
 async def _okta_risk(deadline: float) -> None:

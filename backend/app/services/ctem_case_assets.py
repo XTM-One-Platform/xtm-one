@@ -393,10 +393,12 @@ _NAMED_PROVENANCES = frozenset({PROVENANCE_ISSUE, PROVENANCE_INVENTORY, PROVENAN
 async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
     """Per folded asset name, the source device id a member signal of the case carries (#5987).
 
-    A control member read from Defender keeps its machine id (``evidence.device_id``), so a name two
+    A control member read from its source keeps its machine id (``evidence.device_id``), and a finding of an
+    inventory pass the record it was raised on (``ctem_case_signal_devices.record_ref``, #6854), so a name two
     inventory assets carry still resolves to the one asset that source record belongs to. Never raises.
     """
     from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_signal_devices import record_ref
 
     if case_id is None:
         return {}
@@ -404,47 +406,43 @@ async def case_device_ids(db: AsyncSession, case_id: Any) -> dict[str, str]:
         async with db.begin_nested():
             found = (
                 await db.execute(
-                    select(CtemSignal.subject_ref, CtemSignal.evidence).where(
-                        CtemSignal.case_id == case_id, CtemSignal.subject_kind == "asset"
-                    )
+                    select(
+                        CtemSignal.organization_id,
+                        CtemSignal.source_provider,
+                        CtemSignal.subject_ref,
+                        CtemSignal.evidence,
+                    ).where(CtemSignal.case_id == case_id, CtemSignal.subject_kind == "asset")
                 )
             ).all()
+            out: dict[str, set[str]] = {}
+            for _org, provider, ref, evidence in found:
+                held = evidence.get("device_id") if isinstance(evidence, dict) else None
+                device = str(held or "") or record_ref(provider, evidence)
+                if ref and device:
+                    out.setdefault(asset_key(ref)[:300], set()).add(device)
+            several = {name: ids for name, ids in out.items() if len(ids) > 1}
+            # #6854: several ids of one inventory asset (two findings on one device) are that one device.
+            asked = {d for ids in several.values() for d in ids}
+            assets = await _assets_by_device_id(db, found[0][0], asked) if asked else {}
     except Exception:
         logger.info("CTEM case device ids unavailable", exc_info=True)
         return {}
-    out: dict[str, set[str]] = {}
-    for ref, evidence in found:
-        device = evidence.get("device_id") if isinstance(evidence, dict) else None
-        if ref and device:
-            out.setdefault(asset_key(ref)[:300], set()).add(str(device))
     # #6688: a name several devices of the case carry says nothing of one row; each has its own (``asset_ids``).
-    return {name: next(iter(ids)) for name, ids in out.items() if len(ids) == 1}
+    return {
+        name: min(ids)
+        for name, ids in out.items()
+        if len(ids) == 1 or (ids <= assets.keys() and len({assets[d][0] for d in ids}) == 1)
+    }
 
 
 async def _assets_by_device_id(
     db: AsyncSession, organization_id: uuid.UUID, device_ids: Iterable[str]
 ) -> dict[str, Any]:
-    """Per source device id, the one inventory asset whose source record carries it (#5987)."""
-    from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
+    """Per source device id, the ``(id, name)`` of its inventory asset (#5987), by the one rule of #6688."""
+    from app.services.ctem_case_signal_devices import assets_by_device
 
-    wanted = list(dict.fromkeys(d for d in device_ids if d))
-    if not wanted:
-        return {}
-    rows = (
-        await db.execute(
-            select(OrganizationAssetSource.external_id, OrganizationAsset.id, OrganizationAsset.name)
-            .join(OrganizationAsset, OrganizationAsset.id == OrganizationAssetSource.asset_id)
-            .where(
-                OrganizationAsset.organization_id == organization_id, OrganizationAssetSource.external_id.in_(wanted)
-            )
-        )
-    ).all()
-    by_id: dict[str, list[Any]] = {}
-    for external_id, asset_id, name in rows:
-        kept = by_id.setdefault(str(external_id), [])
-        if all(r[0] != asset_id for r in kept):
-            kept.append((asset_id, name))
-    return {k: v[0] for k, v in by_id.items() if len(v) == 1}
+    found = await assets_by_device(db, organization_id, device_ids)
+    return {device: (uuid.UUID(asset.id), asset.name) for device, asset in found.items()}
 
 
 async def resolve_named_rows(

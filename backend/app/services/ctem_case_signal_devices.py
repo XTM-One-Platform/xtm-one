@@ -6,6 +6,9 @@ A signal of an EDR carries the id its source gives the device (:func:`device_id_
 source record, on one asset: the signal is about that asset, whatever its name matches. A name two devices share, or
 one a renamed laptop left behind, never decides against it.
 
+A finding of an inventory pass (a device with no sensor, a record its source stopped seeing) carries no device id: it
+names the record it was raised on, and is about the asset that record is on today (:func:`record_ref`, #6854).
+
 - Two device ids of ONE asset (a computer enrolled again, #6627) are one device.
 - An id the inventory does not hold is a device it does not know: its ambiguous name is never settled on a guess.
 - A signal with no device id is named as before. A name that alone leads to a computer renamed since is that computer,
@@ -25,13 +28,25 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 #: Device ids one statement binds at most.
 BATCH = 1000
+#: The provider of the inventory's own passes, whose evidence names an inventory record.
+INVENTORY_PROVIDER = "xtm_one"
+#: What a :func:`record_ref` starts with.
+_RECORD = "record:"
+#: What :func:`device_id_of` reads in the evidence, and the label a light row carries it under.
+_EVIDENCE_LABELS: tuple[tuple[str, str], ...] = (
+    ("device_id", "device_id"),
+    ("assets", "device_assets"),
+    ("record_id", "device_record_id"),
+    ("source", "device_source"),
+    ("external_id", "device_external_id"),
+)
 
 
 class DeviceAsset(NamedTuple):
@@ -41,12 +56,26 @@ class DeviceAsset(NamedTuple):
     name: str
 
 
+def record_ref(provider: Any, evidence: Any) -> str:
+    """``record:<id>:<source>:<external id>`` of the inventory record a finding was raised on, else ``""`` (#6854, pure).
+
+    Read from the inventory's own passes alone: the evidence of any other source names no record of the inventory.
+    """
+    if not isinstance(evidence, Mapping) or str(provider or "").strip().lower() != INVENTORY_PROVIDER:
+        return ""
+    try:
+        record_id = uuid.UUID(str(evidence.get("record_id") or ""))
+    except ValueError:
+        return ""
+    return f"{_RECORD}{record_id}:{evidence.get('source') or ''}:{evidence.get('external_id') or ''}"
+
+
 def device_id_of(provider: Any, external_id: Any, evidence: Any) -> str:
     """The id its source gives the one device a signal is about, ``""`` when it names none (pure).
 
     The finding of an EDR is keyed ``<device id>:<finding>`` and lists the device id among its assets; a control
     member keeps it in ``evidence.device_id`` (#5987). The key is read first: evidence folded from another signal
-    never changes it.
+    never changes it. A finding of an inventory pass answers the record it was raised on (:func:`record_ref`).
     """
     from app.services.inventory.asset_identity import is_edr
 
@@ -55,15 +84,57 @@ def device_id_of(provider: Any, external_id: Any, evidence: Any) -> str:
     assets = held.get("assets")
     if found and head and isinstance(assets, list) and head in assets and is_edr(str(provider or "").strip().lower()):
         return head
-    return str(held.get("device_id") or "").strip()
+    return str(held.get("device_id") or "").strip() or record_ref(provider, held)
 
 
 def device_of(signal: Any) -> str:
-    """:func:`device_id_of` of a signal, or of a row with ``device_id`` and ``device_assets`` for its evidence (pure)."""
+    """:func:`device_id_of` of a signal, or of a row with the :func:`device_columns` for its evidence (pure)."""
     evidence = getattr(signal, "evidence", None)
     if hasattr(signal, "device_assets"):
-        evidence = {"device_id": signal.device_id, "assets": signal.device_assets}
+        evidence = {key: getattr(signal, label, None) for key, label in _EVIDENCE_LABELS}
     return device_id_of(getattr(signal, "source_provider", None), getattr(signal, "source_external_id", None), evidence)
+
+
+def device_columns(signal: Any) -> list[Any]:
+    """The columns of the *signal* model a light row carries for :func:`device_of`."""
+    return [signal.evidence[key].label(label) for key, label in _EVIDENCE_LABELS]
+
+
+async def _assets_by_record(
+    db: AsyncSession, organization_id: uuid.UUID, refs: Collection[str]
+) -> dict[str, DeviceAsset]:
+    """Per :func:`record_ref`, the asset its record is on today; one deleted and synced again is found by its source
+    and external id, a record on no asset is left out (#6854)."""
+    from app.models.organization_asset import OrganizationAsset
+    from app.models.organization_asset_record import OrganizationAssetRecord
+
+    asset, record = OrganizationAsset, OrganizationAssetRecord
+    parts = {ref: ref.removeprefix(_RECORD).split(":", 2) for ref in sorted(refs)}
+    out: dict[str, DeviceAsset] = {}
+    wanted = list(parts)
+    for start in range(0, len(wanted), BATCH):
+        page = wanted[start : start + BATCH]
+        keys = [(parts[r][1], parts[r][2]) for r in page if parts[r][1] and parts[r][2]]
+        by_id = record.id.in_([uuid.UUID(parts[r][0]) for r in page])
+        rows = await db.execute(
+            select(record.id, record.source, record.external_id, asset.id, asset.name)
+            .join(asset, asset.id == record.asset_id)
+            .where(
+                record.organization_id == organization_id,
+                asset.organization_id == organization_id,
+                or_(by_id, tuple_(record.source, record.external_id).in_(keys)) if keys else by_id,
+            )
+        )
+        ids: dict[str, DeviceAsset] = {}
+        sources: dict[tuple[str, str], DeviceAsset] = {}
+        for record_id, source, external_id, asset_id, name in rows.all():
+            held = DeviceAsset(str(asset_id), str(name or ""))
+            ids[str(record_id)] = sources[(str(source), str(external_id))] = held
+        for ref in page:
+            record_id, source, external_id = parts[ref]
+            if (hit := ids.get(record_id) or sources.get((source, external_id))) is not None:
+                out[ref] = hit
+    return out
 
 
 async def assets_by_device(
@@ -71,12 +142,16 @@ async def assets_by_device(
 ) -> dict[str, DeviceAsset]:
     """Per device id, the one asset whose source record carries it; an id on no asset, or on several, is left out.
 
+    A :func:`record_ref` answers the asset of that very record.
     Raises when the inventory cannot be read: not read is never "not held".
     """
     from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
 
     asset, source = OrganizationAsset, OrganizationAssetSource
-    wanted = sorted({d for d in device_ids if d})
+    asked = {d for d in device_ids if d}
+    refs = {d for d in asked if d.startswith(_RECORD)}
+    by_record = await _assets_by_record(db, organization_id, refs) if refs else {}
+    wanted = sorted(asked - refs)
     found: dict[str, dict[str, str]] = {}
     for start in range(0, len(wanted), BATCH):
         rows = await db.execute(
@@ -90,7 +165,7 @@ async def assets_by_device(
         )
         for external_id, asset_id, name in rows.all():
             found.setdefault(str(external_id), {})[str(asset_id)] = str(name or "")
-    return {d: DeviceAsset(*next(iter(hits.items()))) for d, hits in found.items() if len(hits) == 1}
+    return by_record | {d: DeviceAsset(*next(iter(hits.items()))) for d, hits in found.items() if len(hits) == 1}
 
 
 def _same_host(left: str, right: str) -> bool:
@@ -305,10 +380,12 @@ __all__ = [
     "DeviceAsset",
     "SignalNames",
     "assets_by_device",
+    "device_columns",
     "device_id_of",
     "device_of",
     "label_assets",
     "name_signals",
     "plain_name",
+    "record_ref",
     "signal_names",
 ]

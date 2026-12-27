@@ -693,7 +693,8 @@ def on_an_asset() -> Any:
     """#5820: the clause that leaves out a row an older build wrote with its CVE as asset and no inventory asset.
 
     An OpenCTI vulnerability signal (the object, its ``has``, its sighting) names no asset; before #5820 it was
-    stored with ``asset_key`` = its CVE. No migration deletes them: the case page and the counts skip them.
+    stored with ``asset_key`` = its CVE. The hourly pass deletes them (#6863,
+    ``ctem_signal_listeners.delete_subject_findings``); the case page and the counts skip them until then.
     """
     from app.models.exposure_finding import ExposureFinding as F
 
