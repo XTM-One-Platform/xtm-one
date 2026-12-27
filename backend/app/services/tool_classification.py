@@ -102,6 +102,8 @@ WRITE_TOKENS = {
     "flag",
     "follow",
     "forward",
+    # A GraphQL document may hold a mutation: only a leading read verb (``query_x_graphql``) says it does not.
+    "graphql",
     "import",
     "invite",
     "isolate",
@@ -254,7 +256,7 @@ def effects_of_name(tool_name: str) -> ToolEffects:
     kind, decided_by = classify_tool_name(tool_name)
     if kind == "read":
         return Effects.READ
-    return Effects.UNSTATED if decided_by == "default" else Effects.CHANGES
+    return Effects.ASKS if decided_by == "default" else Effects.CHANGES
 
 
 def effects_of(definition: object) -> ToolEffects:

@@ -23,6 +23,7 @@ import json
 from collections import defaultdict
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _FIMI_SOURCE = "builtin:cti"
 
@@ -257,6 +258,7 @@ def build_stix_comparator_tool() -> tuple[list[ToolDefinition], CallableToolExec
 
     definition = ToolDefinition(
         name="compare_stix_bundles",
+        effects=Effects.ASKS,
         description=(
             "Compare two STIX 2.1 bundles and return object-level, "
             "relationship-level, and field-level diffs. Also detects "

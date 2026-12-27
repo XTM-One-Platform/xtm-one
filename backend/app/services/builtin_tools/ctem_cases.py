@@ -43,6 +43,7 @@ from app.services.ctem_fixed_version import fixes_of_product
 from app.services.decision_ask import MAX_EFFECT_CHARS as _MAX_EFFECT_CHARS
 from app.services.time_after_write import times_after, write_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 from .ctem_accepted_risks import LOOP_TOOL_NAMES, build_accepted_risk_tools
@@ -5371,6 +5372,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     definitions = [
         ToolDefinition(
             name="list_ctem_cases",
+            effects=Effects.READ,
             description=(
                 "CTEM cases you can see, top priority first, counts by "
                 "state. Null count: unknown (aggregates_reason); scope.hidden_cases: refused; "
@@ -5397,6 +5399,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="get_ctem_case",
+            effects=Effects.READ,
             description=(
                 "One CTEM case: fix, member issues (source product, id), assets, primary assets, latest "
                 "history. Null count: unknown for you. asset_id is the inventory id; source_ids[].external_id "
@@ -5427,6 +5430,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="create_ctem_case",
+            effects=Effects.ADDS,
             description=(
                 "Split open issues (get_ctem_case source:external_id) into a manual case; it inherits "
                 "the context its source cases agree on."
@@ -5445,6 +5449,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="update_ctem_case",
+            effects=Effects.CHANGES,
             description=(
                 "Change a CTEM case; applied_change: gate ctem.production_change. "
                 "Needs: resolved evidence (no re-test: fleet level or decision_item_id), reopen reason, dismissed a person, accepted_risk decision_item_id. "
@@ -5603,6 +5608,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="record_ctem_case_validation",
+            effects=Effects.ASKS,
             description=(
                 "Record a validation or retest: passed or not_exposed resolves "
                 "(mitigation_only: mitigated) unless conclusive is false; failed reopens."
@@ -5660,6 +5666,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="record_ctem_case_ticket",
+            effects=Effects.ASKS,
             description=("Write a remediation ticket reference on a CTEM case; never changes its state."),
             input_schema={
                 "type": "object",
@@ -5676,6 +5683,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="decide_ctem_case_remediation",
+            effects=Effects.ASKS,
             description=(
                 "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
                 "threshold, tenant_wide, irreversible or preconditions. summary (required) leads the card."
@@ -5743,6 +5751,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
+            effects=Effects.CHANGES,
             description=(
                 "Create (Mobilize gate), sync, relink, detach, move or adopt a CTEM ticket. "
                 "relink_key (key or owner/repo#N) follows a live ticket; recreate replaces it. "
@@ -5767,6 +5776,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="bulk_update_ctem_cases",
+            effects=Effects.CHANGES,
             description=(
                 "One change (state+reason, person or team owner, due, note) to 1-200 CTEM cases as "
                 "update_ctem_case. Answers updated, failed, unchanged, pending (150 s budget: resend); close <=100 per call."
@@ -5790,6 +5800,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="merge_ctem_cases",
+            effects=Effects.CHANGES,
             description=(
                 "Merge duplicate cases into target_id (held, else oldest): keeps state, owner, verdict; takes "
                 "keys, history, priority unless not affected; never reopens."
@@ -5807,6 +5818,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="delete_ctem_cases",
+            effects=Effects.DELETES,
             description=(
                 "Admin: delete CTEM cases by id or filter; cancels items and timers, signals back to the "
                 "gate (still matching: reopens, merge duplicates). dry_run (default true) lists."
@@ -5825,6 +5837,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="clone_ctem_case",
+            effects=Effects.ADDS,
             description="Admin: demo copy of a CTEM case and history, off the loop.",
             input_schema={
                 "type": "object",
@@ -5839,6 +5852,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="record_ctem_case_detection_gap",
+            effects=Effects.ASKS,
             description=(
                 "Case gap: propose, answer (done/declined/deferred), accept unmet; "
                 "no_response+rule_id or +prevention_change: one change per rule or control; "
@@ -5884,6 +5898,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="rescope_ctem_cases",
+            effects=Effects.ASKS,
             description=(
                 "Admin: re-decide open cases on today's inventory; a stale_asset case seen again or a "
                 "surface_drift case now declared closes not_relevant. dry_run default true; next_cursor pages."
@@ -5903,6 +5918,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="list_ctem_case_header_texts",
+            effects=Effects.READ,
             description="Header texts of every case (open, closed) and needs_rewrite: fields with an id or loop step.",
             input_schema={
                 "type": "object",
@@ -5916,6 +5932,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="rewrite_ctem_case_header_texts",
+            effects=Effects.ASKS,
             description="Rewrite one case's header texts in plain words (no id, tool name, loop step); audited.",
             input_schema={
                 "type": "object",
@@ -5932,6 +5949,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="find_ctem_case_owner",
+            effects=Effects.READ,
             description=(
                 "Groups and people a CTEM case can be given to, by name or email (2+ chars), as the case "
                 "page's owner picker: owner_group_id or owner_user_id for update_ctem_case."

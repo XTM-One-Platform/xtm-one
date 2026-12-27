@@ -313,8 +313,7 @@ def withhold_write_tools(
         {
             definition.name: read_only_refusal(definition.name, integration_label)
             for definition in defs
-            if definition.writes
-            or (not definition.read_only and effects_of(definition).access != "read")
+            if definition.writes or (not definition.read_only and effects_of(definition).access != "read")
         },
         reason=read_only_withheld_reason(integration_label),
     )

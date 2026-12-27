@@ -4,17 +4,38 @@
 
 Whether a call asks a person first, whether a read-only binding keeps a tool,
 whether the loop repeats it and which approval gate holds it are read from the
-class of the tool. ``data/tool_classes.tsv`` holds that class for every tool as
-it was before; each one still answers the same, or stricter with the reason
-in :data:`STRICTER`.
+effects of the tool. ``data/tool_classes.tsv`` holds the class of every tool as
+it was read from its name; each one still answers the same, or stricter with
+the reason in :data:`STRICTER`.
 """
 
 from __future__ import annotations
 
+import pytest
+
+from app.services.tool_classification import definition_tool_type, effects_of
+from app.services.tool_effects_index import known_tool_type, mcp_tool_effects
+from app.tools.base import ToolDefinition
+from app.tools.effects import Effects, effects_of_method
 from tests import tool_class_census as census
 
-#: ``{(tool, column): (its class now, why it is stricter)}``. Never a looser class.
-STRICTER: dict[tuple[str, str], tuple[str, str]] = {}
+_SAID = "a write its definition says changes state, whose verb the word lists did not know"
+_ANY_WRITE = "the HTTP method says a write, not that it only adds or may be repeated: the client is told the worst"
+
+#: ``{(column, class before, class now): why it is stricter}``. No entry for ``approval`` or
+#: ``badge``: the tools that run without a person are exactly the ones that did.
+STRICTER: dict[tuple[str, str, str], str] = {
+    ("named_write", "-", "named"): _SAID,
+    ("workset", "workset", "-"): _SAID,
+    ("mcp", "-", "destructive"): _ANY_WRITE,
+    ("mcp", "destructive+idempotent", "destructive"): _ANY_WRITE,
+}
+
+#: The tools whose approval gate is higher than the one a word of their name gave.
+HIGHER_GATE = {
+    "reset_odoo_journal_entry_to_draft": "it takes a posted entry back; the word draft made it a mark",
+    "resolve_abusech_malware_label": "it asks like the other lookups; the word label made it a mark",
+}
 
 
 def test_every_tool_keeps_its_class() -> None:
@@ -28,8 +49,47 @@ def test_every_tool_keeps_its_class() -> None:
     for name in sorted(before.keys() & tools.keys()):
         now = census.classes_of(tools[name])
         for column, was, is_now in zip(census.COLUMNS, before[name], now, strict=True):
-            if column == "source" or was == is_now:
+            if column == "source" or was == is_now or (column, was, is_now) in STRICTER:
                 continue
-            if STRICTER.get((name, column), ("", ""))[0] != is_now:
-                changed.append(f"{name}: {column} {was} -> {is_now}")
+            if (column, was, is_now) == ("impact", "low", "high") and name in HIGHER_GATE:
+                continue
+            changed.append(f"{name}: {column} {was} -> {is_now}")
     assert not changed, "The class of these tools changed:\n" + "\n".join(changed)
+
+
+def test_every_tool_of_the_platform_declares_its_effects() -> None:
+    """A tool left out would be read from its name: declare ``effects`` beside its name (``app/tools/effects.py``)."""
+    undeclared = sorted(name for name, tool in census.known_tools().items() if tool.definition.effects is None)
+    assert not undeclared
+
+
+@pytest.mark.parametrize("name", ["frobnicate", "poll_job", "", "cases"])
+def test_a_tool_nobody_knows_asks(name: str) -> None:
+    definition = ToolDefinition(name=name, description="")
+    assert definition_tool_type(definition) == "write"
+    assert known_tool_type(name) == "write"
+    assert effects_of(definition).impact == "high"
+
+
+def test_a_server_can_only_make_its_tool_stricter() -> None:
+    """``readOnlyHint: true`` is the server's word on itself: nothing that asked before runs on it."""
+    assert mcp_tool_effects({"annotations": {"readOnlyHint": True}}) is None
+    assert mcp_tool_effects({}) is None
+    told = ToolDefinition(
+        name="get_report", description="", effects=mcp_tool_effects({"annotations": {"readOnlyHint": False}})
+    )
+    assert definition_tool_type(told) == "write"
+
+
+@pytest.mark.parametrize(
+    ("method", "effects"),
+    [
+        ("get", Effects.READ),
+        ("DELETE", Effects.DELETES),
+        ("POST", Effects.CHANGES),
+        ("", Effects.CHANGES),
+        (None, Effects.CHANGES),
+    ],
+)
+def test_an_operation_is_read_from_its_http_method(method: object, effects: object) -> None:
+    assert effects_of_method(method) == effects

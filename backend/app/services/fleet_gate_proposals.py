@@ -276,8 +276,8 @@ async def fleets_gated_action_counts(db: Any, fleets: Iterable[Any]) -> dict[Any
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
-    from app.services.hitl_whitelist_derived import provider_tool_effects
     from app.services.fleet_autonomy import effective_gates
+    from app.services.hitl_whitelist_derived import provider_tool_effects
 
     fleets = list(fleets)
     computed_on = [

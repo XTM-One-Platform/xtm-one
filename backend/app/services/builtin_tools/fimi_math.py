@@ -23,6 +23,7 @@ import json
 import math
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import normalize_tool_error
 
@@ -525,6 +526,7 @@ def build_fimi_math_tool() -> tuple[list[ToolDefinition], CallableToolExecutor]:
 
     metric_def = ToolDefinition(
         name="compute_fimi_metrics",
+        effects=Effects.ASKS,
         description=(
             "Compute deterministic FIMI-oriented metrics. Operations: "
             "overlap (Jaccard), coverage, growth_rate (CAGR), volatility "
@@ -570,6 +572,7 @@ def build_fimi_math_tool() -> tuple[list[ToolDefinition], CallableToolExecutor]:
 
     stat_def = ToolDefinition(
         name="run_statistical_test",
+        effects=Effects.ADDS,
         description=(
             "Run statistical hypothesis tests for FIMI analysis. Tests: "
             "chi_squared (goodness-of-fit), proportion_z (two-proportion), "

@@ -9,9 +9,8 @@ calls need the user's confirmation, and a catalog review checks them: the Claude
 Connectors Directory refuses a tool that has no title or carries the wrong
 read-only / destructive hint.
 
-The annotations are the effects the tool declares (``ToolDefinition.effects``,
-read through ``services/tool_classification.py``, as the integration catalog's
-"Read" badge and the agent loop's dedup cache and loop breaker read them). They
+The annotations are the effects the tool declares (``ToolDefinition.effects``),
+the ones the integration catalog's "Read" badge and the agent loop read. They
 are hints, as the specification says: the tool's own permission gates are what
 enforce anything. A tool that declares nothing keeps the specification's
 defaults - not read-only, destructive - and ``tests/test_mcp_tool_metadata.py``
@@ -28,9 +27,8 @@ import functools
 import hashlib
 from typing import Any
 
-from app.services.tool_classification import effects_of
 from app.tools.base import ToolDefinition, fit_descriptions_to_surface
-from app.tools.effects import ToolEffects
+from app.tools.effects import Effects, ToolEffects
 
 #: The longest tool name the hosted clients accept: Claude's tool names match
 #: ``^[a-zA-Z0-9_-]{1,64}$``, and the Claude Connectors Directory applies the
@@ -114,7 +112,7 @@ def tool_to_mcp(defn: ToolDefinition) -> dict[str, Any]:
         "title": title,
         "description": defn.description,
         "inputSchema": defn.input_schema or {"type": "object", "properties": {}},
-        "annotations": tool_annotations(effects_of(defn), title=title),
+        "annotations": tool_annotations(defn.effects or Effects.ASKS, title=title),
     }
 
 

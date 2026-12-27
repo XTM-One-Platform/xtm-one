@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.tools.base import CallableToolExecutor, ToolDefinition, offers_workset_ingest
+from app.tools.effects import Effects
 from tests import app_sources
 
 SNAPSHOT = Path(__file__).with_name("data") / "tool_classes.tsv"
@@ -63,13 +64,14 @@ def builtin_tools() -> Iterator[KnownTool]:
         catalog = build_builtin_tool_member_catalog(include_disabled=True)
     finally:
         ToolDefinition.__init__ = plain  # type: ignore[method-assign]
+    written = written_tools()
     for name in {definition["name"]: None for definitions in catalog.values() for definition in definitions}:
-        yield KnownTool("builtin", built.get(name) or ToolDefinition(name=name, description=""))
+        yield KnownTool("builtin", built.get(name) or written.get(name) or ToolDefinition(name=name, description=""))
 
 
-def written_names() -> set[str]:
-    """The names of the ``ToolDefinition(...)`` calls of ``app/`` that write theirs as a literal."""
-    names: set[str] = set()
+def written_tools() -> dict[str, ToolDefinition]:
+    """The ``ToolDefinition(...)`` calls of ``app/`` with a literal name, each with the effects written beside it."""
+    tools: dict[str, ToolDefinition] = {}
     for path in app_sources.python_files():
         if "ToolDefinition(" not in app_sources.source(path):
             continue
@@ -78,8 +80,13 @@ def written_names() -> set[str]:
                 continue
             written = [keyword.value for keyword in node.keywords if keyword.arg == "name"] or node.args[:1]
             if written and isinstance(written[0], ast.Constant) and isinstance(written[0].value, str):
-                names.add(written[0].value)
-    return names
+                name = written[0].value
+                effects = next((ast.unparse(k.value) for k in node.keywords if k.arg == "effects"), "")
+                declared = (
+                    getattr(Effects, effects.removeprefix("Effects.")) if effects.startswith("Effects.") else None
+                )
+                tools.setdefault(name, ToolDefinition(name=name, description="", effects=declared))
+    return tools
 
 
 def known_tools() -> dict[str, KnownTool]:
@@ -87,8 +94,8 @@ def known_tools() -> dict[str, KnownTool]:
     tools: dict[str, KnownTool] = {}
     for tool in (*integration_tools(), *builtin_tools()):
         tools.setdefault(tool.definition.name, tool)
-    for name in sorted(written_names()):
-        tools.setdefault(name, KnownTool("run", ToolDefinition(name=name, description="")))
+    for name, definition in sorted(written_tools().items()):
+        tools.setdefault(name, KnownTool("run", definition))
     return tools
 
 

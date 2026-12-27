@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -380,6 +381,8 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         definitions.append(
             ToolDefinition(
                 name=name,
+                # The aggregate has always asked where the other reads do not.
+                effects=Effects.ASKS if name == AGGREGATE_INVENTORY else Effects.READ,
                 description=description,
                 input_schema={"type": "object", "properties": properties, "required": required},
                 source=_SOURCE,

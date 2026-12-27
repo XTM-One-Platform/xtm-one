@@ -80,5 +80,17 @@ class Effects:
     UNMARKS = ToolEffects(idempotent=True, impact="low")
     #: Starts an agent run.
     RUNS_AGENT = ToolEffects(runs_agent=True)
-    #: What a tool that declares nothing is taken for: it asks, may destroy, and nobody said it changes state.
-    UNSTATED = ToolEffects(changes=False)
+    #: Asks and may destroy; what it changes is not said. Also what a tool that declares nothing is taken for.
+    ASKS = ToolEffects(changes=False)
+
+
+def effects_of_method(method: object) -> ToolEffects:
+    """The effects of an operation known by its HTTP *method*: a ``GET`` reads, a ``DELETE`` deletes for good.
+
+    Anything else, an unknown method included, changes what exists. An
+    operation that does less, or cannot be taken back, is named by its provider.
+    """
+    verb = str(method or "").upper()
+    if verb == "GET":
+        return Effects.READ
+    return Effects.DELETES if verb == "DELETE" else Effects.CHANGES

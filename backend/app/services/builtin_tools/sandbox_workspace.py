@@ -108,6 +108,7 @@ from app.tools.base import (
     capturing_ingest,
     offered_tools,
 )
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -3652,6 +3653,7 @@ def build_sandbox_workspace_tools(
     source = "builtin:code_interpreter"
     run_command_definition = ToolDefinition(
         name="sandbox_run_command",
+        effects=Effects.CHANGES,
         description=(
             "Run one of a checkout's checks (install, lint, types, unit tests, build: one argv each, no shell) in a "
             "sandbox container of the check's image, with the "
@@ -3756,6 +3758,7 @@ def build_sandbox_workspace_tools(
     service_definitions = [
         ToolDefinition(
             name="sandbox_start_service",
+            effects=Effects.CHANGES,
             description=(
                 "Start a service a checkout declares in .xtm-one/checks.toml ([service.NAME]: the product running from "
                 "the checkout, e.g. a lab with its backend, frontend and data) in a sandbox container of its own, with "
@@ -3806,6 +3809,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_service_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -3828,6 +3832,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_service_logs",
+            effects=Effects.ASKS,
             read_only=True,
             description=(
                 "The last lines of a started service's output (and of the services it depends on, or one of them), "
@@ -3865,6 +3870,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_stop_service",
+            effects=Effects.CHANGES,
             description="Stop a started service and discard its container. Stop every service you started once you are done with it.",
             input_schema={
                 "type": "object",
@@ -3877,6 +3883,7 @@ def build_sandbox_workspace_tools(
     definitions = [
         ToolDefinition(
             name="sandbox_put_file",
+            effects=Effects.ASKS,
             description=(
                 "Copy a conversation file (an upload, a download, a generated file, a saved video frame, a template asset: its file_id) into the "
                 "code interpreter's sandbox workspace at path (path src/app.py is workspace/src/app.py), where every later "
@@ -3894,6 +3901,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_get_file",
+            effects=Effects.READ,
             description=(
                 "Turn a file of the sandbox workspace into a conversation file the user sees as a download card: "
                 "the result gives its file_id and its [[FILE:id]] marker. To look at a file, use sandbox_read_file, "
@@ -3910,6 +3918,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_list_files",
+            effects=Effects.READ,
             description="List the sandbox workspace (or a directory of it): paths, sizes, modification times.",
             input_schema={
                 "type": "object",
@@ -3930,6 +3939,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_remove_files",
+            effects=Effects.CHANGES,
             description="Remove files or whole directories from the sandbox workspace.",
             input_schema={
                 "type": "object",
@@ -3946,6 +3956,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_move_files",
+            effects=Effects.CHANGES,
             description=(
                 "Move or rename files or whole directories of the sandbox workspace, every move in one write, the "
                 "content kept as is (nothing re-uploaded). Use it, not code_interpreter, to rename a module or move a "
@@ -3979,6 +3990,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_read_file",
+            effects=Effects.READ,
             description=(
                 "Read a window of a text file of the sandbox workspace with line numbers: max_lines lines from "
                 "offset_line, the total line count and the next offset when more remains. Use it instead of printing a "
@@ -4014,6 +4026,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_grep",
+            effects=Effects.ASKS,
             read_only=True,
             description=(
                 "Search the text files of the sandbox workspace with a regular expression (Python re syntax, one line "
@@ -4098,6 +4111,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_outline",
+            effects=Effects.ASKS,
             read_only=True,
             description=(
                 "The definitions of a source file of the sandbox workspace with their line numbers: classes, "
@@ -4114,6 +4128,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_read_symbol",
+            effects=Effects.READ,
             description=(
                 "Read one definition of a source file of the sandbox workspace whole, by name: a class, a function, a "
                 "method (Class.method) or a nested function, with its decorators and line numbers, in one call (Python "
@@ -4147,6 +4162,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_playwright_trace",
+            effects=Effects.ASKS,
             description=(
                 "Read a Playwright trace.zip of the workspace (a CI artifact from download_github_workflow_artifact) "
                 "in one bounded answer: the failure with its locator and line, then inside a time window the "
@@ -4181,6 +4197,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_edit_file",
+            effects=Effects.CHANGES,
             description=(
                 "Change a text file of the sandbox workspace in place with exact find/replace edits, applied in order: "
                 "every find must exist and be unique (or set replace_all); nothing is written unless every edit "
@@ -4272,6 +4289,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_replace_in_files",
+            effects=Effects.CHANGES,
             description=(
                 "Replace a regular expression (Python re, multiline) across the text files of a path_prefix and/or "
                 "include_globs in ONE all-or-nothing write: a rename, a moved import, an option renamed in many "
@@ -4314,6 +4332,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_apply_patch",
+            effects=Effects.CHANGES,
             description=(
                 "Apply a unified diff the workspace holds (get_github_pr_diff with to_workspace_path, a saved "
                 "git diff) to a checkout's files in ONE all-or-nothing write: each hunk's context must match exactly "
@@ -4342,6 +4361,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_write_file",
+            effects=Effects.CHANGES,
             description=(
                 "Create a text file of the sandbox workspace with the content given (UTF-8): a new source file, test "
                 "or document, written whole, its directories created. An existing file is refused unless overwrite is "
@@ -4375,6 +4395,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_convert_images",
+            effects=Effects.ASKS,
             description=(
                 "Convert, resize or compress images of the sandbox workspace in one write: a PNG capture to WebP for "
                 "a README, a screenshot bounded to a width, a JPEG recompressed. The output format is the suffix of "
@@ -4419,6 +4440,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_json_keys",
+            effects=Effects.ASKS,
             description=(
                 "Set, rename, remove or read top-level keys of i18n catalogs (JSON, one TS/JS object literal, "
                 "or gettext .po keyed by msgid) in one call, each file written back in its own layout, all or "
@@ -4464,6 +4486,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="materialize_repository",
+            effects=Effects.ASKS,
             description=(
                 "Check a repository out into the sandbox workspace, on the server, with the connected "
                 "integration's credential (the sandbox stays offline): the tree at ref, optionally only "
@@ -4537,6 +4560,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_checkout_status",
+            effects=Effects.READ,
             description=(
                 "The git status of a materialize_repository checkout (it has no .git): one M (modified), A (added) "
                 "or D (removed) line per file changed since the checkout, with its origin (repository, ref, commit); "
@@ -4562,6 +4586,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_checkout_diff",
+            effects=Effects.ASKS,
             read_only=True,
             description=(
                 "The git diff of a materialize_repository checkout: a unified diff of each changed file against the "
@@ -4596,6 +4621,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_checkout_rebase",
+            effects=Effects.ASKS,
             description=(
                 "The git rebase of a materialize_repository checkout: bring it onto a new ref (main moved, a PR "
                 "conflicts) without losing its edits. The tree at ref is read on the server with the same "
@@ -4644,6 +4670,7 @@ def build_sandbox_workspace_tools(
         ),
         ToolDefinition(
             name="sandbox_diff_files",
+            effects=Effects.ASKS,
             # Without write_merge_to it only compares: a read.
             read_only_call=lambda arguments: not arguments.get("write_merge_to"),
             description=(
@@ -4689,6 +4716,7 @@ def build_sandbox_workspace_tools(
         definitions.append(
             ToolDefinition(
                 name="sandbox_codemod",
+                effects=Effects.ASKS,
                 description=(
                     "Run a transform module of the workspace over the files of a path_prefix and/or include_globs, in "
                     "the checkout's declared codemod check (its own node image and parser), written in ONE "

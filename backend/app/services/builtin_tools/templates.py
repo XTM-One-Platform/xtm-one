@@ -46,6 +46,7 @@ from app.services.presentation_spec import DEFAULT_SLIDE_CAP, TEMPLATE_HEROES
 from app.services.presentations import template_heroes, template_slide_cap
 from app.services.template_containers import PRESENTATION_KIND, TEMPLATE_KINDS, VIDEO_KIND
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -572,6 +573,7 @@ def build_template_search_tools(
     definitions = [
         ToolDefinition(
             name="search_templates",
+            effects=Effects.READ,
             description=(
                 "Find a reusable design template (a presentation deck / page "
                 "design, or a report design) by its STRUCTURED metadata and get "
@@ -638,6 +640,7 @@ def build_template_search_tools(
         ),
         ToolDefinition(
             name="get_template",
+            effects=Effects.READ,
             description=(
                 "Read ONE template with its full layout definitions, theme "
                 "configuration and asset list — each asset with its role, file id "

@@ -45,6 +45,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -929,6 +930,13 @@ def build_user_admin_tools(
             _resolve_review,
         ),
     ]
+    effects = {
+        "deactivate_platform_users": Effects.CHANGES,
+        "reactivate_platform_user": Effects.ASKS,
+        "add_group_members": Effects.ADDS,
+        "remove_group_members": Effects.REMOVES,
+        "resolve_deactivation_review_item": Effects.ASKS,
+    }
     executor = CallableToolExecutor()
     definitions: list[ToolDefinition] = []
     for name, description, properties, required, handler in specs:
@@ -936,6 +944,7 @@ def build_user_admin_tools(
         definitions.append(
             ToolDefinition(
                 name=name,
+                effects=effects.get(name, Effects.READ),
                 description=description,
                 input_schema={"type": "object", "properties": properties, "required": required},
                 source=_SOURCE,

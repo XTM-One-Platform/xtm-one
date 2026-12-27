@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any
 from app.core.utils import safe_uuid
 from app.services import kb_sync as _kb_sync
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from . import agent_builder as _builder
 from ._shared import logger
@@ -300,6 +301,7 @@ def _definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name=LIST_TOOL,
+            effects=Effects.READ,
             description=(
                 "A knowledge base's sync sources: type, folders, exclusions, schedule, last sync "
                 "(time, status, documents, error)."
@@ -313,6 +315,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name=UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Set what a OneDrive / SharePoint sync source reads: whole folders, exclusions and "
                 "recursion; a document left out is removed at the next sync. Admin or manager only."
@@ -335,6 +338,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name=RESYNC_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Start a sync of a knowledge base's sources in the background; full purges each "
                 "source's documents first. Admin or manager only."

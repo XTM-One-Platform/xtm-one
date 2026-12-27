@@ -42,6 +42,7 @@ from app.core.database import async_session
 from app.core.utils import format_exception_message
 from app.models.user import User
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +216,7 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
     definitions = [
         ToolDefinition(
             name="inspect_github_repository",
+            effects=Effects.ASKS,
             source=_SOURCE,
             description=(
                 "A public GitHub repository at one commit, to import an evaluation dataset from: the commit SHA "
@@ -233,6 +235,7 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ),
         ToolDefinition(
             name="read_github_file",
+            effects=Effects.READ,
             source=_SOURCE,
             description=("The first 64 KB of a repository file at a commit, as text (or that it is binary)."),
             input_schema={
@@ -247,6 +250,7 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ),
         ToolDefinition(
             name="preview_github_dataset_conversion",
+            effects=Effects.READ,
             source=_SOURCE,
             description=(
                 "Run a conversion script over repository files and check its dataset as the import would, storing "
@@ -268,6 +272,7 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ),
         ToolDefinition(
             name="import_github_dataset",
+            effects=Effects.ADDS,
             source=_SOURCE,
             description=(
                 "Create an evaluation dataset from a conversion the preview accepts, recording its repository, "

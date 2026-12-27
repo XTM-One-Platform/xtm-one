@@ -51,6 +51,7 @@ from app.core.database import async_session
 from app.core.metrics import get_or_create_counter
 from app.models.agent_skill_resource import SKILL_LICENSE_PATH
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -964,6 +965,7 @@ def build_skill_tools(
     definitions = [
         ToolDefinition(
             name="load_skill",
+            effects=Effects.INSPECTS,
             description=(
                 "Load a specialized skill when the task at hand matches one of "
                 "the skills listed in your system prompt. Returns the skill's "
@@ -1025,6 +1027,7 @@ def build_skill_tools(
         ),
         ToolDefinition(
             name="read_skill_resource",
+            effects=Effects.READ,
             description=(
                 "Read a file bundled with a skill (its scripts/, references/ "
                 "or assets/ content). Use it only when a skill you loaded "

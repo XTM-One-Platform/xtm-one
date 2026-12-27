@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import WORKSET_INGEST_GUIDE, CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -903,6 +904,7 @@ def build_workset_tools(
     definitions = [
         ToolDefinition(
             name="workset_add_item",
+            effects=Effects.CHANGES,
             description=(
                 "Put one document into the working corpus. Use this when a task "
                 "spans MORE material than you can hold at once, so the corpus "
@@ -973,6 +975,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_next_pending",
+            effects=Effects.ASKS,
             description=(
                 "Claim the next item that still needs a summary and a priority, "
                 "oldest first. This is how you work through a large corpus "
@@ -986,6 +989,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_set_summary",
+            effects=Effects.CHANGES,
             description=(
                 "Record what one item says. Keep it faithful and standalone — "
                 "the synthesis is written from these summaries, and a reader "
@@ -1004,6 +1008,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_set_priority",
+            effects=Effects.CHANGES,
             description=(
                 "Score how much one item matters, 0-100, with your reason. This "
                 "is what the digest ranks by, so it decides what a synthesis "
@@ -1026,6 +1031,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_discard_item",
+            effects=Effects.ASKS,
             description=(
                 "Set an item aside as not relevant, with a reason. It stays on "
                 "record — the corpus keeps accounting for it — so this is "
@@ -1043,6 +1049,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_list_items",
+            effects=Effects.READ,
             description=(
                 "List what the corpus holds, ranked by priority (or by date), "
                 "with each item's summary. Metadata and summaries only, never "
@@ -1080,6 +1087,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_search",
+            effects=Effects.READ,
             description=(
                 "Find the passages in the corpus that match a question, across "
                 "every item at once. This is the right tool when you need what "
@@ -1105,6 +1113,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_read_item",
+            effects=Effects.READ,
             description=(
                 "Read one item's actual text, in bounded slices. Two ways to "
                 "address it: by 'chunk_index' from a search hit — widening with "
@@ -1142,6 +1151,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_digest",
+            effects=Effects.ASKS,
             description=(
                 "The corpus rolled up for a synthesis: the highest-priority "
                 "items with their summaries and citation handles, under a "
@@ -1163,6 +1173,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_progress",
+            effects=Effects.ASKS,
             description=(
                 "How far the corpus's processing has got, and how long it is "
                 "worth waiting. Call this before waiting on background "
@@ -1176,6 +1187,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_declare_total",
+            effects=Effects.ASKS,
             description=(
                 "Say how many items you expect to add, when you know up front "
                 "(e.g. a query reported 137 results). Progress then reports "
@@ -1197,6 +1209,7 @@ def build_workset_tools(
         ),
         ToolDefinition(
             name="workset_seal",
+            effects=Effects.ASKS,
             description=(
                 "Declare that you have finished ADDING items. Until you do, no "
                 "read will call the corpus complete, because more could still "
@@ -1213,6 +1226,7 @@ def build_workset_tools(
         definitions.append(
             ToolDefinition(
                 name="workset_resolve",
+                effects=Effects.ASKS,
                 description=(
                     "Close your own working corpus once the work it served is "
                     "done: it is kept for the retention window, then purged, "
