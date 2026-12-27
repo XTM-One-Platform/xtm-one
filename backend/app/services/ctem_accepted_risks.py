@@ -24,7 +24,7 @@ import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select, text
@@ -53,7 +53,7 @@ _KEPT = "ctem_accepted_risks"
 _CVE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
 #: What a score the entry never recorded is compared as: nothing is above it.
 _UNKNOWN: dict[str, Any] = {"cvss": float("inf"), "epss": float("inf")}
-#: The same for an entry whose facts were not read yet (moved from the exposure policy): only proof goes on.
+#: The same for a flag nobody read: only proof goes on.
 _UNREAD: dict[str, Any] = {"kev": True, "pir": True}
 
 
@@ -209,24 +209,41 @@ def unfilled() -> Any:
 
 
 async def fill_owed(db: AsyncSession, organization_id: uuid.UUID, vertical: str) -> bool:
-    """Whether an acceptance of this organization is not in the ledger yet: nothing is opened until it is."""
+    """Whether an acceptance of this organization is not in the ledger yet, or its entry is to be repaired (#6885):
+    nothing is opened until it is."""
     from app.models.ctem_case import CtemCase
 
-    query = select(CtemCase.id).where(
-        CtemCase.organization_id == organization_id, CtemCase.vertical == vertical, unfilled()
-    )
-    return (await db.execute(query.limit(1))).first() is not None
+    scope = (CtemCase.organization_id == organization_id, CtemCase.vertical == vertical)
+    for query in (
+        select(CtemCase.id).where(*scope, unfilled()),
+        select(CtemCase.id).join(CtemAcceptedRisk, CtemAcceptedRisk.case_id == CtemCase.id).where(*scope, unrepaired()),
+    ):
+        if (await db.execute(query.limit(1))).first() is not None:
+            return True
+    return False
+
+
+def unrepaired() -> Any:
+    """The condition of an entry of an accepted case written before #6885: it does not say who gave its figures."""
+    from app.models.ctem_case import CtemCase
+    from app.services.ctem_accepted_risk_facts import SOURCES
+
+    risk = CtemAcceptedRisk
+    unread = or_(risk.facts.is_(None), ~risk.facts.has_key(SOURCES))
+    return and_(risk.origin == ORIGIN_CASE, risk.ended_at.is_(None), CtemCase.state == "accepted_risk", unread)
 
 
 def weighs(entry: Entry, signal: Any) -> bool:
     """Whether *signal* brings nothing *entry* was accepted without knowing (pure).
 
     The same rule for every entry, everywhere included (#5971): proof of exploitation, known exploited, a PIR match or
-    a score rise goes on. A figure the entry never recorded is no rise; :func:`complete_facts` records it.
+    a score rise goes on. A figure the entry never recorded, absent or ``None``, is no news: :func:`complete_facts`
+    records it (#6885).
     """
     from app.services.ctem_settled_relevance import new_relevance_fact
 
-    why = new_relevance_fact(signal, {**_UNKNOWN, **(entry.facts or _UNREAD)})
+    known = {name: value for name, value in (entry.facts or {}).items() if value is not None}
+    why = new_relevance_fact(signal, {**_UNREAD, **_UNKNOWN, **known})
     if why:
         logger.info("CTEM #6744: signal %s is not held by accepted risk %s (%s)", signal.id, entry.id, why)
     return not why
@@ -468,6 +485,7 @@ _TRACKED = (
     "owner_name",
     "covers",
     "to_confirm",
+    "facts",
 )
 
 
@@ -577,16 +595,10 @@ def case_items(keys: Iterable[str], members: Iterable[tuple[Member, str]], cves:
 
 
 def known_facts(members: Iterable[Member]) -> dict[str, Any]:
-    """The highest scores and the flags *members* carried (pure)."""
-    known: dict[str, Any] = {"kev": False, "pir": False, "cvss": None, "epss": None}
-    for member in members:
-        for flag in ("kev", "pir"):
-            known[flag] = known[flag] or bool(member.facts.get(flag))
-        for name in ("cvss", "epss"):
-            value = member.facts.get(name)
-            if value is not None and (known[name] is None or value > known[name]):
-                known[name] = value
-    return known
+    """The highest scores, by source too, and the flags *members* carried; no flag without a member (pure)."""
+    from app.services.ctem_accepted_risk_facts import Said, baseline
+
+    return baseline([Said(m.facts, m.facts) for m in members])[0]
 
 
 def person_id(value: Any) -> uuid.UUID | None:
@@ -615,8 +627,12 @@ async def write_for_case(
     keys: Iterable[str],
     fix_keys: Iterable[str] = (),
     accepted: Acceptance,
+    facts: dict[str, Any] | None = None,
 ) -> CtemAcceptedRisk:
-    """Write the entry of *case*, accepted as a risk: what it held when it was accepted (:func:`accept_case`)."""
+    """Write the entry of *case*, accepted as a risk: what it held when it was accepted (:func:`accept_case`).
+
+    *facts*: what was known then, when it is not what the *members* carry.
+    """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
 
@@ -633,7 +649,7 @@ async def write_for_case(
         title=str(case.title or "")[:300],
         keys=list(dict.fromkeys([*keys, *(loop.canonical_key(k) for k in keys), *sorted(fix_keys)])),
         covers=[stored_item(item) for item in items],
-        facts=known_facts(m for m, _ in members),
+        facts=facts if facts is not None else known_facts(m for m, _ in members),
         owner_user_id=case.owner_user_id,
         owner_group_id=case.owner_group_id,
         reason=str(case.accepted_reason or "")[:2000],
@@ -838,27 +854,55 @@ async def settle(db: AsyncSession, *, now: datetime) -> int:
     return ended
 
 
-async def complete_facts(db: AsyncSession, *, limit: int = 100) -> int:
-    """Record what is known of the flaws of the entries that hold no case and miss a figure, from the signals they
-    hold; how many changed. An entry keeps every figure it has, so a later rise is still told from it."""
+async def complete_facts(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Record the figures the entries miss, from the signals held on their flaws; how many entries changed.
+
+    An entry keeps every figure it has, so a later rise is still told from it. On the entry of a case, a figure first
+    read after the acceptance is recorded with a doubt for a person (#6885): it may be news. An entry still to be
+    repaired waits for it (``ctem_accepted_risk_fill.repair_entries``).
+    """
     from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
+    from app.services import ctem_accepted_risk_facts as figures
+    from app.services import ctem_cases as rules
     from app.services.ctem_decision_devices import member_of
 
     risk = CtemAcceptedRisk
-    missing = or_(risk.facts.is_(None), ~risk.facts.has_key("cvss"), ~risk.facts.has_key("epss"))
-    query = select(risk).where(risk.origin != ORIGIN_CASE, risk.ended_at.is_(None), missing).limit(limit)
+    owed = or_(risk.facts.is_(None), *(risk.facts[name].astext.is_(None) for name in figures.FIGURES))
+    query = select(risk).where(risk.ended_at.is_(None), owed).order_by(risk.created_at, risk.id)
+    signals: dict[uuid.UUID, list[Any]] = {}
     changed = 0
-    for row in (await db.execute(query)).scalars():
-        signals = await db.execute(
-            select(CtemSignal).where(CtemSignal.organization_id == row.organization_id, text(ACCEPTED_HOLD_WHERE))
-        )
-        entry = entry_of(row)
-        named = [member_of(s) for s in signals.scalars() if names_flaw_of(entry, s)]
-        known = {name: value for name, value in known_facts(named).items() if value is not None}
-        facts = {**known, **(row.facts or {})}
-        if facts != row.facts:
+    for row in list((await db.execute(query.with_for_update(skip_locked=True))).scalars()):
+        of_case = row.origin == ORIGIN_CASE
+        if of_case and row.case_id is not None and figures.SOURCES not in (row.facts or {}):
+            continue
+        if row.organization_id not in signals:
+            held = select(CtemSignal).where(
+                CtemSignal.organization_id == row.organization_id, text(ACCEPTED_HOLD_WHERE)
+            )
+            signals[row.organization_id] = list((await db.execute(held)).scalars())
+        entry, names = entry_of(row), figures.missing(row.facts)
+        named = [s for s in signals[row.organization_id] if names_flaw_of(entry, s)]
+        said = [figures.Said(member_of(s).facts, label=str(s.subject_label or s.subject_ref)) for s in named]
+        read, doubt = figures.baseline(said, names)
+        if not of_case:
+            # A person named it, with no figure: there was none to know, and no signal is no flag.
+            read, doubt = {**dict.fromkeys(figures.FLAGS, False), **read}, None
+        facts = figures.completed(row.facts, read, names)
+        if facts == row.facts:
+            continue
+        if doubt is None:
             row.facts = facts
-            changed += 1
+        else:
+            amend(
+                db,
+                row,
+                actor=rules.SYSTEM_ACTOR,
+                at=now or datetime.now(UTC),
+                why=figures.doubt_text(doubt),
+                facts=facts,
+                to_confirm=figures.with_doubt(row.to_confirm or [], doubt),
+            )
+        changed += 1
     if changed:
         _forget(db)
     return changed

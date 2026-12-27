@@ -290,6 +290,7 @@ async def run_migrations() -> None:
             # "trigger already exists" on the loser).
             await _ensure_schema_extras()
             await _ensure_exposure_finding_counts()
+            await _ensure_ctem_signal_filter_keys()
 
             # Generic safety net: create ANY model-declared index that is
             # missing from the live DB.  ``create_all`` only builds indexes
@@ -1592,6 +1593,22 @@ async def _ensure_schema_extras() -> None:
         "Schema extras ensured: knowledge_documents trigger + "
         "(status, updated_at) + (knowledge_base_id, status) indexes"
     )
+
+
+async def _ensure_ctem_signal_filter_keys() -> None:
+    """#6880: the trigger that keeps the reason code and the CVE ids of a signal, on every install path.
+
+    As for the finding counts below: a fresh install never runs the migration body, a later boot finds the trigger
+    with a catalog read and takes no lock, a database without ``ctem_signals`` has nothing to keep.
+    """
+    from app.services import ctem_signal_filter_keys
+
+    async with engine.begin() as conn:
+        has_table = (await conn.execute(text("SELECT to_regclass('ctem_signals') IS NOT NULL"))).scalar()
+        if not has_table or await conn.run_sync(ctem_signal_filter_keys.trigger_present):
+            return
+        await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+        await conn.run_sync(ctem_signal_filter_keys.install)
 
 
 async def _ensure_exposure_finding_counts() -> None:

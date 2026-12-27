@@ -113,16 +113,19 @@ async def _case_expiry(_deadline: float) -> None:
         settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
         moved = await ctem_accepted_risk_fill.fill_policy(db)
         filled = await ctem_accepted_risk_fill.fill_cases(db)
-        sourced = await ctem_accepted_risk_fill.correct_reason_sources(db)
-        known = await ctem_accepted_risks.complete_facts(db)
-        told = await ctem_accepted_risk_notice.tell_if_due(db, now=datetime.now(UTC))
-        if expired or settled or moved or filled or sourced or known or told:
-            await db.commit()
+        repaired = await ctem_accepted_risk_fill.repair_entries(db)
+        await ctem_accepted_risk_fill.correct_reason_sources(db)
+        await ctem_accepted_risks.complete_facts(db)
+        await ctem_accepted_risk_notice.tell_if_due(db, now=datetime.now(UTC))
+        # Always: an entry the repair read and left as it says keeps a mark, so it is not read again.
+        await db.commit()
         if expired:
             await publish_pending(events)
             logger.info("Returned or resolved %d CTEM case(s) whose accepted risk expired", expired)
         if settled or moved or filled:
             logger.info("CTEM accepted risks: %d closed, %d moved from the policy, cases %s", settled, moved, filled)
+        if repaired:
+            logger.info("CTEM #6885: %d accepted risk(s) repaired", repaired)
 
 
 async def _decide_within(

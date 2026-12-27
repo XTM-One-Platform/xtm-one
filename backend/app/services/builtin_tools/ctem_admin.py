@@ -93,6 +93,11 @@ PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
 REPAIR_TOOL = "repair_ctem_signals"
 FINDINGS_READER_TOOL = "run_ctem_findings_reader"
+#: #6880: what a count that ran past the statement timeout answers, apart from a read error.
+COUNT_TIMED_OUT = (
+    "Error: the signals count timed out; narrow it with state, trigger_path, source_provider, since or "
+    "recorded_since, or retry. Say so; do not guess the counts."
+)
 #: The time each filter and bucket of ``count_ctem_signals`` reads (#4500), echoed in the answer.
 COUNT_TIME_BASIS: dict[str, str] = {
     "since": "last_seen_at: the latest sighting, moves forward on every re-sighting",
@@ -748,8 +753,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             )
         except signals.SignalError as exc:
             return f"Refused: {exc}."
-        except Exception:
+        except Exception as exc:
+            from app.core.utils import is_statement_timeout
+
             logger.warning("CTEM signal count failed", exc_info=True)
+            if is_statement_timeout(exc):
+                return COUNT_TIMED_OUT
             return "Error: the signals could not be counted right now. Say so; do not guess them."
 
     async def _repair(kind: str = "", dry_run: Any = True) -> str:

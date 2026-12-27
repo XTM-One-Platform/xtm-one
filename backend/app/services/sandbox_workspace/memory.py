@@ -79,6 +79,19 @@ def format_bytes(value: int) -> str:
     return f"{value} B"
 
 
+#: The reason code the kubelet gives a container killed for its memory.
+OOM_KILLED = "OOMKilled"
+
+
+def names_oom_kill(text: str) -> bool:
+    """Whether *text* carries the kubelet's :data:`OOM_KILLED` code as a word of its own.
+
+    A pod's ``terminated.reason`` is that code; the sandbox server has no field for it and passes the
+    controller's message on, the code in it (``exited with code 137 (OOMKilled)``).
+    """
+    return OOM_KILLED in re.findall(r"\w+", text)
+
+
 @dataclass(frozen=True)
 class Termination:
     """The last end of a sandbox pod's command container, as the pod reports it."""
@@ -91,7 +104,7 @@ class Termination:
 
     @property
     def oom(self) -> bool:
-        return self.reason.lower() == "oomkilled"
+        return names_oom_kill(self.reason)
 
     def words(self) -> str:
         """The cause in words: ``out of memory (limit 4 GiB)`` for an OOM kill, the reason otherwise."""
@@ -101,7 +114,7 @@ class Termination:
         if self.oom:
             return (
                 f"out of memory ({limit}): the command used more than the container's memory limit "
-                f"(last terminated: OOMKilled, {restarted}{where})"
+                f"(last terminated: {self.reason}, {restarted}{where})"
             )
         code = f", exit code {self.exit_code}" if self.exit_code is not None else ""
         return f"the container ended (last terminated: {self.reason}{code}, {restarted}{where})"
