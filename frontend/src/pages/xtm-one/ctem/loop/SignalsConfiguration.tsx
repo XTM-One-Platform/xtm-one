@@ -256,7 +256,7 @@ function SourcesTab() {
       // #5598: the signals beside the findings, on the Overview's definition, so the two read together.
       key: "signals",
       header: "Signals (30 days)",
-      hint: t_i18n("Events recorded on a trigger path in the last 30 days from this source, as on the Overview. One finding seen again can record several signals; a finding no trigger path takes records none. A signal several sources saw counts for each of them, so the rows can add up to more than the total on the Overview."),
+      hint: t_i18n("Events recorded on a trigger path in the last 30 days, as on the Overview. A finding can record several, or none if no path takes it. A signal several sources saw counts for each, so the rows can add up to more than the total."),
       align: "right",
       cell: (r) => (
         <CompactFigure className="tabular-nums" exact={exactCount(r.signals_30d ?? 0)}>
