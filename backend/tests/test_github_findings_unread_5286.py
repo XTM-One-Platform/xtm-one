@@ -84,7 +84,8 @@ def test_a_dependabot_404_is_no_dependabot_finding() -> None:
 def test_a_dependabot_permission_gap_stays_unread_with_the_permission_named() -> None:
     refused = _Resp(403, {"message": "Resource not accessible by integration"})
     read, _ = _read({DEPENDABOT: [refused]})
-    assert "acme/api" not in read.findings  # its stored findings stay as they are, never closed
+    # #6860: that list alone is unread, so its stored findings stay as they are, never closed.
+    assert read.scopes == {"acme/api": {"4242:code_scanning"}}
     assert read.unread["acme/api"] == f"dependabot: permission missing ({code.DEPENDABOT_PERMISSION})"
 
 
@@ -115,14 +116,15 @@ def test_a_rate_limit_still_on_after_the_waits_is_unread_never_no_finding(_no_sl
     limited = _Resp(429, {}, {"Retry-After": "1"})
     read, _ = _read({CODE_SCANNING: [limited], DEPENDABOT: [_Resp(200, [CVE_ALERT])]})
     assert len(_no_sleep) == code._RETRIES
-    assert "acme/api" not in read.findings
+    assert read.scopes == {"acme/api": {"4242:dependabot"}}
     assert read.unread["acme/api"] == f"code_scanning: {code.RATE_LIMITED}"
 
 
 def test_a_cut_list_is_unread(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(code, "MAX_DEPENDENCIES", 1)
     read, _ = _read({DEPENDABOT: [_Resp(200, [CVE_ALERT, {**CVE_ALERT, "number": 8}])]})
-    assert "acme/api" not in read.findings and read.unread["acme/api"] == "dependabot: list cut"
+    assert read.scopes == {"acme/api": {"4242:code_scanning"}} and read.findings == {"acme/api": []}
+    assert read.unread["acme/api"] == "dependabot: list cut"
 
 
 def test_the_run_error_names_each_reason_with_its_count_and_first_repositories() -> None:

@@ -41,7 +41,8 @@ logger = logging.getLogger(__name__)
 SIGNAL_SOURCE = "signal"
 #: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids, then
 #: what tells a source's own ids from the hosts of a finding (``ctem_finding_subject.subject_of``, #6672), then the
-#: record an inventory pass raised it on (``ctem_case_signal_devices.record_ref``, #6854).
+#: record an inventory pass raised it on (``ctem_case_signal_devices.record_ref``, #6854), last the repository of a
+#: code finding, where its ticket may be filed (#6983).
 _EVIDENCE_KEYS: tuple[str, ...] = (
     "event",
     "state",
@@ -57,6 +58,7 @@ _EVIDENCE_KEYS: tuple[str, ...] = (
     "record_id",
     "source",
     "external_id",
+    "repository",
 )
 #: The product members that name no asset: an OpenCTI issue is a vulnerability of a software.
 _NAMES_NO_ASSET = frozenset({"opencti"})
@@ -91,6 +93,20 @@ class CaseSignal:
     evidence: dict[str, Any]
     last_seen_at: datetime | None
     first_seen_at: datetime | None
+
+
+@dataclass(frozen=True)
+class CaseAsset:
+    """One device of a case as its page lists it (:meth:`CaseDevices.assets`)."""
+
+    name: str
+    #: Its inventory asset, ``""`` when the inventory holds none or nothing says which of several it is.
+    asset_id: str
+    #: Whether an open member names it.
+    open: bool
+    #: The source of a member that names it, and the repository its finding is on.
+    source: str = ""
+    repository: str = ""
 
 
 @dataclass(frozen=True)
@@ -139,6 +155,42 @@ class CaseDevices:
     def count(self) -> int:
         """How many devices the members name, closed at source included: the ``asset_count`` of the case page (#6683)."""
         return len(self.names())
+
+    def assets(self) -> list[CaseAsset]:
+        """The devices :meth:`names` lists, each with its inventory asset (#6983).
+
+        The asset a device id or a former name decided, else the only one its name matches. A name that several
+        assets share and nothing settles is one entry with no asset, the same at each read.
+        """
+        key = ctem_case_assets.asset_key
+        decided: dict[str, set[str]] = {}
+        said: dict[str, tuple[str, str]] = {}
+        for member in sorted(self.members, key=_issue_key):
+            issue = self.issues.get(_issue_key(member))
+            if issue is None:
+                continue
+            for name, asset_id in issue.asset_ids:
+                decided.setdefault(key(name), set()).add(asset_id)
+            signal = self._signal(member) if member.source == SIGNAL_SOURCE else None
+            source = str((signal.source_provider if signal else member.source) or "")
+            repository = str((signal.evidence.get("repository") if signal else "") or "").strip()
+            for name in issue.assets:
+                before = said.get(key(name), ("", ""))
+                said[key(name)] = (before[0] or source, before[1] or repository)
+        shared = {key(name) for name, hits in self.candidates.items() if len(hits) > 1}
+        matched: dict[str, set[str]] = {}
+        for name, hits in self.candidates.items():
+            if len(hits) == 1:
+                for spelled in (name, hits[0][1]):
+                    matched.setdefault(key(spelled), set()).add(hits[0][0])
+        still_open = {key(name) for name in self.names(open_only=True)}
+        out: list[CaseAsset] = []
+        for name in self.names():
+            folded = key(name)
+            ids = decided.get(folded) or (set() if folded in shared else matched.get(folded, set()))
+            asset_id = next(iter(ids)) if len(ids) == 1 else ""
+            out.append(CaseAsset(name, asset_id, folded in still_open, *said.get(folded, ("", ""))))
+        return out
 
     def at_most(self) -> int:
         """The most devices the case can hold (#6683): :meth:`count`, every device an ambiguous name may stand for,
