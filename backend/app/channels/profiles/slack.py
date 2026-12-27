@@ -15,7 +15,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.channels.profile import ChannelProfile
+
+
+async def _notify_run(*args: Any) -> None:
+    from app.channels.slack_run_notice import notify_run
+
+    await notify_run(*args)
+
 
 ADAPTER = ChannelProfile(
     label="Slack",
@@ -23,5 +32,6 @@ ADAPTER = ChannelProfile(
     decision_card_surface="slack_card",
     flow_position=1,
     flow_delivery=True,
+    notify_run=_notify_run,
     max_chars=39000,
 )

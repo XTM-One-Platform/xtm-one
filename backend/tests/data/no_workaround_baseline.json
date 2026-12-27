@@ -1098,15 +1098,6 @@
         "_UNREADABLE"
       ]
     },
-    "services/decision_card_delivery.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "teams:bot_conversation:{}": 1
-      },
-      "imports": [
-        "app.channels.teams"
-      ]
-    },
     "services/element_scope.py": {
       "family": "integration_connection",
       "imports": [
@@ -1850,25 +1841,6 @@
         "opencti": 2
       }
     },
-    "services/notify.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "google_chat": 1,
-        "https://slack.com/api/chat.postMessage": 1,
-        "https://slack.com/api/users.lookupByEmail": 1,
-        "slack": 1,
-        "slack_bot": 1,
-        "teams": 1,
-        "whatsapp": 1,
-        "whatsapp:": 1,
-        "whatsapp_bot": 1
-      },
-      "imports": [
-        "app.channels.google_chat",
-        "app.channels.teams",
-        "app.channels.whatsapp"
-      ]
-    },
     "services/nova_guard.py": {
       "family": "builtin_tool_names",
       "literals": {
@@ -2222,25 +2194,6 @@
         "opencti_draft": 1,
         "threat/opencti:": 1,
         "threat/opencti:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$": 1
-      }
-    },
-    "services/work_item_notify.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "Microsoft": 1,
-        "create_microsoft_chat": 1,
-        "google": 1,
-        "google_chat": 2,
-        "microsoft": 3,
-        "send_google_chat_message": 2,
-        "send_microsoft_channel_message": 1,
-        "send_microsoft_chat_message": 1,
-        "send_microsoft_email": 1,
-        "teams": 1,
-        "teams_channel": 9,
-        "teams_dm": 6,
-        "update_microsoft_channel_message": 1,
-        "update_microsoft_chat_message": 1
       }
     },
     "services/xtm_license.py": {

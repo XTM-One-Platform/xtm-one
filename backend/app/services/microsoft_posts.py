@@ -22,7 +22,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
@@ -50,14 +52,14 @@ MAIL_SEND_MATCH_SECONDS = 600
 """How far a message's ``sentDateTime`` may be from a recorded send and still be it."""
 
 
-def mail_fingerprint(subject: object, recipients: list[object]) -> str:
+def mail_fingerprint(subject: object, recipients: Sequence[object]) -> str:
     """One mail's subject and To / Cc addresses, as the Sent Items copy repeats them."""
     addresses = sorted({str(a).strip().lower() for a in recipients if str(a or "").strip()})
     normalized = " ".join(str(subject or "").split()).lower()
     return hashlib.sha256("\n".join([normalized, *addresses]).encode("utf-8")).hexdigest()
 
 
-def graph_recipient_addresses(message: dict) -> list[str]:
+def graph_recipient_addresses(message: dict[str, Any]) -> list[str]:
     """The To and Cc addresses of a Graph message resource (Bcc is not in a copy received)."""
     addresses: list[str] = []
     for field in ("toRecipients", "ccRecipients"):
@@ -91,7 +93,7 @@ def _todo_key(task_id: str) -> str:
     return f"{_TODO_KEY_PREFIX}:{task_id}"
 
 
-async def record_todo_write(task: dict) -> None:
+async def record_todo_write(task: dict[str, Any]) -> None:
     """Remember a To Do task write the platform made (create, update, complete, delete). Never raises."""
     if not isinstance(task, dict):
         return
@@ -100,7 +102,7 @@ async def record_todo_write(task: dict) -> None:
     if not task_id or not stamp:
         return
     try:
-        redis = await redis_client()
+        redis: Any = await redis_client()
         key = _todo_key(task_id)
         await redis.hset(key, stamp, posting_assignment() or TODO_WRITER_PLATFORM)
         await redis.expire(key, AGENT_POST_TTL_SECONDS)
@@ -110,7 +112,7 @@ async def record_todo_write(task: dict) -> None:
         )
 
 
-async def todo_writer(redis, task_id: object, stamp: object) -> str | None:
+async def todo_writer(redis: Any, task_id: object, stamp: object) -> str | None:
     """The assignment id (or ``platform``) that wrote this version of a task, ``None`` when no platform write did."""
     if redis is None or not task_id or not stamp:
         return None
@@ -125,7 +127,7 @@ async def todo_writer(redis, task_id: object, stamp: object) -> str | None:
 
 
 async def is_own_todo_write(
-    redis, task_id: object, stamp: object, assignment_id: object, *, exclude_self: bool = False
+    redis: Any, task_id: object, stamp: object, assignment_id: object, *, exclude_self: bool = False
 ) -> bool:
     """Whether a task change must not trigger *assignment_id*: its own run wrote it, or
     (*exclude_self*) any platform write did. ``False`` when it cannot be told."""
@@ -173,7 +175,7 @@ def _sent_epoch(value: object) -> float | None:
     return parsed.timestamp()
 
 
-async def is_agent_mail(redis, integration_id: object, message: dict, assignment_id: object) -> bool:
+async def is_agent_mail(redis: Any, integration_id: object, message: dict[str, Any], assignment_id: object) -> bool:
     """The lookup of the Microsoft ``new_email`` poller. ``False`` when it cannot be told.
 
     A draft *assignment_id*'s run created, by its id; or a mail it sent through this

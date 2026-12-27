@@ -18,18 +18,20 @@ A message is its channel id and its ``ts``.
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.services.agent_posts import is_agent_post, record_agent_post
 
 _PROVIDER = "slack"
 
 
-async def record_slack_post(response: dict) -> None:
+async def record_slack_post(response: dict[str, Any]) -> None:
     """Record the message a successful ``chat.postMessage`` answer names."""
     if isinstance(response, dict) and response.get("ok"):
         await record_agent_post(_PROVIDER, response.get("channel"), response.get("ts"))
 
 
-async def record_slack_file_shares(file: dict) -> None:
+async def record_slack_file_shares(file: dict[str, Any]) -> None:
     """Record the messages a ``files.upload`` posted (one per channel it was shared in)."""
     shares = (file or {}).get("shares") if isinstance(file, dict) else None
     if not isinstance(shares, dict):
@@ -43,6 +45,6 @@ async def record_slack_file_shares(file: dict) -> None:
                     await record_agent_post(_PROVIDER, channel, post.get("ts"))
 
 
-async def is_agent_slack_post(redis, channel: str, ts: str, assignment_id: object) -> bool:
+async def is_agent_slack_post(redis: Any, channel: str, ts: str, assignment_id: object) -> bool:
     """The one lookup of the Slack poller and the Slack events endpoint."""
     return await is_agent_post(redis, _PROVIDER, channel, ts, assignment_id=assignment_id)

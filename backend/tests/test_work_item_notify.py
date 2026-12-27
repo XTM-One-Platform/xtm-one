@@ -19,7 +19,6 @@ from app.services.work_item_notify import (
     ending,
     normalize_notify_payload,
     notification_text,
-    notify_payload_for,
     record_attempt,
 )
 from app.tools.base import ToolResult
@@ -82,15 +81,6 @@ def test_the_delivery_state_is_the_platforms_on_update():
     assert out["notify"]["delivery"]["sent_at"] == "2026-11-01T00:00:00+00:00"
     fresh = normalize_notify_payload({"notify": {**SPEC, "delivery": {"sent_at": "forged"}}})
     assert "delivery" not in fresh["notify"]
-
-
-def test_notify_payload_for_builds_the_ask():
-    assert notify_payload_for(user="a@b.c", integration="x", message="Hi") == {
-        "channel": "teams_dm",
-        "user": "a@b.c",
-        "integration": "x",
-        "message": "Hi",
-    }
 
 
 def test_create_work_item_refuses_a_bad_ask_before_any_write():
@@ -448,7 +438,7 @@ class _AgentSession:
 
 @pytest.fixture
 def agent_send(monkeypatch):
-    """Run ``_send_teams_dm`` with the toolset the agent's policy leaves."""
+    """Run ``send_notification`` with the toolset the agent's policy leaves."""
     import asyncio
 
     import app.services.scheduled_work_item_runner as runner
@@ -456,7 +446,7 @@ def agent_send(monkeypatch):
 
     integration_id = str(uuid.uuid4())
 
-    async def _resolve(_db, _item, _reference, _provider="microsoft"):
+    async def _resolve(_db, _item, _reference, _provider):
         return integration_id
 
     monkeypatch.setattr(notify_mod, "_resolve_integration", _resolve)
@@ -483,7 +473,7 @@ def agent_send(monkeypatch):
         monkeypatch.setattr(notify_mod, "_usable_agent", _usable)
         monkeypatch.setattr("app.core.database.async_session", lambda: _AgentSession(agent))
         item = _item("done", created_by_agent_id=agent.id, owner_agent_id=None)
-        asyncio.run(notify_mod._send_teams_dm(item, spec, "hello"))
+        asyncio.run(notify_mod.send_notification(item, spec, "hello"))
         return toolset, seen
 
     def _tool(name="create_microsoft_chat", entity=None, base=None):
@@ -611,20 +601,6 @@ def test_normalize_accepts_a_chat_id_and_a_channel():
 def test_normalize_refuses_a_target_it_could_not_send_to(spec, words):
     with pytest.raises(NotifyError, match=words):
         normalize_notify_payload({"notify": spec})
-
-
-def test_notify_payload_for_builds_a_chat_and_a_channel_ask():
-    assert notify_payload_for(integration="x", chat_id="19:c") == {
-        "channel": "teams_dm",
-        "chat_id": "19:c",
-        "integration": "x",
-    }
-    assert notify_payload_for(integration="x", team_id="t", channel_id="c") == {
-        "channel": "teams_channel",
-        "team_id": "t",
-        "channel_id": "c",
-        "integration": "x",
-    }
 
 
 def test_a_test_item_may_notify_a_listed_chat_or_channel(monkeypatch):
@@ -758,6 +734,6 @@ def test_an_item_without_an_agent_or_user_sends_nothing():
     import asyncio
 
     with pytest.raises(NotifyError, match="no agent"):
-        asyncio.run(notify_mod._send_teams_dm(_item("done", created_by_agent_id=None, owner_agent_id=None), SPEC, "x"))
+        asyncio.run(notify_mod.send_notification(_item("done", created_by_agent_id=None, owner_agent_id=None), SPEC, "x"))
     with pytest.raises(NotifyError, match="no user"):
-        asyncio.run(notify_mod._resolve_integration(None, _item("done", user_id=None), "x"))
+        asyncio.run(notify_mod._resolve_integration(None, _item("done", user_id=None), "x", "microsoft"))

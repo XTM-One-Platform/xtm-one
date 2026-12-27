@@ -105,7 +105,7 @@ def _visible(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 async def test_an_integration_named_by_its_id_prefix_is_resolved(_visible: None) -> None:
     found = uuid.UUID("0123abcd-0000-0000-0000-000000000001")
     item = SimpleNamespace(user_id=uuid.uuid4())
-    assert await notify_mod._resolve_integration(_Db([], [found]), item, "0123abcd") == str(found)
+    assert await notify_mod._resolve_integration(_Db([], [found]), item, "0123abcd", "microsoft") == str(found)
 
 
 @pytest.mark.asyncio
@@ -113,4 +113,4 @@ async def test_an_ambiguous_integration_prefix_is_refused(_visible: None) -> Non
     item = SimpleNamespace(user_id=uuid.uuid4())
     two = [uuid.UUID("0123abcd-0000-0000-0000-000000000001"), uuid.UUID("0123abcd-0000-0000-0000-000000000002")]
     with pytest.raises(notify_mod.NotifyError, match="several integrations"):
-        await notify_mod._resolve_integration(_Db([], two), item, "0123abcd")
+        await notify_mod._resolve_integration(_Db([], two), item, "0123abcd", "microsoft")

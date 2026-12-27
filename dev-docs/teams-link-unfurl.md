@@ -188,7 +188,7 @@ Decisions D6 and D7. A viewer who is an XTM One user can ask, from the card, for
 
 ## 10. Cards posted by the bot (phase 2)
 
-`services/notify.py` (`_notify_teams`) already posts a plain-text message to the owner's personal chat when a run completes or pauses. In phase 2 it attaches the same card. Because the bot owns that message, it can also update it for everyone after a decision (`PUT /v3/conversations/{id}/activities/{activityId}`), which a pasted card cannot have: the bot cannot edit a message a user sent. The same applies when an agent posts in a channel about a paused run, with the same rules: in a conversation with several members, the posted content is the neutral card and the details arrive per viewer (D1, D2). Only a personal chat with the run's owner may carry the details in the posted message itself.
+`channels/teams_run_notice.py` (`notify_run`) already posts a plain-text message to the owner's personal chat when a run completes or pauses. In phase 2 it attaches the same card. Because the bot owns that message, it can also update it for everyone after a decision (`PUT /v3/conversations/{id}/activities/{activityId}`), which a pasted card cannot have: the bot cannot edit a message a user sent. The same applies when an agent posts in a channel about a paused run, with the same rules: in a conversation with several members, the posted content is the neutral card and the details arrive per viewer (D1, D2). Only a personal chat with the run's owner may carry the details in the posted message itself.
 
 ## 11. Teams platform constraints and risks
 
