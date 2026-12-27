@@ -25,6 +25,8 @@ way its page reads it and decides, rules only:
 - any other member is exposed: an asset outside the inventory, one named by
   several assets, a version below the fix, unknown or not comparable. Doubt counts
   as exposure, unchanged. However old, a reading below the fix is never ``stale`` (#6723): the line says its date;
+- a device no member names, that a finding of the case is still open on, is exposed (#6724, :func:`_open_beside`): the
+  case's table says the close waits for it;
 - a device no issue names, that the inventory alone added below the fix, is ``left_aside`` once its source no
   longer returns it, nothing saw it since that reading and it is silent past the same threshold (#6723,
   :mod:`app.services.ctem_old_reading`): it is no member, so it neither holds the close nor settles anything.
@@ -716,7 +718,26 @@ async def decide_case(
         )
         for r in rows
     ]
-    return [replace(v, aliases=tuple(r.get("aliases") or ())) for v, r in zip(verdicts, rows, strict=True)]
+    verdicts = [replace(v, aliases=tuple(r.get("aliases") or ())) for v, r in zip(verdicts, rows, strict=True)]
+    return [*verdicts, *await _open_beside(db, case, rows)] if settles(verdicts) else verdicts
+
+
+async def _open_beside(db: AsyncSession, case: Any, rows: list[dict[str, Any]]) -> list[Verdict]:
+    """#6724: the devices no member names that a finding of the case is still open on, each exposed.
+
+    The rows of the case's own table, so its closing line and this pass wait for the same devices. Findings that cannot
+    be read hold the close: not read is never "not open".
+    """
+    from app.services import ctem_case_asset_table as table
+
+    answer = (await table.read(db, case, {"assets": rows}))["asset_table"]
+    if answer["findings_unread"]:
+        return [Verdict("findings of the case", EXPOSED, "findings of the case: exposed, not read")]
+    return [
+        Verdict(r["name"], EXPOSED, f"{r['name']}: exposed, a finding of the case is open on it", r["asset_id"] or "")
+        for r in answer["rows"]
+        if r["added_by"] == table.ADDED_BY_FINDING and table.holds_close(r)
+    ]
 
 
 async def _stale_days(db: AsyncSession, organization_id: uuid.UUID, cache: dict[uuid.UUID, int]) -> int:

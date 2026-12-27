@@ -1521,7 +1521,7 @@ then the existing AI assessment and facts grid unchanged.
   event of each open case read by `ctem_case_owner.count_bases`; an `asset` basis counts as `asset_group`,
   `primary_asset` counts only cases routed before routing version 7), and edits the default case owner through
   PATCH. The asset record's `owner` (the device user an endpoint source fills) is never a candidate. The `owner` case
-  event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
+  event carries the reason (`asset group: All MacOS x86_64 (12 of 15 devices of the case)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
   and the contributors; the case read answers them as `owner_reason` and `owner_contributors`. The sweep's owner
   pass (`route_open_cases`) re-routes at most `ROUTE_BATCH` open cases per sweep whose routing mark
@@ -1529,7 +1529,7 @@ then the existing AI assessment and facts grid unchanged.
   its organization's owners changed (`owner_fingerprint`: the `organization_asset_owners` rows with a reference,
   the instance default; a sync that suggests the same owners keeps it). Routing version 7 (#5148) re-routes every
   open system-routed case once on the owner references; the reason of an owner set on the asset itself reads
-  `asset owner (3 of 4 affected assets)` (basis `{"kind": "asset", "assets", "affected"}`). An `owner` event is written only when the owner
+  `asset owner (3 of 4 devices of the case)` (basis `{"kind": "asset", "assets", "affected"}`). An `owner` event is written only when the owner
   or the owning team changes, or when the same owner is found for another reason, or with other unreconciled names,
   than the case's newest system `owner` event (#5125: routing version 5, so a case re-routed on its own assets never keeps the basis it was opened
   on); never for a routing that lands on the same owner for the same reason or on a kept owner (#3892); no platform event, no agent
@@ -1539,14 +1539,25 @@ then the existing AI assessment and facts grid unchanged.
   (`decision_assets`: a Defender signal names its host only there), over every signal of the case, as the title reads
   them (#6596); the assets running the product (`running_asset_names`) only when the signals name no asset at all
   (#5114).
-- **One device count (#5924, #6596)**: the devices of a case are those its members name, open or closed at source. A
-  patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`) and
-  `asset_table.member_count` count them; `open_asset_count` is the devices an open member still names (0 on a closed
-  case, null when `aggregates_restricted`). `asset_table.total` counts every row, so it can be higher: the rows no
-  member names are counted apart, in `joined_count` (the inventory runs them below the fix), `finding_only_count`
-  (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no member names, another
-  device or another record of the same one, never merged on a guess) and `validation_only_count` (`added_by`
-  `validation`); `count_note` says it in words, null when every row is a member. `asset_count` reads what the viewer
+- **One device count (#5924, #6596, #6724)**: the devices of a case are those its members name, open or closed at
+  source. A patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`),
+  `asset_table.total` and `member_count` count them; `open_asset_count` is the devices an open member still names (0 on
+  a closed case, null when `aggregates_restricted`), and a coverage title counts open devices (#6682). `to_act_on` is
+  how many of them nothing settles yet, the ones past the read's cap included unless the risk of the case is accepted:
+  the acceptance covers them, and `closing.text` says so. The rows no member names carry `on_case` false and are counted in
+  `asset_table.added` (`total`, `to_act_on`, `affected_count`, `open_at_source`, `state_counts`, and `unread` when the
+  case is past one inventory read), per reason in `joined_count` (the inventory runs them below the fix),
+  `finding_only_count` (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no
+  member names, another device or another record of the same one, never merged on a guess) and `validation_only_count`
+  (`added_by` `validation`); `count_note` says it in words, null when every row is a member. They are on none of the
+  case's issues, not on its ticket and not covered by a risk accepted on it. `affected_count`, `state_counts` and
+  `closing.counts` are the case's alone; `open_at_source` counts both groups, since it says what contradicts a closed
+  case. A case whose members name no device is about its rows (`_mark_case_rows`: the hosts its validations ran on,
+  else the devices its findings sit on, else the ones the inventory adds), never 0 above a filled table. There alone
+  `asset_count` can differ from `total`: with source `inventory` it counts every device running the product, the ones
+  on the fix included, as `running_versions` does (#2225). An owner
+  reason says "N of M devices of the case": the fixed ones count, so they are not called affected; a reason stored
+  before #6724 is read in today's words (`ctem_case_owner.worded`). `asset_count` reads what the viewer
   sees; the title and the owner ratio read every signal. One lookup says which inventory assets a name matches
   (`ctem_case_assets.name_candidates`: the inventory matcher, else the source records of that name, else the name
   without apostrophes, hyphens and spaces), whatever the number of names, and one rule joins names
@@ -2080,10 +2091,22 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (an open finding's `installed_version`), is compared with that fix. A case in
   `accepted_risk` gets a `closing` with `accepted` true and `accepted_until`:
   the sentence says until when the acceptance holds and that the case reopens
-  then, never "closes at its next check". The table counts `joined_count` (rows
-  `joined` from the inventory below the fix, `joined_from` inventory) apart from
-  `member_count` (the devices the case's signals name, the scope its running
-  versions count).
+  then, never "closes at its next check". A row `joined` from the inventory below
+  the fix (`joined_from` inventory, `joined_count`) is not on the case (#6724): the
+  acceptance does not cover it, and the sentence says so.
+- What the close waits for beside the case (#6724, `holds_close`): a device the
+  inventory adds below the fix, unless its old reading set it aside (#6723), and a
+  device only a finding of the case names, while that finding is open. A host only a
+  validation ran on holds a case its checks close, no other. `closing` counts them in
+  `added_holding` (`added_joined`, `added_finding`, `added_validation`), the ones that
+  do not hold it in `added_free`, and every one still to act on in `added_left`. A
+  closed case waits for nothing: `closed` is true, the sentence says the case is
+  closed, then what is left to act on, on the case (`case_left`) and beside it. The
+  decision never advises to accept the risk on a device beside the case, which no
+  screen offers, nor to read again one whose fix is not known (`added_fix_unknown`).
+  The pass that closes a case waits for the same devices: `ctem_case_unaffected_close`
+  reads the open findings from this table (`_open_beside`) once nothing else holds the
+  case, and findings it cannot read hold it.
 - One version comparison for every product (#6750, `services/ctem_version_verdict.py`):
   the gate and the case ask `verdict`, which is given versions and ranges and never
   a product to recognise. The affected ranges the sources state decide first, each on
@@ -2233,12 +2256,15 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `state_counts`, so rows past the cap count. Every row is given when none is left to act on, when
   a search or a State filter is on, and when the Source filter names a source
   only settled rows have: the switch is then on and locked, and says why. The
-  closing line and the total read every row, whatever is shown. When the
-  header's number of assets is `member_count` and other rows are listed, a
-  sentence says what added them, from `finding_only_count`, `joined_count` and
-  `validation_only_count` (translated; `count_note` is for agents). The numbers
-  of the switch and of the sentence are compact from 1,000 (`formatCount`), the
-  exact ones in their tooltips.
+  closing line and the total read every device of the case, whatever is shown. The
+  devices that are not on the case (`on_case` false, #6724) are a second table in a
+  group under the first, "Not on this case (N)", each with what added it. The group
+  is open while one of them is still to act on, folded when all are settled, and
+  not drawn when there is none. The closing line also names the devices of the case
+  past the read's cap (`closing.not_listed`), so its counts add up to the "to act on"
+  figure. Past the read's cap (`added.unread`) a line says
+  they were not looked for, never "0". The numbers of the switch, of the total and
+  of the group are compact from 1,000 (`formatCount`), the exact ones in a tooltip.
 - The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,
   #6693) take the larger of `kev_count` and the distinct CVEs of the visible
   open KEV issues (`kev_cves` when the issue has them, else its `cve`), never
@@ -2382,6 +2408,8 @@ Dependency upgrades of one package (#3197): a signal whose fix is `upgrade:<repo
 Upgrade-case membership (#6328): an open `upgrade:` case found by the fix key (`_open_case_for_key`, or `covering_case` for a held signal) is joined only when one of the signal's assets (`ctem_case_loop.signal_member_assets`: the assets its decision proved, a one-word `name` hop never among them, and the assets its evidence names) runs the case's product, as `ctem_case_versions.running_asset_names` reads it (software rows or the OS family). Otherwise the signal is parked `to_validate`, reason code `upgrade_asset_not_running_product`, the case key and id in `reason_params`. Doubt never refuses: a dependency signal (`affected_package`, `repository` or `case_fix.language_package`), a signal naming no asset, or a case whose running assets cannot be read joins as before.
 
 Repair of the members joined before #6328 (`ctem_upgrade_member_repair`, boot repair `ctem-upgrade-member-repair`, version `6328`): per open non-demo upgrade case whose running assets are read, a `signal` member whose signal names assets (`signal_member_assets`, else every asset a chain hop reached: `ctem_case_loop.reached_assets`, the `name` hop that let it in) none of which runs the product (`runs_none_of(..., reached=True)`) is moved out: its member row and member history rows (`signal`, `issue_closed`, `issue_reopened`) go, its signal is released (no case, `new`, no decision) and decided again by the scope gate after the commit (`ctem_case_delete.decide_released`), a moved pinned member is unpinned, and one system `note` on the case names the moved members. A case every member of which would leave is kept whole; dependency signals and signals naming no asset stay. Dry run then move per organization, with the before / after member counts logged; idempotent.
+
+Repair of the findings joined before #6828 (`ctem_scoped_join_repair`, boot repair `ctem-scoped-join-repair`, version `6828`): the scoped join (`ctem-signals.md`) used to put a finding with a fix of its own on a case of another fix. A `signal` member moves when its signal's `decision.joined_case` says the scoped join put it on this very case, its key names a fix the case does not hold, its issue is open and not pinned, and no line of the case's history about it was written by a person or an agent. It goes through `open_from_signal` as a new signal: it joins the open case of its fix or opens it, within the opening budget, and stays where it is while no case can open. One system `note` on each of the two cases names the moved members; the history rows stay. On an open case held by signals alone, the severity and the SLA go back to what the remaining members ask for, each only when a moved finding alone explains the value held today; the due date is a person's and is never read. The cases read are the open ones and the closed ones whose fix was proven (`mitigated_watching`, `resolved` as `fixed` or `mitigated`), since that proof says nothing about a finding of another fix; a case accepted as a risk, dismissed or closed by a decision is left as it is. An open case every open member of which would leave is kept whole. Dry run logged first, one transaction per case, idempotent.
 
 A dependency upgrade names its product (#3485): a Dependabot alert's evidence carries `affected_package` and no `products` / `software` / `case_fix`, so `ctem_case_loop._product_label` falls back to `affected_package` (an npm scope such as `@scope/name` kept) when the source label and the signal's product name nothing. An open upgrade case opened before the fix with `product_label` null is labelled by the sweep (`backfill_product_labels`, at most `LABEL_BACKFILL_BATCH` cases per pass) from its signals' package; until then `ctem_case_versions.for_case` and `signal_versions_for_case` read the label off the signals (`signal_product_label`), so the version match reads the repository's package rows instead of reporting the running side blind.
 
@@ -2641,7 +2669,7 @@ A device signal naming several CVEs is keyed on its device or on the shared fix,
 
 **The members of a control case come from its source when no reading lists them (#5584 reopen 3).** A reading that gives a count alone ("165 of 165 Macs fail scid-5091", "health NoSensorData") names no device. When no signal or side finding of a control case lists its failing devices, `_record_control_members` reads them from Defender (`ctem_control_source_members`): for `restore_control:control/scid-NNNN` the devices whose latest `DeviceTvmSecureConfigurationAssessment` of that configuration is applicable and not compliant (the advanced query API), for `restore_control:control/sensor-health-<state>` the `/machines` in that `healthStatus`. Read on the platform's connected Defender integrations, the answer kept 30 minutes (a failed read 10), nothing written to Defender; each device is recorded as a `control_decay` member side finding naming the same control, bounded per fold, deduped. A recorded device whose signal is attached to another case under a key that does not name this control (recorded before #6543, when two controls of one device shared a signal) is no member: the next sweep records it again under this control's key and it joins the case. A fix, scenario or other control key has no source read and keeps its members.
 
-**A control read reconciles only the members it measures (#5987, #6544).** Each source read of a control case closes the member issue of a device it no longer lists ("recovered on the control read") and reopens one it lists again (`ctem_case_loop._reconcile_control_members`). The scoped join (#6400) also puts coverage gaps and signals of other controls on that case, which the read says nothing about: only the signals `control_read_measures` accepts are members, a `control_decay` signal whose evidence names the case's control, or one naming no control whose per-device key the re-keyed case still holds. Every other issue is left to its own source or a person, and is left out of the count that keeps a read listing no member from closing them all (the control passing is the validation's call). A `blind_spot` issue an earlier read closed reopens once, when that close is the issue's latest close or reopen event; an issue a person closed later stays closed.
+**A control read reconciles only the members it measures (#5987, #6544).** Each source read of a control case closes the member issue of a device it no longer lists ("recovered on the control read") and reopens one it lists again (`ctem_case_loop._reconcile_control_members`). The scoped join (#6400) also puts coverage gaps on that case (and, before #6828, signals of other controls), which the read says nothing about: only the signals `control_read_measures` accepts are members, a `control_decay` signal whose evidence names the case's control, or one naming no control whose per-device key the re-keyed case still holds. Every other issue is left to its own source or a person, and is left out of the count that keeps a read listing no member from closing them all (the control passing is the validation's call). A `blind_spot` issue an earlier read closed reopens once, when that close is the issue's latest close or reopen event; an issue a person closed later stays closed.
 
 **Migrate cryptography (#3824).** A signal whose evidence carries `quantum_vulnerable: true` (a JSON true, or the strings `true` / `yes`; `ctem_case_loop.quantum_vulnerable`) asks for remediation kind `migrate_cryptography` whatever its trigger path, unless its source already named a fix (`evidence.case_fix`). Key `migrate_cryptography:<subject kind>/<subject ref>`, title "Migrate the cryptography of <subject>", so the OpenCTI certificate and the OpenAEV TLS test of one host meet on one case. The case is routed to its owner like any case and opens with a validation plan (`RETEST_REMEDIATIONS`): it closes only on a passing validation reference, or through `ctem.close_without_retest` (a person's decision, or the fleet's level when the gate does not wait, #6601). The built-in skill `post-quantum-readiness`, bound to the CTEM Assistant, runs the six NSA steps across OpenCTI, OpenAEV and OpenCRQ with this kind, and records a missing module or injector as a `blind_spot` signal (`restore_coverage`), never an error. No schema change: the kind fits `remediation_kind` String(20).
 
@@ -2801,6 +2829,7 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 - **The decide passes stop themselves and keep their reads (#4293, #4349).** The new-signal recheck (`drain_new`), the lookup retry (`recheck_lookup_failed`) and the score recheck (`recheck_score_missing_due`, #6320) run through `ctem_background_passes._decide_within`: the work is bounded by `asyncio.wait_for` at the deadline plus `LOOKUP_RETRY_STOP_SECONDS` (half the grace), so a slow read ends the pass `partial` (`stopped: 1`) with the batches it committed counted and the rest `deferred`, never a cancellation. They decide on the gate reads the signal inbox keeps (`ctem_signal_inbox.shared_gate_reads`, `gate_reads_ready`: the organization's software profile, link index, fallback reader and OpenCRQ scenarios, rebuilt in a background task that outlives the pass), so a large profile is never rebuilt inside a pass's budget; while no usable copy exists the pass ends `partial` with `gate_reads_pending: 1` and selects nothing. Each outcome carries `phases`, the seconds spent per step (`gate_reads`, `profile`, `prefetch`, `scenarios`, `decide`), read by `get_ctem_pass_outcomes`. A decide pass whose `STALL_RUNS` (5) newest runs each decided 0 rows while leaving rows waiting is answered by `get_fleet_health` as the `ctem_pass_stalled` finding (`ctem_pass_runs.stalled_passes`, evidence `pass name:deferred`), for a fleet with a case automation.
 - **The lookup retry sizes its reads on what they measured.** The lookup retry's bulk CVE read is capped at `bulk_read_cap()`: 1.5 times the slowest of the last answered bulk reads of the process, between `BULK_READ_SECONDS_FLOOR` (5 s) and `BULK_READ_SECONDS_CEIL` (8 s); a fixed 3 s cap timed out every read a production platform answered in 3 to 4.5 s. The bounded threat and fix prefetch counts the seconds it waited on its concurrent OpenCTI reads (`row_io`) apart from its resolves, so `prefetch_row_bound` divides the window by the resolve cost alone and a 4-6 s read never bounds the prefetch to one row. The selection of `to_validate` rows, oldest `updated_at` first, walks the index `ix_ctem_signals_state_updated` (`state`, `updated_at`). The pass phases carry `bulk_cap` and `row_io`.
 - **A cut pass never leaves its session dirty (#4687).** A decide pass cancelled past its budget or at a shutdown, stopped at its own limit, or hit by a lost or invalidated database connection has its session rolled back by `ctem_background_passes.release_session` before it closes: shielded from the cancellation, bounded by `RELEASE_SECONDS` (5 s), and when the rollback fails or does not answer the session's connection is invalidated so the pool never hands it out again. A connection-level error (`ctem_scope_gate_store.session_unusable`: `PendingRollbackError` or `db_availability.is_transient_database_error`) leaves the per-row guard of `_decide_rows` and ends the batch, where a row's own error still counts `failed` and the batch goes on. A lost connection ends the run `partial` (`stopped: 1`, `connection_lost: 1`, the committed batches counted, the rest `deferred`); a cancellation is recorded `interrupted` with its reason (`cancelled past its budget` or `cancelled before its budget`), never `failed`. The next run of the pass starts on a clean session instead of failing with `PendingRollbackError`. The root of a worker's event-loop stall or connection timeouts is not covered here.
+- **A slow row is cut between two statements, never inside one (#6831).** One row's decision ends at `LOOKUP_RETRY_ROW_SECONDS`. It runs under `core/db_limit.limited`, not `asyncio.wait_for`: a cancellation inside a statement makes SQLAlchemy discard the connection, so the batch's commit raised `PendingRollbackError`, its other decisions were lost and the slow row, not marked as tried, came first again. A statement already sent is waited for, then the decision stops, its savepoint rolls back and the batch goes on; a statement that never ends is still stopped by the pass's own limit.
 - **A cancelled case sweep keeps no slot (#4049).** The case sweep takes its cadence slot `ctem:cases:sweep` (`SET NX EX sweep_seconds()`, hourly) before any work; it runs `catch_up()` first, in its own session, so a recheck and sweep that spend the budget on a large backlog never starve it. A sweep cancelled past its budget or failing gives the slot back (`ctem_case_loop.release_sweep_slot`, a `DEL`), so the next cycle (60 s later) runs it again; only a completed sweep holds the slot for the cadence (`SLOT_RELEASING_PASSES`). Every other pass keeps its slot on a cancellation and resumes at its next due run.
 - **The case sweep stops at its deadline, step by step (#4063).** With a deadline, `ctem_case_loop.sweep` runs its steps (`SWEEP_STEPS`: opening, owners, retired, declared, SLA, merge, labels, announce, evidence waits, stall, deadline risks) one at a time, reads the deadline before each, commits each step and raises its events as it ends, so a stop never rolls back the steps done. Past the deadline it stops, keeps the next step in the Redis cursor `ctem:cases:sweep-step:<vertical>` (`<index>:next`, 6 h) and answers `stopped_at_step`; `_case_sweep` then skips the orphan cleanups and decision groups and gives the slot back, and the next sweep resumes from the cursor round to the steps before it. A step still marked `<index>:running` (its sweep was cancelled inside it) runs last at the next sweep, so one slow step never starves the others. The opening and merge steps take the writer lock again for their own transaction.
 - **The sweep always moves on (#4084, #6628).** In `_case_sweep` the catch-up reads the pass deadline (`catch_up(deadline=...)`: past it, nothing is read or asked), and the sweep is called with `min_steps=1`: its first step runs even past the deadline, so the cursor moves on every call and over `len(SWEEP_STEPS)` calls every step runs. The parked-signal recheck no longer runs here: it is the pass `parked_recheck` (ctem-scope-gate.md), so the steps have the whole budget. A sweep cancelled past its budget keeps the `step` it was in and its `steps_done` in the outcome of its `interrupted` run (`catch-up`, `control fold` and `after the steps` are named too and are no step). Every sweep is logged (`CTEM case sweep: {...}`), a stopped one (`stopped_at_step` 0 included) and a complete one with nothing to do (`steps_done` = `len(SWEEP_STEPS)`).

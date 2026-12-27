@@ -210,4 +210,4 @@ async def test_the_case_of_one_openaev_asset_has_one_row_everywhere(matched: boo
     assert devices.open_count() == 1
     assert by_case == {str(case_id): [HOST]}
     if matched:
-        assert event.reason == "asset owner (1 of 1 affected assets)"
+        assert event.reason == "asset owner (1 of 1 devices of the case)"

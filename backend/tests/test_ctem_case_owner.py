@@ -77,7 +77,7 @@ def test_the_owner_holding_most_assets_takes_the_case_and_the_others_contribute(
     assert [h.owner for h in choice.contributors] == [CLOUD_REF]
     route = owner_of.route_of(choice, {}, affected=7)
     assert route.owner == IT
-    assert route.reason == "asset group: All endpoints (5 of 7 affected assets)"
+    assert route.reason == "asset group: All endpoints (5 of 7 devices of the case)"
     assert route.contributors == (("user", CLOUD, "asset group: OVHCloud Servers"),)
     assert route.fallback is False
     evidence = json.loads(route.evidence())
@@ -87,7 +87,7 @@ def test_the_owner_holding_most_assets_takes_the_case_and_the_others_contribute(
 def test_an_owner_set_on_the_asset_itself_is_its_own_basis() -> None:
     owners = {uuid.uuid4(): _eff(RISK_REF, "asset"), uuid.uuid4(): _eff(RISK_REF, "asset")}
     route = owner_of.route_of(owner_of.pick_case_owner(owners, {}), {}, affected=2)
-    assert route == owner_of.Route(RISK, "asset owner (2 of 2 affected assets)")
+    assert route == owner_of.Route(RISK, "asset owner (2 of 2 devices of the case)")
     assert route.fallback is False
     assert owner_of.basis_of(route.reason) == {"kind": "asset", "assets": 2, "affected": 2}
 
@@ -216,7 +216,7 @@ async def test_route_case_routes_on_the_effective_owners_of_the_affected_assets(
 
     _patch_reads(monkeypatch, assets, effective)
     route = await owner_of.route_case(cast("Any", Session()), uuid.uuid4(), ["mac-a", "mac-b"])
-    assert route.owner == IT and route.reason == "asset group: All MacOS x86_64 (2 of 2 affected assets)"
+    assert route.owner == IT and route.reason == "asset group: All MacOS x86_64 (2 of 2 devices of the case)"
     assert seen["names"] == ["mac-a", "mac-b"] and b in seen["exclude"]
 
 
@@ -290,7 +290,7 @@ def test_owner_details_read_the_newest_owner_event() -> None:
     older = SimpleNamespace(kind="owner", reason="fallback: CTEM decider (administrator)", evidence=None)
     note = SimpleNamespace(kind="note", reason="x", evidence=None)
     assert owner_of.owner_details([note, newest, older]) == {
-        "owner_reason": "asset group: All endpoints (3 of 4 affected assets)",
+        "owner_reason": "asset group: All endpoints (3 of 4 devices of the case)",
         "owner_basis": {"kind": "asset_group", "name": "All endpoints", "assets": 3, "affected": 4},
         # #5271: a team contributor is its group id, never a person.
         "owner_contributors": [

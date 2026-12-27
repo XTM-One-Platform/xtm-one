@@ -416,7 +416,8 @@ def test_the_member_count_leaves_out_the_rows_no_member_names() -> None:
         findings=[_finding("elsewhere", asset_id=None)],
         now=NOW,
     )
-    assert (out["total"], out["member_count"], out["joined_count"]) == (3, 1, 0)
+    # #6724: the total is the device count of the case.
+    assert (out["total"], out["member_count"], out["joined_count"], out["added"]["total"]) == (1, 1, 0, 2)
     assert (out["finding_only_count"], out["validation_only_count"]) == (1, 1)
     assert out["count_note"].startswith("1 named by the issues of the case (its device count), plus 1 only a source's")
     assert table.fold(affected={"assets": [_asset("member")]}, findings=[], now=NOW)["count_note"] is None

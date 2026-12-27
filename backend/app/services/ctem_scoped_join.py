@@ -2,13 +2,11 @@
 
 """A coverage gap joins the open control or coverage case of its scope (#6400).
 
-A ``blind_spot`` or ``control_decay`` signal keys on its own fix (a per-device
-``restore_coverage:asset/<device>``, a per-cause roll-up ``restore_coverage:cause/...``
-since #5587 and #6393, a decayed control). When no open case holds that key, the
-signal used to open a case of its own even though an open ``restore_control`` or
-``restore_coverage`` case already worked the same primary asset or asset group:
-the Loop then had to find and merge the two (one partner case: about 1.29M input
-tokens for one merge).
+A ``blind_spot`` or ``control_decay`` signal that names no fix of its own keys on its device
+(``restore_coverage:asset/<device>``, ``restore_control:asset/<device>``). When no open case holds
+that key, the signal used to open a case of its own even though an open ``restore_control`` or
+``restore_coverage`` case already worked the same primary asset or asset group: the Loop then had
+to find and merge the two (one partner case: about 1.29M input tokens for one merge).
 
 :func:`scoped_case` closes that path before a case opens. The scope of a signal is
 what its gate decision recorded (the primary assets of ``decision.scope.sources``,
@@ -20,11 +18,13 @@ wins, else the oldest one sharing an asset group; the signal joins it as an issu
 ``ctem_case.opened`` event is raised, so no Loop run starts.
 
 Precedence (dev-docs/ctem-signals.md): a key match comes first (the signal's own
-fix, an open per-cause roll-up included); then this scoped join; then a new case
-(a new per-cause roll-up included). Roll-up cases (``restore_coverage:cause/``,
-``restore_control:first_measurement/``) are fleet-wide actions and never a scoped
-target, and a group holding more than :data:`MAX_GROUP_MEMBERS` records (an "all
-endpoints" group) never makes a match: it would put every gap on one case.
+fix, an open per-cause roll-up included); then this scoped join, for a signal keyed on its
+device alone; then a new case. A signal whose key names its fix (a coverage cause, a control, a
+fleet-wide fix, a first-measurement group) never takes the scoped join (#6828): a case is one fix
+with the devices it applies to, and a shared primary asset says nothing about the fix. Roll-up
+cases (``restore_coverage:cause/``, ``restore_control:first_measurement/``) are fleet-wide actions
+and never a scoped target, and a group holding more than :data:`MAX_GROUP_MEMBERS` records (an
+"all endpoints" group) never makes a match: it would put every gap on one case.
 """
 
 from __future__ import annotations
@@ -82,8 +82,16 @@ class ScopedMatch:
 
 
 def scoped_path(signal: Any) -> bool:
-    """Whether *signal* is a coverage gap that may join a scoped case (pure)."""
-    return getattr(signal, "trigger_path", None) in SCOPED_JOIN_PATHS
+    """Whether *signal* is a coverage gap that may join a scoped case: one that names no fix of its own (pure).
+
+    #6828: a key that names a cause, a control or a fix is that fix's case; only a key that falls back to the
+    device says the signal has no case of its own to go to.
+    """
+    if getattr(signal, "trigger_path", None) not in SCOPED_JOIN_PATHS:
+        return False
+    from app.services.ctem_case_loop import PER_ASSET_CONTROL_PREFIX, PER_ASSET_COVERAGE_PREFIX, fix_of
+
+    return fix_of(signal).key.startswith((PER_ASSET_COVERAGE_PREFIX, PER_ASSET_CONTROL_PREFIX))
 
 
 def is_scoped_target(case: Any) -> bool:
