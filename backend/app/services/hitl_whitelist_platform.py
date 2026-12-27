@@ -20,7 +20,7 @@ report teaches an operator to click "always allow" on whatever is in front of
 them, which is how the genuinely consequential calls stop being read.
 
 So membership here is **derived, not enumerated**: a platform tool is exempt if
-``infer_tool_type`` classifies it ``read``. Deriving is what keeps the list
+it declares ``Effects.READ``. Deriving is what keeps the list
 honest across releases — a tool added next quarter arrives already classified,
 and a hand-maintained list of names would be wrong the day it is written.
 
@@ -222,7 +222,7 @@ def _derive_platform_read_tools() -> tuple[dict[str, frozenset[str]], bool]:
     # the same way, for the same reason).
     from app.api.v1.integration_catalog import build_dummy_token
     from app.services.integration_tools import PROVIDER_TOOLS
-    from app.services.tool_classification import infer_tool_type
+    from app.services.tool_classification import effects_of
     from app.tools.base import CallableToolExecutor
 
     derived: dict[str, frozenset[str]] = {}
@@ -252,7 +252,7 @@ def _derive_platform_read_tools() -> tuple[dict[str, frozenset[str]], bool]:
             complete = False
             continue
         derived[provider] = frozenset(
-            d.name for d in definitions if d.name and d.name not in HAND_GATED and infer_tool_type(d.name) == "read"
+            d.name for d in definitions if d.name and d.name not in HAND_GATED and effects_of(d).access == "read"
         )
     return derived, complete
 

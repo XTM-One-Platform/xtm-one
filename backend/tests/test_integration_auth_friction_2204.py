@@ -64,7 +64,9 @@ async def test_an_error_that_is_not_an_auth_failure_is_not_marked() -> None:
 
 def test_the_loop_files_a_recorded_auth_failure_disposed_and_the_rest_as_a_tool_error(monkeypatch) -> None:
     recorded: list[tuple[str, str]] = []
-    monkeypatch.setattr(frictions, "note_tool_error", lambda tool, content, _kind=None: recorded.append(("tool_error", tool)))
+    monkeypatch.setattr(
+        frictions, "note_tool_error", lambda tool, content, _kind=None: recorded.append(("tool_error", tool))
+    )
     monkeypatch.setattr(
         frictions,
         "note_expected_error",

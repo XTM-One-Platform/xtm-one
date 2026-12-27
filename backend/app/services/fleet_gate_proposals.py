@@ -21,8 +21,7 @@ platform proposes: one per bound integration and impact class, naming the
 write tools of that integration the fleet's members can call. A manager accepts
 them and they become the catalog (``PUT /fleets/{id}/approval-gates``).
 
-The impact of a tool comes from one table (:func:`tool_impact`), on top of the
-shared read/write classifier (``tool_classification``):
+The impact of a tool is the one its definition declares (``ToolEffects.impact``):
 
 * a read is never gated (``None``);
 * a draft or an internal mark (a label, a flag, a pin) is ``low``;
@@ -31,7 +30,8 @@ shared read/write classifier (``tool_classification``):
   is ``destructive``;
 * every other write (a ticket, a chat or channel message, a pull request, a
   post, a simulation launched, a rule deployed) is ``high``, as
-  ``fleet_autonomy.GATE_IMPACTS`` defines it.
+  ``fleet_autonomy.GATE_IMPACTS`` defines it, and so is a tool that declares
+  nothing.
 
 A proposal carries the integration it writes to (``provider``) and a plain
 action sentence per impact class (:data:`IMPACT_ACTIONS`); the tool names are
@@ -52,39 +52,7 @@ from typing import Any
 
 from app.services.fleet_autonomy import GATE_IMPACTS
 from app.services.fleet_docs import DOC_MODULES, GATES_MAX
-from app.services.tool_classification import infer_tool_type
-
-#: Tokens of a tool name that make a write ``destructive``: gone for good,
-#: acting on production assets, paying or signing.
-DESTRUCTIVE_TOKENS: frozenset[str] = frozenset(
-    {
-        "ban",
-        "charge",
-        "contain",
-        "delete",
-        "destroy",
-        "isolate",
-        "kick",
-        "kill",
-        "pay",
-        "purge",
-        "quarantine",
-        "reboot",
-        "refund",
-        "revoke",
-        "sign",
-        "terminate",
-        "transfer",
-        "trash",
-        "wipe",
-    }
-)
-
-#: A send verb: ``destructive`` only with one of :data:`PERSON_SEND_OBJECTS`
-#: (an email or a signature request goes out in a person's name and cannot be
-#: taken back); a chat, channel or thread message is ``high``.
-SEND_TOKENS: frozenset[str] = frozenset({"forward", "reply", "respond", "send"})
-PERSON_SEND_OBJECTS: frozenset[str] = frozenset({"draft", "email", "emails", "envelope", "gmail", "mail", "signature"})
+from app.tools.effects import ToolEffects
 
 #: The plain action of a proposal per impact class, ``{provider}`` the
 #: integration's name. The page shows the same sentences from its catalogs.
@@ -94,61 +62,11 @@ IMPACT_ACTIONS: dict[str, str] = {
     "low": "Mark, label or draft in {provider}",
 }
 
-#: Tokens of a tool name that make a write ``low``: a draft or an internal mark
-#: (a label, a flag, a pin, a reaction).
-LOW_TOKENS: frozenset[str] = frozenset(
-    {
-        "draft",
-        "flag",
-        "label",
-        "like",
-        "mark",
-        "pin",
-        "react",
-        "reaction",
-        "reactions",
-        "star",
-        "tag",
-        "unflag",
-        "unpin",
-        "unstar",
-    }
-)
-
-#: Leading verbs that only read, which the shared classifier leaves to its
-#: fail-safe ``write`` default (``compare_github_commits``). Local to the
-#: proposals: the shared classifier also decides which calls skip approval
-#: deployment-wide, and is not widened here.
-PROPOSAL_READ_VERBS: frozenset[str] = frozenset({"compare", "diff"})
-
 #: The tools one gate names at most (``fleet_docs.DocGateTool``, ``DocGate.tools``).
 #: One gate per integration and impact class: a split into identical numbered
 #: rows told the reader nothing (UX round 2 B1 on #10034).
 GATE_TOOLS_MAX = 200
 _ACTION_MAX = 200
-
-
-def tool_impact(tool_name: str) -> str | None:
-    """The impact class of a call of *tool_name*; ``None`` for a read (never gated).
-
-    A draft is internal until it is sent: creating, changing or deleting one
-    is ``low``; sending it (``send_microsoft_draft``) is ``destructive``
-    (UX round 2 B2 on #10034). Otherwise the destructive tokens win over the
-    low ones.
-    """
-    parts = tool_name.lower().split("_")
-    if infer_tool_type(tool_name) == "read" or parts[0] in PROPOSAL_READ_VERBS:
-        return None
-    tokens = set(parts)
-    if "draft" in tokens and not tokens & {"send", "forward"}:
-        return "low"
-    if tokens & DESTRUCTIVE_TOKENS:
-        return "destructive"
-    if tokens & SEND_TOKENS:
-        return "destructive" if tokens & PERSON_SEND_OBJECTS else "high"
-    if tokens & LOW_TOKENS:
-        return "low"
-    return "high"
 
 
 def _provider_module(provider: str) -> str:
@@ -189,7 +107,7 @@ class _Group:
 
 def propose_gates(
     agents: Iterable[Any],
-    tools_by_provider: Mapping[str, Iterable[str]],
+    tools_by_provider: Mapping[str, Mapping[str, ToolEffects]],
     provider_labels: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """The gates proposed for a fleet whose home members are *agents*, each a ``DocGate`` dict.
@@ -205,8 +123,8 @@ def propose_gates(
     grouped: dict[_Group, set[str]] = {}
     for agent in agents:
         for provider in _writable_providers(agent):
-            for tool in tools_by_provider.get(provider) or ():
-                impact = tool_impact(tool)
+            for tool, effects in (tools_by_provider.get(provider) or {}).items():
+                impact = effects.impact
                 if impact is None or not _allowed(agent, provider, tool):
                     continue
                 grouped.setdefault(_Group(provider, impact), set()).add(tool)
@@ -268,7 +186,7 @@ class FleetConfiguration:
 
     agents: list[Any]
     assignments: list[Any]
-    tools_by_provider: dict[str, list[str]]
+    tools_by_provider: dict[str, Mapping[str, ToolEffects]]
     labels: dict[str, str]
 
     def proposals(self) -> list[dict[str, Any]]:
@@ -279,11 +197,12 @@ async def fleet_configuration(db: Any, fleet_id: Any) -> FleetConfiguration:
     """Read the home members of *fleet_id*, their automations and the tools of their integrations; no model call."""
     from sqlalchemy import select
 
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.models.agent import Agent
     from app.models.assignment import Assignment
     from app.models.fleet import FLEET_ROLE_MEMBER
     from app.services.fleets import fleet_members
+    from app.services.hitl_whitelist_derived import provider_tool_effects
 
     rows = await fleet_members(db, fleet_id)
     ids = [r.agent_id for r in rows if r.agent_id is not None and r.role == FLEET_ROLE_MEMBER]
@@ -296,7 +215,8 @@ async def fleet_configuration(db: Any, fleet_id: Any) -> FleetConfiguration:
     for agent in agents:
         providers |= {str(p) for p in (agent.integration_bindings or {})}
         providers |= {str(p) for p in (agent.integration_template_bindings or []) if p}
-    tools_by_provider = {p: [t.name for t in (build_tools_for_provider(p) or []) if t.name] for p in sorted(providers)}
+    known = provider_tool_effects()
+    tools_by_provider = {p: known.get(p, {}) for p in sorted(providers)}
     labels = {
         str(k): str(v.get("name") or k)
         for k, v in PROVIDER_CATALOG.items()
@@ -353,9 +273,10 @@ async def fleets_gated_action_counts(db: Any, fleets: Iterable[Any]) -> dict[Any
     """
     from sqlalchemy import select
 
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_tools_for_provider
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
+    from app.services.hitl_whitelist_derived import provider_tool_effects
     from app.services.fleet_autonomy import effective_gates
 
     fleets = list(fleets)
@@ -382,7 +303,8 @@ async def fleets_gated_action_counts(db: Any, fleets: Iterable[Any]) -> dict[Any
         for fleet_id, agent_id in rows:
             if agent_id in agents:
                 agents_by_fleet.setdefault(fleet_id, []).append(agents[agent_id])
-    tools_by_provider: dict[str, list[str]] = {}
+    known = provider_tool_effects()
+    tools_by_provider: dict[str, Mapping[str, ToolEffects]] = {}
     labels: dict[str, str] = {}
     counts: dict[Any, int] = {}
     for fleet in fleets:
@@ -392,9 +314,7 @@ async def fleets_gated_action_counts(db: Any, fleets: Iterable[Any]) -> dict[Any
             for agent in members:
                 for provider in _writable_providers(agent):
                     if provider not in tools_by_provider:
-                        tools_by_provider[provider] = [
-                            t.name for t in (build_tools_for_provider(provider) or []) if t.name
-                        ]
+                        tools_by_provider[provider] = known.get(provider, {})
                         entry = PROVIDER_CATALOG.get(provider)
                         labels[provider] = str(entry.get("name") or provider) if isinstance(entry, dict) else provider
             computed = propose_gates(members, tools_by_provider, labels)

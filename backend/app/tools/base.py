@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from app.core.failures import FailureKind, kind_of
+from app.tools.effects import ToolEffects
 
 if TYPE_CHECKING:
     from app.llm.base import FileRef
@@ -1270,6 +1271,12 @@ class ToolDefinition:
             of a resumed turn is the rollout's victim, never its cause: the
             in-flight poison guard lets its repeat run
             (:func:`app.services.turn_checkpoint.in_flight_poison`).
+        effects: What a call does (:mod:`app.tools.effects`), stated by the
+            module that defines the tool: whether a person is asked first, what
+            the loop does with a repeat, the MCP annotations and the approval
+            gate all read it. ``None``: nothing is stated, so the tool asks and
+            counts as one that may destroy, unless a tool server or a custom
+            tool named it as a read (``services/tool_classification.py``).
         read_only: The tool never changes anything, whatever its arguments
             (a compare of two refs, a read of a file): what the name
             classifier (``services/tool_classification.py``) cannot always
@@ -1373,6 +1380,7 @@ class ToolDefinition:
     always_ask: bool = False
     replay_safe: bool = False
     cut_safe: bool = False
+    effects: ToolEffects | None = None
     read_only: bool = False
     writes: bool = False
     read_only_call: Callable[[Mapping[str, Any]], bool] | None = field(default=None, compare=False, repr=False)
@@ -2756,20 +2764,19 @@ class WorksetIngestor(Protocol):
 
 
 def offers_workset_ingest(definition: ToolDefinition) -> bool:
-    """Whether *definition* is offered ``to_workset``: a tool that is not a write by its name.
+    """Whether *definition* is offered ``to_workset``: a tool not said to change anything.
 
-    The positive evidence of the shared classifier only, as the loop breaker
-    reads it (``_is_named_write``): an MCP ``cases`` or ``narratives`` is a
-    candidate although its unknown verb is a write to the fail-safe fallback,
-    while ``create_*``, ``send_*`` or ``get_or_create_*`` never is. The
+    What its effects state, as the loop breaker reads them
+    (``ToolEffects.changes``): an MCP ``cases`` or ``narratives`` is a candidate
+    although it asks like a write, since nothing says it changes state, while
+    ``create_*``, ``send_*`` or ``get_or_create_*`` never is. The
     workset's own tools are left out: their results already are the workset.
     """
-    from app.services.tool_classification import classify_tool_name
+    from app.services.tool_classification import effects_of
 
     if definition.name.lower().startswith("workset_"):
         return False
-    kind, decided_by = classify_tool_name(definition.name)
-    return kind == "read" or decided_by == "default"
+    return not effects_of(definition).changes
 
 
 def with_workset_ingest(definition: ToolDefinition) -> ToolDefinition:

@@ -9,18 +9,13 @@ calls need the user's confirmation, and a catalog review checks them: the Claude
 Connectors Directory refuses a tool that has no title or carries the wrong
 read-only / destructive hint.
 
-The annotations are READ from the tool name, deterministically, through the
-platform's one read/write classifier (``services/tool_classification.py``,
-which the integration catalog's "Read" badge and the agent loop's dedup cache
-and loop breaker read too), plus two token sets that tell an additive write
-(``create_*``, ``add_*``) from one that changes or removes what exists
-(``update_*``, ``delete_*``, ``manage_*``). A read the classifier found on a
-word of the name rather than its verb never outweighs a destructive token: a
-wrong ``readOnlyHint: true`` is the unsafe direction, since clients skip the
-confirmation of a read-only tool. They are hints, as the specification says:
-the tool's own permission gates are what enforce anything. A name these rules cannot read keeps the specification's
+The annotations are the effects the tool declares (``ToolDefinition.effects``,
+read through ``services/tool_classification.py``, as the integration catalog's
+"Read" badge and the agent loop's dedup cache and loop breaker read them). They
+are hints, as the specification says: the tool's own permission gates are what
+enforce anything. A tool that declares nothing keeps the specification's
 defaults - not read-only, destructive - and ``tests/test_mcp_tool_metadata.py``
-fails on such a name on any MCP surface until it is read here.
+fails on such a tool on any MCP surface.
 
 An agent exposed as a tool is a run of the agentic loop, which can do whatever
 the agent's tools do: it is never read-only, may be destructive, and reaches an
@@ -29,11 +24,13 @@ open world.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from typing import Any
 
-from app.services.tool_classification import classify_tool_name
+from app.services.tool_classification import effects_of
 from app.tools.base import ToolDefinition, fit_descriptions_to_surface
+from app.tools.effects import ToolEffects
 
 #: The longest tool name the hosted clients accept: Claude's tool names match
 #: ``^[a-zA-Z0-9_-]{1,64}$``, and the Claude Connectors Directory applies the
@@ -49,130 +46,6 @@ _SLUG_DIGEST_LENGTH = 16
 #: ever BE another agent's shortened name.
 _SHORTENED_MARKER = "X"
 
-#: Names the shared classifier cannot read (no verb it knows) that are reads.
-#: Kept here rather than in the classifier: adding ``inspect`` or ``load`` to
-#: its read verbs would also put every such tool of every integration in the
-#: agent loop's dedup cache.
-_READ_ONLY_NAMES = frozenset(
-    {
-        # Compares two evaluation runs of the health suite, reading both.
-        "compare_health_runs",
-        "inspect_agent_traces",
-        "inspect_my_traces",
-        "load_skill",
-    }
-)
-
-#: Tools whose call starts an agent run, which can do whatever the agent's
-#: tools do: annotated as an agent tool is (destructive, open world), whatever
-#: their verb says.
-_AGENT_RUN_NAMES = frozenset({"trigger_assignment", "run_agent_once"})
-
-#: A write naming one of these anywhere changes or removes what already exists.
-_DESTRUCTIVE_TOKENS = frozenset(
-    {
-        "activate",
-        "archive",
-        # ``bind_agent_to_intent`` upserts: it changes the priority or lock of a binding that exists.
-        "bind",
-        "cancel",
-        "change",
-        "clear",
-        "close",
-        "configure",
-        "deactivate",
-        # A ``decide_*`` tool settles a pending item (an approval, a review).
-        "decide",
-        # ``dedupe_opencrq_supporting_assets`` folds duplicate assets into one, for good (#5202).
-        "dedupe",
-        "delete",
-        "detach",
-        "disable",
-        "edit",
-        "kill",
-        "lock",
-        "manage",
-        "merge",
-        "modify",
-        "move",
-        "overwrite",
-        "patch",
-        "purge",
-        "remove",
-        "rename",
-        "replace",
-        "reset",
-        # ``resync_knowledge_base`` re-reads a source; with ``full`` it purges its documents first.
-        "resync",
-        "restore",
-        "retire",
-        "revoke",
-        "rollback",
-        "set",
-        "stop",
-        "terminate",
-        "toggle",
-        "transfer",
-        "trash",
-        "unassign",
-        "unbind",
-        "unlink",
-        "unlock",
-        "unpublish",
-        "update",
-        "wipe",
-    }
-)
-
-#: A write OPENING with one of these (and naming no destructive token) only
-#: adds: a new object, a label, a run.
-_ADDITIVE_VERBS = frozenset(
-    {
-        "add",
-        "append",
-        "attach",
-        # Builds a new dataset (``build_dataset_from_traces``) from runs it reads.
-        "build",
-        "clone",
-        "copy",
-        "create",
-        "duplicate",
-        "generate",
-        "import",
-        "invite",
-        "launch",
-        "link",
-        "post",
-        "promote",
-        # Files a new proposal (``propose_improvement``): changes nothing that exists.
-        "propose",
-        "publish",
-        # Queues a new health cycle (``request_health_cycle``).
-        "request",
-        # Starts one fresh run of a lost run (``rerun_lost_run``, #6042): adds a run, changes none.
-        "rerun",
-        "run",
-        "schedule",
-        "send",
-        "start",
-        "store",
-        "submit",
-        "tag",
-        # Runs a connection test and records its result (``test_integration``, #3946).
-        "test",
-        "trigger",
-        "upload",
-        # Arms a new watch (``watch_platform_event``): adds one, changes nothing.
-        "watch",
-    }
-)
-
-#: A write opening with one of these leaves the same end state when repeated.
-#: Deliberately short: ``update_*``, ``set_*`` or ``manage_*`` may well be
-#: idempotent, but ``idempotentHint`` stays ``False`` for them - the
-#: conservative answer, not a claim that repeating them differs.
-_IDEMPOTENT_VERBS = frozenset({"delete", "detach", "remove", "revoke", "unassign", "unbind", "unlink"})
-
 #: How a word of a tool name is written in its title.
 _TITLE_WORDS = {
     "api": "API",
@@ -187,9 +60,6 @@ _TITLE_WORDS = {
     "mcp": "MCP",
     "mitre": "MITRE",
     "nlq": "NLQ",
-    "openaev": "OpenAEV",
-    "opencrq": "OpenCRQ",
-    "opencti": "OpenCTI",
     "stix": "STIX",
     "tef": "TEF",
     "url": "URL",
@@ -197,63 +67,42 @@ _TITLE_WORDS = {
 }
 
 
+@functools.cache
+def _product_names() -> dict[str, str]:
+    """How the Suite products are written, from the integration catalog."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.services.hitl_whitelist_platform import PLATFORM_PROVIDERS
+
+    return {key: str(PROVIDER_CATALOG[key]["name"]) for key in PLATFORM_PROVIDERS if key in PROVIDER_CATALOG}
+
+
 def tool_title(name: str) -> str:
     """The human title of a tool, read from its snake_case name."""
     words = [word for word in name.split("_") if word]
     if not words:
         return name
-    titled = [_TITLE_WORDS.get(word.lower(), word) for word in words]
+    products = _product_names()
+    titled = [_TITLE_WORDS.get(word.lower()) or products.get(word.lower()) or word for word in words]
     first = titled[0]
     if first == words[0]:
         titled[0] = first[:1].upper() + first[1:]
     return " ".join(titled)
 
 
-def _read_name(name: str) -> tuple[bool, bool, bool]:
-    """``(read_only, destructive, by_name)`` for a tool *name*.
-
-    ``by_name`` is ``False`` when the rules found nothing in the name and the
-    answer is the specification's default (not read-only, destructive).
-    """
-    lowered = name.lower()
-    if lowered in _READ_ONLY_NAMES:
-        return True, False, True
-    if lowered in _AGENT_RUN_NAMES:
-        return False, True, True
-    tool_type, classified_by = classify_tool_name(lowered)
-    tokens = lowered.split("_")
-    destructive = any(token in _DESTRUCTIVE_TOKENS for token in tokens)
-    # A read found on a word of the name, not its verb (``intune_status``),
-    # does not outweigh a destructive token: ``intune_status_purge`` is no read.
-    if tool_type == "read" and not (classified_by == "read_token" and destructive):
-        return True, False, True
-    if destructive:
-        return False, True, True
-    if tokens[0] in _ADDITIVE_VERBS:
-        return False, False, True
-    return False, True, False
-
-
-def annotations_read_from_name(name: str) -> bool:
-    """Whether the annotations of *name* come from its name, not a default."""
-    return _read_name(name)[2]
-
-
-def tool_annotations(name: str, *, title: str | None = None) -> dict[str, Any]:
-    """The MCP ``ToolAnnotations`` of the tool called *name*.
+def tool_annotations(effects: ToolEffects, *, title: str) -> dict[str, Any]:
+    """The MCP ``ToolAnnotations`` of a tool that does *effects*.
 
     ``openWorldHint`` is ``False``: the platform servers and XTM One's own act
     on one platform's data, a closed domain - except a tool that starts an
     agent run, which reaches whatever the agent's tools reach."""
-    read_only, destructive, _by_name = _read_name(name)
     annotations: dict[str, Any] = {
-        "title": title or tool_title(name),
-        "readOnlyHint": read_only,
-        "destructiveHint": destructive,
+        "title": title,
+        "readOnlyHint": effects.only_looks,
+        "destructiveHint": effects.destructive,
     }
-    if not read_only:
-        annotations["idempotentHint"] = name.lower().split("_")[0] in _IDEMPOTENT_VERBS
-    annotations["openWorldHint"] = name.lower() in _AGENT_RUN_NAMES
+    if not effects.only_looks:
+        annotations["idempotentHint"] = effects.idempotent
+    annotations["openWorldHint"] = effects.runs_agent
     return annotations
 
 
@@ -265,7 +114,7 @@ def tool_to_mcp(defn: ToolDefinition) -> dict[str, Any]:
         "title": title,
         "description": defn.description,
         "inputSchema": defn.input_schema or {"type": "object", "properties": {}},
-        "annotations": tool_annotations(defn.name, title=title),
+        "annotations": tool_annotations(effects_of(defn), title=title),
     }
 
 

@@ -94,21 +94,21 @@ def known_tools() -> dict[str, KnownTool]:
 
 def classes_of(tool: KnownTool) -> tuple[str, ...]:
     """What each consumer answers for *tool*, in the order of :data:`COLUMNS`."""
-    from app.services.fleet_gate_proposals import tool_impact
     from app.services.mcp_tool_metadata import tool_to_mcp
-    from app.services.tool_classification import definition_tool_type, infer_tool_type
+    from app.services.tool_classification import definition_tool_type, effects_of
     from app.tools.agent_loop import _is_named_write
 
     name = tool.definition.name
+    effects = effects_of(tool.definition)
     told = tool_to_mcp(tool.definition)
     hints = [key.removesuffix("Hint") for key, value in told["annotations"].items() if value is True]
     return (
         tool.source,
-        infer_tool_type(name),
+        effects.access,
         definition_tool_type(tool.definition),
-        "named" if _is_named_write(name) else "-",
+        "named" if _is_named_write(name, effects) else "-",
         "workset" if offers_workset_ingest(tool.definition) else "-",
-        (tool_impact(name) or "never") if tool.source == "integration" else "-",
+        (effects.impact or "never") if tool.source == "integration" else "-",
         "+".join(hints) or "-",
         told["title"],
     )

@@ -31,7 +31,8 @@ from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Literal
 
 from app.core.utils import safe_uuid
-from app.services.tool_classification import infer_tool_type
+from app.services.tool_classification import effects_of
+from app.services.tool_effects_index import known_tool_type
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 ToolAccess = Literal["read", "write"]
@@ -46,7 +47,7 @@ def integration_tool_access(tool_name: str) -> ToolAccess:
     The shared classifier, so the access ``list_integration_tools`` reports is
     exactly the one the runtime enforces. An unknown verb is a ``write``.
     """
-    return "read" if infer_tool_type(tool_name) == "read" else "write"
+    return "read" if known_tool_type(tool_name) == "read" else "write"
 
 
 def _binding_ids(bindings: Mapping[str, Any] | None) -> set[str]:
@@ -313,7 +314,7 @@ def withhold_write_tools(
             definition.name: read_only_refusal(definition.name, integration_label)
             for definition in defs
             if definition.writes
-            or (not definition.read_only and integration_tool_access(definition.base_name or definition.name) != "read")
+            or (not definition.read_only and effects_of(definition).access != "read")
         },
         reason=read_only_withheld_reason(integration_label),
     )

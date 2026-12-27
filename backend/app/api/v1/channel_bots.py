@@ -50,7 +50,7 @@ from app.models.channel_bot import ChannelBot
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.branding import get_cached_branding
-from app.services.tool_classification import infer_tool_type
+from app.services.tool_classification import effects_of
 from app.services.vault import VaultPrincipal, reveal_field, reveal_json_field
 from app.services.vault.store import principal_from
 
@@ -363,7 +363,7 @@ def _build_catalog_tools() -> dict[str, list[ProviderTool]]:
                 ProviderTool(
                     name=d.name,
                     description=d.description,
-                    tool_type=infer_tool_type(d.name),
+                    tool_type=effects_of(d).access,
                 )
                 for d in defs
             ]
