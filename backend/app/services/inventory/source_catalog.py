@@ -13,6 +13,36 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Literal
+
+#: The keys of :data:`INVENTORY_SOURCES`, in its order, as the API publishes them in its request types: a type
+#: is written out, a test holds it equal to the catalog.
+SourceKey = Literal[
+    "openaev",
+    "opencti",
+    "opencrq",
+    "intune",
+    "defender",
+    "tanium",
+    "crowdstrike",
+    "servicenow",
+    "github",
+    "gitlab",
+    "wiz",
+    "aws",
+    "azure",
+    "runzero",
+    "gcp",
+    "tenable",
+    "qualys",
+    "rapid7",
+    "kubernetes",
+    "entra",
+    "okta",
+    "prisma_cloud",
+    "sentinelone",
+    "snyk",
+]
 
 
 @dataclass(frozen=True)
@@ -388,6 +418,12 @@ BARE_REPOSITORY_HOST: str = next(
 def inventory_source(key: str) -> InventorySource | None:
     """The source of *key*, or ``None`` for a hand source, an agent's or an unknown one."""
     return BY_KEY.get((key or "").strip().lower())
+
+
+def takes_filter(key: str, section: str, name: str) -> bool:
+    """Whether the source of *key* declares the filter *name* for *section*."""
+    source = BY_KEY.get(key)
+    return source is not None and name in source.sections.get(section, ())
 
 
 def sources_of_class(*classes: str) -> frozenset[str]:

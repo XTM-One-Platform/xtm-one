@@ -396,35 +396,6 @@
         "opencti": 1
       }
     },
-    "api/v1/organization_profile.py": {
-      "family": "inventory_sources",
-      "literals": {
-        "/opencrq-sync": 1,
-        "OpenCTI": 1,
-        "crowdstrike": 3,
-        "defender": 3,
-        "entra": 3,
-        "github": 3,
-        "gitlab": 3,
-        "intune": 3,
-        "kubernetes": 3,
-        "okta": 3,
-        "openaev": 3,
-        "opencrq": 6,
-        "opencrq_tenant": 1,
-        "opencti": 3,
-        "prisma_cloud": 3,
-        "qualys": 3,
-        "rapid7": 3,
-        "runzero": 3,
-        "sentinelone": 3,
-        "servicenow": 3,
-        "snyk": 3,
-        "tanium": 3,
-        "tenable": 3,
-        "wiz": 3
-      }
-    },
     "api/v1/organizations.py": {
       "family": "suite_products",
       "literals": {
@@ -1587,33 +1558,6 @@
         "whatsapp_bot": 1
       }
     },
-    "services/inventory/asset_links.py": {
-      "family": "inventory_sources",
-      "imports": [
-        "app.integrations.providers.opencrq"
-      ],
-      "literals": {
-        "defender": 1,
-        "https://security.microsoft.com/machines/v2/{id}": 1,
-        "intune": 1,
-        "openaev": 3,
-        "opencrq": 6,
-        "opencrq_tenant": 1,
-        "opencti": 3
-      }
-    },
-    "services/inventory/outbound.py": {
-      "family": "inventory_sources",
-      "imports": [
-        "app.integrations.providers.openaev",
-        "app.integrations.providers.opencrq"
-      ],
-      "literals": {
-        "openaev": 16,
-        "opencrq": 9,
-        "opencti": 5
-      }
-    },
     "services/inventory/platform_import.py": {
       "family": "inventory_sources",
       "imports": [
@@ -1656,44 +1600,6 @@
         "x_opencti_platform": 2,
         "x_opencti_system_category": 3,
         "x_opencti_system_subcategory": 3
-      }
-    },
-    "services/inventory/rows.py": {
-      "family": "inventory_sources",
-      "literals": {
-        "1Password": 2,
-        "1password": 1,
-        "Cortex XDR": 1,
-        "CrowdStrike": 1,
-        "CrowdStrike Falcon": 1,
-        "HarfangLab": 2,
-        "Microsoft": 2,
-        "Qualys": 1,
-        "Rapid7": 1,
-        "SentinelOne": 2,
-        "Tanium": 2,
-        "Tenable": 1,
-        "Zscaler": 1,
-        "cortex xdr": 1,
-        "crowdstrike": 1,
-        "harfanglab": 1,
-        "intune_detected_app": 2,
-        "intune_device": 2,
-        "qualys": 1,
-        "rapid7": 1,
-        "sentinelone": 1,
-        "tanium": 1,
-        "tenable": 1,
-        "zscaler": 1
-      },
-      "phrase_lists": [
-        "SECURITY_PRODUCTS"
-      ]
-    },
-    "services/inventory/sync.py": {
-      "family": "inventory_sources",
-      "literals": {
-        "opencrq": 1
       }
     },
     "services/investigation_pack_builder.py": {
@@ -1896,20 +1802,6 @@
         "opencti": 2
       }
     },
-    "services/organization/profile.py": {
-      "family": "inventory_sources",
-      "literals": {
-        "anthropic": 1,
-        "azure_openai": 1,
-        "google_vertex": 1,
-        "kubernetes": 1,
-        "kubernetes_cluster": 1,
-        "kubernetes_node": 1,
-        "kubernetes_pod": 1,
-        "openai_compatible": 1,
-        "xdr": 1
-      }
-    },
     "services/organization/profile_changes.py": {
       "family": "suite_products",
       "literals": {
@@ -2037,12 +1929,6 @@
         "github_auth_headers": 1,
         "parse_github_skill_url": 1,
         "www.github.com": 1
-      }
-    },
-    "services/software_names.py": {
-      "family": "inventory_sources",
-      "literals": {
-        "microsoft.microsoftedge": 1
       }
     },
     "services/stix_extraction/iocs.py": {

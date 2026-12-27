@@ -9,14 +9,15 @@ catalog that would move a merge, a published enumeration or a sync direction fai
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from app.api.v1 import organization_profile as api
 from app.services.inventory import asset_identity as identity
-from app.services.inventory import asset_owners, asset_store, outbound, query, sources
+from app.services.inventory import asset_owners, asset_store, outbound, query, source_catalog, sources
+from app.services.inventory.connectors import qualys, tenable
 from app.services.organization import profile as org_profile
 
 SOURCES = [
@@ -382,3 +383,25 @@ def test_the_published_route_that_reconciles_the_primary_assets() -> None:
     assert set(route["responses"]) == {"200", "422"}
     asked = schema["components"]["schemas"]["OpenCrqSyncRequest"]["properties"]
     assert set(asked) == {"apply", "tenant_id", "min_criticality"}
+
+
+def test_the_published_source_type_is_the_catalog() -> None:
+    assert list(get_args(source_catalog.SourceKey)) == [s.key for s in source_catalog.INVENTORY_SOURCES]
+
+
+@pytest.mark.parametrize(
+    ("os_name", "category", "family"),
+    [
+        ("Microsoft Windows Server 2022 Standard", "host", "Windows"),
+        ("Windows 11 Enterprise", "host", "Windows"),
+        ("Apple macOS 14.5", "host", "macOS"),
+        ("macOS 14.5", "host", "macOS"),
+        ("Google Android 15", "mobile_device", "Android"),
+        ("Cisco IOS 15.2", "generic_asset", "Cisco IOS 15.2"),
+    ],
+)
+def test_a_scanner_names_a_system_behind_its_publisher_or_not(os_name: str, category: str, family: str) -> None:
+    row = tenable.asset_row({"id": "a", "operating_systems": [os_name]})
+    assert (row["category"], row["os_family"], row["os_version"]) == (category, family, os_name)
+    host = qualys.host_row({"id": "1", "os": os_name})
+    assert (host["category"], host["os_family"], host["os_version"]) == (category, family, os_name)

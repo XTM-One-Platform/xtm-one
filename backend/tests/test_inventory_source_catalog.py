@@ -10,14 +10,50 @@ from __future__ import annotations
 
 from app.services.inventory.source_catalog import INVENTORY_SOURCES, inventory_source, sources_of
 
-ASSETS = (
-    "openaev opencti opencrq intune defender tanium crowdstrike servicenow github gitlab wiz aws azure runzero gcp "
-    "tenable qualys rapid7 kubernetes entra okta prisma_cloud sentinelone snyk"
-).split()
-ASSET_GROUPS = (
-    "openaev intune tanium crowdstrike servicenow wiz aws azure gcp tenable qualys rapid7 kubernetes sentinelone "
-    "prisma_cloud runzero"
-).split()
+ASSETS = [
+    "openaev",
+    "opencti",
+    "opencrq",
+    "intune",
+    "defender",
+    "tanium",
+    "crowdstrike",
+    "servicenow",
+    "github",
+    "gitlab",
+    "wiz",
+    "aws",
+    "azure",
+    "runzero",
+    "gcp",
+    "tenable",
+    "qualys",
+    "rapid7",
+    "kubernetes",
+    "entra",
+    "okta",
+    "prisma_cloud",
+    "sentinelone",
+    "snyk",
+]
+ASSET_GROUPS = [
+    "openaev",
+    "intune",
+    "tanium",
+    "crowdstrike",
+    "servicenow",
+    "wiz",
+    "aws",
+    "azure",
+    "gcp",
+    "tenable",
+    "qualys",
+    "rapid7",
+    "kubernetes",
+    "sentinelone",
+    "prisma_cloud",
+    "runzero",
+]
 CLASSES = {
     "mdm": {"intune", "tanium"},
     "edr": {"defender", "crowdstrike", "sentinelone"},
@@ -29,7 +65,22 @@ CLASSES = {
     "": {"openaev", "opencti", "opencrq"},
 }
 WRITES_SOFTWARE = set(
-    "intune defender tanium github gitlab wiz aws azure gcp tenable kubernetes sentinelone runzero snyk".split()
+    [
+        "intune",
+        "defender",
+        "tanium",
+        "github",
+        "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "gcp",
+        "tenable",
+        "kubernetes",
+        "sentinelone",
+        "runzero",
+        "snyk",
+    ]
 )
 CATEGORIES = {
     "host": (

@@ -75,6 +75,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/entra.py",
         "services/inventory/connectors/gcp.py",
         "services/inventory/connectors/intune_groups.py",
+        "services/inventory/connectors/intune_rows.py",
         "services/inventory/connectors/kubernetes.py",
         "services/inventory/connectors/microsoft.py",
         "services/inventory/connectors/okta.py",
@@ -169,7 +170,10 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/health/opencti_checks.py",
         "services/inventory/opencrq_detail_repair.py",
         "services/inventory/opencrq_primary_assets.py",
+        "services/inventory/opencrq_tenant.py",
+        "services/inventory/outbound_openaev.py",
         "services/inventory/outbound_opencrq.py",
+        "services/inventory/outbound_opencrq_primary_assets.py",
         "services/inventory/outbound_opencti.py",
         "services/investigation_opencti.py",
         "services/organization/opencti.py",
@@ -199,6 +203,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "llm/model_limits.py",
         "services/flow_import_n8n_apps.py",
         "services/hitl_whitelist_platform.py",
+        # Microsoft Graph gives a detected application no category: which ones are security products is this table.
+        "services/inventory/security_products.py",
         "services/inventory/source_catalog.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
@@ -388,6 +394,25 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
     # Who publishes an operating system, in the inventory's table of their names.
     "services/inventory/systems.py": frozenset({"google", "microsoft"}),
+    # The taxonomy of an asset (a Kubernetes object, an XDR) and the kinds of AI target OpenAEV publishes
+    # (``Asset.AI_TARGET_PROVIDER``): values an asset stores and the API answers, none of which decides anything.
+    "services/organization/profile.py": frozenset(
+        {
+            "anthropic",
+            "azure_openai",
+            "google_vertex",
+            "kubernetes",
+            "kubernetes_cluster",
+            "kubernetes_node",
+            "kubernetes_pod",
+            "openai_compatible",
+            "xdr",
+        }
+    ),
+    # The package identity Windows gives the legacy in-box browser, whose name the identity does not spell.
+    "services/software_names.py": frozenset({"microsoft.microsoftedge"}),
+    # The published route of the primary asset reconcile.
+    "api/v1/organization_profile.py": frozenset({"/opencrq-sync"}),
     # The claim URIs of the SAML and WS-Federation profile.
     "api/auth_sso.py": frozenset(
         {
