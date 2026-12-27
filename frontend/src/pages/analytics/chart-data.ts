@@ -248,6 +248,15 @@ function figureWidth(chars: number, size: number): number {
   return chars * size * CHAR_EM + LABEL_GAP;
 }
 
+/**
+ * The room a line or area chart keeps either side of its first and last points: half the longest
+ * figure (*longest* characters) at the normal size, so a centred figure over an edge point is not
+ * cut by the drawing box, and never under *floor* px.
+ */
+export function edgePointPadding(longest: number, floor: number): number {
+  return Math.max(floor, Math.ceil(figureWidth(longest, NORMAL_SIZE) / 2));
+}
+
 /** The character count of the longest of *figures* (the formatted values written over the bars). */
 export function longestFigure(figures: Iterable<string>): number {
   let longest = 0;

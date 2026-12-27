@@ -8,7 +8,7 @@ import { EVALUATION_CHART_COLORS } from "@/lib/constants";
 import { formatChartCurrency } from "@/lib/number-format";
 import { formatShortDate } from "@/lib/utils";
 import type { TraceAnalyticsCostOverTimeResponse } from "@/types";
-import { TOTAL_KEY, getStackKeys, longestFigure, pivotCostSeries, stackTotals, valueLabelLayout } from "@/pages/analytics/chart-data";
+import { TOTAL_KEY, edgePointPadding, getStackKeys, longestFigure, pivotCostSeries, stackTotals, valueLabelLayout } from "@/pages/analytics/chart-data";
 import { exactUsd } from "@/pages/analytics/format";
 import { drawValueLabel } from "@/pages/analytics/value-label";
 import { useFormatter } from "@/i18n";
@@ -39,10 +39,14 @@ export default function CostOverTimeChart({
   const modelKeys = getStackKeys(pivoted);
   const rows = stackTotals(pivoted, modelKeys);
   const [plotWidth, setPlotWidth] = useState(0);
+  const longest = longestFigure(rows.map((row) => chartUsd(Number(row[TOTAL_KEY]) || 0)));
+  // The figure over the first and last points stays whole, the longer ones of es and fr included.
+  const inset = edgePointPadding(longest, PLOT_X_PADDING);
+  const padding = { left: inset, right: inset };
   // From the room each point really has and the longest figure: never turned 90 degrees.
   const labels = valueLabelLayout(rows.length, {
-    plotWidth: plotWidth - 2 * PLOT_X_PADDING,
-    longest: longestFigure(rows.map((row) => chartUsd(Number(row[TOTAL_KEY]) || 0))),
+    plotWidth: plotWidth - 2 * inset,
+    longest,
     boxWidth: plotWidth,
   });
   const margin = { top: labels.topMargin, right: 16 + labels.rightMargin, left: 0, bottom: 0 };
@@ -77,7 +81,7 @@ export default function CostOverTimeChart({
             axis={
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={rows} margin={{ ...margin, right: 0 }}>
-                  <XAxis dataKey="date" tick={false} axisLine={false} tickLine={false} height={X_AXIS_HEIGHT} padding={{ left: PLOT_X_PADDING, right: PLOT_X_PADDING }} />
+                  <XAxis dataKey="date" tick={false} axisLine={false} tickLine={false} height={X_AXIS_HEIGHT} padding={padding} />
                   <YAxis tickFormatter={(value) => chartUsd(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_COST_AXIS_WIDTH} />
                   {modelKeys.map((key) => (
                     <Area key={key} dataKey={key} stackId="cost" stroke="transparent" fill="transparent" isAnimationActive={false} activeDot={false} />
@@ -96,7 +100,7 @@ export default function CostOverTimeChart({
                   stroke="var(--border-elevation-subtle)"
                   minTickGap={8}
                   height={X_AXIS_HEIGHT}
-                  padding={{ left: PLOT_X_PADDING, right: PLOT_X_PADDING }}
+                  padding={padding}
                 />
                 {/* Hidden here, drawn pinned beside the scroller: it still sets the domain and the grid. */}
                 <YAxis hide />
