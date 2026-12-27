@@ -170,7 +170,10 @@ async def test_a_created_ticket_answers_its_description(monkeypatch: pytest.Monk
     async def commit() -> None:
         """#6871: the creation is committed before the tracker is called."""
 
-    db: Any = SimpleNamespace(add=added.append, commit=commit)
+    async def get(*_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
+
+    db: Any = SimpleNamespace(add=added.append, commit=commit, get=get)
     adapter: Any = Adapter()
     outcome = await ctem_ticketing.ensure_ticket(
         db, case, adapter, SimpleNamespace(priority_map={}, labels=[]), integration="jira", now=NOW

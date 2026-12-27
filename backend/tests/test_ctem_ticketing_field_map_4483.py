@@ -64,6 +64,9 @@ class FakeSession:
     async def commit(self) -> None:
         """#6871: the creation is committed before the tracker is called."""
 
+    async def get(self, *_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
+
 
 def _jira(
     *, refuse: set[str] | None = None, metadata: bool = True, assignable: bool = True

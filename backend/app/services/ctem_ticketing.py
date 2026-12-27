@@ -2419,6 +2419,23 @@ async def _known_of(db: AsyncSession, case: CtemCase, provider: str, integration
     return {**known, **({"origin": origin} if origin else {})}
 
 
+async def _create_and_relock(
+    db: AsyncSession, case: CtemCase, adapter: TicketingAdapter, draft: TicketDraft
+) -> RemoteTicket:
+    """Open the ticket of a creation just committed, then read *case* again, locked (#6871).
+
+    That commit gave the row lock back: what another write left on the case while the ticketing system answered is
+    read before the answer, a ticket or a refusal, is written on it.
+    """
+    try:
+        remote = await adapter.create(draft)
+    except TicketingError:
+        await case_loop.locked_case(db, case.id)
+        raise
+    await case_loop.locked_case(db, case.id)
+    return remote
+
+
 async def ensure_ticket(
     db: AsyncSession,
     case: CtemCase,
@@ -2442,7 +2459,8 @@ async def ensure_ticket(
     """Give *case* its ticket, once: the managed ticket, else one found by its reference, else a new one.
 
     #6871: the creation is recorded on the case and COMMITTED before the ticketing system is called, so a ticket whose
-    answer is lost is found again, never opened twice. The caller holds no savepoint and no lock it still needs.
+    answer is lost is found again, never opened twice. The caller holds no savepoint and no lock it still needs, the
+    case's own aside: it is taken again once the system answered (:func:`_create_and_relock`).
 
     A refused creation is kept on the case as a pending entry with its error and
     fix (#2888), which the scheduled pass retries; a success replaces it. The new
@@ -2529,7 +2547,7 @@ async def ensure_ticket(
             record(None, attempted_at=unanswered)
             await db.commit()
             sent = True
-            remote = await adapter.create(draft)
+            remote = await _create_and_relock(db, case, adapter, draft)
             outcome.created = True
     except TicketingError as exc:
         outcome.error = str(exc)
@@ -2747,7 +2765,7 @@ async def _open_again(
     _stamp_sync(case, ticket, reopen_asked_at=asked or now.isoformat())
     await db.commit()
     try:
-        return await adapter.create(draft)
+        return await _create_and_relock(db, case, adapter, draft)
     except TicketingError as exc:
         if exc.refused:
             _stamp_sync(case, managed_ticket(case, target) or ticket, reopen_asked_at="")

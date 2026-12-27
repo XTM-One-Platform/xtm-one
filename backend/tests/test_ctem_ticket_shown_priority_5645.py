@@ -181,6 +181,9 @@ async def test_ensure_ticket_notes_a_priority_not_sent(monkeypatch: pytest.Monke
         async def commit(self) -> None:
             return None
 
+        async def get(self, *_args: Any, **_options: Any) -> None:
+            """#6871: the case is read again once the tracker answered."""
+
     db: Any = _Db()
     outcome = await tk.ensure_ticket(db, _case(), adapter, TicketingSync(), integration="jira", now=NOW)
     assert outcome.created and recorded == ["ITS-9"]

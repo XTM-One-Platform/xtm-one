@@ -107,6 +107,9 @@ class Session:
     async def commit(self) -> None:
         """#6871: the creation is committed before the tracker is called."""
 
+    async def get(self, *_args: Any, **_options: Any) -> None:
+        """#6871: the case is read again once the tracker answered."""
+
     async def execute(self, statement: Any) -> Any:
         rows = [c for c in self.cases if c.state in OPEN_STATES and "ITS-1" in str(c.tickets)]
         return type("R", (), {"scalars": lambda self: type("S", (), {"all": lambda s: list(rows)})()})()
