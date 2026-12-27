@@ -728,8 +728,9 @@ refresh).
 The #11543 categories ride the same registry: `assets_exposure` and
 `enterprise_knowledge` are list fields (generated), `prioritization_policy`
 is the one object field declared in `_OBJECT_CATEGORIES` and read as one
-row per rule set away from its default, per exclusion and per accepted risk
-(`policy_rows`, the count `exposure_counts` gives). An agent writes a rule
+row per rule set away from its default and per exclusion
+(`policy_rows`, the count `exposure_counts` gives). Accepted risks are no
+setting: their ledger is [ctem-accepted-risks.md](ctem-accepted-risks.md). An agent writes a rule
 the way it reads it, one dotted path per rule: `update_ctem_cases_settings`
 of the ctem tile (administrator; `update_organization` refuses a rule and names
 it, #5222) takes every scalar
@@ -737,7 +738,7 @@ rule of `POLICY_SETTABLE_PATHS` (`services/organization/profile.py`: the scope
 threshold, `cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`,
 `require_risk_scenario`, `sla_hours`, the PIR minimum scores and
-`identity_criticality`; #2129); the exclusions and accepted risks stay with
+`identity_criticality`; #2129); the exclusions stay with
 Settings > Organization. Every option an agent writes on a CTEM gate card
 (an ask keyed `ctem:...`, `work_item._complete_case_ask`) is its own call,
 guided by its persona: reject and clean up, skip the validation, a ticket
