@@ -13,6 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -196,7 +197,7 @@ async def test_open_from_signal_parks_the_service_side_fix_to_validate() -> None
 
 
 def test_issues_without_assets_list_the_assets_running_the_product() -> None:
-    issues = [
+    issues: list[dict[str, Any]] = [
         {"cve": "CVE-2019-1", "assets": [], "open": True},
         {"cve": "CVE-2019-2", "assets": ["mac-07"], "open": True},
         {"restricted": True},
@@ -206,8 +207,10 @@ def test_issues_without_assets_list_the_assets_running_the_product() -> None:
     assert len(issues[0]["assets"]) == 24 and issues[0]["assets_from"] == versions.ASSETS_FROM_INVENTORY
     assert issues[1]["assets"] == ["mac-07"] and "assets_from" not in issues[1]
     assert "assets" not in issues[2]
-    answer = versions.affected_assets(issues)
-    assert answer["asset_count"] == 24
+    # #6724: the filled list adds no device to a case that names one; alone, it is what the case is about.
+    named = versions.affected_assets(issues)
+    assert (named["asset_count"], [(a["name"], a["issue_count"]) for a in named["assets"]]) == (1, [("mac-07", 1)])
+    assert versions.affected_assets(issues[:1])["asset_count"] == 24
 
 
 def test_no_running_asset_leaves_the_issues_as_they_are() -> None:

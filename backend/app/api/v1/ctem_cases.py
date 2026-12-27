@@ -1744,14 +1744,8 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
     """The inventory reads of the case, on a session of their own."""
     async with view_of.timed("details-inventory"), detail_session() as db:
         # #2047: an upgrade case issue whose source names no host lists the assets running the product.
-        issues = rendered.get("issues") or []
-        if any(not i.get("restricted") and not i.get("assets") for i in issues):
-            # Copies, so a cached view is never changed in place.
-            issues = [dict(i) for i in issues]
-            async with view_of.timed("inventory-names"):
-                names = await case_versions.running_asset_names(db, case)
-            if case_versions.attribute_assets(issues, names):
-                rendered["issues"] = issues
+        async with view_of.timed("inventory-names"):
+            rendered["issues"] = await case_versions.with_running_assets(db, case, rendered.get("issues") or [])
         # #6303: the inventory answer the list reads share (per case version, one read in flight per worker,
         # its own session), never a second read of the same inventory on this request's connection. It runs
         # while this connection reads the affected assets, which need nothing of its answer.

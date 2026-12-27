@@ -1006,7 +1006,15 @@ case: `ctem_case_loop.open_from_signal` parks it `to_validate` with outcome
 **Assets per issue (#2047).** On the case page, an upgrade case issue whose
 source names no host (an OpenCTI CVE on a product) lists the assets the
 inventory shows running the product (`ctem_case_versions.attribute_assets`,
-`assets_from: inventory`), so the issue lists agree with the case's asset count.
+`assets_from: inventory`).
+A filled list says where the product runs, not what the case is about (#6724):
+once a visible issue names a device itself, `affected_assets` reads those issues
+alone, so a filled one adds no device to the case and raises no `issue_count`,
+`total`, `state_counts`, `to_act_on` or closing line. When no visible issue
+names a device, the filled lists are the devices of the case (#2225). The page
+and `agent_read` build their table from the same filled issues
+(`with_running_assets`); the issues `get_ctem_case` serves are not filled. A
+restricted issue is never filled and never read, so nothing is said of it.
 
 **Read at opening, before the threat package.** The same check runs when
 `ctem_case_loop.open_from_signal` creates an upgrade case (no validation plan,
@@ -1553,7 +1561,9 @@ then the existing AI assessment and facts grid unchanged.
   case's issues, not on its ticket and not covered by a risk accepted on it. `affected_count`, `state_counts` and
   `closing.counts` are the case's alone; `open_at_source` counts both groups, since it says what contradicts a closed
   case. A case whose members name no device is about its rows (`_mark_case_rows`: the hosts its validations ran on,
-  else the devices its findings sit on, else the ones the inventory adds), never 0 above a filled table. There alone
+  else the devices its findings sit on, else the ones the inventory adds), never 0 above a filled table. On an upgrade
+  case it is about every device running the product, on the page and in `get_ctem_case` alike ("Assets per issue (#2047)"); once
+  one issue names a device, those are only listed on the rows of the issues that name none. There alone
   `asset_count` can differ from `total`: with source `inventory` it counts every device running the product, the ones
   on the fix included, as `running_versions` does (#2225). An owner
   reason says "N of M devices of the case": the fixed ones count, so they are not called affected; a reason stored
@@ -2229,7 +2239,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   name matches included) into `inferred_assets`, resolved in the same lookups;
   `fold` carries them only into an otherwise empty table, each row `inferred`
   and `no_data` ("matched by name by the scope gate, not confirmed by an
-  owner") until a source reads it, counted in `inferred_count`.
+  owner") until a source reads it, counted in `inferred_count`. A host only an
+  evidence request names (`decision`) is no row of the table and does not stop
+  that read, on the page as in `get_ctem_case` (#6724).
   `with_head_counts` then serves an unknown `asset_count` as the table's total
   with `asset_count_source` `gate_inferred`.
 - A case no version closes (#6581, `ctem_case_check_evidence`): on the

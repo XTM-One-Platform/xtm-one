@@ -2774,8 +2774,12 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     are the facts of the issue's CVE folded across every visible source: an
     asset named by an OpenAEV finding of a CVE that OpenCTI marks known
     exploited reads KEV yes (UX r1 B3 on #1324).
+
+    #6724: a list filled from the inventory (:func:`attribute_assets`) says where the product runs, not what the case
+    is about: once an issue names a device itself, the filled lists add no row and raise no count.
     """
     visible = [issue for issue in issues if not issue.get("restricted")]
+    naming = [i for i in visible if i.get("assets") and i.get("assets_from") != ASSETS_FROM_INVENTORY]
     cve_kev: dict[str, bool] = {}
     cve_cvss: dict[str, float] = {}
     #: #4442: the CVSS version of the score kept per CVE, when the issue giving it names one.
@@ -2790,7 +2794,7 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             cve_cvss[cve] = float(cvss)
             cve_version[cve] = issue.get("cvss_version") or None
     rows: dict[str, dict[str, Any]] = {}
-    for issue in visible:
+    for issue in naming or visible:
         cve = str(issue.get("cve") or "").strip().upper()
         kev = bool(issue.get("kev")) or cve_kev.get(cve, False)
         cvss = cve_cvss.get(cve, issue.get("cvss")) if cve else issue.get("cvss")
@@ -2972,6 +2976,18 @@ async def running_asset_names(db: AsyncSession, case: Any) -> list[str]:
     names = [name for name, row in rows if row_matches(label, row)]
     names += [str(a.get("name") or "") for a in os_assets]
     return sorted(dict.fromkeys(n for n in names if n), key=_key)
+
+
+async def with_running_assets(db: AsyncSession, case: Any, issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*issues* with :func:`attribute_assets` applied on copies (a cached view is never changed in place).
+
+    #6724: the case page and the agents' case read both build their asset table from this answer.
+    """
+    if not any(not i.get("restricted") and not i.get("assets") for i in issues):
+        return issues
+    filled = [dict(i) for i in issues]
+    attribute_assets(filled, await running_asset_names(db, case))
+    return filled
 
 
 async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
