@@ -20175,7 +20175,7 @@
   "Apply a change on production through an integration": "インテグレーション経由で本番環境に変更を適用",
   "Accept a residual risk beyond the policy cap": "ポリシー上限を超える残存リスクを受容",
   "Close a case without a passing re-test": "再テストの合格なしでケースをクローズ",
-  "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.": "自動実行時は、OpenAEV のシナリオとアトミックテストが人の承認なしで作成・開始されます。",
+  "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.": "自動実行時は、OpenAEV のシナリオとアトミックテスト、および他の検証プラットフォームでのテストが人の承認なしで開始されます。",
   "When it runs alone, the fleet requests the coverage without an analyst's review.": "自動実行時は、フリートがアナリストのレビューなしでカバレッジを要求します。",
   "When it runs alone, the recommended option is applied and logged as decided by policy.": "自動実行時は、推奨オプションが適用され、ポリシーによる決定として記録されます。",
   "When it runs alone, the fleet applies a change on production through an integration.": "自動実行時は、フリートがインテグレーション経由で本番環境に変更を適用します。",
