@@ -49,6 +49,7 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.file_delivery import PersistFileFn
 from app.integrations.http import safe_request
+from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import GTI_API, GTI_ASM_API, GTI_DTM_API, build_gti_headers
@@ -62,6 +63,9 @@ from .threat_profiles import register as register_threat_profiles
 from .threats import register as register_threats
 
 logger = logging.getLogger(__name__)
+
+# The attack-surface pass reads it.
+register_signal_sources("gti", *attack_surface_sources(), order=150)
 
 __all__ = [
     "GTI_API",

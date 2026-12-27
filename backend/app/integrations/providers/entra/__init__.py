@@ -43,6 +43,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.integrations.base import BaseIntegration, OAuthDefaults
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import app_credentials
@@ -55,6 +56,19 @@ from .identity_protection import register as register_identity_protection
 from .logs import register as register_logs
 from .roles import register as register_roles
 from .users import register as register_users
+
+# #3927 slice 3: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+register_signal_sources(
+    "entra",
+    SignalSource(
+        "credential_leak",
+        "sync",
+        "The Entra ID Protection sync reads a high-risk, compromised or leaked account",
+        default_on=False,
+    ),
+    aliases=("aad",),
+    order=160,
+)
 
 __all__ = [
     "GRAPH_SCOPE",

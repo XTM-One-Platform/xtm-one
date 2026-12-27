@@ -83,10 +83,20 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.integrations.providers.social_media import fetch_public_media
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
 
 logger = logging.getLogger(__name__)
+
+# #3927: on by default, it mirrors the OpenCTI cases reader (a vulnerability on your inventory software)
+# with the version Defender measured, and records only after a Defender asset sync.
+register_signal_sources(
+    "defender",
+    SignalSource("new_vulnerability", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
+    aliases=("mde", "mdatp"),
+    order=30,
+)
 
 _PROVIDER = "Microsoft Defender"
 _GRAPH_BASE = "https://graph.microsoft.com/v1.0"

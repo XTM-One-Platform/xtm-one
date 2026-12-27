@@ -35,10 +35,23 @@ from app.integrations.http import (
     format_entity_list,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "SecurityScorecard"
 _SOURCE = "integration:securityscorecard"
+
+# #3927 slice 5: new after #2436 and mirrors no default-on source: off until an administrator includes it.
+register_signal_sources(
+    "securityscorecard",
+    SignalSource(
+        "third_party_event",
+        "sync",
+        "The SecurityScorecard sync reads a poor or sharply dropping rating of a tracked organization",
+        default_on=False,
+    ),
+    order=180,
+)
 
 SECURITYSCORECARD_API = "https://api.securityscorecard.io"
 

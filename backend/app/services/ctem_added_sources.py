@@ -358,12 +358,12 @@ def pass_runs_on(
     evidence health pass on the one ``resolve_pass`` picks). Pure.
     """
     from app.services import ctem_evidence_health as evidence_health
-    from app.services.ctem_signal_sources import ATTACK_SURFACE_PROVIDERS, EVIDENCE_HEALTH_PROVIDERS
+    from app.services.ctem_signal_sources import EVIDENCE_HEALTH_PROVIDERS, attack_surface_providers
 
     out: dict[str, set[str]] = {}
     surface = profile.attack_surface
     declared = {str(i) for i in [surface.integration, *surface.integrations] if i}
-    for provider in ATTACK_SURFACE_PROVIDERS:
+    for provider in attack_surface_providers():
         out[provider] = declared & set(platform.get(provider, set())) if surface.enabled else set()
     state, picked = evidence_health.resolve_pass(profile.evidence_health, list(evidence_connected))
     for provider in EVIDENCE_HEALTH_PROVIDERS:
@@ -375,13 +375,13 @@ def pass_runs_on(
 async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
     from app.services import ctem_evidence_health as evidence_health
     from app.services.ctem_signal_sources import (
-        ATTACK_SURFACE_PROVIDERS,
         EVIDENCE_HEALTH_PROVIDERS,
+        attack_surface_providers,
         platform_connected_ids,
     )
     from app.services.organization import profile as org_context
 
-    platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
+    platform = await platform_connected_ids(db, attack_surface_providers() + EVIDENCE_HEALTH_PROVIDERS)
     version = await org_context.current_version(db, organization_id)
     profile = await org_context.settings_profile(db, version)
     return pass_runs_on(profile, platform, await evidence_health.connected_integration_ids(db))

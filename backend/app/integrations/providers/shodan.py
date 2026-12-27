@@ -38,11 +38,15 @@ from app.integrations.http import (
     DEFAULT_TIMEOUT,
     safe_request,
 )
+from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "Shodan"
 _BASE_URL = "https://api.shodan.io"
 _SOURCE = "integration:shodan"
+
+# The attack-surface pass reads it.
+register_signal_sources("shodan", *attack_surface_sources(), order=130)
 
 # Shodan truncates large fields itself; we still cap banner output so a single
 # host with dozens of services can't flood the agent context.
