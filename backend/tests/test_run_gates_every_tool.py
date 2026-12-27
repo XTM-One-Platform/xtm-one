@@ -8,6 +8,8 @@ or stops declaring a tool changes this file in the same review.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -95,9 +97,10 @@ _READS = [
 
 @functools.cache
 def _every_tool() -> tuple[ToolDefinition, ...]:
+    builders: dict[str, Any] = PROVIDER_TOOLS
     return tuple(
         tool
-        for provider, build in PROVIDER_TOOLS.items()
+        for provider, build in builders.items()
         for tool in build(build_dummy_token(provider), CallableToolExecutor(), refresh_fn=lambda: None)
     )
 
@@ -112,7 +115,7 @@ def _changed(kept: list[ToolDefinition]) -> dict[str, ToolDefinition]:
 
 
 def _actions(tool: ToolDefinition) -> list[str]:
-    return tool.input_schema["properties"]["action"]["enum"]
+    return list(tool.input_schema["properties"]["action"]["enum"])
 
 
 def test_the_registry_is_the_real_one() -> None:
@@ -167,7 +170,7 @@ def test_the_orchestrator_loses_bulk_delete_alone() -> None:
         (is_tradecraft_writer_agent, ["openaev-attack-path-orchestrator"]),
     ],
 )
-def test_the_part_of_each_agent_is_its_seeds_alone(holds, slugs: list[str]) -> None:
+def test_the_part_of_each_agent_is_its_seeds_alone(holds: Callable[..., bool], slugs: list[str]) -> None:
     every = [agent["slug"] for agent in BUILTIN_AGENTS]
     assert [slug for slug in every if holds(slug, is_builtin=True)] == slugs
     # A person's own agent under the same slug holds no part.

@@ -120,7 +120,7 @@ async def _audit_memory_write_match(
     from app.services.audit import log_security_event, log_system_audit
     from app.services.nova_guard import NOVA_GUARD_AUDIT_ACTOR, NOVA_MATCH_SUMMARY
 
-    event = {
+    event: dict[str, Any] = {
         "action": "security_alert",
         "entity_type": "security",
         "entity_id": agent_id,

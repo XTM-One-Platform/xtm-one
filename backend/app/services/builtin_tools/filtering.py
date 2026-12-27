@@ -406,7 +406,7 @@ def agent_keyed_session_additions(session_tool_ids: Iterable[str], agent_tool_id
 # author its reusable library is declared by its provider (``RunPolicy``).
 
 
-def _gate_bases(td_or_name) -> tuple[str, str]:
+def _gate_bases(td_or_name: Any) -> tuple[str, str]:
     """Candidate base names for the run gates (fail-closed).
 
     Returns both the metadata-recorded base (exact, via
@@ -424,13 +424,13 @@ def _gate_bases(td_or_name) -> tuple[str, str]:
     return base, raw.split(INSTANCE_SUFFIX_SEP, 1)[0]
 
 
-def _library_of(td) -> LibraryTool | None:
+def _library_of(td: Any) -> LibraryTool | None:
     """The declaration of *td* as a product's reusable-library tool, ``None`` for any other tool."""
     bases = _gate_bases(td)
     return next((policy.library for policy in run_policies() if policy.library.name in bases), None)
 
 
-def is_product_write_tool(td_or_name) -> bool:
+def is_product_write_tool(td_or_name: Any) -> bool:
     """True for any tool that can MUTATE a product holding autonomous runs.
 
     Covers every write its provider's ``RunPolicy`` names. Read-only tools (any
@@ -873,7 +873,7 @@ def is_tradecraft_writer_agent(slug: str | None, *, is_builtin: bool) -> bool:
     return _seed_declares(slug, "writes_tradecraft", True, is_builtin=is_builtin)
 
 
-def _narrow_advisory_arsenal_tool(td, library: LibraryTool):
+def _narrow_advisory_arsenal_tool(td: Any, library: LibraryTool) -> Any:
     """Drop delete / bulk_delete / fork / duplicate from the delegate schema.
 
     The identity-forced delegate/background path where the arsenal author
@@ -891,7 +891,7 @@ def _narrow_advisory_arsenal_tool(td, library: LibraryTool):
     return replace(td, input_schema=schema)
 
 
-def _read_only_arsenal_tool(td, library: LibraryTool):
+def _read_only_arsenal_tool(td: Any, library: LibraryTool) -> Any:
     """Narrow the arsenal schema to READ actions only (advise-only consult).
 
     Drops EVERY write action (create/update as well as fork/duplicate/delete/
@@ -910,7 +910,7 @@ def _read_only_arsenal_tool(td, library: LibraryTool):
     return replace(td, input_schema=schema, description=library.consult_description)
 
 
-def _narrow_orchestrator_arsenal_tool(td, library: LibraryTool):
+def _narrow_orchestrator_arsenal_tool(td: Any, library: LibraryTool) -> Any:
     """Drop only ``withheld_from_orchestrator`` from the schema; keep every authoring action.
 
     Also swap in the precedence-steering orchestrator description so the model
@@ -949,7 +949,7 @@ def narrow_orchestrator_arsenal_tools(tool_defs: list) -> list:
     return [_narrow_orchestrator_arsenal_tool(td, library) if (library := _library_of(td)) else td for td in tool_defs]
 
 
-def strip_product_write_tools(tool_defs: list, *, allow_arsenal: bool = True) -> list:
+def strip_product_write_tools(tool_defs: list[Any], *, allow_arsenal: bool = True) -> list[Any]:
     """Remove the tools that change a product from ``tool_defs``, except its reusable library.
 
     Enforces the "specialists are ADVISORY on the run" contract for an agent
