@@ -22,7 +22,7 @@ import logging
 import uuid
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -4693,11 +4693,10 @@ async def _assert_channel_override_additions(
 
 
 def _has_assignment_webhook(provider: object) -> bool:
-    """Whether *provider* delivers to a dedicated URL per assignment (``supports_assignment_webhooks``)."""
+    """Whether an assignment of *provider* is served a URL of its own (``serves_assignment_webhook_url``)."""
     if not isinstance(provider, str):
         return False
-    entry: dict[str, Any] = PROVIDER_CATALOG.get(provider) or {}
-    return bool(entry.get("supports_assignment_webhooks"))
+    return bool(cast("dict[str, Any]", PROVIDER_CATALOG.get(provider, {})).get("serves_assignment_webhook_url"))
 
 
 async def _checked_tool_scopes(db: AsyncSession, allowed: Any, bindings: Any) -> Any:
