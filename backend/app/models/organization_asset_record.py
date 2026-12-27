@@ -98,6 +98,9 @@ class OrganizationAssetRecord(Base):
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: #6723: when a complete read of the sync that wrote the record first came back without it (``None``: returned).
+    #: Kept on the record, so it outlives a rebuild or a merge of its asset; it never settles anything by itself.
+    missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Raised by every write: ``If-Match`` on a row write answers 409 when it moved.
     row_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     created_by: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")

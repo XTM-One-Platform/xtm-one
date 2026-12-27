@@ -480,6 +480,32 @@ describe("InventorySourcesSyncs (#1276)", () => {
     expect(within(summary).queryByRole("button", { name: /failed/ })).toBeNull();
   });
 
+  it("says how many assets a run kept that the source no longer returns, only when it marked some (#6723)", async () => {
+    serve([sync({ last_result: { added: 0, updated: 2, removed: 0, version: null, error: null, missing: 12 } })], [source()]);
+    render();
+    expect((await rows()).map((row) => row.textContent ?? "").join(" | ")).toContain("12 no longer returned, 0 added, 2 updated, 0 removed");
+  });
+
+  it("writes the counts of a run compact from 1,000, exact in the tooltip, on the row and in the history (#6723)", async () => {
+    const counts = { added: 1240, updated: 12500, removed: 1100, missing: 1350, version: null, error: null };
+    serve([sync({ last_result: counts })], [source()]);
+    const base = get.getMockImplementation();
+    get.mockImplementation(async (path: string) =>
+      path.includes("/history") ? [{ at: "2026-11-14T06:00:00Z", action: "run", by: null, summary: "", trigger: "schedule", ...counts }] : base?.(path),
+    );
+    render();
+    const [row] = await rows();
+    const cell = within(row).getByText(/1\.4K no longer returned, 1\.2K added, 12\.5K updated, 1\.1K removed/);
+    // Shown whole on hover, whether the box cuts the line or not.
+    expect(cell.dataset.fullText).toContain("1,350 no longer returned, 1,240 added, 12,500 updated, 1,100 removed");
+    fireEvent.pointerDown(within(row).getByRole("button", { name: "Actions on OpenCTI" }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "View history" }));
+    const entry = await screen.findByTestId("organization-sources.history-entry");
+    expect(entry.textContent).toContain("1.2K added, 12.5K updated, 1.1K removed, 1.4K no longer returned");
+    fireEvent.focus(within(entry).getByLabelText("Exact numbers"));
+    expect((await screen.findAllByText("1,240 added, 12,500 updated, 1,100 removed, 1,350 no longer returned")).length).toBeGreaterThan(0);
+  });
+
   it("shows a warning, never a plain green, when a signal recheck left signals for the next run (#4206)", async () => {
     serve([sync({ last_result: { added: 0, updated: 3, removed: 0, version: null, error: null, recheck_truncated: true, recheck_remaining: 45 } })], [source()]);
     render();
