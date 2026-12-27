@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -1086,6 +1087,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── SharePoint Sites ──
         ToolDefinition(
             name="list_microsoft_sharepoint_sites",
+            effects=Effects.READ,
             description="List or search SharePoint sites the user has access to. If a query is provided, searches by keyword; otherwise returns all accessible sites. A folder shared with the user on a site they are not a member of does not bring its site here: list such a folder with list_microsoft_folder_by_url and its link.",
             input_schema={
                 "type": "object",
@@ -1108,6 +1110,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_site_files",
+            effects=Effects.READ,
             description="List files and folders in a SharePoint site's document library. The site is its id from list_microsoft_sharepoint_sites, the path form 'hostname:/sites/name', or its URL. Each entry shows a Path relative to the library root: pass a file's Path to get_microsoft_site_file_content as item_path, or a folder's Path back as the folder argument to drill in. You can also read any listed file by passing its URL to get_microsoft_file_by_url. If you hold a link to a folder (a folder shared with the user), list it with list_microsoft_folder_by_url instead: it needs no site.",
             input_schema={
                 "type": "object",
@@ -1134,6 +1137,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_site_file_content",
+            effects=Effects.READ,
             description=(
                 "Read the content of a file in a SharePoint site's document library. "
                 "Use list_microsoft_sharepoint_sites to find the site_id and "
@@ -1191,6 +1195,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_list_item_fields",
+            effects=Effects.READ,
             description=(
                 "Read the SharePoint list item fields of a file: the custom metadata "
                 "columns of its document library (a choice, text, date or person column) "
@@ -1229,6 +1234,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="update_microsoft_list_item_fields",
+            effects=Effects.CHANGES,
             description=(
                 "Write the SharePoint list item fields (custom metadata columns) of a file in a "
                 "document library and read them back. fields maps internal column name to value: "
@@ -1267,6 +1273,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_list_items",
+            effects=Effects.READ,
             description=(
                 "List the items of a SharePoint list or document library with their "
                 "fields (custom metadata columns), optionally only those whose column "
@@ -1313,6 +1320,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_list_columns",
+            effects=Effects.READ,
             description=(
                 "List the column definitions of a SharePoint list or document library: internal "
                 "name (the key list_microsoft_list_items shows), display name, type, choices, "

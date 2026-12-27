@@ -39,6 +39,7 @@ import httpx
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, AutoRefreshClient, bearer_auth_headers, safe_request
 from app.services.content_safety import single_line, wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "LinkedIn"
 _REST = "https://api.linkedin.com/rest"
@@ -861,6 +862,7 @@ def build_message_tools(token: str, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="list_linkedin_conversations",
+            effects=Effects.READ,
             description=(
                 "List the LinkedIn conversations of the connected member, the latest first: participants with "
                 "their profile link, date and author of the last message, message count. awaiting_reply keeps "
@@ -894,6 +896,7 @@ def build_message_tools(token: str, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="read_linkedin_messages",
+            effects=Effects.READ,
             description=(
                 "Read one LinkedIn conversation of the connected member, oldest to newest, with the author, date "
                 "and text of each message. Without offset: the latest page. Needs the integration's member data "

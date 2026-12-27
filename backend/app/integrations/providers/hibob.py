@@ -39,6 +39,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -4804,6 +4805,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── People / Employees ────────────────────────────────────────
         ToolDefinition(
             name="search_hibob_employees",
+            effects=Effects.READ,
             source=src,
             priority=0,
             description="Search for employees in HiBob. The HiBob search API only supports server-side filtering by exact email or employee ID. Without filters, returns employees with human-readable titles and departments. To include CUSTOM fields (e.g. an Equity / Option Grant field) in the output, pass their exact field IDs in fields_json — custom fields are NOT returned by default and are silently omitted otherwise. Discover field IDs with get_hibob_employee_fields_metadata. Use the query parameter to find employees by name (client-side match against the capped name-lookup result set, not exhaustive). If email or employee_id is provided, query is ignored.",
@@ -4846,6 +4848,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_employee",
+            effects=Effects.READ,
             source=src,
             priority=0,
             description="Get detailed information about a specific HiBob employee. Accepts an employee ID, email address, or display name — automatically resolves to the correct employee. By default (include_custom_fields=true) it requests all field IDs from metadata (up to the API's 400-field limit), so CUSTOM fields in any category (e.g. an Equity / Option Grant field) are included alongside the standard fields. Values a field's category permission does not allow are silently omitted by HiBob. Pass fields_json to request a specific subset instead.",
@@ -4872,6 +4875,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_profiles",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="List all active employees with human-readable names, titles, departments, and sites. Uses the search API with humanReadable mode so all list-type fields (titles, departments) are resolved to display names instead of numeric IDs.",
@@ -4889,6 +4893,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_employee",
+            effects=Effects.ADDS,
             source=src,
             priority=0,
             description="Create a new employee in HiBob. Requires first name, surname, email, site, and start date. Use get_hibob_company_list to discover valid values for site and department.",
@@ -4933,6 +4938,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_employee",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description='Update an employee\'s fields. Accepts employee ID, email, or name. Pass a JSON object with fields to update. Use get_hibob_company_list to discover valid list values. Example: {"work": {"title": "Senior Engineer"}}.',
@@ -4953,6 +4959,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="terminate_hibob_employee",
+            effects=Effects.IRREVERSIBLE,
             source=src,
             priority=1,
             description="Terminate an employee in HiBob. Accepts employee ID, email, or name.",
@@ -4983,6 +4990,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_employee_table",
+            effects=Effects.READ,
             source=src,
             priority=0,
             description="Read historical data from an employee's HR table: work (roles, departments), employment (contracts, FTE), lifecycle (status changes), salary (payroll), equity (stock/RSUs), variable_payments (bonuses), training (certifications). List columns (title, department, site...) are shown as 'name (id N)', resolved from the company lists.",
@@ -5009,6 +5017,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_hibob_employee_table_entry",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Add a new entry to an employee's HR table (work, employment, lifecycle, salary, equity, variable_payments, training). Pass the entry data as a JSON object.",
@@ -5040,6 +5049,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Time Off ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_hibob_whos_out",
+            effects=Effects.READ,
             source=src,
             priority=0,
             description="Get employees who are out of office in a date range. Great for coverage planning. Pass employee (ID, email or name) with from_date and to_date (at most 24 months) for one person's time-off history.",
@@ -5072,6 +5082,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_out_today",
+            effects=Effects.READ,
             source=src,
             priority=0,
             description="Get employees who are out of office today (or on a specific date). Quicker than get_hibob_whos_out for same-day queries.",
@@ -5089,6 +5100,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_timeoff_balance",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Get an employee's time-off balance for a given policy type as of a date. policy_type is required by HiBob — use list_hibob_timeoff_policy_types to find valid names.",
@@ -5111,6 +5123,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="submit_hibob_timeoff_request",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Submit a time-off request. Use list_hibob_timeoff_policy_types first to find valid policy types. Supports request types: days, hours, portionOnRange, hoursOnRange, percentageOnRange, openEnded, differentDayDurations.",
@@ -5161,6 +5174,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_timeoff_request",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Get details of an existing time-off request.",
@@ -5175,6 +5189,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="cancel_hibob_timeoff_request",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description="Cancel an existing time-off request.",
@@ -5192,6 +5207,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_timeoff_policy_types",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all time-off policy types (e.g. Holiday, Sick Leave). Call this before submit_hibob_timeoff_request or create_hibob_timeoff_balance_adjustment to discover valid types.",
@@ -5199,6 +5215,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_timeoff_policy_details",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Get details of a specific time-off policy type including associated policies.",
@@ -5210,6 +5227,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_timeoff_policies",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List the time-off policy names of every policy type (or of one policy type).",
@@ -5227,6 +5245,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_timeoff_reason_codes",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List reason codes for a time-off policy type (e.g. sick leave reasons).",
@@ -5238,6 +5257,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_hibob_timeoff_reason_code",
+            effects=Effects.ADDS,
             source=src,
             priority=2,
             description="Add a new reason code to a time-off policy type.",
@@ -5260,6 +5280,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_timeoff_changes",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Get time-off request changes (Created, Canceled, Deleted, Pending) in a date range, with each request's current status (approved, pending, canceled, declined).",
@@ -5287,6 +5308,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_timeoff_balance_adjustment",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Adjust an employee's time-off balance. Positive = add, negative = deduct. Use list_hibob_timeoff_policy_types first.",
@@ -5316,6 +5338,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Tasks ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_hibob_tasks",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description=(
@@ -5355,6 +5378,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_employee_tasks",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description=(
@@ -5401,6 +5425,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="complete_hibob_task",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description="Mark a task as complete.",
@@ -5413,6 +5438,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Reports ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_hibob_reports",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all company reports in HiBob with their IDs, names, types, and descriptions. Use the report ID with download_hibob_report. The public Bob API has no performance-review endpoint: review cycles, answers and ratings are read from a Bob report built on them, when the service user may see it.",
@@ -5420,6 +5446,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_hibob_report",
+            effects=Effects.READ,
             workspace_ingest=True,
             source=src,
             priority=1,
@@ -5449,6 +5476,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Documents ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_hibob_employee_documents",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description=(
@@ -5463,6 +5491,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_hibob_document",
+            effects=Effects.READ,
             workspace_ingest=True,
             source=src,
             priority=1,
@@ -5487,6 +5516,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_hibob_document",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description=(
@@ -5521,6 +5551,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_doc_folders",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List document folder metadata (shared, confidential, custom folders). Use to discover folder IDs for upload/delete.",
@@ -5528,6 +5559,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_hibob_document_url",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description=(
@@ -5561,6 +5593,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_hibob_document",
+            effects=Effects.DELETES,
             source=src,
             priority=1,
             description="Delete a document from an employee's folder.",
@@ -5586,6 +5619,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Metadata / Fields ─────────────────────────────────────────
         ToolDefinition(
             name="get_hibob_employee_fields_metadata",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Get all employee field definitions — IDs, names, types, categories. Call this first to discover available fields (including custom fields) before querying employee data with specific field IDs.",
@@ -5593,6 +5627,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_field",
+            effects=Effects.ADDS,
             source=src,
             priority=2,
             description="Create a new custom employee field.",
@@ -5619,6 +5654,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_company_lists",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all company named lists (departments, sites, teams, etc.) with item counts. Reference tool — use to discover valid values for list-type fields.",
@@ -5626,6 +5662,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_company_list",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Get all items in a company list by name. Use to find valid values for fields like department, site, title.",
@@ -5642,6 +5679,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_hibob_list_item",
+            effects=Effects.ADDS,
             source=src,
             priority=2,
             description="Add a new item to a company named list.",
@@ -5661,6 +5699,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_list_item",
+            effects=Effects.CHANGES,
             source=src,
             priority=2,
             description="Rename an item in a company named list.",
@@ -5677,6 +5716,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Workforce Planning ────────────────────────────────────────
         ToolDefinition(
             name="search_hibob_positions",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Search company positions in workforce planning (POST /objects/position/search). By default returns non-cancelled positions. Supported filter fields: /position/status, /position/name, /position/hasOpenRequests, /position/id (operators: equals, notEqual).",
@@ -5700,6 +5740,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Attendance ────────────────────────────────────────────────
         ToolDefinition(
             name="get_hibob_attendance_summary",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Fetch aggregated attendance summaries (worked/payable/overtime hours) for one or more employees over a date range. The HiBob API requires both a date range and an employee filter, so employee_ids_json is mandatory.",
@@ -5724,6 +5765,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_attendance_daily",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Fetch daily attendance breakdown — per-day worked/payable/overtime hours and approval status. The HiBob API requires both a date range and an employee filter, so employee_ids_json is mandatory.",
@@ -5748,6 +5790,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="import_hibob_attendance",
+            effects=Effects.ADDS,
             source=src,
             priority=2,
             description="Import attendance entries (clock-in/out) into HiBob. For integrating physical time clocks.",
@@ -5769,6 +5812,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hibob_projects",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Search attendance projects for time tracking.",
@@ -5786,6 +5830,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_project",
+            effects=Effects.ADDS,
             source=src,
             priority=2,
             description="Create an attendance project for time tracking.",
@@ -5814,6 +5859,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_project",
+            effects=Effects.CHANGES,
             source=src,
             priority=2,
             description="Update an attendance project.",
@@ -5831,6 +5877,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hibob_project_tasks",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Search project tasks (activity types for time tracking).",
@@ -5849,6 +5896,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Custom Tables ─────────────────────────────────────────────
         ToolDefinition(
             name="list_hibob_custom_tables",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all custom table definitions. Custom tables hold additional structured data per employee.",
@@ -5856,6 +5904,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_custom_table_entries",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Read entries of a custom table for a specific employee.",
@@ -5873,6 +5922,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_custom_table_entry",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Add a new entry to an employee's custom table.",
@@ -5891,6 +5941,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_custom_table_entry",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description="Update an existing entry in an employee's custom table.",
@@ -5910,6 +5961,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_hibob_custom_table_entry",
+            effects=Effects.DELETES,
             source=src,
             priority=1,
             description="Delete an entry from an employee's custom table.",
@@ -5926,6 +5978,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Lifecycle ─────────────────────────────────────────────────
         ToolDefinition(
             name="revoke_hibob_employee_access",
+            effects=Effects.DELETES,
             source=src,
             priority=1,
             description="Revoke an employee's access to Bob (uninvite).",
@@ -5937,6 +5990,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="invite_hibob_employee",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Invite an employee to Bob with a welcome wizard.",
@@ -5951,6 +6005,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="set_hibob_employee_start_date",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description="Set or update an employee's start date.",
@@ -5974,6 +6029,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Goals (OKR) ──────────────────────────────────────────────
         ToolDefinition(
             name="search_hibob_goal_types",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all goal types (Company, Department, Team, Individual) and their hierarchy. Call this before creating goals.",
@@ -5981,6 +6037,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hibob_goals",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description=(
@@ -6032,6 +6089,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_goal",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description=(
@@ -6057,6 +6115,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hibob_key_results",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Search key results (KRs) for a specific goal. goal_id is required — the API returns 400 without it.",
@@ -6088,6 +6147,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_goal",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Create a goal. Use search_hibob_goal_types first to get type IDs. Goals can be aligned to higher-order goals.",
@@ -6131,6 +6191,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_goal",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description="Update a goal's fields (title, dates, description, etc.). Does NOT update status (use update_hibob_goal_status) or owner (HiBob refuses it on update).",
@@ -6148,6 +6209,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_hibob_goal",
+            effects=Effects.DELETES,
             source=src,
             priority=1,
             description="Delete a goal.",
@@ -6159,6 +6221,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_goal_status",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description="Update a goal's status. Valid values: onTrack, offTrack, completed, incomplete, other.",
@@ -6178,6 +6241,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hibob_key_results",
+            effects=Effects.ADDS,
             source=src,
             priority=1,
             description="Create key results for a goal. Pass a JSON array of key result objects with title, measureType (or measure: percentage/numeric/currency/boolean), and target.",
@@ -6195,6 +6259,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_key_results",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description=(
@@ -6215,6 +6280,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_hibob_key_result",
+            effects=Effects.DELETES,
             source=src,
             priority=1,
             description=(
@@ -6232,6 +6298,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hibob_key_results_progress",
+            effects=Effects.CHANGES,
             source=src,
             priority=1,
             description=(
@@ -6252,6 +6319,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hibob_goal_cycles",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List goal cycles (timeframes for goals).",
@@ -6260,6 +6328,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Job Catalog ──────────────────────────────────────────────
         ToolDefinition(
             name="search_hibob_job_profiles",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description="Search job profiles with optional filters by status, role, or family. Returns titles with human-readable values.",
@@ -6287,6 +6356,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_job_roles",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all job roles in the job catalog.",
@@ -6294,6 +6364,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_job_families",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all job families in the job catalog.",
@@ -6301,6 +6372,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hibob_job_family_groups",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="List all job family groups (top-level domains) in the job catalog.",
@@ -6308,6 +6380,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hibob_job_catalog_metadata",
+            effects=Effects.READ,
             source=src,
             priority=2,
             description="Get job profile field definitions (metadata). Discover available fields including custom fields.",
@@ -6316,6 +6389,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Performance snapshot ───────────────────────────────────────
         ToolDefinition(
             name="get_hibob_performance_snapshot",
+            effects=Effects.READ,
             source=src,
             priority=1,
             description=(

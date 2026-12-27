@@ -3,10 +3,10 @@
 Covers:
 - sync_notion_pages: skip pages in skip_page_ids, collect 404/410 pages in
   _not_found_pages_out, non-permanent errors are NOT collected.
-- _handle_notion_stale_pages: increments per-page 404 counter, quarantines
+- track_missing_pages: increments per-page 404 counter, quarantines
   after threshold, resets counts for pages that succeeded, no double-count
   for already-quarantined pages.
-- _reset_notion_stale_page_config: clears both tracking keys from config,
+- reset_missing_pages: clears both tracking keys from config,
   is a no-op when neither key is present.
 """
 
@@ -18,14 +18,14 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from app.services.kb_sync import sync_notion_pages
-from app.services.kb_sync_scheduler import (
+from app.services.kb_source_notion import sync_notion_pages
+from app.services.kb_source_notion_pages import (
     _NOTION_CFG_NOT_FOUND_COUNTS,
     _NOTION_CFG_SKIPPED_PAGE_IDS,
     _NOTION_PAGE_STALE_THRESHOLD,
-    _handle_notion_stale_pages,
     _preview_page_ids,
-    _reset_notion_stale_page_config,
+    reset_missing_pages,
+    track_missing_pages,
 )
 
 # ---------------------------------------------------------------------------
@@ -40,7 +40,7 @@ _KB_ID = uuid.uuid4()
 
 
 # ---------------------------------------------------------------------------
-# _handle_notion_stale_pages — unit tests (no I/O)
+# track_missing_pages — unit tests (no I/O)
 # ---------------------------------------------------------------------------
 
 
@@ -54,7 +54,7 @@ def _make_source(config: dict | None = None):
 def test_handle_stale_pages_increments_count_below_threshold():
     """Counts increment but no page is quarantined when below threshold."""
     source = _make_source()
-    newly = _handle_notion_stale_pages(
+    newly = track_missing_pages(
         source,
         [_PAGE_A],
         base_config={},
@@ -70,7 +70,7 @@ def test_handle_stale_pages_increments_count_below_threshold():
 def test_handle_stale_pages_quarantines_at_threshold():
     """Page is added to skipped list once it reaches the threshold."""
     source = _make_source({_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: _NOTION_PAGE_STALE_THRESHOLD - 1}})
-    newly = _handle_notion_stale_pages(
+    newly = track_missing_pages(
         source,
         [_PAGE_A],
         base_config=source.config,
@@ -89,7 +89,7 @@ def test_handle_stale_pages_resets_count_for_succeeding_page():
     """Counter is reset to 0 for a page that is NOT in not_found_page_ids."""
     source = _make_source({_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: 2, _PAGE_B: 1}})
     # Only PAGE_B fails this run; PAGE_A succeeded.
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [_PAGE_B],
         base_config=source.config,
@@ -111,7 +111,7 @@ def test_handle_stale_pages_does_not_double_count_quarantined():
             _NOTION_CFG_SKIPPED_PAGE_IDS: [_PAGE_A],
         }
     )
-    newly = _handle_notion_stale_pages(
+    newly = track_missing_pages(
         source,
         [_PAGE_A],
         base_config=source.config,
@@ -139,7 +139,7 @@ def test_handle_stale_pages_multiple_pages_mixed():
     # PAGE_A: one more 404 → reaches threshold → quarantined
     # PAGE_B: first 404 → count = 1
     # PAGE_C: succeeds → counter reset (removed)
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [_PAGE_A, _PAGE_B],
         base_config=source.config,
@@ -164,7 +164,7 @@ def test_handle_stale_pages_tolerates_corrupted_config_types():
             _NOTION_CFG_SKIPPED_PAGE_IDS: "not-a-list",
         }
     )
-    newly = _handle_notion_stale_pages(
+    newly = track_missing_pages(
         source,
         [_PAGE_A],
         base_config=source.config,
@@ -186,7 +186,7 @@ def test_handle_stale_pages_tolerates_corrupted_config_items():
             _NOTION_CFG_SKIPPED_PAGE_IDS: [_PAGE_B, {"bad": "entry"}, 42],
         }
     )
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [_PAGE_A, _PAGE_C],
         base_config=source.config,
@@ -204,7 +204,7 @@ def test_handle_stale_pages_tolerates_corrupted_config_items():
 def test_handle_stale_pages_clears_counts_when_all_succeed():
     """When no pages fail, all counts are reset and the keys are removed."""
     source = _make_source({_NOTION_CFG_NOT_FOUND_COUNTS: {_PAGE_A: 1, _PAGE_B: 2}})
-    _handle_notion_stale_pages(
+    track_missing_pages(
         source,
         [],  # no failures this run
         base_config=source.config,
@@ -226,7 +226,7 @@ def test_preview_page_ids_caps_long_lists():
 
 
 # ---------------------------------------------------------------------------
-# _reset_notion_stale_page_config — unit tests
+# reset_missing_pages — unit tests
 # ---------------------------------------------------------------------------
 
 
@@ -240,7 +240,7 @@ def test_reset_notion_stale_page_config_clears_both_keys():
         }
     )
     # Simulate what SQLAlchemy does: store config in __dict__ (already done by _make_source)
-    _reset_notion_stale_page_config(source)
+    reset_missing_pages(source)
     assert _NOTION_CFG_NOT_FOUND_COUNTS not in source.config
     assert _NOTION_CFG_SKIPPED_PAGE_IDS not in source.config
     assert source.config.get("other_key") == "preserved"
@@ -250,7 +250,7 @@ def test_reset_notion_stale_page_config_no_op_when_keys_absent():
     """Does not touch config (or ORM object) when there is nothing to clear."""
     original_config = {"repo": "my-repo", "branch": "main"}
     source = _make_source(original_config.copy())
-    _reset_notion_stale_page_config(source)
+    reset_missing_pages(source)
     # config should be unchanged (function is a no-op)
     assert source.config == original_config
 
@@ -260,7 +260,7 @@ def test_reset_notion_stale_page_config_works_with_empty_config():
     source = SimpleNamespace()
     source.config = {}
     source.__dict__["config"] = {}
-    _reset_notion_stale_page_config(source)  # should not raise
+    reset_missing_pages(source)  # should not raise
 
 
 # ---------------------------------------------------------------------------
@@ -310,18 +310,18 @@ async def test_sync_notion_pages_skips_quarantined_page(monkeypatch):
     """Pages in skip_page_ids are silently skipped — no HTTP call is made."""
     # Patch the token fetch so we don't need real DB
     monkeypatch.setattr(
-        "app.services.kb_sync._get_integration_token",
+        "app.services.kb_source_notion._get_integration_token",
         AsyncMock(return_value="test-token"),
     )
     # Patch _upsert_document so there's no real DB insertion
     monkeypatch.setattr(
-        "app.services.kb_sync._upsert_document",
+        "app.services.kb_source_notion._upsert_document",
         AsyncMock(return_value=(None, False)),
     )
     # Patch _delete_stale_documents and _recount_kb_stats
-    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
 
     db, kb = _make_db_and_kb()
 
@@ -332,7 +332,7 @@ async def test_sync_notion_pages_skips_quarantined_page(monkeypatch):
         # This should never be reached for the skipped page
         raise AssertionError(f"Unexpected HTTP call: {method} {url}")
 
-    with patch("app.services.kb_sync._NotionRequestController.request", new=_fake_request):
+    with patch("app.services.kb_source_notion._NotionRequestController.request", new=_fake_request):
         await sync_notion_pages(
             db,
             kb,
@@ -354,16 +354,16 @@ def _patch_sync_internals(monkeypatch):
     least one page succeeded.
     """
     monkeypatch.setattr(
-        "app.services.kb_sync._get_integration_token",
+        "app.services.kb_source_notion._get_integration_token",
         AsyncMock(return_value="test-token"),
     )
     monkeypatch.setattr(
-        "app.services.kb_sync._upsert_document",
+        "app.services.kb_source_notion._upsert_document",
         AsyncMock(return_value=(SimpleNamespace(id=uuid.uuid4()), False)),
     )
-    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
 
 
 def _make_mixed_request(ok_page_id: str, fail_page_id: str, fail_status: int):
@@ -404,7 +404,7 @@ async def test_sync_notion_pages_collects_404_in_out_list(monkeypatch):
     not_found: list[str] = []
 
     fake = _make_mixed_request(_PAGE_B, _PAGE_A, 404)
-    with patch("app.services.kb_sync._NotionRequestController.request", new=fake):
+    with patch("app.services.kb_source_notion._NotionRequestController.request", new=fake):
         await sync_notion_pages(
             db,
             kb,
@@ -424,7 +424,7 @@ async def test_sync_notion_pages_collects_410_in_out_list(monkeypatch):
     not_found: list[str] = []
 
     fake = _make_mixed_request(_PAGE_B, _PAGE_A, 410)
-    with patch("app.services.kb_sync._NotionRequestController.request", new=fake):
+    with patch("app.services.kb_source_notion._NotionRequestController.request", new=fake):
         await sync_notion_pages(
             db,
             kb,
@@ -444,7 +444,7 @@ async def test_sync_notion_pages_does_not_collect_non_permanent_errors(monkeypat
     not_found: list[str] = []
 
     fake = _make_mixed_request(_PAGE_B, _PAGE_A, 503)
-    with patch("app.services.kb_sync._NotionRequestController.request", new=fake):
+    with patch("app.services.kb_source_notion._NotionRequestController.request", new=fake):
         await sync_notion_pages(
             db,
             kb,
@@ -466,7 +466,7 @@ async def test_sync_notion_pages_does_not_collect_when_out_not_provided(monkeypa
     fake = _make_mixed_request(_PAGE_B, _PAGE_A, 404)
     # Should complete without error even though one page 404s and the caller
     # did not provide an out-list.
-    with patch("app.services.kb_sync._NotionRequestController.request", new=fake):
+    with patch("app.services.kb_source_notion._NotionRequestController.request", new=fake):
         result = await sync_notion_pages(
             db,
             kb,
@@ -522,7 +522,7 @@ async def test_sync_notion_pages_nested_block_404_not_collected(monkeypatch):
             return httpx.Response(200, json={"results": [], "has_more": False}, request=req)
         raise AssertionError(f"Unexpected HTTP call: {method} {url}")
 
-    with patch("app.services.kb_sync._NotionRequestController.request", new=_fake_request):
+    with patch("app.services.kb_source_notion._NotionRequestController.request", new=_fake_request):
         await sync_notion_pages(
             db,
             kb,
@@ -539,7 +539,7 @@ async def test_sync_notion_pages_all_explicit_404_raises_and_still_collects(monk
     """When EVERY explicit page 404s, the explicit-page guard
     re-raises so the run is recorded as a failure — but the out-list is
     still populated before the raise (the scheduler calls
-    _handle_notion_stale_pages in the failure path so the consecutive-404
+    track_missing_pages in the failure path so the consecutive-404
     count accumulates even on total failures)."""
     _patch_sync_internals(monkeypatch)
     db, kb = _make_db_and_kb()
@@ -551,7 +551,7 @@ async def test_sync_notion_pages_all_explicit_404_raises_and_still_collects(monk
         raise httpx.HTTPStatusError("404 Not Found", request=req, response=resp)
 
     with (
-        patch("app.services.kb_sync._NotionRequestController.request", new=_fake_request),
+        patch("app.services.kb_source_notion._NotionRequestController.request", new=_fake_request),
         pytest.raises(httpx.HTTPStatusError),
     ):
         await sync_notion_pages(
@@ -644,7 +644,7 @@ async def test_execute_sync_source_emits_alert_on_page_quarantine(monkeypatch):
     kb = SimpleNamespace(id=uuid.uuid4(), name="KB")
 
     async def _fake_run(**kwargs):
-        kwargs["_notion_not_found_out"].append(_PAGE_A)
+        kwargs["missing_pages_out"].append(_PAGE_A)
         return [], 1  # (doc_ids, page_error_count)
 
     alert = AsyncMock()
@@ -668,7 +668,7 @@ async def test_execute_sync_source_emits_alert_on_page_quarantine(monkeypatch):
 @pytest.mark.asyncio
 async def test_execute_sync_source_tracks_404_on_total_failure(monkeypatch):
     """When the sync raises (total failure) and _notion_not_found is non-empty,
-    the failure path must still call _handle_notion_stale_pages so the
+    the failure path must still call track_missing_pages so the
     consecutive-404 counter accumulates.
 
     The per-page count should increment on a failing run even though the
@@ -687,7 +687,7 @@ async def test_execute_sync_source_tracks_404_on_total_failure(monkeypatch):
 
     async def _fake_run(**kwargs):
         # Populate the out-list just like sync_notion_pages does, then raise.
-        kwargs["_notion_not_found_out"].append(_PAGE_A)
+        kwargs["missing_pages_out"].append(_PAGE_A)
         raise RuntimeError("total sync failure")
 
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_in_isolated_session", _fake_run)
@@ -727,7 +727,7 @@ async def test_execute_sync_source_quarantines_page_on_total_failure_at_threshol
     kb = SimpleNamespace(id=uuid.uuid4(), name="KB")
 
     async def _fake_run(**kwargs):
-        kwargs["_notion_not_found_out"].append(_PAGE_A)
+        kwargs["missing_pages_out"].append(_PAGE_A)
         raise RuntimeError("total sync failure")
 
     alert = AsyncMock()
@@ -753,11 +753,11 @@ async def test_execute_sync_source_stale_tracking_error_does_not_mask_failure(
     monkeypatch,
 ):
     """The failure-path stale tracking is best-effort: if
-    _handle_notion_stale_pages raises (e.g. unexpected state), the original
+    track_missing_pages raises (e.g. unexpected state), the original
     sync exception must still propagate and _handle_sync_failure must still
     persist the failure status — the source must not stay stuck in
     'syncing'."""
-    from app.services import kb_sync_scheduler
+    from app.services import kb_source_notion_pages, kb_sync_scheduler
 
     db = SimpleNamespace(
         flush=AsyncMock(),
@@ -769,7 +769,7 @@ async def test_execute_sync_source_stale_tracking_error_does_not_mask_failure(
     kb = SimpleNamespace(id=uuid.uuid4(), name="KB")
 
     async def _fake_run(**kwargs):
-        kwargs["_notion_not_found_out"].append(_PAGE_A)
+        kwargs["missing_pages_out"].append(_PAGE_A)
         raise RuntimeError("total sync failure")
 
     def _boom(*args, **kwargs):
@@ -777,7 +777,7 @@ async def test_execute_sync_source_stale_tracking_error_does_not_mask_failure(
 
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_in_isolated_session", _fake_run)
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_heartbeat", _noop_heartbeat)
-    monkeypatch.setattr(kb_sync_scheduler, "_handle_notion_stale_pages", _boom)
+    monkeypatch.setattr(kb_source_notion_pages, "track_missing_pages", _boom)
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
 
     # The ORIGINAL sync error propagates — not the tracking ValueError.
@@ -794,8 +794,8 @@ async def test_execute_sync_source_no_stale_tracking_on_non_notion_failure(
     monkeypatch,
 ):
     """Stale page tracking is Notion-specific; a non-notion source that fails
-    must not attempt to call _handle_notion_stale_pages."""
-    from app.services import kb_sync_scheduler
+    must not attempt to call track_missing_pages."""
+    from app.services import kb_source_notion_pages, kb_sync_scheduler
 
     db = SimpleNamespace(
         flush=AsyncMock(),
@@ -830,7 +830,7 @@ async def test_execute_sync_source_no_stale_tracking_on_non_notion_failure(
         AsyncMock(side_effect=RuntimeError("github failure")),
     )
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_heartbeat", _noop_heartbeat)
-    monkeypatch.setattr(kb_sync_scheduler, "_handle_notion_stale_pages", handle_stale)
+    monkeypatch.setattr(kb_source_notion_pages, "track_missing_pages", handle_stale)
     monkeypatch.setattr("app.services.kb_helpers.log_kb_activity", AsyncMock())
 
     with pytest.raises(RuntimeError):
@@ -864,7 +864,7 @@ async def test_execute_sync_source_failure_respects_refreshed_empty_config(
     )
 
     async def _fake_run(**kwargs):
-        kwargs["_notion_not_found_out"].append(_PAGE_A)
+        kwargs["missing_pages_out"].append(_PAGE_A)
         raise RuntimeError("total sync failure")
 
     monkeypatch.setattr(kb_sync_scheduler, "_run_sync_in_isolated_session", _fake_run)
@@ -910,7 +910,7 @@ async def test_execute_sync_source_no_quarantine_alert_when_persistence_fails(
     kb = SimpleNamespace(id=uuid.uuid4(), name="KB")
 
     async def _fake_run(**kwargs):
-        kwargs["_notion_not_found_out"].append(_PAGE_A)
+        kwargs["missing_pages_out"].append(_PAGE_A)
         raise RuntimeError("total sync failure")
 
     alert = AsyncMock()
@@ -935,7 +935,7 @@ async def test_execute_sync_source_no_quarantine_alert_when_persistence_fails(
 def test_is_permanent_error_matches_blocks_children_404_with_page_id():
     """A 404 from GET /v1/blocks/{page_id}/children must be treated as a
     permanent page-level error when page_id is provided."""
-    from app.services.kb_sync import _is_notion_permanent_page_sync_error
+    from app.services.kb_source_notion import _is_notion_permanent_page_sync_error
 
     page_id = "3378fce1-7f2a-8136-b43b-d5e83d884045"
     url = f"https://api.notion.com/v1/blocks/{page_id}/children?page_size=100"
@@ -949,7 +949,7 @@ def test_is_permanent_error_matches_blocks_children_404_with_page_id():
 def test_is_permanent_error_ignores_nested_block_404_different_id():
     """A 404 from a NESTED block (different ID from the page) must NOT be
     treated as a permanent page error."""
-    from app.services.kb_sync import _is_notion_permanent_page_sync_error
+    from app.services.kb_source_notion import _is_notion_permanent_page_sync_error
 
     page_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     nested_block_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -964,7 +964,7 @@ def test_is_permanent_error_ignores_nested_block_404_different_id():
 def test_is_permanent_error_ignores_blocks_children_404_without_page_id():
     """Without page_id, a 404 from /v1/blocks/ must NOT match (no page context
     to validate against — legacy call sites that don't pass page_id)."""
-    from app.services.kb_sync import _is_notion_permanent_page_sync_error
+    from app.services.kb_source_notion import _is_notion_permanent_page_sync_error
 
     page_id = "3378fce1-7f2a-8136-b43b-d5e83d884045"
     url = f"https://api.notion.com/v1/blocks/{page_id}/children?page_size=100"
@@ -980,7 +980,7 @@ def test_is_permanent_error_ignores_blocks_children_400():
     """A 400 from the blocks children endpoint must NOT be treated as a
     permanent page error — unlike /v1/pages/, a blocks 400 signals a
     request-level problem (bad cursor, malformed body), not a stale page."""
-    from app.services.kb_sync import _is_notion_permanent_page_sync_error
+    from app.services.kb_source_notion import _is_notion_permanent_page_sync_error
 
     page_id = "3378fce1-7f2a-8136-b43b-d5e83d884045"
     url = f"https://api.notion.com/v1/blocks/{page_id}/children?page_size=100"
@@ -995,7 +995,7 @@ def test_is_permanent_error_ignores_non_children_blocks_path():
     """A 404 from a blocks endpoint other than /children (e.g. the block
     metadata endpoint /v1/blocks/{id}) must NOT match — only the top-level
     children fetch identifies the page's own content as inaccessible."""
-    from app.services.kb_sync import _is_notion_permanent_page_sync_error
+    from app.services.kb_source_notion import _is_notion_permanent_page_sync_error
 
     page_id = "3378fce1-7f2a-8136-b43b-d5e83d884045"
     url = f"https://api.notion.com/v1/blocks/{page_id}"
@@ -1008,7 +1008,7 @@ def test_is_permanent_error_ignores_non_children_blocks_path():
 
 def test_is_permanent_error_still_matches_pages_path():
     """/v1/pages/{id} 404 must still return True (regression check)."""
-    from app.services.kb_sync import _is_notion_permanent_page_sync_error
+    from app.services.kb_source_notion import _is_notion_permanent_page_sync_error
 
     page_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     url = f"https://api.notion.com/v1/pages/{page_id}"

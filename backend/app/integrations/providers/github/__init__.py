@@ -45,6 +45,7 @@ from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.event_enrichment import register_event_enricher
 from app.integrations.full_ci_redispatch import register_full_ci_redispatcher
+from app.integrations.page_links import register_page_link_reader, register_reference_address
 from app.integrations.pull_request_events import register_pull_request_event_parser
 from app.integrations.reference_state import (
     register_branch_closings_reader,
@@ -89,6 +90,7 @@ from . import (
 from ._common import _BASE_URL, GITHUB_API, _headers, gh_graphql
 from .event_enrichment import GITHUB_EVENT_ENRICHER
 from .full_ci_gate import redispatch as redispatch_full_ci
+from .page_links import read_page_link, reference_address
 from .pr_events import parse_github_pull_request_event
 from .reference_state import (
     read_branch_closings,
@@ -122,6 +124,9 @@ register_tag_reader("github", read_tag_carrying)
 register_pull_request_ci_reader("github", read_pull_request_ci)
 # The full CI run of a pull request parked on its base's red, run again at the base's green.
 register_full_ci_redispatcher("github", redispatch_full_ci)
+# The pull requests and issues a decision card links to.
+register_page_link_reader("github", read_page_link)
+register_reference_address("github", reference_address)
 # The tickets of the CTEM cases, as issues.
 register_ticketing("github", f"{__name__}.ticketing")
 # The open Dependabot alerts a CTEM resync replays.

@@ -12,6 +12,7 @@ import ipaddress
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import OFFSET, OvhClient, clamp, page_note, render, seg, tool
 from .vps_hpc import private_cloud_vms
@@ -282,5 +283,6 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
                 "offset": OFFSET,
             },
             priority=0,
+            effects=Effects.READ,
         ),
     ]

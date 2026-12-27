@@ -32,6 +32,7 @@ from typing import Any
 
 from app.models.ctem_signal import LENSES, SUBJECT_KINDS, TRIGGER_PATHS
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -788,6 +789,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
     definitions = [
         ToolDefinition(
             name="record_ctem_signal",
+            effects=Effects.ASKS,
             description=(
                 "Record an exposure change that may start the CTEM loop (a CVE or an actor is optional). "
                 "A repeated dedupe_key only moves last_seen_at."
@@ -816,6 +818,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ),
         ToolDefinition(
             name="record_ctem_signals",
+            effects=Effects.ASKS,
             description=(
                 f"Record up to {MAX_BULK_SIGNALS} signals in one call (a sweep): each row takes "
                 "record_ctem_signal's fields; one result per row, a bad row refused alone."
@@ -829,6 +832,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ),
         ToolDefinition(
             name="list_ctem_signals",
+            effects=Effects.READ,
             description="Your CTEM signals (admin: all), newest first, counts by state; case_opened: open cases only.",
             input_schema={
                 "type": "object",
@@ -854,6 +858,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ),
         ToolDefinition(
             name="list_ctem_signal_sources",
+            effects=Effects.READ,
             description=(
                 "Paths: status, 30d activity, silent_reason; sources: state, errors, last_run (Signal sources page)."
             ),

@@ -30,6 +30,7 @@ import uuid
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -122,6 +123,7 @@ def build_ctem_repair_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
     definitions = [
         ToolDefinition(
             name=PASSES_TOOL,
+            effects=Effects.READ,
             description=(
                 "Admin: latest CTEM attack surface passes, newest first: providers, coverage per domain or "
                 "range, hosts observed, signals per path."

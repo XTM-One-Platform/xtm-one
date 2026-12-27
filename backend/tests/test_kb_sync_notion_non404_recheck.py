@@ -22,10 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.services.kb_sync import (
-    _NOTION_STALE_CHILD_DB_RECHECK_EVERY,
-    _NOTION_STALE_CHILD_DB_THRESHOLD,
-)
+from app.services.kb_source_notion import _NOTION_STALE_CHILD_DB_RECHECK_EVERY, _NOTION_STALE_CHILD_DB_THRESHOLD
 
 _CHILD_DB_ID = "11111111-1111-1111-1111-111111111111"
 _PARENT_PAGE_ID = "33333333-3333-3333-3333-333333333333"
@@ -89,7 +86,7 @@ async def _run_sync(
     Returns the mocked httpx client so tests can inspect whether the child
     database was actually queried (probe) or skipped.
     """
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -100,16 +97,16 @@ async def _run_sync(
     client_mock = _make_notion_client_mock(child_db_status=child_db_status)
 
     with (
-        patch("app.services.kb_sync._get_integration_token", return_value="tok"),
+        patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
-        patch("app.services.kb_sync._fetch_all_blocks", return_value=[_child_db_block()]),
+        patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
         patch(
-            "app.services.kb_sync._upsert_document",
+            "app.services.kb_source_notion._upsert_document",
             return_value=(MagicMock(id="doc-1"), False),
         ),
-        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
-        patch("app.services.kb_sync._recount_kb_stats"),
-        patch("app.services.kb_sync.enqueue_documents"),
+        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
+        patch("app.services.kb_source_notion._recount_kb_stats"),
+        patch("app.services.kb_source_notion.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -210,7 +207,7 @@ async def _run_duplicate_blocks_sync(stale_non404: dict) -> MagicMock:
     Returns the mocked httpx client so tests can inspect whether the
     quarantined child database was queried on a re-encounter.
     """
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -236,19 +233,19 @@ async def _run_duplicate_blocks_sync(stale_non404: dict) -> MagicMock:
         return blocks
 
     with (
-        patch("app.services.kb_sync._get_integration_token", return_value="tok"),
+        patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
         patch(
-            "app.services.kb_sync._fetch_all_blocks",
+            "app.services.kb_source_notion._fetch_all_blocks",
             side_effect=lambda client, headers, block_id, **kw: _blocks_for(block_id),
         ),
         patch(
-            "app.services.kb_sync._upsert_document",
+            "app.services.kb_source_notion._upsert_document",
             return_value=(MagicMock(id="doc-1"), False),
         ),
-        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
-        patch("app.services.kb_sync._recount_kb_stats"),
-        patch("app.services.kb_sync.enqueue_documents"),
+        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
+        patch("app.services.kb_source_notion._recount_kb_stats"),
+        patch("app.services.kb_source_notion.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -285,7 +282,7 @@ async def test_skip_log_emitted_once_per_run_with_duplicate_blocks(caplog):
 
     stale_non404 = {_CHILD_DB_ID: _NOTION_STALE_CHILD_DB_THRESHOLD}
 
-    with caplog.at_level(logging.INFO, logger="app.services.kb_sync"):
+    with caplog.at_level(logging.INFO, logger="app.services.kb_source_notion"):
         await _run_duplicate_blocks_sync(stale_non404)
 
     skip_lines = [
@@ -323,7 +320,7 @@ async def test_recovery_probe_fires_at_most_once_per_run():
 
 async def _run_duplicate_blocks_sync_with_success(stale_non404: dict) -> MagicMock:
     """Like _run_duplicate_blocks_sync but the child DB query SUCCEEDS."""
-    from app.services.kb_sync import sync_notion_pages
+    from app.services.kb_source_notion import sync_notion_pages
 
     db = AsyncMock()
     db.begin_nested = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock()))
@@ -341,19 +338,19 @@ async def _run_duplicate_blocks_sync_with_success(stale_non404: dict) -> MagicMo
         return blocks
 
     with (
-        patch("app.services.kb_sync._get_integration_token", return_value="tok"),
+        patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
         patch(
-            "app.services.kb_sync._fetch_all_blocks",
+            "app.services.kb_source_notion._fetch_all_blocks",
             side_effect=lambda client, headers, block_id, **kw: _blocks_for(block_id),
         ),
         patch(
-            "app.services.kb_sync._upsert_document",
+            "app.services.kb_source_notion._upsert_document",
             return_value=(MagicMock(id="doc-1"), False),
         ),
-        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
-        patch("app.services.kb_sync._recount_kb_stats"),
-        patch("app.services.kb_sync.enqueue_documents"),
+        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
+        patch("app.services.kb_source_notion._recount_kb_stats"),
+        patch("app.services.kb_source_notion.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)

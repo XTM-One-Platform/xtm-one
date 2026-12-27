@@ -9,6 +9,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -326,6 +327,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_policies",
+            effects=Effects.READ,
             description="List published policies from Drata with their status, version, and owner. Optionally filter by name or status (ACTIVE, ARCHIVED, REPLACED, UNACCEPTABLE, OUTDATED).",
             input_schema={
                 "type": "object",
@@ -350,6 +352,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_policy",
+            effects=Effects.READ,
             description=(
                 "Get a specific Drata policy by ID with linked controls, assigned groups and its "
                 "approval workflow: the latest version's status and the approver tiers."
@@ -366,6 +369,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_policy_versions",
+            effects=Effects.READ,
             description="List all versions of a specific Drata policy with their status and approval date.",
             input_schema={
                 "type": "object",
@@ -379,6 +383,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_policy_version_content",
+            effects=Effects.READ,
             description=(
                 "Get the text of a Drata policy version by window: the answer names "
                 "the characters shown, the total and the offset of the next window."
@@ -404,6 +409,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_user_assigned_policies",
+            effects=Effects.READ,
             description=(
                 "List policies assigned to a Drata user, one row per policy "
                 "(current published version), each with a clear ACCEPTED (with "
@@ -424,6 +430,7 @@ def register(
         ),
         ToolDefinition(
             name="acknowledge_drata_assigned_policy",
+            effects=Effects.CHANGES,
             description="Acknowledge a policy assigned to a user (mark it as accepted).",
             input_schema={
                 "type": "object",

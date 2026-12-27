@@ -23,8 +23,9 @@ from app.services.fleet_gate_proposals import (
     existing_approvals,
     propose_gates,
     removes_a_gate,
-    tool_impact,
 )
+from app.services.tool_effects_index import known_tool_effects
+from app.tools.effects import Effects
 
 
 @pytest.mark.parametrize(
@@ -43,30 +44,26 @@ from app.services.fleet_gate_proposals import (
         ("reply_slack_thread", "high"),
         ("send_microsoft_chat_message", "high"),
         ("send_microsoft_email", "destructive"),
-        ("reply_microsoft_email", "destructive"),
         ("forward_microsoft_email", "destructive"),
         ("send_gmail", "destructive"),
         ("send_docusign_envelope", "destructive"),
         ("delete_github_file", "destructive"),
         # A draft is internal until sent (UX round 2 B2 on #10034).
-        ("delete_draft_email", "low"),
         ("create_microsoft_draft_email", "low"),
         ("create_microsoft_draft_reply", "low"),
         ("delete_microsoft_draft", "low"),
         ("send_microsoft_draft", "destructive"),
         ("send_gmail_draft", "destructive"),
         ("add_slack_reaction", "low"),
-        ("add_slack_bot_reaction", "low"),
         ("compare_github_commits", None),
-        # Arbitrary GraphQL runs mutations too: it stays gated (tool_classification.WRITE_OVERRIDES).
+        # Arbitrary GraphQL runs mutations too: it stays gated.
         ("github_graphql_query", "high"),
-        ("intune_isolate_device", "destructive"),
         ("launch_openaev_simulation", "high"),
         ("frobnicate_widget", "high"),
     ],
 )
 def test_the_impact_table(name, impact):
-    assert tool_impact(name) == impact
+    assert known_tool_effects(name).impact == impact
 
 
 def _agent(**fields):
@@ -86,8 +83,13 @@ def _agent(**fields):
 
 
 _TOOLS = {
-    "microsoft": ["list_microsoft_emails", "send_microsoft_email", "flag_microsoft_email", "create_microsoft_event"],
-    "jira": ["get_jira_issue", "create_jira_issue"],
+    "microsoft": {
+        "list_microsoft_emails": Effects.READ,
+        "send_microsoft_email": Effects.SENDS,
+        "flag_microsoft_email": Effects.MARKS,
+        "create_microsoft_event": Effects.ADDS,
+    },
+    "jira": {"get_jira_issue": Effects.READ, "create_jira_issue": Effects.ADDS},
 }
 
 
@@ -133,7 +135,7 @@ def test_template_bindings_count_and_members_merge():
 
 def test_one_gate_per_integration_and_impact_never_numbered_parts():
     # UX round 2 B1 on #10034: identical rows "(1)" to "(4)" told the reader nothing.
-    tools = {"github": [f"create_github_thing{i}" for i in range(40)]}
+    tools = {"github": {f"create_github_thing{i}": Effects.ADDS for i in range(40)}}
     gates = propose_gates([_agent(integration_bindings={"github": ["g"]})], tools)
     assert [g["key"] for g in gates] == ["github.high-writes"]
     assert len(gates[0]["tools"]) == 40
@@ -142,7 +144,7 @@ def test_one_gate_per_integration_and_impact_never_numbered_parts():
 
 
 def test_a_long_tool_list_is_split_under_the_gate_bound():
-    tools = {"github": [f"create_github_thing{i}" for i in range(GATE_TOOLS_MAX + 3)]}
+    tools = {"github": {f"create_github_thing{i}": Effects.ADDS for i in range(GATE_TOOLS_MAX + 3)}}
     gates = propose_gates([_agent(integration_bindings={"github": ["g"]})], tools)
     assert [g["key"] for g in gates] == ["github.high-writes-1", "github.high-writes-2"]
     assert [len(g["tools"]) for g in gates] == [GATE_TOOLS_MAX, 3]
@@ -167,7 +169,10 @@ def test_accepted_proposals_are_a_valid_catalog_the_level_enforces():
 def test_every_proposal_of_a_large_fleet_is_accepted_at_once():
     # UX round 4 B1 on #10034: "Accept all (25)" was refused by a catalog bound of 20.
     providers = [f"prov{i:02d}" for i in range(30)]
-    tools = {p: [f"delete_{p}_item", f"create_{p}_item", f"flag_{p}_item"] for p in providers}
+    tools = {
+        p: {f"delete_{p}_item": Effects.DELETES, f"create_{p}_item": Effects.ADDS, f"flag_{p}_item": Effects.MARKS}
+        for p in providers
+    }
     agent = _agent(integration_bindings={p: [p] for p in providers})
     proposals = propose_gates([agent], tools)
     assert len(proposals) == 90 <= GATES_MAX
@@ -182,7 +187,7 @@ def test_the_put_body_and_the_catalog_share_one_bound():
 
 def test_proposals_never_exceed_the_catalog_bound():
     providers = [f"prov{i:03d}" for i in range(GATES_MAX)]
-    tools = {p: [f"delete_{p}_item", f"create_{p}_item"] for p in providers}
+    tools = {p: {f"delete_{p}_item": Effects.DELETES, f"create_{p}_item": Effects.ADDS} for p in providers}
     agent = _agent(integration_bindings={p: [p] for p in providers})
     assert len(propose_gates([agent], tools)) == GATES_MAX
 

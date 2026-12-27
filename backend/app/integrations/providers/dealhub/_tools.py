@@ -18,6 +18,7 @@ from app.integrations.file_delivery import deliver_file, file_content_type
 from app.integrations.providers.dealhub._client import SOURCE, DealHubClient, seg
 from app.integrations.providers.dealhub._operations import OPERATIONS, Operation
 from app.tools.base import ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects, effects_of_method
 
 MAX_ANSWER_CHARS = 60_000
 MAX_PAGES = 20
@@ -196,6 +197,15 @@ async def _download(
     )
 
 
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS: dict[str, ToolEffects] = {
+    "sign_dealhub_quote_externally": Effects.IRREVERSIBLE,
+    # Priced and simulated on the server, saved nowhere.
+    "price_dealhub_products": Effects.ASKS,
+    "simulate_dealhub_quote": Effects.ASKS,
+}
+
+
 def build_operation_tools(
     client: DealHubClient, register: Callable[[str, Callable[..., Any]], None], persist_file_fn: Any = None
 ) -> list[ToolDefinition]:
@@ -205,6 +215,7 @@ def build_operation_tools(
         definitions.append(
             ToolDefinition(
                 name=op.name,
+                effects=_EFFECTS.get(op.name, effects_of_method(op.method)),
                 description=_description(op),
                 input_schema=_schema(op),
                 source=SOURCE,

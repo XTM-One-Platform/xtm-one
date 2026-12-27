@@ -20,6 +20,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 
@@ -329,6 +330,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencti_markings",
+            effects=Effects.READ,
             description=(
                 "List OpenCTI marking definitions (TLP, PAP, statements; read-only) with "
                 "their internal id and STIX id. add_opencti_marking and the ingestion feed "

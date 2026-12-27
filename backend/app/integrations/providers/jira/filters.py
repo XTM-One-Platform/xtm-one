@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, clamp, jira_request, truncate
 
@@ -164,6 +165,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_filters",
+            effects=Effects.READ,
             description="List saved filters (saved JQL). With a 'query' searches filter names; without it returns your favourite filters (name, id, JQL, owner).",
             input_schema={
                 "type": "object",
@@ -182,6 +184,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_filter",
+            effects=Effects.CHANGES,
             description=(
                 "Get, create, update or delete a saved filter (saved JQL). Actions: "
                 "'get' (filter_id), 'create' (name + jql [+ description/favourite]), "
@@ -204,6 +207,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_dashboards",
+            effects=Effects.READ,
             description="List dashboards visible to the user (name, id, owner).",
             input_schema={
                 "type": "object",

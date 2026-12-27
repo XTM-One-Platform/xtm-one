@@ -16,6 +16,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CVE_ID_PATTERN,
@@ -392,6 +393,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_threats",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ threat catalog (threat actors, intrusion sets, "
                 "campaigns imported from threat intelligence) with each threat's "
@@ -438,6 +440,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_threat",
+            effects=Effects.READ,
             description=(
                 "Get one OpenCRQ threat: profile and activity, targeted countries "
                 "and sectors, exploited CVEs, ATT&CK techniques, and the attack "
@@ -458,6 +461,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_scenario_threats",
+            effects=Effects.READ,
             description=(
                 "List the threats relevant to an OpenCRQ risk scenario, ranked "
                 "as OpenCRQ ranks them, by threat score (relevance times "
@@ -480,6 +484,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_cve_threats",
+            effects=Effects.READ,
             description=(
                 "List the threats of the OpenCRQ catalog that cite a CVE, with "
                 "their activity: tells whether a vulnerability is exploited by "

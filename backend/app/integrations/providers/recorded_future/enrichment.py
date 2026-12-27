@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -348,6 +349,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="lookup_rf_ip",
+            effects=Effects.READ,
             description=(
                 "Enrich an IP address with Recorded Future: risk score (0-99), "
                 "criticality band, triggered risk rules with evidence, "
@@ -360,6 +362,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_domain",
+            effects=Effects.READ,
             description=(
                 "Enrich a domain with Recorded Future: risk score, triggered "
                 "rules, related infrastructure and threat actors, and the "
@@ -371,6 +374,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_url",
+            effects=Effects.READ,
             description=(
                 "Enrich a URL with Recorded Future: risk score, triggered rules, "
                 "malware associations, and the Intelligence Card URL."
@@ -381,6 +385,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_hash",
+            effects=Effects.READ,
             description=(
                 "Enrich a file hash (MD5/SHA-1/SHA-256) with Recorded Future: "
                 "risk score, malware family attribution, and the Intelligence "
@@ -392,6 +397,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_vulnerability",
+            effects=Effects.READ,
             description=(
                 "Enrich a CVE with Recorded Future: CVSS scores, exploit "
                 "lifecycle / active-exploitation status, linked malware and "
@@ -404,6 +410,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_malware",
+            effects=Effects.READ,
             description=(
                 "Enrich a malware family by its Recorded Future entity id "
                 "(resolve a name to an id first with resolve_rf_entity): "
@@ -416,6 +423,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_company",
+            effects=Effects.READ,
             description=(
                 "Enrich a company by its Recorded Future entity id: risk score "
                 "and third-party threat context. Resolve a company name to an id "
@@ -427,6 +435,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="enrich_rf_indicators",
+            effects=Effects.ASKS,
             description=(
                 "Batch-enrich up to 1,000 mixed indicators in ONE Recorded "
                 "Future SOAR call and get each one's risk score, criticality "
@@ -462,6 +471,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="triage_rf_indicators",
+            effects=Effects.ASKS,
             description=(
                 "Return a boolean malicious/clean verdict for indicators against "
                 "a Recorded Future risk context (malware, phishing, or c2). Use "

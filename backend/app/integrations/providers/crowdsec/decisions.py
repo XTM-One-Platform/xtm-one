@@ -16,6 +16,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -231,6 +232,7 @@ def register(
     return [
         ToolDefinition(
             name="list_crowdsec_decisions",
+            effects=Effects.READ,
             description=(
                 "List console decisions - the remediation (ban/captcha/"
                 "throttle) currently pushed to the console-managed CrowdSec "
@@ -271,6 +273,7 @@ def register(
         ),
         ToolDefinition(
             name="create_crowdsec_decision",
+            effects=Effects.ADDS,
             description=(
                 "Push a console decision to the CrowdSec fleet: ban, captcha, "
                 "or throttle an IP org-wide, per tag, or per engine. The "
@@ -325,6 +328,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_crowdsec_decision",
+            effects=Effects.DELETES,
             description=(
                 "Revoke a console decision by uuid (from "
                 "list_crowdsec_decisions). Permanent, cannot be undone - "

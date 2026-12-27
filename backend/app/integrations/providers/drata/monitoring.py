@@ -7,6 +7,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -199,6 +200,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_monitoring_tests",
+            effects=Effects.READ,
             description=(
                 "List monitoring tests in a Drata workspace with each test's "
                 "result (PASSED/FAILED/ERROR/...), system status, and last-passed "
@@ -224,6 +226,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_monitoring_test",
+            effects=Effects.READ,
             description=("Get details of a specific monitoring test (result, status, last-passed / failing-since)."),
             input_schema={
                 "type": "object",
@@ -243,6 +246,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_monitoring_test_failures",
+            effects=Effects.READ,
             description="List recent failures for a monitoring test.",
             input_schema={
                 "type": "object",
@@ -257,6 +261,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_monitoring_test_exclusions",
+            effects=Effects.READ,
             description="List exclusions configured for a monitoring test.",
             input_schema={
                 "type": "object",
@@ -271,6 +276,7 @@ def register(
         ),
         ToolDefinition(
             name="retest_drata_monitoring_test",
+            effects=Effects.ASKS,
             description=(
                 "Re-run a Drata monitoring test now (the 'Test now' action), e.g. after fixing what "
                 "made it fail. The run is asynchronous: read the new result later with "

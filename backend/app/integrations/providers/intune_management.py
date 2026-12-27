@@ -49,6 +49,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Microsoft Intune"
 _GRAPH = "https://graph.microsoft.com"
@@ -1819,6 +1820,7 @@ def _definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="intune_list_detected_apps",
+            effects=Effects.READ,
             description=(
                 "List applications detected across managed devices (name, version, device count). "
                 "Filter by name (contains, or exact=true); one entry per version."
@@ -1834,6 +1836,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_list_detected_app_devices",
+            effects=Effects.READ,
             description="List the devices that report one detected app, with the version each runs: by app_id, or every version of an exact app name.",
             input_schema=_obj(
                 {
@@ -1844,11 +1847,13 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_list_settings_catalog_policies",
+            effects=Effects.READ,
             description="List settings catalog configuration policies, optionally by name (contains).",
             input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
         ),
         ToolDefinition(
             name="intune_get_settings_catalog_policy",
+            effects=Effects.READ,
             description=(
                 "Get a settings catalog policy: header, assignments, then its settings one line each "
                 "(settingDefinitionId = value), paged; the footer names the call that continues, and a long "
@@ -1867,6 +1872,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_create_settings_catalog_policy",
+            effects=Effects.CHANGES,
             description=(
                 "Create a settings catalog policy and read it back. settings: Graph "
                 "deviceManagementConfigurationSetting objects, or their settingInstance alone "
@@ -1886,6 +1892,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_update_settings_catalog_policy",
+            effects=Effects.CHANGES,
             description="Rename or redescribe a settings catalog policy, or replace its settings whole; read back.",
             input_schema=_obj(
                 {
@@ -1899,6 +1906,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_create_config_profile",
+            effects=Effects.CHANGES,
             description=(
                 "Create a custom configuration profile and read it back: macos_custom_plist (plist_xml), "
                 "windows_custom_oma_uri (properties.omaSettings, ADMX-backed settings included), or raw "
@@ -1918,6 +1926,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_update_config_profile",
+            effects=Effects.CHANGES,
             description="Update a configuration profile (name, description, plist_xml, other properties); read back.",
             input_schema=_obj(
                 {
@@ -1933,11 +1942,13 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_list_health_scripts",
+            effects=Effects.READ,
             description="List device health scripts (remediations), optionally by name (contains).",
             input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
         ),
         ToolDefinition(
             name="intune_create_health_script",
+            effects=Effects.CHANGES,
             description=(
                 "Create a device health script (remediation): PowerShell detection script (exit 1 = issue found) "
                 "and optional remediation script; read back. Assign it with intune_assign (kind health_script, schedule)."
@@ -1958,6 +1969,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_update_health_script",
+            effects=Effects.CHANGES,
             description="Update a device health script (any field given); read back.",
             input_schema=_obj(
                 {
@@ -1976,6 +1988,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_create_shell_script",
+            effects=Effects.CHANGES,
             description="Create a macOS shell script; read back. Assign it with intune_assign (kind shell_script).",
             input_schema=_obj(
                 {
@@ -1992,6 +2005,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_update_shell_script",
+            effects=Effects.CHANGES,
             description="Update a macOS shell script (any field given); read back.",
             input_schema=_obj(
                 {
@@ -2009,21 +2023,25 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_run_remediation",
+            effects=Effects.CHANGES,
             description="Run a device health script on demand on one managed device (at its next check-in).",
             input_schema=_obj({"device_id": s, "script_id": s}, ["device_id", "script_id"]),
         ),
         ToolDefinition(
             name="intune_get_health_script_device_states",
+            effects=Effects.READ,
             description="Read the per-device detection and remediation states of a device health script, optionally for one device.",
             input_schema=_obj({"script_id": s, "device_id": s, "top": _TOP}, ["script_id"]),
         ),
         ToolDefinition(
             name="intune_list_admin_templates",
+            effects=Effects.READ,
             description="List Administrative Templates (ADMX) configuration profiles, optionally by name (contains).",
             input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
         ),
         ToolDefinition(
             name="intune_get_admin_template",
+            effects=Effects.READ,
             description=(
                 "Get an Administrative Templates profile: assignments, then each configured setting "
                 "(Enabled / Disabled, category, option values), paged; a long value is cut and names the call that reads on."
@@ -2044,11 +2062,13 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_list_security_intents",
+            effects=Effects.READ,
             description="List template-based endpoint security policies and security baselines (intents), optionally by name.",
             input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
         ),
         ToolDefinition(
             name="intune_get_security_intent",
+            effects=Effects.READ,
             description=(
                 "Get an endpoint security policy or baseline (intent): template, assignments, then its settings "
                 "with values, paged; a long value is cut and names the call that reads on. A baseline stored as "
@@ -2067,6 +2087,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_get_policy_device_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -2086,11 +2107,13 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_list_mobile_apps",
+            effects=Effects.READ,
             description="List the apps Intune manages (mobileApps), optionally by name (contains).",
             input_schema=_obj({"name": s, "top": _TOP, "next_link": _NEXT_LINK}),
         ),
         ToolDefinition(
             name="intune_get_app_install_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description="Read an app's install summary and per-device install status (Intune reports API, every app type).",
@@ -2105,11 +2128,13 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_get_app_assignments",
+            effects=Effects.READ,
             description="Read an app's assignments: all users, all devices or groups (include / exclude), intent, filter.",
             input_schema=_obj({"app_id": s}, ["app_id"]),
         ),
         ToolDefinition(
             name="intune_assign",
+            effects=Effects.CHANGES,
             description=(
                 "Assign a policy, profile, script or app to Entra groups (include / exclude), all devices or all users, "
                 "and read the assignments back. Existing assignments are kept unless replace=true."
@@ -2144,6 +2169,7 @@ def _definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="intune_delete",
+            effects=Effects.IRREVERSIBLE,
             description="Delete a settings catalog policy, configuration profile, device health script or macOS shell script; read back.",
             input_schema=_obj(
                 {"kind": {"type": "string", "enum": _DELETABLE_KINDS}, "object_id": s}, ["kind", "object_id"]

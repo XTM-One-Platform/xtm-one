@@ -20,6 +20,7 @@ from app.integrations.file_delivery import untrusted_file_facts
 from app.integrations.http import AutoRefreshClient
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext, _parse_graph_timestamp
 from ._drive import _is_folder
@@ -443,6 +444,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="share_microsoft_drive_item",
+            effects=Effects.CHANGES,
             description=(
                 "Share a OneDrive / SharePoint file or folder with named people (sign-in required; for a link use "
                 "create_microsoft_drive_item_link), by url or item_path; outside the organization's domains refused "
@@ -478,6 +480,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_drive_item_link",
+            effects=Effects.ADDS,
             description=(
                 "Create a sharing link on a OneDrive / SharePoint file or folder, by url or item_path: for people "
                 "signed in to the organization, or for anyone (scope anonymous). An existing link of that kind may "
@@ -507,6 +510,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_drive_item_permissions",
+            effects=Effects.READ,
             description=(
                 "List who can access a OneDrive / SharePoint file or folder, by url or item_path: each grantee "
                 "or sharing link (its URL and expiry), its roles, direct or inherited, and the permission id."
@@ -517,6 +521,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="remove_microsoft_drive_item_permission",
+            effects=Effects.REMOVES,
             description=(
                 "Revoke one direct permission of a OneDrive / SharePoint item by its id "
                 "(list_microsoft_drive_item_permissions); inherited and owner permissions refused; read back."

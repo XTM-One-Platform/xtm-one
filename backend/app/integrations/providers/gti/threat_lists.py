@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -152,6 +153,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_gti_threat_lists",
+            effects=Effects.READ,
             description=(
                 "List the categorised Google TI Threat Lists provisioned for "
                 "this API key (e.g. ransomware, "
@@ -166,6 +168,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat_list",
+            effects=Effects.READ,
             description=(
                 "Fetch a Google TI Threat List IoC package - the latest "
                 "hourly package by default, or a historical one (up to 7 "

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _BASE_URL, _PROVIDER, MicrosoftContext
 from ._teams import _teams_segment, _validate_teams_chat_id
@@ -321,6 +322,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="list_microsoft_chat_members",
+            effects=Effects.READ,
             description=(
                 "List the members of a Microsoft Teams chat (1:1 or group): name, email, role, "
                 "membership id and user id."
@@ -335,6 +337,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="add_microsoft_chat_members",
+            effects=Effects.ADDS,
             description=(
                 "Add people to an existing Microsoft Teams group chat, keeping the same thread "
                 "(never creates a chat). With include_history (default true) they see the whole "
@@ -362,6 +365,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="remove_microsoft_chat_member",
+            effects=Effects.REMOVES,
             description=(
                 "Remove one person from a Microsoft Teams group chat, by email address, user "
                 "object ID or the membership id list_microsoft_chat_members returns. Returns the "
@@ -383,6 +387,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="update_microsoft_chat",
+            effects=Effects.CHANGES,
             description=(
                 "Rename an existing Microsoft Teams group or meeting chat (its topic), keeping the "
                 "same thread. The topic is set exactly as given, emoji included, and read back. A "

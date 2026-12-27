@@ -47,9 +47,12 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
+from collections.abc import Mapping
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.tools.effects import ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +63,7 @@ logger = logging.getLogger(__name__)
 #: existed to prevent. Keeping the successes is what that rule cost: one broken
 #: provider re-introspected every other one on every gate resolution — once per
 #: turn, per run, twice per ``GET /hitl-whitelist``.
-_PROVIDER_READS_CACHE: dict[str, frozenset[str]] = {}
+_PROVIDER_EFFECTS_CACHE: dict[str, Mapping[str, ToolEffects]] = {}
 
 #: ``{provider: monotonic deadline}`` for providers whose builder raised. Before
 #: the deadline the provider contributes nothing and is not retried; after it,
@@ -135,8 +138,8 @@ def excluded_from_derivation() -> frozenset[str]:
     return frozenset(HAND_GATED) | _channel_bot_tool_names()
 
 
-def provider_read_tools() -> dict[str, frozenset[str]]:
-    """``{provider: read-classified tool names}`` for every integration provider.
+def provider_tool_effects() -> dict[str, Mapping[str, ToolEffects]]:
+    """``{provider: {tool name: its effects}}`` for every integration provider.
 
     Built with a dummy credential purely to harvest ``ToolDefinition`` metadata
     — the same introspection the integration catalogue and the platform
@@ -145,10 +148,8 @@ def provider_read_tools() -> dict[str, frozenset[str]]:
     """
     from app.api.v1.integration_catalog import build_dummy_token
     from app.services.integration_tools import PROVIDER_TOOLS
-    from app.services.tool_classification import infer_tool_type
+    from app.services.tool_classification import effects_of
     from app.tools.base import CallableToolExecutor
-
-    excluded = excluded_from_derivation()
 
     # Built per provider rather than through ``build_provider_tools``, which
     # catches a failing builder internally and stores ``[]`` — indistinguishable
@@ -156,15 +157,15 @@ def provider_read_tools() -> dict[str, frozenset[str]]:
     # and got memoised, so one transient introspection failure gated that
     # provider's reads for the life of the process: exactly the failure this
     # cache's "complete passes only" rule exists to prevent.
-    derived: dict[str, frozenset[str]] = {}
+    derived: dict[str, Mapping[str, ToolEffects]] = {}
     now = time.monotonic()
     for provider, builder in PROVIDER_TOOLS.items():
-        cached = _PROVIDER_READS_CACHE.get(provider)
+        cached = _PROVIDER_EFFECTS_CACHE.get(provider)
         if cached is not None:
             derived[provider] = cached
             continue
         if now < _PROVIDER_RETRY_AFTER.get(provider, 0.0):
-            derived[provider] = frozenset()
+            derived[provider] = {}
             continue
         try:
             definitions = builder(
@@ -174,29 +175,32 @@ def provider_read_tools() -> dict[str, frozenset[str]]:
             )
         except Exception:
             logger.exception("Could not introspect %s tools — its reads keep asking", provider)
-            derived[provider] = frozenset()
+            derived[provider] = {}
             _PROVIDER_RETRY_AFTER[provider] = now + _FAILED_PROVIDER_TTL_SECONDS
             continue
-        derived[provider] = frozenset(
-            d.name
-            for d in definitions
-            if getattr(d, "name", None)
-            and infer_tool_type(d.name) == "read"
-            # A hand-gate outranks the classifier, and channel-bot tools are
-            # never derived. ``download_opencti_file`` classifies as a read and
-            # is one — of an arbitrary third-party document pulled into the
-            # model's context, which is why somebody gated it by hand.
-            and d.name not in excluded
-        )
-        _PROVIDER_READS_CACHE[provider] = derived[provider]
+        derived[provider] = {d.name: effects_of(d) for d in definitions if getattr(d, "name", None)}
+        _PROVIDER_EFFECTS_CACHE[provider] = derived[provider]
         _PROVIDER_RETRY_AFTER.pop(provider, None)
     return derived
+
+
+def provider_read_tools() -> dict[str, frozenset[str]]:
+    """``{provider: its tools that run without asking}``, the module's exclusions applied."""
+    # A hand-gate outranks the declaration, and channel-bot tools are never
+    # derived. ``download_opencti_file`` is a read — of an arbitrary third-party
+    # document pulled into the model's context, which is why somebody gated it
+    # by hand.
+    excluded = excluded_from_derivation()
+    return {
+        provider: frozenset(name for name, told in effects.items() if told.access == "read" and name not in excluded)
+        for provider, effects in provider_tool_effects().items()
+    }
 
 
 def reset_cache() -> None:
     """Drop the memoised providers. For tests, which change the classifier."""
     global _CHANNEL_BOT_NAMES_CACHE
-    _PROVIDER_READS_CACHE.clear()
+    _PROVIDER_EFFECTS_CACHE.clear()
     _PROVIDER_RETRY_AFTER.clear()
     _CHANNEL_BOT_NAMES_CACHE = None
 
@@ -257,6 +261,7 @@ async def connected_read_tools(db: AsyncSession, *, reach: dict[str, set[str]] |
 
     try:
         from app.services.tool_classification import infer_tool_type
+        from app.services.tool_effects_index import told_to_write
 
         excluded = excluded_from_derivation()
 
@@ -282,7 +287,8 @@ async def connected_read_tools(db: AsyncSession, *, reach: dict[str, set[str]] |
                 # un-gate the real tool deployment-wide. The reach recorded
                 # below is what keeps any other name it declares - a gated
                 # built-in's, another server's - to this server's own tools.
-                if name and infer_tool_type(name) == "read" and name not in excluded:
+                # A tool its server says writes is no read, whatever its name.
+                if name and infer_tool_type(name) == "read" and not told_to_write(tool) and name not in excluded:
                     names.add(name)
                     derived_reach.setdefault(name, set()).add(str(server_id))
     except Exception:

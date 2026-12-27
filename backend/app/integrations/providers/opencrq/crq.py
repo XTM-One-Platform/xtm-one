@@ -23,6 +23,7 @@ from datetime import UTC, datetime, time
 from typing import Any, NamedTuple
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     NO_COVERED_TECHNIQUE_HINT,
@@ -1571,6 +1572,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="run_opencrq_crq_simulation",
+            effects=Effects.ADDS,
             description=(
                 "Enqueue a cyber risk quantification (CRQ) Monte Carlo "
                 "simulation for an OpenCRQ risk scenario, or with family one "
@@ -1600,6 +1602,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_crq_run",
+            effects=Effects.READ,
             description=(
                 "Get a CRQ simulation run of an OpenCRQ risk scenario: pass "
                 "risk_scenario_id for the latest run, or run_id for a "
@@ -1629,6 +1632,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_crq_run_history",
+            effects=Effects.READ,
             description=(
                 "List the past CRQ simulation runs of an OpenCRQ risk "
                 "scenario, newest first, with their headline ALE and LEF "
@@ -1663,6 +1667,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_crq_run_changes",
+            effects=Effects.READ,
             description=(
                 "Explain what moved an OpenCRQ risk scenario's figures (vulnerability, TEF, "
                 "loss, ALE) between two CRQ runs: each change event (threat weighting, model "
@@ -1708,6 +1713,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_crq_what_if",
+            effects=Effects.READ,
             description=(
                 "Get the control upgrade what-if results of an OpenCRQ risk "
                 "scenario: how much upgrading each control's strength or "
@@ -1740,6 +1746,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_tef_input",
+            effects=Effects.READ,
             description=(
                 "Get the threat event frequency (TEF) of an OpenCRQ risk "
                 "scenario (min / likely / max events per year): the automatic "
@@ -1755,6 +1762,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_tef_input",
+            effects=Effects.CHANGES,
             description=(
                 "Set the threat event frequency (TEF) of an OpenCRQ risk "
                 "scenario by hand (min <= likely <= max, events per year), "
@@ -1785,6 +1793,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_loss_drivers",
+            effects=Effects.READ,
             description=(
                 "List the loss drivers of an OpenCRQ tenant (the financial "
                 "impact taxonomy used by CRQ estimates) with their loss "
@@ -1795,6 +1804,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_loss_driver",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ loss driver's detail including its loss "
                 "category, dwell sensitivity and what it scales with."
@@ -1814,6 +1824,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_loss_estimates",
+            effects=Effects.CHANGES,
             description=(
                 "Set or clear the per-loss-driver financial estimates of an "
                 "OpenCRQ risk scenario. Each estimate has a loss_driver_id "
@@ -1853,6 +1864,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_crq_settings",
+            effects=Effects.READ,
             description=(
                 "Get the OpenCRQ CRQ engine settings: simulation iterations, "
                 "exposure weights, how stacked control capabilities combine, "
@@ -1864,6 +1876,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_crq_settings",
+            effects=Effects.CHANGES,
             description=(
                 "Update the OpenCRQ CRQ engine settings: simulation "
                 "iterations, exposure weights, how stacked control "
@@ -1919,6 +1932,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_financial_profile",
+            effects=Effects.READ,
             description=(
                 "Get the financial profile of an OpenCRQ risk scope: its answers to "
                 "the financial questionnaire (revenue and margin, digital dependency, "
@@ -1935,6 +1949,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_financial_profile",
+            effects=Effects.CHANGES,
             description=(
                 "Answer or clear questions of an OpenCRQ risk scope's financial "
                 "profile. Questions not named keep their current answer, except that "

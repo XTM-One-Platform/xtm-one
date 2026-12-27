@@ -12,6 +12,7 @@ from app.services import chat_reply_guard
 from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, chat_conversation_key, record_teams_chat_post
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
 from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
+from app.tools.effects import Effects
 
 from ._cards import build_chat_message, card_note, card_schema, card_sent_note, nothing_to_post, parse_card
 from ._common import (
@@ -769,6 +770,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Teams – Chats ──
         ToolDefinition(
             name="list_microsoft_chats",
+            effects=Effects.READ,
             description="List the user's recent Microsoft Teams chats (1:1 and group). Returns chat IDs, types, topics, and participants. Use the chat_id to read or send messages.",
             input_schema={
                 "type": "object",
@@ -786,6 +788,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_chat_messages",
+            effects=Effects.READ,
             description=(
                 "Read recent messages from a Microsoft Teams chat (1:1 or group). Use list_chats "
                 "first to find the chat_id. A message too long for the listing ends with "
@@ -812,6 +815,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_all_microsoft_chat_messages",
+            effects=Effects.READ,
             description=(
                 "Fetch recent messages from ALL of the user's Microsoft Teams chats in a "
                 "single call. Use this instead of calling list_microsoft_chats + "
@@ -853,6 +857,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_chat_message",
+            effects=Effects.READ,
             description=(
                 "Read ONE Microsoft Teams chat message (1:1 or group) in full: its whole text "
                 "(cards and quoted messages included), author, times, reactions, attached "
@@ -886,6 +891,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="send_microsoft_chat_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a message in a Microsoft Teams chat (1:1 or group) as "
                 "the signed-in user. Use list_chats first to find the "
@@ -944,6 +950,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="update_microsoft_chat_message",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a Microsoft Teams chat message (1:1 or group) the "
                 "signed-in user already sent. Replaces the body in place - "
@@ -993,6 +1000,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_chat_message",
+            effects=Effects.DELETES,
             description=(
                 "Delete a Microsoft Teams chat message (1:1 or group) the "
                 "signed-in user sent (Teams then shows it as deleted). Use the "
@@ -1020,6 +1028,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         *(
             ToolDefinition(
                 name=name,
+                effects=effects,
                 description=description,
                 input_schema={
                     "type": "object",
@@ -1044,21 +1053,24 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 source="integration:microsoft",
                 priority=1,
             )
-            for name, description in (
+            for name, effects, description in (
                 (
                     "add_microsoft_chat_message_reaction",
+                    Effects.DRAFTS,
                     "React with one emoji to a Microsoft Teams chat message (1:1 or group), as the "
                     "signed-in user. Any message of a chat the user belongs to can get a reaction, not only "
                     "the user's own; Microsoft's refusal (a chat the user is not in) is returned as is.",
                 ),
                 (
                     "remove_microsoft_chat_message_reaction",
+                    Effects.UNMARKS,
                     "Remove the signed-in user's emoji reaction from a Microsoft Teams chat message (1:1 or group).",
                 ),
             )
         ),
         ToolDefinition(
             name="create_microsoft_chat",
+            effects=Effects.ADDS,
             description="Create a new Microsoft Teams chat. For a 1:1 chat, provide one email address. For a group chat, provide multiple comma-separated emails. Optionally include an initial message and a topic (group chats only). The authenticated user is added automatically.",
             input_schema={
                 "type": "object",

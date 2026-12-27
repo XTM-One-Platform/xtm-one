@@ -50,6 +50,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,7 @@ def build_deep_investigation_tool(
 
     read_definition = ToolDefinition(
         name="read_investigation_report",
+        effects=Effects.READ,
         source="builtin:deep_investigation",
         description=(
             "Read the report a Deep Investigation of this user already wrote, by "
@@ -313,6 +315,7 @@ def build_deep_investigation_tool(
 
     definition = ToolDefinition(
         name="deep_investigation",
+        effects=Effects.ASKS,
         source="builtin:deep_investigation",
         description=(
             "Investigate a CTI subject across every source this platform can "

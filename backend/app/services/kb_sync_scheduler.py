@@ -44,16 +44,16 @@ from app.core.utils import format_exception_message
 from app.llm.provider_access import acting_for
 from app.models.knowledge_base import KBSyncSource, KnowledgeBase
 from app.services.kb_helpers import (
-    WEBSITE_ALL_PERMANENT_FAILURES_MARKER,
     kb_sync_log_context,
 )
+from app.services.kb_source_reader import SyncRequest
+from app.services.kb_source_registry import SOURCES
 from app.services.kb_sync_errors import (
     CONFIG_ERROR_PREFIX,
     PARTIAL_FAILURES_PREFIX,
     PERM_FAIL_ERROR_PREFIX,
     QUARANTINE_ERROR_PREFIX,
     REPEATED_FAILURES_PREFIX,
-    STALE_PAGES_PREFIX,
     SYNC_STALLED_PREFIX,
     SYNC_TIMEOUT_PREFIX,
 )
@@ -710,7 +710,7 @@ async def execute_sync_source(
     caller's *db* session is used only for lightweight status updates.
 
     All log records emitted during the sync — including the deep
-    provider-level warnings in ``kb_sync.py`` — carry ``kb_id`` /
+    provider-level warnings of ``kb_source_*.py`` — carry ``kb_id`` /
     ``kb_name`` / ``sync_source_id`` / ``source_type`` structured fields
     via :func:`kb_sync_log_context` so they are actionable without
     grepping the database.
@@ -842,13 +842,13 @@ async def _execute_sync_source_inner(
     # orphaned/hung one. Cancelled in the ``finally`` below.
     heartbeat_task = asyncio.create_task(_run_sync_heartbeat(source_id))
 
-    # Mutable collector for Notion page IDs that return HTTP 404/410 during
-    # the sync.  Only populated for notion sources; empty for all others.
-    # Used after a successful (or total-failure) sync to track per-page
-    # failure counts and quarantine stale references.
-    # The list is populated inside sync_notion_pages BEFORE any exception is
-    # raised, so it is safe to consume in the failure path as well.
-    _notion_not_found: list[str] = []
+    # Mutable collector for the pages that no longer exist (HTTP 404/410),
+    # only filled by a source that tracks them.  Used after a successful (or
+    # total-failure) sync to count per-page failures and quarantine stale
+    # references.  Filled BEFORE any exception is raised, so it is safe to
+    # consume in the failure path as well.
+    reader = SOURCES.get(source_type)
+    missing_pages: list[str] = []
 
     try:
         try:
@@ -864,7 +864,7 @@ async def _execute_sync_source_inner(
                     bound_integration_id=bound_integration_id,
                     statement_timeout_secs=effective_timeout_secs,
                     source_id=source_id,
-                    _notion_not_found_out=_notion_not_found if source_type == "notion" else None,
+                    missing_pages_out=missing_pages if reader is not None and reader.tracks_missing_pages else None,
                 )
 
             source.last_synced_at = datetime.now(UTC)
@@ -883,25 +883,18 @@ async def _execute_sync_source_inner(
             # count so the quarantine budget resets for future failures.
             source.sync_perm_fail_count = 0
 
-            # For Notion sources, update per-page 404/410 counters and
-            # quarantine stale page references that have failed on every
-            # consecutive sync run.  Also runs when the sync
-            # had NO 404s but earlier runs left counters behind — a clean
-            # run must reset them so the "consecutive" contract holds and a
-            # much-later 404 starts counting from 1 again.  Must run BEFORE
-            # the flush so the config mutation is persisted together with
-            # the success status.  ``config`` is the dict captured before
-            # the early commit — passed explicitly to avoid a lazy-load on
-            # the expired ORM instance.
+            # Update the per-page counters and quarantine stale page
+            # references that have failed on every consecutive sync run.
+            # Also runs when the sync had NO missing page but earlier runs
+            # left counters behind — a clean run must reset them so the
+            # "consecutive" contract holds and a much-later 404 starts
+            # counting from 1 again.  Must run BEFORE the flush so the config
+            # mutation is persisted together with the success status.
+            # ``config`` is the dict captured before the early commit —
+            # passed explicitly to avoid a lazy-load on the expired ORM
+            # instance.
             newly_quarantined_pages: list[str] = []
-            if source_type == "notion" and (
-                _notion_not_found
-                or config.get(_NOTION_CFG_NOT_FOUND_COUNTS)
-                # A non-empty skip list must also enter the handler even on
-                # a clean run: the periodic-recheck counter has to advance
-                # and recovered pages have to be unquarantined.
-                or config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-            ):
+            if reader is not None and (missing_pages or reader.has_missing_page_state(config)):
                 # The isolated sync session may have committed config
                 # updates of its own during the run (the stale
                 # child-database tracking) —
@@ -917,15 +910,15 @@ async def _execute_sync_source_inner(
                 with contextlib.suppress(Exception):
                     await db.refresh(source, attribute_names=["config"])
                 refreshed_config = source.__dict__.get("config")
-                newly_quarantined_pages = _handle_notion_stale_pages(
+                newly_quarantined_pages = reader.track_missing_pages(
                     source,
-                    _notion_not_found,
+                    missing_pages,
                     base_config=config if refreshed_config is None else refreshed_config,
                     kb_id=kb_id,
                     source_id=source_id,
-                    # Same deterministic predicate the isolated session used
-                    # to decide whether to bypass the skip list this run.
-                    rechecked=_is_notion_page_recheck_run(config),
+                    # Same deterministic predicate the sync itself used to
+                    # decide whether to bypass the skip list this run.
+                    rechecked=reader.rechecks_missing_pages(config),
                 )
             # Track partial page failures (some pages failed, some succeeded).
             # Increment the consecutive partial-failure counter and emit a
@@ -1065,12 +1058,11 @@ async def _execute_sync_source_inner(
             # ``last_sync_error`` and the log are never blank.
             error_text = format_exception_message(e)
 
-            # For Notion total failures, still run the per-page 404 stale
-            # tracking so stale references are quarantined after
-            # _NOTION_PAGE_STALE_THRESHOLD consecutive failures instead of
+            # When every page failed, still count the missing ones so stale
+            # references are quarantined after consecutive failures instead of
             # re-trying indefinitely each cycle.
-            # _notion_not_found is populated inside sync_notion_pages BEFORE
-            # the exception is raised, so it is safe to consume here.
+            # missing_pages is populated BEFORE the exception is raised, so
+            # it is safe to consume here.
             # The config mutation is persisted together with the failure
             # status in the db.flush() call inside _handle_sync_failure.
             # Best-effort as a whole: the tracking is auxiliary and must
@@ -1078,28 +1070,28 @@ async def _execute_sync_source_inner(
             # status (or mask the original sync exception) if it raises on
             # unexpected state.
             newly_quarantined_on_fail: list[str] = []
-            if source_type == "notion" and _notion_not_found:
+            if reader is not None and missing_pages:
                 try:
                     with contextlib.suppress(Exception):
                         # Best-effort refresh: the isolated sync session may
-                        # have committed stale_child_dbs updates before
-                        # raising — pick those up so we don't clobber them
-                        # when we write config.
+                        # have committed config updates before raising — pick
+                        # those up so we don't clobber them when we write
+                        # config.
                         await db.refresh(source, attribute_names=["config"])
                     # ``is None`` (not truthiness) so a legitimately
                     # refreshed empty config is respected instead of
                     # resurrecting the stale pre-sync snapshot.
                     refreshed_fail_config = source.__dict__.get("config")
-                    newly_quarantined_on_fail = _handle_notion_stale_pages(
+                    newly_quarantined_on_fail = reader.track_missing_pages(
                         source,
-                        _notion_not_found,
+                        missing_pages,
                         base_config=(config if refreshed_fail_config is None else refreshed_fail_config),
                         kb_id=kb_id,
                         source_id=source_id,
                     )
                 except Exception:
                     logger.warning(
-                        "Failed to update Notion stale-page tracking for "
+                        "Failed to update the stale-page tracking for "
                         "source %s on failure path — continuing with "
                         "failure-status persistence",
                         source_id,
@@ -1150,17 +1142,6 @@ async def _execute_sync_source_inner(
     return doc_ids
 
 
-# The integration provider each sync source type reads through (a public
-# GitHub repository and a website read through none).
-_SYNC_SOURCE_PROVIDERS = {
-    "github": "github",
-    "notion": "notion",
-    "microsoft-drive": "microsoft",
-    "google-drive": "google",
-    "drata": "drata",
-}
-
-
 async def _run_sync_in_isolated_session(
     *,
     source_type: str,
@@ -1170,39 +1151,26 @@ async def _run_sync_in_isolated_session(
     bound_integration_id: str | None,
     statement_timeout_secs: int,
     source_id: str | None = None,
-    _notion_not_found_out: list[str] | None = None,
+    missing_pages_out: list[str] | None = None,
 ) -> tuple[list[str], int]:
     """Run the actual sync work inside a fresh, isolated DB session.
 
     This prevents per-file rollbacks or statement timeouts from
     corrupting the caller's session (the MissingGreenlet / xd2s error).
 
-    ``_notion_not_found_out``, when provided (Notion sources only), is
-    populated with every page ID that returned HTTP 404/410 during the sync
-    so the caller can track consecutive failures and quarantine stale
-    references.
+    ``missing_pages_out``, when provided (a source that tracks its missing
+    pages), is filled with every page that no longer exists so the caller
+    can count consecutive failures and quarantine stale references.
 
     Returns a ``(doc_ids, page_error_count)`` tuple. ``page_error_count``
     is the number of page-level fetch errors that occurred during the sync
-    even though the run as a whole succeeded (partial failure).  Only
-    populated for Notion syncs; always 0 for other source types.
+    even though the run as a whole succeeded (partial failure).
     """
     import uuid as _uuid
 
     from app.core.database import async_session as _async_session
     from app.models.knowledge_base import KnowledgeBase
-    from app.services.kb_sync import (
-        _apply_sync_statement_timeout,
-        _load_stale_child_dbs,
-        _persist_stale_child_dbs,
-        sync_drata_policies,
-        sync_egress_route,
-        sync_github_repo,
-        sync_google_drive,
-        sync_microsoft_drive,
-        sync_notion_pages,
-        sync_website,
-    )
+    from app.services.kb_sync import _apply_sync_statement_timeout, sync_egress_route
 
     async with _async_session() as sync_db:
         # Raise statement_timeout for sync sessions — large-content INSERTs and
@@ -1219,183 +1187,30 @@ async def _run_sync_in_isolated_session(
         if not sync_kb:
             raise ValueError(f"Knowledge base {kb_id} not found")
 
-        page_error_count = 0
-
         # The sync reads through its integration's relay group when that
         # integration is routed through one.
-        sync_provider = _SYNC_SOURCE_PROVIDERS.get(source_type)
+        reader = SOURCES.get(source_type)
         route = (
-            await sync_egress_route(sync_db, user_id, sync_provider, integration_id=bound_integration_id)
-            if sync_provider
+            await sync_egress_route(sync_db, user_id, reader.provider, integration_id=bound_integration_id)
+            if reader is not None and reader.provider
             else None
         )
         with egress_route(route):
-            if source_type == "github":
-                doc_ids = await sync_github_repo(
-                    sync_db,
-                    sync_kb,
-                    user_id,
-                    repo=config.get("repo", ""),
-                    branch=config.get("branch", "main"),
-                    path=config.get("path", ""),
-                    integration_id=bound_integration_id,
-                    source_id=source_id,
-                    statement_timeout_secs=statement_timeout_secs,
-                )
-            elif source_type == "github_public":
-                doc_ids = await sync_github_repo(
-                    sync_db,
-                    sync_kb,
-                    user_id,
-                    repo=config.get("repo", ""),
-                    branch=config.get("branch", "main"),
-                    path=config.get("path", ""),
-                    public=True,
-                    source_id=source_id,
-                    statement_timeout_secs=statement_timeout_secs,
-                )
-            elif source_type == "notion":
-                recursive_raw = config.get("recursive", "")
-                recursive = str(recursive_raw).lower() in ("true", "1", "yes")
-                # Load the quarantined-page skip list so the sync doesn't retry
-                # pages that have already failed with 404/410 ``_NOTION_PAGE_STALE_THRESHOLD``
-                # consecutive times.
-                # Guard against corrupted config values, mirroring the
-                # stale_child_databases guard below — a bad row must not crash
-                # (or silently mis-skip) every subsequent sync cycle: tolerate a
-                # non-list value AND non-string (potentially unhashable) items.
-                _skip_raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-                skip_raw = [p for p in _skip_raw if isinstance(p, str)] if isinstance(_skip_raw, list) else []
-                skip_page_ids = frozenset(skip_raw) if skip_raw else None
-                # Periodic recovery probe: every Nth run with a non-empty
-                # skip list, bypass the quarantine so previously-stale pages are
-                # probed again. _handle_notion_stale_pages removes recovered
-                # pages from the skip list afterwards; still-404 pages stay
-                # quarantined.
-                if skip_page_ids and _is_notion_page_recheck_run(config):
-                    logger.info(
-                        "Notion KB sync: periodic recheck run for source %s — "
-                        "probing %d quarantined page(s) to detect recovery",
-                        source_id,
-                        len(skip_page_ids),
-                    )
-                    skip_page_ids = None
-                notion_page_errors: list[tuple[str, str]] = []
-                # Per-child-DB 404 tracking only applies to recursive syncs
-                # (child databases are only discovered in recursive mode) — pass
-                # None otherwise so non-recursive syncs never mutate or prune the
-                # persisted state.  _load_stale_child_dbs sanitizes corrupt config
-                # values and migrates the legacy skipped_child_db_ids list;
-                # sync_notion_pages persists the updated dict back to the source
-                # config itself.
-                stale_child_dbs = _load_stale_child_dbs(config) if recursive else None
-                stale_child_dbs_before = (
-                    {k: dict(v) for k, v in stale_child_dbs.items()} if isinstance(stale_child_dbs, dict) else None
-                )
-                # Load the NON-404 failure counters (persisted across sync cycles
-                # to quarantine repeatedly-failing child databases).  Guard
-                # against a corrupted (non-dict) config value so a bad row can't
-                # crash every subsequent sync cycle.
-                _raw_stale = config.get("stale_child_databases")
-                _orig_stale = dict(_raw_stale) if isinstance(_raw_stale, dict) else {}
-                notion_stale_child_dbs: dict[str, int] = dict(_orig_stale)
-                doc_ids = await sync_notion_pages(
-                    sync_db,
-                    sync_kb,
-                    user_id,
-                    page_ids=config.get("page_ids"),
-                    search_query=config.get("search_query"),
-                    page_id=config.get("page_id"),
-                    database_id=config.get("database_id"),
-                    recursive=recursive,
-                    integration_id=bound_integration_id,
-                    sync_source_id=source_id,
-                    stale_child_dbs=stale_child_dbs,
-                    stale_child_databases=notion_stale_child_dbs,
-                    skip_page_ids=skip_page_ids,
-                    _not_found_pages_out=_notion_not_found_out,
-                    _error_collector=notion_page_errors,
-                )
-                page_error_count = len(notion_page_errors)
-                # Persist the updated non-404 failure counters back to the source
-                # config when they changed (incremented or reset).  The counted
-                # 404 tracking dict (stale_child_dbs) is normally persisted AND
-                # committed inside sync_notion_pages itself; the backstop below
-                # re-runs the idempotent _persist_stale_child_dbs for the case
-                # where that in-sync persist silently failed (it is best-effort
-                # and swallows its own errors) — a no-op row-compare when
-                # the state is already persisted, a real UPDATE when it was lost.
-                # Without it the session would close without the 404 quarantine
-                # state and the same stale child database would be retried (and
-                # re-warned about) on every scheduled sync cycle.
-                needs_source_commit = False
-                if source_id and stale_child_dbs_before != stale_child_dbs:
-                    await _persist_stale_child_dbs(sync_db, source_id, stale_child_dbs)
-                    needs_source_commit = True
-                if notion_stale_child_dbs != _orig_stale and source_id:
-                    from app.models.knowledge_base import KBSyncSource as _KBSyncSource
-
-                    src_row = await sync_db.get(_KBSyncSource, _uuid.UUID(source_id))
-                    if src_row is not None:
-                        new_cfg = dict(src_row.config or {})
-                        if notion_stale_child_dbs:
-                            new_cfg["stale_child_databases"] = notion_stale_child_dbs
-                        else:
-                            # All counts reset — drop the key to keep config clean.
-                            new_cfg.pop("stale_child_databases", None)
-                        src_row.config = new_cfg
-                        needs_source_commit = True
-                if needs_source_commit:
-                    await sync_db.commit()
-            elif source_type == "microsoft-drive":
-                recursive_raw = config.get("recursive", "")
-                recursive = str(recursive_raw).lower() in ("true", "1", "yes")
-                doc_ids = await sync_microsoft_drive(
-                    sync_db,
-                    sync_kb,
-                    user_id,
-                    folder_path=config.get("folder_path", "/"),
-                    site_id=config.get("site_id"),
-                    integration_id=bound_integration_id,
-                    recursive=recursive,
-                    sync_source_id=source_id,
-                    folder_paths=config.get("folder_paths"),
-                    exclude=config.get("exclude"),
-                )
-            elif source_type == "google-drive":
-                doc_ids = await sync_google_drive(
-                    sync_db,
-                    sync_kb,
-                    user_id,
-                    folder_id=config.get("folder_id", "root"),
-                    integration_id=bound_integration_id,
-                    sync_source_id=source_id,
-                )
-            elif source_type == "drata":
-                statuses_raw = config.get("statuses", "ACTIVE")
-                statuses = [s.strip() for s in statuses_raw.split(",") if s.strip()]
-                doc_ids = await sync_drata_policies(
-                    sync_db,
-                    sync_kb,
-                    user_id,
-                    statuses=statuses or None,
-                    integration_id=bound_integration_id,
-                    sync_source_id=source_id,
-                )
-            elif source_type == "website":
-                doc_ids = await sync_website(
-                    sync_db,
-                    sync_kb,
-                    url=config.get("url", ""),
-                    max_pages=int(config.get("max_pages", "50")),
-                    max_depth=int(config.get("max_depth", "2")),
-                    statement_timeout_secs=statement_timeout_secs,
-                    sync_source_id=source_id,
-                )
-            else:
+            if reader is None:
                 raise ValueError(f"Unknown sync source type: {source_type}")
-
-        return doc_ids, page_error_count
+            result = await reader.sync(
+                SyncRequest(
+                    db=sync_db,
+                    kb=sync_kb,
+                    user_id=user_id,
+                    config=config,
+                    source_id=source_id,
+                    integration_id=bound_integration_id,
+                    statement_timeout_secs=statement_timeout_secs,
+                    missing_pages=missing_pages_out,
+                )
+            )
+        return result.document_ids, result.page_error_count
 
 
 _ERROR_COOLDOWN = timedelta(minutes=10)
@@ -1431,64 +1246,14 @@ async def _emit_config_error_alert(
     )
 
 
-# Number of consecutive sync runs in which a Notion page must return HTTP
-# 404 or 410 before it is quarantined (skipped) in future syncs.  Consecutive
-# means every run since the last success; a run that does NOT include the page
-# (e.g. because Notion stopped returning it via a database query) resets the
-# counter so only truly persistent missing references accumulate to the
-# threshold.
-_NOTION_PAGE_STALE_THRESHOLD = 3
-
-# Config dict keys used to persist per-page 404 tracking state inside
-# ``KBSyncSource.config`` (a JSON column) for Notion sources.  They are
-# constants so every reader/writer shares the same spelling.
-_NOTION_CFG_NOT_FOUND_COUNTS = "page_not_found_counts"
-_NOTION_CFG_SKIPPED_PAGE_IDS = "skipped_stale_page_ids"
-# Periodic recovery probe for quarantined pages: every Nth sync run
-# with a non-empty skip list, the quarantine is bypassed so previously-stale
-# pages are probed again — pages that no longer 404 are removed from
-# ``skipped_stale_page_ids`` (they recovered), pages that still 404 stay
-# quarantined.  Without this, the page quarantine was PERMANENT (recovery
-# required a manual force re-sync even after the page was restored in
-# Notion).  The run counter is persisted in the source config.
-_NOTION_PAGE_RECHECK_EVERY = 7
-_NOTION_CFG_PAGE_RECHECK_COUNTER = "stale_page_recheck_counter"
-
-
-def _is_notion_page_recheck_run(config: dict) -> bool:
-    """True when THIS run should probe quarantined Notion pages again.
-
-    Shared trigger predicate between ``_run_sync_in_isolated_session``
-    (decides whether to bypass the skip list) and
-    ``_execute_sync_source_inner`` (tells ``_handle_notion_stale_pages``
-    that quarantined pages were probed so recovered ones can be
-    unquarantined).  Both read the same persisted counter value, so the
-    decision is deterministic within one run.
-    """
-    _skip_raw = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-    has_skips = isinstance(_skip_raw, list) and any(isinstance(p, str) for p in _skip_raw)
-    if not has_skips:
-        return False
-    raw_counter = config.get(_NOTION_CFG_PAGE_RECHECK_COUNTER)
-    # ``type() is int`` (not isinstance): bool is an int subclass and a
-    # corrupted ``true`` would otherwise skew the cadence.
-    counter = raw_counter if type(raw_counter) is int else 0
-    return (counter + 1) % _NOTION_PAGE_RECHECK_EVERY == 0
-
-
 def _is_permanent_sync_error(error_message: str, *, source_type: str | None = None) -> bool:
     """Return True if *error_message* indicates a permanently-unresolvable
     configuration error.
 
     Globally, HTTP 404 (Not Found) and 410 (Gone) are treated as permanent:
     they indicate missing resources that require source reconfiguration.
-    For Notion sync sources, stale/deleted page references also surface as HTTP
-    400 from ``/v1/pages/{id}``, so that pattern is treated as permanent too.
-    For website sync sources, ``sync_website`` aggregates many per-URL
-    failures into one run-level error and embeds
-    ``WEBSITE_ALL_PERMANENT_FAILURES_MARKER`` only when a zero-document crawl
-    saw exclusively permanent failures (no transient signal), so that marker
-    is treated as permanent as well.
+    A source adds the forms only its own API uses
+    (:meth:`~app.services.kb_source_reader.KBSource.is_permanent_error`).
 
     These status codes mean the configured path, folder, or resource no longer
     exists and will never succeed without changing the source configuration.
@@ -1510,239 +1275,36 @@ def _is_permanent_sync_error(error_message: str, *, source_type: str | None = No
     if "404 not found" in msg or "410 gone" in msg:
         return True
 
-    if source_type == "notion":
-        return "400 bad request" in msg and "/v1/pages/" in msg
-
-    if source_type == "website":
-        return WEBSITE_ALL_PERMANENT_FAILURES_MARKER.lower() in msg
-
-    return False
-
-
-def _handle_notion_stale_pages(
-    source: KBSyncSource,
-    not_found_page_ids: list[str],
-    *,
-    base_config: dict,
-    kb_id: object,
-    source_id: str,
-    rechecked: bool = False,
-) -> list[str]:
-    """Update the Notion source config to track per-page 404/410 counts.
-
-    Increments the consecutive-404 counter for each page in
-    ``not_found_page_ids`` and resets the counter for any page that is
-    NOT in ``not_found_page_ids`` (it either succeeded or was not in scope
-    this run — preserving the "consecutive" contract of the threshold).
-
-    Pages that reach ``_NOTION_PAGE_STALE_THRESHOLD`` consecutive 404/410
-    responses are quarantined: added to ``skipped_stale_page_ids`` in the
-    source config so future scheduled syncs skip them instead of logging the
-    same warning on every cycle.
-
-    ``rechecked=True`` means THIS run bypassed the quarantine and probed the
-    skipped pages (periodic recovery probe): quarantined pages that
-    did NOT 404 this run are removed from the skip list (they recovered);
-    pages that still 404 stay quarantined.  Also maintains the persisted
-    recheck run counter that drives the probe cadence.
-
-    ``base_config`` must be the config dict captured *before* the early
-    ``session.commit()`` in :func:`_execute_sync_source_inner` — passing it
-    explicitly avoids a synchronous lazy-load on the expired ORM instance.
-    The function assigns a brand-new dict to ``source.config`` so SQLAlchemy
-    detects the mutation on this JSON column.
-
-    Returns the page IDs that were newly quarantined by THIS run so the
-    caller can surface an owner-visible alert (pages already in the skip
-    list are not reported again).
-    """
-    config = dict(base_config)
-    # Tolerate corrupted (wrong-type) JSON values the same way the
-    # stale_child_databases reader does — fall back to empty tracking
-    # state instead of raising and failing an otherwise successful sync.
-    # Item-level corruption is dropped too: non-int counter values would
-    # blow up the increment below, and non-string skip-list items would
-    # blow up sorted() at write-back — this runs on the SUCCESS path, so
-    # it must never turn a good sync into a scheduler error.
-    _raw_counts = config.get(_NOTION_CFG_NOT_FOUND_COUNTS)
-    counts: dict[str, int] = (
-        # ``type(v) is int`` (not isinstance): bool is an int subclass, and a
-        # corrupted ``true`` counter would otherwise count as 1 and skew the
-        # consecutive threshold.
-        {k: v for k, v in _raw_counts.items() if isinstance(k, str) and type(v) is int}
-        if isinstance(_raw_counts, dict)
-        else {}
-    )
-    _raw_skipped = config.get(_NOTION_CFG_SKIPPED_PAGE_IDS)
-    skipped: set[str] = {p for p in _raw_skipped if isinstance(p, str)} if isinstance(_raw_skipped, list) else set()
-
-    not_found_set = set(not_found_page_ids)
-    newly_quarantined: list[str] = []
-    had_skips = bool(skipped)
-
-    # Periodic recovery probe: when this run bypassed the quarantine,
-    # any skipped page that did NOT come back as 404 has recovered — remove
-    # it from the skip list (and drop its stale counter) so future syncs
-    # index it again.  Pages that still 404 remain in ``skipped`` and are
-    # ignored by the counting loop below (unchanged behaviour).
-    if rechecked and skipped:
-        recovered = sorted(p for p in skipped if p not in not_found_set)
-        for page_id in recovered:
-            skipped.discard(page_id)
-            counts.pop(page_id, None)
-        if recovered:
-            logger.info(
-                "KB sync source %s (notion, kb_id=%s): %d previously "
-                "quarantined page(s) recovered on periodic recheck and "
-                "will be synced again: %s",
-                source_id,
-                kb_id,
-                len(recovered),
-                _preview_page_ids(recovered),
-            )
-
-    # Sorted for deterministic counter/log/alert ordering across runs.
-    for page_id in sorted(not_found_set):
-        if page_id in skipped:
-            continue  # already quarantined; counter no longer matters
-        new_count = (counts.get(page_id, 0) or 0) + 1
-        counts[page_id] = new_count
-        # DEBUG, not WARNING: sync_notion_pages already logged the per-page
-        # failure at WARNING — a second WARNING per run would ADD to the log
-        # noise this feature exists to remove. The threshold crossing has its
-        # own ERROR log + owner alert below.
-        logger.debug(
-            "KB sync: Notion page %s in source %s returned 404/410 "
-            "(%d/%d consecutive — will be quarantined at threshold)",
-            page_id,
-            source_id,
-            new_count,
-            _NOTION_PAGE_STALE_THRESHOLD,
-        )
-        if new_count >= _NOTION_PAGE_STALE_THRESHOLD:
-            skipped.add(page_id)
-            newly_quarantined.append(page_id)
-
-    # Reset counts for pages that did NOT 404 this run (consecutive contract).
-    for page_id in list(counts.keys()):
-        if page_id not in not_found_set and page_id not in skipped:
-            del counts[page_id]
-
-    # Drop the keys entirely when empty (instead of storing ``null``) so the
-    # user-visible source config doesn't accumulate dead tracking keys.
-    if counts:
-        config[_NOTION_CFG_NOT_FOUND_COUNTS] = counts
-    else:
-        config.pop(_NOTION_CFG_NOT_FOUND_COUNTS, None)
-    if skipped:
-        config[_NOTION_CFG_SKIPPED_PAGE_IDS] = sorted(skipped)
-    else:
-        config.pop(_NOTION_CFG_SKIPPED_PAGE_IDS, None)
-
-    # Advance the periodic-recheck run counter.  It only exists
-    # while there is an active quarantine to recheck: incremented on every
-    # run that STARTED with a non-empty skip list (a cadence tick), left
-    # absent when the quarantine was created this very run (the cadence
-    # starts counting from the next run), dropped once the skip list is
-    # empty so the config doesn't accumulate a dead key.
-    if skipped:
-        if had_skips:
-            raw_counter = config.get(_NOTION_CFG_PAGE_RECHECK_COUNTER)
-            prior_counter = raw_counter if type(raw_counter) is int else 0
-            config[_NOTION_CFG_PAGE_RECHECK_COUNTER] = (prior_counter + 1) % _NOTION_PAGE_RECHECK_EVERY
-    else:
-        config.pop(_NOTION_CFG_PAGE_RECHECK_COUNTER, None)
-
-    # Reassign the whole dict so SQLAlchemy detects the JSON column mutation.
-    source.config = config
-
-    if newly_quarantined:
-        logger.error(
-            "KB sync source %s (notion, kb_id=%s): %d page(s) quarantined "
-            "after %d consecutive 404/410 responses and will be skipped in "
-            "future syncs: %s — remove the stale reference(s) from the sync "
-            "source configuration or use Force Re-sync to reset the counter.",
-            source_id,
-            kb_id,
-            len(newly_quarantined),
-            _NOTION_PAGE_STALE_THRESHOLD,
-            _preview_page_ids(newly_quarantined),
-        )
-    return newly_quarantined
-
-
-# How many page IDs to spell out in quarantine logs / alerts — the count is
-# always included separately, so a bounded preview keeps a bulk-staleness
-# event (up to _MAX_NOTION_PAGES_SYNC pages) from emitting oversized log
-# lines or allocating a full joined string.
-_STALE_PAGE_ID_PREVIEW_LIMIT = 5
-
-
-def _preview_page_ids(page_ids: list[str], limit: int = _STALE_PAGE_ID_PREVIEW_LIMIT) -> str:
-    """Join at most *limit* page IDs, appending a ``(+N more)`` suffix."""
-    preview = ", ".join(page_ids[:limit])
-    remaining = len(page_ids) - limit
-    return f"{preview} (+{remaining} more)" if remaining > 0 else preview
+    reader = SOURCES.get(source_type or "")
+    return reader is not None and reader.is_permanent_error(msg)
 
 
 async def _emit_stale_page_quarantine_alert(
     db: AsyncSession,
     *,
     kb_id,
-    source_type: str | None,
+    source_type: str,
     page_ids: list[str],
     source_user_id: str | None = None,
 ) -> None:
     """Surface a per-page stale-reference quarantine to the KB owner.
 
     Records a durable ``sync_alert`` KB activity event and broadcasts a
-    company-wide SSE notification so the stale Notion reference is visible
+    company-wide SSE notification so the stale reference is visible
     in the UI rather than only in the logs. Unlike the source-level
     quarantine alerts, the sync source itself stays enabled — only the
     listed pages are skipped in future syncs.
     """
-    # Bounded preview (never join the full list): a bulk-staleness event can
-    # quarantine hundreds of pages at once and the count is already in the
-    # summary below.
-    pages = _preview_page_ids(page_ids)
+    detail, summary = SOURCES[source_type].missing_pages_alert(page_ids)
     await _emit_sync_notification(
         db,
         kb_id=kb_id,
         source_type=source_type,
         activity_type="sync_alert",
-        detail=(
-            f"{STALE_PAGES_PREFIX}{_NOTION_PAGE_STALE_THRESHOLD} consecutive 404/410 responses "
-            f"and skipped in future syncs: {pages}. Remove the "
-            "reference(s) from the sync source or use Force Re-sync to retry."
-        ),
-        summary=(
-            f"{len(page_ids)} stale Notion page reference(s) in a "
-            "knowledge-base sync source no longer exist and will be skipped. "
-            "Remove the reference(s) or use Force Re-sync to retry them."
-        ),
+        detail=detail,
+        summary=summary,
         source_user_id=source_user_id,
     )
-
-
-def _reset_notion_stale_page_config(source: KBSyncSource) -> None:
-    """Remove per-page stale-tracking state from a Notion sync source config.
-
-    Called on force-resync and re-enable to give all pages a fresh start so
-    previously-quarantined pages are retried after the operator resolves the
-    underlying issue.
-    """
-    config = source.__dict__.get("config") or {}
-    if not (
-        _NOTION_CFG_NOT_FOUND_COUNTS in config
-        or _NOTION_CFG_SKIPPED_PAGE_IDS in config
-        or _NOTION_CFG_PAGE_RECHECK_COUNTER in config
-    ):
-        return  # nothing to clear
-    config = dict(config)
-    config.pop(_NOTION_CFG_NOT_FOUND_COUNTS, None)
-    config.pop(_NOTION_CFG_SKIPPED_PAGE_IDS, None)
-    config.pop(_NOTION_CFG_PAGE_RECHECK_COUNTER, None)
-    source.config = config
 
 
 async def _emit_quarantine_alert(
@@ -2106,7 +1668,8 @@ async def process_scheduled_kb_syncs(db: AsyncSession) -> int:
 
     now = datetime.now(UTC)
 
-    auth_free_source_types = {"website", "github_public"}
+    # Read without an integration, so nothing is resolved before the sync.
+    auth_free_source_types = {source_type for source_type, reader in SOURCES.items() if reader.provider is None}
     timeout_secs = _kb_sync_timeout_secs()
 
     # Pre-extract scheduling attributes into plain Python values.

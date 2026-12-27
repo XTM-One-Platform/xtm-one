@@ -53,6 +53,7 @@ from app.integrations.providers.google_docs import (
     scope_error,
 )
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Google"
 _SOURCE = "integration:google"
@@ -906,6 +907,7 @@ class GoogleSheetTools:
         return [
             ToolDefinition(
                 name="search_google_sheets",
+                effects=Effects.READ,
                 description=(
                     "Find Google Sheets spreadsheets by name or content (most recently modified "
                     "first), or list the latest ones with an empty query. Returns each one's ID "
@@ -931,6 +933,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="list_google_spreadsheet_sheets",
+                effects=Effects.READ,
                 description=(
                     "List the sheets (tabs) of a Google Sheets spreadsheet: each one's title, "
                     "sheet id, size and whether it is hidden. Use the titles as sheet in the "
@@ -946,6 +949,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="get_google_sheet_values",
+                effects=Effects.READ,
                 description=(
                     "Read the values of a Google Sheets sheet or range, one line per row with its "
                     "row number in the sheet (use it with update_google_sheet_values and "
@@ -988,6 +992,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="append_google_sheet_rows",
+                effects=Effects.ADDS,
                 description=(
                     "Append rows after the last row of a Google Sheets sheet's table. Give rows "
                     "as arrays of cells (placed from the table's first column, or from range's) "
@@ -1017,6 +1022,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="update_google_sheet_values",
+                effects=Effects.CHANGES,
                 description=(
                     "Overwrite the cells of a range of a Google Sheets sheet with values, row by "
                     "row from the range's top-left cell. A null cell is left unchanged, an empty "
@@ -1041,6 +1047,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="update_google_sheet_rows",
+                effects=Effects.CHANGES,
                 description=(
                     "Update rows of a Google Sheets sheet found by their value in key_column (a "
                     "header of row 1): only the columns each row names change. Refused, changing "
@@ -1057,6 +1064,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="append_or_update_google_sheet_rows",
+                effects=Effects.CHANGES,
                 description=(
                     "Upsert rows of a Google Sheets sheet by their value in key_column (a header "
                     "of row 1): a row whose key is found is updated (only the columns it names), "
@@ -1073,6 +1081,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="clear_google_sheet_values",
+                effects=Effects.ASKS,
                 description=(
                     "Empty the values of a range of a Google Sheets sheet, or of the whole sheet "
                     "when range is empty; formatting stays and no row moves."
@@ -1091,6 +1100,7 @@ class GoogleSheetTools:
             ),
             ToolDefinition(
                 name="delete_google_sheet_rows",
+                effects=Effects.DELETES,
                 description=(
                     "Delete rows of a Google Sheets sheet by row number (get_google_sheet_values "
                     "shows them); the rows below move up. Read them first: row numbers shift "

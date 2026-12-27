@@ -44,6 +44,7 @@ from app.core import database
 from app.core.utils import format_exception_message
 from app.services.tracing.read_store import ANALYTICS_PERIODS, TRACE_SESSION_SORT_FIELDS, TRACE_SORT_FIELDS
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -285,6 +286,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="query_platform_analytics",
+            effects=Effects.READ,
             description=(
                 "LLM usage as the LLM Analytics dashboard computes it (same totals). METRICS: "
                 "cost (USD), tokens, input_tokens, output_tokens, cached_tokens, traces, errors, error_rate (%), "
@@ -379,6 +381,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="list_platform_traces",
+            effects=Effects.READ,
             description=(
                 "The LLM traces of this platform as the Traces page lists them (the same read path, filters and "
                 "order), newest first by default: one row per agent run, chat turn or LLM call with when it "
@@ -395,6 +398,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="list_platform_sessions",
+            effects=Effects.READ,
             description=(
                 "The trace sessions of this platform as the Sessions page lists them: one row per conversation "
                 "with its user, first and last activity, trace and error counts, how many agents and models it "
@@ -408,6 +412,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="query_platform_objects",
+            effects=Effects.READ,
             description=(
                 "The objects of this platform as the Admin Objects browser unions them (agents, runs, "
                 "conversations, files, flows, work items, ...): listed newest first (at most "
@@ -440,6 +445,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="get_platform_release_history",
+            effects=Effects.READ,
             description=(
                 "The builds this platform has run (the About dialog's version and commit), each with when it "
                 "was first and last seen and until when it was deployed, and the 'rollout' of the newest "
@@ -474,6 +480,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="query_ai_adoption",
+            effects=Effects.READ,
             description=(
                 "The AI Adoption dashboard (agentic AI on this platform): view overview (active users, top "
                 "users) or gaps (inactive and low-activity people, monthly adoption rate), over 'days', "
@@ -498,6 +505,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="query_audit_log",
+            effects=Effects.READ,
             description=(
                 "Entries of the audit log, newest first, at most 200 a call (paged with next_offset): filter by "
                 "actor (id or email), action, entity_type, entity_id, period (7d / 30d / 90d) or date_from / date_to, "
@@ -525,6 +533,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="get_platform_overview",
+            effects=Effects.READ,
             description=(
                 "What this platform holds today, in one call: its identity (Instance ID, name, URL), objects per "
                 "type (the Admin Objects counts), agents by state, assignments by trigger type and state, "
@@ -541,6 +550,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="query_platform_metrics",
+            effects=Effects.READ,
             description=(
                 "The backend's own xtmone_* Prometheus series (sandbox create histogram, rollout counters, queue "
                 "gauges) from the process registry. Without 'series': the served series with type and labels. A "
@@ -568,6 +578,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="query_platform_frictions",
+            effects=Effects.READ,
             description=(
                 "The friction ledger counted: what agent runs struggled with (tool errors, retries, approval "
                 "pauses, sandbox and runner failures, resumed turns, self-recorded frictions) and whether each "
@@ -596,6 +607,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="get_user_default_agents",
+            effects=Effects.READ,
             description=(
                 "Each person's OWN default chat agent (none named: yours): status chosen (agent, fleet, "
                 "set_at), general_assistant, platform_wired (not a choice) or none. Admin: anyone; else the "
@@ -613,6 +625,7 @@ def build_platform_insights_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name="render_chart",
+            effects=Effects.READ,
             description=(
                 "Turn the 'rows' a platform insights query returned into a chart shown inline in the answer (no "
                 "presentation needed). Buckets become the categories and dimensions the series (one series when a "

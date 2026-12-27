@@ -21,6 +21,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Credly"
 _BASE_URL = "https://api.credly.com/v1"
@@ -524,6 +525,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # Organization
         ToolDefinition(
             name="get_credly_organization",
+            effects=Effects.READ,
             description="Get the Credly organization profile including name, verification status, and badge count.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:credly",
@@ -532,6 +534,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # Badge Templates
         ToolDefinition(
             name="list_credly_badge_templates",
+            effects=Effects.READ,
             description=(
                 "List badge templates from Credly with their state, skills, and issue count. "
                 "Optionally filter by search query, state (active, archived, draft), "
@@ -561,6 +564,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_credly_badge_template",
+            effects=Effects.READ,
             description="Get full details of a specific Credly badge template including description, skills, activities, alignments, and recommendations.",
             input_schema={
                 "type": "object",
@@ -578,6 +582,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # Issued Badges
         ToolDefinition(
             name="list_credly_issued_badges",
+            effects=Effects.READ,
             description=(
                 "List issued badges from Credly with recipient info, state, and dates. "
                 "Optionally filter by search query (recipient name/email), state (pending, accepted, rejected, revoked), "
@@ -611,6 +616,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_credly_issued_badge",
+            effects=Effects.READ,
             description="Get full details of a specific issued badge including recipient, state, evidence, and badge template info.",
             input_schema={
                 "type": "object",
@@ -628,6 +634,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # Issue Badge
         ToolDefinition(
             name="issue_credly_badge",
+            effects=Effects.ASKS,
             description="Issue a badge to a recipient via Credly. Requires badge template ID, recipient email, and first/last name.",
             input_schema={
                 "type": "object",
@@ -695,6 +702,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # Revoke Badge
         ToolDefinition(
             name="revoke_credly_badge",
+            effects=Effects.DELETES,
             description="Revoke a previously issued Credly badge. Optionally provide a reason for revocation.",
             input_schema={
                 "type": "object",
@@ -716,6 +724,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # Replace Badge
         ToolDefinition(
             name="replace_credly_badge",
+            effects=Effects.CHANGES,
             description="Replace an existing Credly badge with a new one (re-issue to the same recipient, replacing the previous badge).",
             input_schema={
                 "type": "object",

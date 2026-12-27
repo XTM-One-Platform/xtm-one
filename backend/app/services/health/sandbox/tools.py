@@ -39,6 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,7 @@ _ID = {"type": "string", "format": "uuid"}
 _DEFINITIONS = [
     ToolDefinition(
         name="create_sandbox_copy",
+        effects=Effects.ADDS,
         description=(
             "Copy an agent or a flow into the sandbox: a hidden copy whose runs replay the calls recorded in the "
             "given source traces (agent) or runs (flow) and never execute a write. Changes under test go in "
@@ -302,6 +304,7 @@ _DEFINITIONS = [
     ),
     ToolDefinition(
         name="run_sandbox",
+        effects=Effects.ADDS,
         description=(
             "Run a sandbox copy on one case. An agent copy answers `input` and the result carries its report: "
             "replayed calls, live reads, and how many writes were simulated by a model (state it beside any "
@@ -321,6 +324,7 @@ _DEFINITIONS = [
     ),
     ToolDefinition(
         name="get_sandbox_run",
+        effects=Effects.READ,
         description="A sandbox run's status and report, by its id or its flow run's id.",
         input_schema={"type": "object", "properties": {"run_id": _ID}, "required": ["run_id"]},
         source=_SOURCE,

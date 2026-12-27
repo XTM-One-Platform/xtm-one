@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, agile, clamp, format_issue, jira_request
 
@@ -368,6 +369,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_boards",
+            effects=Effects.READ,
             description="List agile boards (Scrum, Kanban). Optionally filter by project key or board type.",
             input_schema={
                 "type": "object",
@@ -388,6 +390,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_board_configuration",
+            effects=Effects.READ,
             description="Get a board's configuration: filter id, columns, estimation field and the ranking custom field id. Use list_jira_boards for board ids.",
             input_schema={
                 "type": "object",
@@ -401,6 +404,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_board_backlog",
+            effects=Effects.READ,
             description="List the issues in a board's backlog (issues not in an active or future sprint).",
             input_schema={
                 "type": "object",
@@ -415,6 +419,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_sprints",
+            effects=Effects.READ,
             description="List sprints for a board (name, state, dates, goal). State: active, future, closed. Use list_jira_boards for board ids.",
             input_schema={
                 "type": "object",
@@ -434,6 +439,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_sprint_issues",
+            effects=Effects.READ,
             description="Get the issues in a sprint with status, assignee, priority and type. Use list_jira_sprints for sprint ids.",
             input_schema={
                 "type": "object",
@@ -448,6 +454,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_jira_epics",
+            effects=Effects.READ,
             description="List the epics on a board with key, name and done status. Use list_jira_boards for board ids.",
             input_schema={
                 "type": "object",
@@ -462,6 +469,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_sprint",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update, start, complete or delete a sprint, or move issues "
                 "into a sprint / to the backlog. Actions: 'create' (board_id + name), "
@@ -499,6 +507,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="manage_jira_epic",
+            effects=Effects.CHANGES,
             description=(
                 "Inspect an epic or move issues into / out of it. Actions: 'get' "
                 "(epic_key), 'list_issues' (epic_key), 'move_issues' (epic_key + "

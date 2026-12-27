@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import EntraClient, fmt_list, odata_quote, safe_json, trunc
 
@@ -227,6 +228,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_directory_roles",
+            effects=Effects.READ,
             description=(
                 "List the directory roles currently activated in the tenant "
                 "(Global Administrator, Security Administrator, etc.). Use the "
@@ -239,6 +241,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_role_definitions",
+            effects=Effects.READ,
             description=(
                 "List all RBAC role definitions (built-in + custom) available in the "
                 "directory, with their roleDefinitionId and templateId. Use these ids "
@@ -260,6 +263,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_role_assignments",
+            effects=Effects.READ,
             description=(
                 "List unified RBAC role assignments, optionally filtered by "
                 "principal_id (who) or role_definition_id (which role). Use to audit "
@@ -286,6 +290,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_role_members",
+            effects=Effects.READ,
             description=(
                 "List the principals (users / service principals) that hold a given "
                 "activated directory role. Accepts a directoryRole id or a "
@@ -307,6 +312,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="assign_entra_directory_role",
+            effects=Effects.CHANGES,
             description=(
                 "Grant a directory (RBAC) role to a principal. role_definition_id may "
                 "be a roleDefinitionId or the role's templateId; principal_id is the "
@@ -338,6 +344,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="remove_entra_role_assignment",
+            effects=Effects.REMOVES,
             description=(
                 "Remove a directory role assignment by its assignment id (from "
                 "list_entra_role_assignments). PRIVILEGED and permanent - this revokes "
@@ -358,6 +365,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="manage_entra_role",
+            effects=Effects.CHANGES,
             description=(
                 "Consolidated role sub-operations. action is one of: "
                 "'activate_role_template' (instantiate a built-in role from its "

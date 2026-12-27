@@ -38,6 +38,7 @@ from app.services.health import identity, memory_history
 from app.services.health import memory_steward as steward
 from app.services.health import memory_steward_deps as deps
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -177,6 +178,7 @@ def build_memory_steward_tools(run_id: str | None = None) -> tuple[list[ToolDefi
     definitions = [
         ToolDefinition(
             name="list_memory_lanes",
+            effects=Effects.READ,
             source=_SOURCE,
             description=(
                 "List the memory lanes Platform Health may consolidate: one per agent (its own memory) and "
@@ -197,6 +199,7 @@ def build_memory_steward_tools(run_id: str | None = None) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="consolidate_memory_lane",
+            effects=Effects.ASKS,
             source=_SOURCE,
             description=(
                 "Run one consolidation pass over one memory lane: merge duplicates, settle contradictions "
@@ -219,6 +222,7 @@ def build_memory_steward_tools(run_id: str | None = None) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="list_memory_consolidations",
+            effects=Effects.READ,
             source=_SOURCE,
             description=(
                 "Count the memory consolidations applied over a recent window, per operation (merge, "

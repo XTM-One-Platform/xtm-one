@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 from urllib.parse import quote
 
+from app.integrations.ticketing import CREATE_PERMISSION_CODE
 from app.services.ctem_ticket_contract import (
     RemoteTicket,
     TargetCheck,
@@ -23,7 +24,6 @@ from app.services.ctem_ticket_contract import (
 )
 from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody, refresh_parts
 
-CREATE_PERMISSION_CODE = "grant_jira_create_permission"
 #: GitHub refuses the body of an issue or of a comment past 65,536 characters.
 TEXT_LIMIT = 65_000
 _ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/(\d+)", re.IGNORECASE)

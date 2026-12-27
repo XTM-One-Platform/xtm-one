@@ -52,6 +52,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -919,6 +920,7 @@ def build_tools(
         # -- 0. Connection --------------------------------------------------
         ToolDefinition(
             name="get_rapid7_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Rapid7 Insight Platform connection and confirm the "
                 "API key is authorized. Use first if other Rapid7 tools fail."
@@ -930,6 +932,7 @@ def build_tools(
         # -- 1. Investigations (InsightIDR) ---------------------------------
         ToolDefinition(
             name="list_rapid7_investigations",
+            effects=Effects.READ,
             description=(
                 "List InsightIDR investigations (detection & response queue). "
                 "Filter by statuses (OPEN/INVESTIGATING/WAITING/CLOSED), priorities "
@@ -969,6 +972,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_rapid7_investigations",
+            effects=Effects.READ,
             description=(
                 "Search InsightIDR investigations with a free-form query string "
                 "plus an optional ISO time window. Use when the simple list filters "
@@ -990,6 +994,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_rapid7_investigation",
+            effects=Effects.READ,
             description=(
                 "Get a single InsightIDR investigation by id or RRN (status, "
                 "priority, disposition, assignee, alert timeline)."
@@ -1009,6 +1014,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_rapid7_investigation",
+            effects=Effects.CHANGES,
             description=(
                 "Update an InsightIDR investigation: set status (OPEN/INVESTIGATING/"
                 "WAITING/CLOSED), priority (UNSPECIFIED/LOW/MEDIUM/HIGH/CRITICAL), "
@@ -1046,6 +1052,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_rapid7_investigation_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add a comment to an InsightIDR investigation (audit trail / "
                 "analyst note). The target is the investigation RRN."
@@ -1066,6 +1073,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_rapid7_investigation_alerts",
+            effects=Effects.READ,
             description="List the alerts associated with a specific InsightIDR investigation.",
             input_schema={
                 "type": "object",
@@ -1084,6 +1092,7 @@ def build_tools(
         # -- 2. Log search (threat hunting) ---------------------------------
         ToolDefinition(
             name="list_rapid7_logs",
+            effects=Effects.READ,
             description=(
                 "List the available InsightIDR logs (data sources) with their ids. "
                 "Use to find the log_id needed by run_rapid7_log_search."
@@ -1098,6 +1107,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_rapid7_logsets",
+            effects=Effects.READ,
             description="List InsightIDR logsets (named collections of logs).",
             input_schema={
                 "type": "object",
@@ -1109,6 +1119,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_rapid7_log_search",
+            effects=Effects.ADDS,
             description=(
                 "Run a LEQL query against an InsightIDR log for threat hunting and "
                 "return the matching events. Provide a log_id (from list_rapid7_logs), "
@@ -1136,6 +1147,7 @@ def build_tools(
         # -- 3. Vulnerabilities & assets (InsightVM) ------------------------
         ToolDefinition(
             name="list_rapid7_assets",
+            effects=Effects.READ,
             description=(
                 "Search InsightVM assets and their exposure summary (per-severity "
                 "vuln counts, OS, last assessed). asset_query / vulnerability_query "
@@ -1163,6 +1175,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_rapid7_asset",
+            effects=Effects.READ,
             description=(
                 "Get a single InsightVM asset by id (identity, OS, IP/MAC, "
                 "per-severity vulnerability counts, exploits, tags)."
@@ -1177,6 +1190,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_rapid7_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "Search InsightVM vulnerability definitions (CVSS v2/v3, CVEs, "
                 "severity). vulnerability_query is an InsightVM expression "
@@ -1199,6 +1213,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_rapid7_vulnerability",
+            effects=Effects.READ,
             description=(
                 "Get full detail for a single InsightVM vulnerability by its id "
                 "(vulnKey): CVSS v2/v3, CVEs, categories, description, and solution."
@@ -1219,6 +1234,7 @@ def build_tools(
         # -- 4. Threat intelligence (Community Threats) ---------------------
         ToolDefinition(
             name="manage_rapid7_threat_indicators",
+            effects=Effects.CHANGES,
             description=(
                 "Manage InsightIDR Community Threat indicators (IOCs). "
                 "action='create' makes a new threat (needs threat_name) and returns "

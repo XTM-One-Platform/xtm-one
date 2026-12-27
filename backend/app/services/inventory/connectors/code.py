@@ -37,8 +37,20 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
+from app.services.inventory.connectors.reading import (
+    READ_ALL,
+    FilterOptions,
+    ReadResult,
+    SourceReader,
+    SourceStatus,
+    checked_rows,
+    option,
+)
+from app.services.organization.profile import AssetEntry
 
 logger = logging.getLogger(__name__)
 
@@ -1106,3 +1118,47 @@ async def owner_options(db: Any, user_id: str, source: str) -> list[dict[str, st
         for i in items
         if _text(i.get(key))
     ]
+
+
+class _CodeReader(SourceReader):
+    async def status(self, db: AsyncSession, user_id: str, source: str) -> SourceStatus:
+        available, reason, code = await connection_status(db, user_id, source)
+        return SourceStatus(source=source, available=available, reason=reason, reason_code=code)
+
+    async def read(
+        self, db: AsyncSession, user_id: str, source: str, section: str, filters: dict[str, Any], batch_type: str
+    ) -> ReadResult:
+        """Repositories (and their dependencies), read-only."""
+        token, api, reason = await access_token(db, user_id, source)
+        if not token:
+            return ReadResult(error=failure(f"{source}: {reason}", reason))
+        found = await read_repositories(source, token, api, filters, limit=READ_ALL)
+        result = checked_rows(found, source=source, noun="repository")
+        if found.error:
+            return result
+        # #5219: no finding here: the code findings reader (ctem_code_findings_sync) reads them on its own schedule.
+        result.repositories = {
+            r.external_id: {"name": r.name, "identity_key": r.cloud_resource_id} for r in result.rows if r.external_id
+        }
+        result.left_out = dict(found.left_out)
+        for row in found.archived:
+            try:
+                result.update_only.append(AssetEntry.model_validate(row))
+            except ValueError as exc:
+                logger.info(
+                    "Organization import: %s archived repository %s refused: %s", source, row.get("external_id"), exc
+                )
+        return result
+
+    async def options(self, db: AsyncSession, user_id: str, source: str, section: str) -> FilterOptions:
+        """The organizations (GitHub) or groups (GitLab) the account reaches, and the switches."""
+        owners = "organizations" if source == GITHUB else "groups"
+        switches = {key: [option("true")] for key in ("include_archived", "include_forks", "skip_dependencies")}
+        try:
+            return FilterOptions(options={owners: await owner_options(db, user_id, source), **switches})
+        except Exception as exc:  # the owners filter says why it is empty, the switches stay
+            logger.info("Organization import: %s owners unreadable: %s", source, format_exception_message(exc))
+            return FilterOptions(options=switches, unavailable={owners: "unreadable"})
+
+
+READER = _CodeReader()

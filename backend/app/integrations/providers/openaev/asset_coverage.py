@@ -21,6 +21,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, _inject_row_executed, _inject_row_state, _search_body
 
@@ -247,6 +248,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="get_openaev_asset_coverage",
+            effects=Effects.READ,
             description=(
                 "What OpenAEV already runs against one asset, read-only: its asset groups (static "
                 "and dynamic), then every scenario (with its recurrence), simulation and atomic "

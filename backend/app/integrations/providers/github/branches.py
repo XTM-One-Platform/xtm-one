@@ -7,6 +7,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, RULESET_PERMISSION_HINT, _enc, _json_headers, parse_repo
@@ -526,6 +527,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_branches",
+            effects=Effects.READ,
             description="List branches of a GitHub repository with protection status. Use to understand the branching strategy.",
             input_schema={
                 "type": "object",
@@ -544,6 +546,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_tags",
+            effects=Effects.READ,
             description="List a repository's git tags (most recent first) with the commit SHA each points to.",
             input_schema={
                 "type": "object",
@@ -558,6 +561,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_branch_protection",
+            effects=Effects.READ,
             description=(
                 "Read a branch's CLASSIC protection rules: required approving reviews, required status checks, "
                 "enforce-admins, linear history, force-push and conversation-resolution settings. If the branch "
@@ -578,6 +582,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_branch",
+            effects=Effects.ADDS,
             description=(
                 "Create a Git branch from a base branch or at a commit SHA, before pushing changes; then commit "
                 "with create_github_commit or create_or_update_github_file and open a pull request with create_github_pr."
@@ -606,6 +611,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_ref",
+            effects=Effects.CHANGES,
             description=(
                 "Manage git refs. action=create_tag creates a lightweight tag at 'sha' (or the head of 'from_ref'); "
                 "action=update_branch moves 'branch' to 'sha', a fast-forward only unless force=true, and refuses "

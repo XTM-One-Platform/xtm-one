@@ -44,6 +44,7 @@ from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -553,9 +554,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     }
     asset_ids = {"asset_ids": {"type": "string", "description": "Comma list of runZero asset ids (UUIDs)."}}
 
-    def _read(name: str, description: str, properties: dict[str, Any], required: list[str]) -> ToolDefinition:
+    def _read(
+        name: str, description: str, properties: dict[str, Any], required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -563,10 +567,17 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
 
     def _write(
-        name: str, description: str, properties: dict[str, Any], required: list[str], *, always_ask: bool = False
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str],
+        *,
+        always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -580,37 +591,49 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "List runZero assets (discovered devices) matching a search query: names, type, OS, addresses, site, services, tags.",
             search,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_runzero_asset",
             "Read one runZero asset: addresses, names, hardware, MACs, domains, risk, owners, comments and services.",
             {"asset_id": {"type": "string", "description": "runZero asset id (UUID)."}},
             ["asset_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_runzero_services",
             "List runZero services (open ports and protocols on the assets) matching a search query.",
             search,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_runzero_vulnerabilities",
             "List vulnerabilities runZero found on the assets (CVE, severity, asset, service), riskiest first.",
             search,
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_runzero_software",
             "List software runZero found on the assets (vendor, product, version, CPE).",
             search,
             [],
+            effects=Effects.READ,
         ),
-        _read("list_runzero_sites", "List the runZero sites (network scopes) with their scan scope.", {}, []),
+        _read(
+            "list_runzero_sites",
+            "List the runZero sites (network scopes) with their scan scope.",
+            {},
+            [],
+            effects=Effects.READ,
+        ),
         _read(
             "list_runzero_explorers",
             "List the runZero explorers (scanning agents): connection state, OS, version and site.",
             {},
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_runzero_tasks",
@@ -620,18 +643,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 **search,
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "get_runzero_task",
             "Read one runZero task: targets, statistics and timing.",
             {"task_id": {"type": "string", "description": "runZero task id (UUID)."}},
             ["task_id"],
+            effects=Effects.READ,
         ),
         _read(
             "get_runzero_organization",
             "Read the runZero organization the token belongs to, with its asset and service counts.",
             {},
             [],
+            effects=Effects.READ,
         ),
     ]
     writes = [
@@ -644,6 +670,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "remove": {"type": "string", "description": "Comma list of tag keys to remove."},
             },
             ["asset_ids"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "set_runzero_asset_comments",
@@ -653,6 +680,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "comments": {"type": "string", "description": "The comments text."},
             },
             ["asset_id", "comments"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "start_runzero_scan",
@@ -672,12 +700,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["site_id", "targets"],
             always_ask=True,
+            effects=Effects.ADDS,
         ),
         _write(
             "stop_runzero_task",
             "Stop a running runZero task (scan or import).",
             {"task_id": {"type": "string", "description": "runZero task id (UUID)."}},
             ["task_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "delete_runzero_assets",
@@ -685,6 +715,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             asset_ids,
             ["asset_ids"],
             always_ask=True,
+            effects=Effects.DELETES,
         ),
     ]
     return reads + writes

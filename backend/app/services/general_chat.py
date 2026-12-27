@@ -75,6 +75,7 @@ from app.tools.base import (
     ToolDefinition,
     inlined_user_message_file_ids,
 )
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.services.ctem_case_chat import CaseChatContext
@@ -976,6 +977,7 @@ async def run_general_chat(
             ho_defs.append(
                 ToolDefinition(
                     name="consult_agent",
+                    effects=Effects.ASKS,
                     description=(
                         "Ask another specialized agent a question and receive its response. "
                         "The current conversation stays with you — use the answer to inform "
@@ -1020,6 +1022,7 @@ async def run_general_chat(
             ho_defs.append(
                 ToolDefinition(
                     name="transfer_to_agent",
+                    effects=Effects.CHANGES,
                     description=(
                         "Permanently transfer this conversation to a specialized agent that can "
                         "better handle the user's request. Use this when the user's question or task "

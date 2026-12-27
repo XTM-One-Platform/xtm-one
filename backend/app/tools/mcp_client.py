@@ -73,6 +73,7 @@ from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.url_identity import redact_url
 from app.core.utils import format_exception_message, redact_secret_text
 from app.services.code_interpreter import _build_sandbox_env, _sanitize_output
+from app.services.tool_effects_index import mcp_tool_effects
 from app.tools.base import (
     ToolCall,
     ToolDefinition,
@@ -81,6 +82,7 @@ from app.tools.base import (
     is_auth_or_permission_error,
     is_rate_limit_error,
 )
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1774,6 +1776,7 @@ def resource_read_tool_definition() -> ToolDefinition:
     """The definition of :data:`READ_RESOURCE_TOOL_NAME`, offered with a run's MCP tools."""
     return ToolDefinition(
         name=READ_RESOURCE_TOOL_NAME,
+        effects=Effects.READ,
         description=(
             "Bring the file behind a '[Resource link: ...]' line of an MCP tool result into "
             "the conversation: reads it from the MCP server that linked it (MCP resources/read, "
@@ -1828,6 +1831,12 @@ class MCPArtifactScope:
     user_id: str | None = None
     conversation_id: str | None = None
     assignment_run_id: str | None = None
+
+
+def _read_only_hint(tool: Any) -> bool | None:
+    """The ``readOnlyHint`` an MCP server sent with *tool*, ``None`` when it sent none."""
+    hint = getattr(getattr(tool, "annotations", None), "readOnlyHint", None)
+    return hint if isinstance(hint, bool) else None
 
 
 class MCPConnection:
@@ -2104,6 +2113,7 @@ class MCPConnection:
                 description=_enrich_tool_description(tool.description or "", schema),
                 input_schema=schema,
                 source=f"mcp:{self.config.name}",
+                effects=mcp_tool_effects({"annotations": {"readOnlyHint": _read_only_hint(tool)}}),
             )
             for tool in tools
             for schema in (getattr(tool, "inputSchema", {"type": "object", "properties": {}}),)
@@ -2946,6 +2956,7 @@ class MCPManager(ToolExecutor):
                     description=_enrich_tool_description(t.get("description", ""), schema),
                     input_schema=schema,
                     source=f"mcp:{config.name}",
+                    effects=mcp_tool_effects(t),
                 )
             )
         conn = MCPConnection(config, cached_tools=tools, artifact_scope=self.artifact_scope)
@@ -3056,6 +3067,8 @@ class MCPManager(ToolExecutor):
                     "name": t.name,
                     "description": t.description,
                     "input_schema": t.input_schema,
+                    # The server's own word that the tool writes: kept, it asks whatever its name.
+                    **({"annotations": {"readOnlyHint": False}} if t.effects is not None else {}),
                 }
                 for t in conn.tools
             ]

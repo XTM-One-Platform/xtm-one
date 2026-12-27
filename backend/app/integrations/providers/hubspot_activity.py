@@ -64,6 +64,7 @@ from app.integrations.providers.hubspot_records import (
 )
 from app.integrations.providers.hubspot_scope import api_object_type, canonical_object_type
 from app.tools.base import ToolDefinition, ToolResult, is_auth_or_permission_error
+from app.tools.effects import Effects
 
 _BASE_URL = "https://api.hubapi.com"
 
@@ -2230,6 +2231,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="get_hubspot_record_timeline",
+            effects=Effects.READ,
             description=(
                 "The activity feed of one HubSpot record (contact, company, deal, ticket) in one call, in chronological "
                 "order: every email (sender, recipients, subject, opens, sequence or manual), call (direction, outcome, "
@@ -2284,6 +2286,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_hubspot_engagement",
+            effects=Effects.READ,
             description=(
                 "Read one HubSpot engagement (email, note, call, meeting, task or LinkedIn / SMS / WhatsApp "
                 "communication) in full: time, direction, owner (name and email), sender and recipients, subject, "
@@ -2317,6 +2320,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="search_hubspot_engagements",
+            effects=Effects.READ,
             description=(
                 "Search one engagement type: e.g. every email associated with contact X between two dates, the calls "
                 "of a deal, notes containing a word. Filters: the associated record, a time range on the engagement "
@@ -2375,6 +2379,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_hubspot_forms",
+            effects=Effects.READ,
             description="List the HubSpot account's forms (name, form ID, type), optionally filtered by a name substring.",
             input_schema={
                 "type": "object",
@@ -2389,6 +2394,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_hubspot_form_submissions",
+            effects=Effects.READ,
             description=(
                 "List the submissions of one HubSpot form, newest first, optionally between two dates: submission "
                 "time, page URL, every submitted value, and the contact ID matched by the submitted email. Up to 500 "
@@ -2428,6 +2434,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_hubspot_contact_form_submissions",
+            effects=Effects.READ,
             description=(
                 "Every form a HubSpot contact submitted, oldest first (not only the latest conversion): form name and "
                 "ID, time, page URL and title, and the submitted values."
@@ -2454,6 +2461,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_hubspot_properties",
+            effects=Effects.READ,
             description=(
                 "List the property definitions of a HubSpot object type (contacts, companies, deals, tickets, emails, "
                 "calls...): internal name, label, type, group and, for an enumeration, its options (label=value). "
@@ -2478,6 +2486,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="batch_get_hubspot_records",
+            effects=Effects.READ,
             description=(
                 "Read up to 500 HubSpot records of one type by ID in one call (batch endpoint, 100 per request): "
                 "contacts, companies, deals, tickets, or engagements (emails, calls, meetings, notes, tasks, "
@@ -2512,6 +2521,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="batch_get_hubspot_associations",
+            effects=Effects.READ,
             description=(
                 "The associations of up to 1000 HubSpot records to another object type in one call (batch endpoint, "
                 "100 per request): e.g. the companies of 300 contacts, or the emails of 300 contacts. Engagements are "
@@ -2543,6 +2553,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_hubspot_teams",
+            effects=Effects.READ,
             description="List the HubSpot account's teams with their members (owner name, email and owner ID) and secondary members.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -2550,6 +2561,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_hubspot_sequences",
+            effects=Effects.READ,
             description=(
                 "List HubSpot sales sequences (name, ID, owner, dates): those of one user, or of every active owner "
                 "when user is empty."
@@ -2572,6 +2584,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_hubspot_sequence_enrollments",
+            effects=Effects.READ,
             description=(
                 "A HubSpot contact's sequence enrollments: the one it is in now (sequence, since when, by whom), each "
                 "past enrollment with its end (unenrolled or finished), the emails each sent (time, subject, opens) "
@@ -2587,6 +2600,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_hubspot_inbound_engagement_report",
+            effects=Effects.READ,
             description=(
                 "Audit inbound follow-up from HubSpot alone, computed server-side in one call: every contact that "
                 "submitted the named forms (or, with no forms, made any form conversion) in the range, then per "

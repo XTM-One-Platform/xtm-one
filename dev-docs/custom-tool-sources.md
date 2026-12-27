@@ -56,6 +56,8 @@ the last sync's commit, status, error and report.
   A GitLab integration's `base_url` sets the instance; without an integration
   the source reads github.com / gitlab.com anonymously. Requests follow the
   integration's relay route (`egress_route`).
+- Each host is one module (`services/repository_host_<host>.py`) listed in
+  `services/repository_hosts.py`; the sync and its routes read that table.
 - GitHub: commit of the ref, then the tree of the sub-directory (walked one
   level at a time from the commit, then read recursively, so a monorepo syncs
   as long as the directory holding the tools fits in one read), then the files

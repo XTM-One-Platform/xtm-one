@@ -26,6 +26,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -344,6 +345,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_gti_threat_profiles",
+            effects=Effects.READ,
             description=(
                 "List the Google TI Threat Profiles visible to this account - "
                 "personalised threat-tracking profiles with ML "
@@ -370,6 +372,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat_profile",
+            effects=Effects.READ,
             description=(
                 "Read one Threat Profile: name, configured interests "
                 "(targeted industries and regions, source regions, malware "
@@ -393,6 +396,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat_profile_recommendations",
+            effects=Effects.READ,
             description=(
                 "List the threat objects associated with a Threat Profile - "
                 "ML recommendations, user-added threats, and threats "
@@ -435,6 +439,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="manage_gti_threat_profile",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Threat Profiles: 'create' (name + optional interests "
                 "JSON), 'update' (rename and/or REPLACE the interests - the "

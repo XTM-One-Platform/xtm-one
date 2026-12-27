@@ -555,6 +555,7 @@ export function SignalPathSettings({
                   opened.has(row.key) ? (
                     <SourceConfig
                       path={path}
+                      paths={paths}
                       source={row.source}
                       connected={connected}
                       labels={labels}

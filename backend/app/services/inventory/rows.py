@@ -25,9 +25,9 @@ and ``remove_inventory_rows`` tools stand on:
   and the record service writes only the rows that differ (no profile
   version, no full-profile copy, no cap).
 
-The Intune mapping (:func:`intune_device_row`, :func:`intune_security_products`)
-turns a managed device or a detected app into a profile row, so an agent
-passes what Intune answered and the taxonomy stays the platform's.
+A row format (:data:`ROW_FORMATS`) turns the raw objects of a platform into profile
+rows, by the mapper that platform registers, so an agent passes what the platform
+answered and the taxonomy stays XTM One's.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from app.services.inventory.connectors.intune_rows import ROW_MAPPERS
 from app.services.organization.profile import (
     HAND_SOURCES,
     AssetEntry,
@@ -66,7 +67,7 @@ MAX_BATCH = 500
 #: Names listed per outcome in an answer.
 LISTED = 25
 #: Row formats the upsert maps on the server: ``profile`` rows are taken as they are.
-ROW_FORMATS: tuple[str, ...] = ("profile", "intune_device", "intune_detected_app")
+ROW_FORMATS: tuple[str, ...] = ("profile", *ROW_MAPPERS)
 #: Fields a person may have set on a synced row, kept when the source does not send them.
 #: ``owner`` is an asset group's text owner; an asset's is ``asset_owner`` (#5583), a stored legacy ``owner`` upgraded.
 _KEPT_FIELDS: tuple[str, ...] = (
@@ -151,14 +152,11 @@ def check_call(section: str, source: str, count: int) -> None:
 
 
 def map_rows(rows: list[Any], row_format: str, *, include_owner: bool = False) -> list[Any]:
-    """*rows* in the profile's shape: Intune objects mapped, anything else as it is."""
+    """*rows* in the profile's shape: the raw objects of a platform mapped, profile rows as they are."""
     if row_format not in ROW_FORMATS:
         raise RowError(f"rows_format must be one of {', '.join(ROW_FORMATS)}")
-    if row_format == "intune_device":
-        return [intune_device_row(r, include_owner=include_owner) if isinstance(r, dict) else r for r in rows]
-    if row_format == "intune_detected_app":
-        return intune_security_products([r for r in rows if isinstance(r, dict)])
-    return list(rows)
+    mapper = ROW_MAPPERS.get(row_format)
+    return mapper(rows, include_owner=include_owner) if mapper else list(rows)
 
 
 def plan_upsert(profile: OrganizationProfile, section: str, source: str, rows: list[Any]) -> RowPlan:
@@ -425,85 +423,3 @@ def basis(plan: RowPlan, agent_name: str) -> str:
     """The provenance a saved row change keeps: what changed, from where, by which agent."""
     counts = f"{len(plan.added)} added, {len(plan.updated)} updated, {len(plan.removed)} removed"
     return f"rows of {plan.source or 'agent'} by agent {agent_name or 'unknown'}: {counts}"[:500]
-
-
-# ── Intune mapping (no I/O) ───────────────────────────────────────────
-
-#: Intune ``operatingSystem`` (lower-cased prefix) -> (category, subcategory) of a managed device.
-_INTUNE_OS: tuple[tuple[str, tuple[str, str]], ...] = (
-    ("ipados", ("mobile_device", "tablet")),
-    ("ios", ("mobile_device", "smartphone")),
-    ("android", ("mobile_device", "smartphone")),
-    ("windows", ("host", "workstation")),
-    ("macos", ("host", "workstation")),
-    ("mac os", ("host", "workstation")),
-    ("linux", ("host", "workstation")),
-    ("chrome", ("host", "laptop")),
-)
-#: Detected app names (lower-cased substrings) that are security products, with their vendor.
-SECURITY_PRODUCTS: tuple[tuple[str, str, str], ...] = (
-    ("microsoft defender", "Microsoft Defender", "Microsoft"),
-    ("crowdstrike", "CrowdStrike Falcon", "CrowdStrike"),
-    ("sentinelone", "SentinelOne", "SentinelOne"),
-    ("sophos", "Sophos Endpoint", "Sophos"),
-    ("harfanglab", "HarfangLab", "HarfangLab"),
-    ("cortex xdr", "Cortex XDR", "Palo Alto Networks"),
-    ("globalprotect", "GlobalProtect", "Palo Alto Networks"),
-    ("trend micro", "Trend Micro Apex One", "Trend Micro"),
-    ("eset", "ESET Endpoint Security", "ESET"),
-    ("bitdefender", "Bitdefender GravityZone", "Bitdefender"),
-    ("tanium", "Tanium", "Tanium"),
-    ("qualys", "Qualys Cloud Agent", "Qualys"),
-    ("tenable", "Tenable Nessus Agent", "Tenable"),
-    ("rapid7", "Rapid7 Insight Agent", "Rapid7"),
-    ("zscaler", "Zscaler Client Connector", "Zscaler"),
-    ("netskope", "Netskope Client", "Netskope"),
-    ("1password", "1Password", "1Password"),
-    ("bitlocker", "BitLocker", "Microsoft"),
-)
-
-
-def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) -> dict[str, Any]:
-    """An Intune managed device as an asset row (source ``intune``, external_id the device id).
-
-    Category from the operating system (and ``chassisType`` laptop), the OS
-    and the compliance state as tags; the primary user's display name is the
-    owner only when *include_owner* (the administrator opted in).
-    """
-    os_name = str(device.get("operatingSystem") or "").strip()
-    category, subcategory = "generic_asset", ""
-    for prefix, taxonomy in _INTUNE_OS:
-        if os_name.lower().startswith(prefix):
-            category, subcategory = taxonomy
-            break
-    if category == "host" and str(device.get("chassisType") or "").lower() == "laptop":
-        subcategory = "laptop"
-    if category == "mobile_device" and "ipad" in str(device.get("model") or "").lower():
-        subcategory = "tablet"
-    tags = [f"os:{os_name.lower()}"] if os_name else []
-    compliance = str(device.get("complianceState") or "").strip().lower()
-    if compliance:
-        tags.append(f"compliance:{compliance}")
-    row: dict[str, Any] = {
-        "name": str(device.get("deviceName") or device.get("id") or "").strip()[:200],
-        "category": category,
-        "subcategory": subcategory,
-        "tags": tags,
-        "external_id": str(device.get("id") or "").strip()[:200],
-    }
-    owner = str(device.get("userDisplayName") or "").strip()
-    if include_owner and owner:
-        # Intune's primary user is the device user (#5583), never an owner.
-        row["device_user"] = owner[:200]
-    return row
-
-
-def intune_security_products(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The security products among Intune detected apps, as software rows (one per product)."""
-    found: dict[str, dict[str, Any]] = {}
-    for app in apps:
-        name = str(app.get("displayName") or app.get("name") or "").lower()
-        for needle, product, vendor in SECURITY_PRODUCTS:
-            if needle in name and product not in found:
-                found[product] = {"product": product, "vendor": vendor}
-    return list(found.values())

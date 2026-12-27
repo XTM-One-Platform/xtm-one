@@ -18,6 +18,7 @@ import pytest
 from app.core.failures import FailureKind, FailureText
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
+from app.services.inventory.connectors import openaev, opencrq
 from app.services.organization import profile as oc
 
 
@@ -190,7 +191,9 @@ def _reader(rows=None, error=None):
 
 @pytest.mark.asyncio
 async def test_a_run_saves_a_version_with_the_sync_provenance(monkeypatch, stubs):
-    monkeypatch.setattr(imp, "_read_openaev", _reader([imp.openaev_asset({"asset_id": "a1", "asset_name": "web-01"})]))
+    monkeypatch.setattr(
+        openaev, "_read_openaev", _reader([openaev.openaev_asset({"asset_id": "a1", "asset_name": "web-01"})])
+    )
     sync = _sync()
     result = await osync.run_sync(_Db(_admin()), sync, trigger="schedule")
     assert (result["added"], result["version"], result["error"]) == (1, 8, None)
@@ -204,7 +207,7 @@ async def test_a_run_saves_a_version_with_the_sync_provenance(monkeypatch, stubs
 
 @pytest.mark.asyncio
 async def test_a_run_with_nothing_new_saves_nothing(monkeypatch, stubs):
-    monkeypatch.setattr(imp, "_read_openaev", _reader([]))
+    monkeypatch.setattr(openaev, "_read_openaev", _reader([]))
     result = await osync.run_sync(_Db(_admin()), _sync(), trigger="schedule")
     assert result["version"] is None and stubs["saved"] == [] and stubs["audit"] == []
 
@@ -212,7 +215,7 @@ async def test_a_run_with_nothing_new_saves_nothing(monkeypatch, stubs):
 @pytest.mark.asyncio
 async def test_a_missing_token_pauses_the_sync_with_its_reason(monkeypatch, stubs):
     error = FailureText("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
-    monkeypatch.setattr(imp, "_read_openaev", _reader(error=error))
+    monkeypatch.setattr(openaev, "_read_openaev", _reader(error=error))
     sync = _sync()
     result = await osync.run_sync(_Db(_admin()), sync, trigger="schedule")
     assert "no token" in result["error"] and "no token" in sync.paused_reason
@@ -236,7 +239,7 @@ async def test_a_run_that_only_drops_superseded_rows_saves_the_profile(monkeypat
     from app.services.inventory.connectors import opencrq_links
 
     monkeypatch.setattr(oc, "current_version", current)
-    monkeypatch.setattr(imp, "_read_opencrq", read)
+    monkeypatch.setattr(opencrq, "_read_opencrq", read)
     monkeypatch.setattr(opencrq_links, "sync_links_for", no_links)
     sync = _sync(section="primary_assets", source="opencrq", filters={})
     result = await osync.run_sync(_Db(_admin()), sync, trigger="schedule")
@@ -251,7 +254,7 @@ async def test_a_module_sync_whose_run_as_user_is_gone_pauses_without_reading(mo
     async def never(*_a, **_k):
         raise AssertionError("read without its run-as user")
 
-    monkeypatch.setattr(imp, "_read_openaev", never)
+    monkeypatch.setattr(openaev, "_read_openaev", never)
     sync = _sync()
     owner = SimpleNamespace(id=uuid.uuid4(), email="x@example.com", is_active=False, is_admin=False)
     result = await osync.run_sync(_Db(owner), sync, trigger="schedule")
@@ -260,7 +263,7 @@ async def test_a_module_sync_whose_run_as_user_is_gone_pauses_without_reading(mo
 
 @pytest.mark.asyncio
 async def test_a_second_run_of_the_same_sync_is_skipped(monkeypatch, stubs):
-    monkeypatch.setattr(imp, "_read_openaev", _reader([]))
+    monkeypatch.setattr(openaev, "_read_openaev", _reader([]))
     sync = _sync()
     stubs["locks"].add(sync.id)
     result = await osync.run_sync(_Db(_admin()), sync, trigger="schedule")
@@ -276,7 +279,7 @@ async def test_a_scheduled_primary_asset_run_counts_and_keeps_manual_rows(monkey
 
     async def read(_db, _user, _filters):
         return imp.ReadResult(
-            rows=[imp.PrimaryAsset(name="Billing", criticality="high", source="opencrq", external_id="p1")], total=1
+            rows=[oc.PrimaryAsset(name="Billing", criticality="high", source="opencrq", external_id="p1")], total=1
         )
 
     async def links(*_a, **_k):
@@ -285,7 +288,7 @@ async def test_a_scheduled_primary_asset_run_counts_and_keeps_manual_rows(monkey
     from app.services.inventory.connectors import opencrq_links
 
     monkeypatch.setattr(oc, "current_version", current)
-    monkeypatch.setattr(imp, "_read_opencrq", read)
+    monkeypatch.setattr(opencrq, "_read_opencrq", read)
     monkeypatch.setattr(opencrq_links, "sync_links_for", links)
     saved_profiles: list = []
 

@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -403,6 +404,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="search_gti_threats",
+            effects=Effects.READ,
             description=(
                 "Search the Google TI Threat Landscape - curated threat "
                 "actors, malware families, software/toolkits, campaigns, IoC "
@@ -451,6 +453,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat",
+            effects=Effects.READ,
             description=(
                 "Read one Threat Landscape object by id: name, aliases, "
                 "description, origin, motivations, source/targeted regions, "
@@ -478,6 +481,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat_related_objects",
+            effects=Effects.READ,
             description=(
                 "Pivot from a Threat Landscape object to its related objects "
                 "via a named relationship. Common relationships - "
@@ -513,6 +517,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_gti_threat_iocs",
+            effects=Effects.READ,
             description=(
                 "Search the IoCs inside one Threat Landscape object using the "
                 "GTI intelligence query language - e.g. 'p:5+' (5+ "
@@ -554,6 +559,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat_mitre_tree",
+            effects=Effects.READ,
             description=(
                 "Get the MITRE ATT&CK tactics and techniques associated with "
                 "a Threat Landscape object (threat actor, malware family, "
@@ -587,6 +593,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_threat_timeline",
+            effects=Effects.READ,
             description=(
                 "Get the Mandiant observed-actions timeline of a Threat "
                 "Landscape object (mainly campaigns): first-observed date, "

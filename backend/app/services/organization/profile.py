@@ -36,6 +36,12 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_profile import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
+from app.services.inventory.source_catalog import (
+    BARE_REPOSITORY_HOST,
+    INVENTORY_SOURCES,
+    MODULE_SOURCES,
+    sources_of_class,
+)
 
 _ISO_COUNTRY = re.compile(r"^[A-Z]{2}$")
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
@@ -204,7 +210,7 @@ def normalize_regions(value: list[str]) -> list[str]:
 #: The sources of rows a person wrote (typed, a CSV upload, the REST API): never a platform's rows.
 HAND_SOURCES: frozenset[str] = frozenset({"manual", "csv", "api"})
 #: The platforms a sync reads; their rows are read-only in the form (#1134).
-PLATFORM_SOURCES: frozenset[str] = frozenset({"opencti", "openaev", "opencrq"})
+PLATFORM_SOURCES: frozenset[str] = frozenset(MODULE_SOURCES)
 #: The prefix of the source of rows an agent wrote: ``agent:<agent id>``.
 AGENT_SOURCE_PREFIX = "agent:"
 
@@ -271,8 +277,11 @@ class PrimaryAsset(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _saved_opencrq_id(cls, data: Any) -> Any:
-        return _saved_platform_id(data, "opencrq_asset_id", "opencrq")
+    def _saved_source_id(cls, data: Any) -> Any:
+        for source in INVENTORY_SOURCES:
+            if source.saved_id_field:
+                data = _saved_platform_id(data, source.saved_id_field, source.key)
+        return data
 
     @field_validator("asset_names")
     @classmethod
@@ -323,11 +332,11 @@ class ShippedProduct(BaseModel):
     @field_validator("repositories")
     @classmethod
     def _repositories(cls, value: list[str]) -> list[str]:
-        """``owner/name`` each once; a GitHub URL is read as its ``owner/name``."""
+        """``owner/name`` each once; a URL on the host a bare path names is read as its ``owner/name``."""
         out: list[str] = []
         for raw in value:
             text = str(raw or "").strip().removesuffix(".git").strip("/")
-            for prefix in ("https://github.com/", "http://github.com/", "github.com/"):
+            for prefix in (f"{scheme}{BARE_REPOSITORY_HOST}/" for scheme in ("https://", "http://", "")):
                 if text.lower().startswith(prefix):
                     text = text[len(prefix) :]
             if not text:
@@ -361,7 +370,7 @@ def _names(value: list[str], *, limit: int = 200) -> list[str]:
 
 
 #: Sources whose person on an asset is the device user (endpoint managers and EDRs, #5150, #5583): never an owner.
-DEVICE_USER_SOURCES: frozenset[str] = frozenset({"intune", "tanium", "defender", "crowdstrike", "sentinelone"})
+DEVICE_USER_SOURCES: frozenset[str] = sources_of_class("mdm", "edr")
 
 
 def upgrade_legacy_owner(data: dict[str, Any]) -> dict[str, Any]:

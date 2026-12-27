@@ -6,6 +6,7 @@ import json
 import re
 
 from app.tools.base import ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -833,6 +834,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ── Blocks ─────────────────────────────────────────────────────
         ToolDefinition(
             name="get_notion_block",
+            effects=Effects.READ,
             description=(
                 "Retrieve a single Notion block by ID. Returns its type, content, "
                 "and whether it has children. Text is shown as inline Markdown: "
@@ -857,6 +859,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_notion_block_children",
+            effects=Effects.READ,
             description=(
                 "List children blocks of a page or block. Returns block types, "
                 "content (text as inline Markdown, links as [label](url), a "
@@ -906,6 +909,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="append_notion_blocks",
+            effects=Effects.ADDS,
             priority=0,
             description=(
                 "Append content blocks to a Notion page. The content field "
@@ -954,6 +958,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="append_notion_blocks_json",
+            effects=Effects.ADDS,
             description=(
                 "Append raw Notion block objects (JSON array) to a page or block. "
                 "Use for advanced blocks: headings, lists, to-dos, code blocks, etc. "
@@ -990,6 +995,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="update_notion_block",
+            effects=Effects.CHANGES,
             description=(
                 "Update a block's CONTENT. To change the text of a paragraph, "
                 "heading, list item, quote, callout, toggle or to-do, pass "
@@ -1037,6 +1043,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="delete_notion_block",
+            effects=Effects.DELETES,
             description="Delete (trash) a Notion block. Can be a content block or a page block.",
             input_schema={
                 "type": "object",

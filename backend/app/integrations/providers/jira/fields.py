@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, clamp, jira_request
 
@@ -230,6 +231,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_fields",
+            effects=Effects.READ,
             description=(
                 "List Jira fields (system + custom) to resolve a field NAME to its "
                 "field ID. This is how you find the customfield_N id for a named "
@@ -266,6 +268,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_create_fields",
+            effects=Effects.READ,
             description=(
                 "Discover the fields available when CREATING an issue in a project, "
                 "including team-managed project custom fields that list_jira_fields "
@@ -294,6 +297,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_jira_edit_fields",
+            effects=Effects.READ,
             description=(
                 "Discover the fields (including custom fields) that can be EDITED on a "
                 "specific issue, with their ids, types, allowed values and required "

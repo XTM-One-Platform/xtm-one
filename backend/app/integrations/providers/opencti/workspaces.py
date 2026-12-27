@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .access import _refuse_unapplied
@@ -270,6 +271,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_workspace",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI investigations and custom dashboards (both are "
                 "'workspaces' distinguished by type). Actions: 'list' (optional "

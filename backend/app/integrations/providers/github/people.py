@@ -30,6 +30,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, login_error, parse_repo
@@ -693,6 +694,7 @@ def register(
     return [
         ToolDefinition(
             name="get_github_engineering_metrics",
+            effects=Effects.READ,
             description=(
                 "Delivery metrics of several GitHub logins in one call, per month, quarter or year: PRs opened, "
                 "merged, closed unmerged, median lead time and size of merged PRs, reviews received, PRs reviewed "
@@ -719,6 +721,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_ai_usage",
+            effects=Effects.READ,
             description=(
                 "AI coding usage in an organization: Copilot seats with last activity, the per-user Copilot usage "
                 "report (latest 28 days) when the token may read it, and per login the commits carrying an AI "
@@ -748,6 +751,7 @@ def register(
         ),
         ToolDefinition(
             name="lookup_github_identities",
+            effects=Effects.READ,
             description=(
                 "Map employee emails to GitHub logins and logins to emails in an organization: SAML external "
                 "identities first, then members' verified domain emails, then public profile emails; each row "

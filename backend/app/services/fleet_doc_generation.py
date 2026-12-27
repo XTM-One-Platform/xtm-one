@@ -670,6 +670,7 @@ Rules:
   missing_integration, other, "member": the member's exact name or "",
   (a member without a role label is computed in code: never raise it),
   "subject": the exact name of the automation, integration, tool or setting concerned, or "",
+  "no_automation": true only when the finding says the member has no automation at all,
   "finding": one line, "suggested_fix": one line saying what to change}. No finding: "findings": [].
 - A member's "assignments" are all of its automations: never say an automation is missing when it is listed.
 - "decided" lists points the fleet's managers already decided: never raise them as findings."""
@@ -692,7 +693,8 @@ STRUCTURED_GUIDE = f"""Structured parts to write under "structured" (every field
 - gates: [{{"action": what needs a person, "module": M, "approver": who}}], one per approval in "approvals"
   (left out when the fleet gives "gates": its approval gate catalog is kept as it is)
 - objects: [{{"module": M, "objects": [object kinds created or updated]}}], from the members' tools only
-- prerequisites: [{{"check": one of {", ".join(PREREQUISITE_CHECKS)}, "label": plain words}}]; at most 2
+- prerequisites: [{{"check": one of {", ".join(PREREQUISITE_CHECKS)}, "label": plain words,
+  "integrations": the provider keys of the integrations the line asks to connect, left out when none}}]; at most 2
   "manual" lines, only for what no system can read (a contract signed, a person briefed), the label saying
   why it cannot be checked; never a manual line for an integration, account, agent, knowledge base,
   MCP server, automation or profile field of the facts: the page checks those itself
@@ -895,67 +897,58 @@ def repaired_triggers(kept: list[dict[str, Any]], context: dict[str, Any], limit
     return out
 
 
-#: Words of a manual prerequisite that make it a connection to check live.
-_CONNECT_WORDS = ("connect", "integration", "bound", "configured", "set up")
+def _asked_integrations(item: dict[str, Any]) -> list[str]:
+    """The integrations *item* asks to connect: the catalog keys its ``integrations`` lists, each once."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    asked = item.get("integrations")
+    keys = [str(key).strip().lower() for key in asked] if isinstance(asked, list) else []
+    return [
+        key for key in dict.fromkeys(keys) if key in PROVIDER_CATALOG and prerequisite_check_known(f"integration:{key}")
+    ]
 
 
 def typed_prerequisite(item: dict[str, Any]) -> dict[str, Any]:
-    """*item* with a check the page evaluates live wherever its words name one (#10094).
+    """*item* with a check the page evaluates live wherever it asks for an integration (#10094).
 
-    A ``manual`` line (or an unknown check) whose label names one integration
-    provider of the catalog and a connection ("OpenCTI connected") becomes
-    ``integration:<provider>``; an unknown check that names none becomes
-    ``manual`` with its label kept, never dropped. A known check is unchanged.
+    A ``manual`` line (or an unknown check) whose ``integrations`` list one
+    provider of the catalog becomes ``integration:<provider>``; an unknown check
+    that lists none becomes ``manual`` with its label kept, never dropped. A
+    known check is unchanged. ``integrations`` is read here and never stored.
     """
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG
-
+    found = _asked_integrations(item)
+    item = {k: v for k, v in item.items() if k != "integrations"}
     check = str(item.get("check") or "").strip()
     if check != "manual" and prerequisite_check_known(check):
         return item
-    label = str(item.get("label") or "")
-    lowered = label.lower()
-    found: list[str] = []
-    if any(word in lowered for word in _CONNECT_WORDS):
-        for key, entry in PROVIDER_CATALOG.items():
-            brand = str(entry.get("name") or "") if isinstance(entry, dict) else ""
-            if len(brand) < 4 or not prerequisite_check_known(f"integration:{key}"):
-                continue
-            if re.search(rf"\b{re.escape(brand.lower())}\b", lowered):
-                found.append(key)
     if len(found) == 1:
         return {**item, "check": f"integration:{found[0]}", "fix_route": item.get("fix_route") or INTEGRATIONS_ROUTE}
     return {**item, "check": "manual"}
 
 
 def split_prerequisite(item: dict[str, Any]) -> list[dict[str, Any]]:
-    """*item* as one live check per integration it names (#10108), else :func:`typed_prerequisite` of it.
+    """*item* as one live check per integration it asks for (#10108), else :func:`typed_prerequisite` of it.
 
-    "Connect Notion, GitHub and HubSpot" written ``manual`` becomes three
-    ``integration:<provider>`` lines ("Notion connected"...), each evaluated for
-    the reader; a label naming one provider or none is typed as before.
+    "Connect Notion, GitHub and HubSpot" written ``manual`` with the three in its
+    ``integrations`` becomes three ``integration:<provider>`` lines ("Notion
+    connected"...), each evaluated for the reader; one or none is typed as before.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
     typed = typed_prerequisite(item)
     if typed.get("check") != "manual":
         return [typed]
-    lowered = str(item.get("label") or "").lower()
-    if not any(word in lowered for word in _CONNECT_WORDS):
-        return [typed]
-    found: list[tuple[int, str, str]] = []
-    for key, entry in PROVIDER_CATALOG.items():
-        brand = str(entry.get("name") or "") if isinstance(entry, dict) else ""
-        if len(brand) < 4 or not prerequisite_check_known(f"integration:{key}"):
-            continue
-        match = re.search(rf"\b{re.escape(brand.lower())}\b", lowered)
-        if match:
-            found.append((match.start(), key, brand))
+    found = _asked_integrations(item)
     if len(found) < 2:
         return [typed]
     route = item.get("fix_route") or INTEGRATIONS_ROUTE
     return [
-        {"check": f"integration:{key}", "label": f"{brand} connected"[:200], "fix_route": route}
-        for _, key, brand in sorted(found)
+        {
+            "check": f"integration:{key}",
+            "label": f"{PROVIDER_CATALOG[key].get('name') or key} connected"[:200],
+            "fix_route": route,
+        }
+        for key in found
     ]
 
 

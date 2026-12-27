@@ -6323,10 +6323,10 @@ def seed_ctem_screens_scope(token: str) -> None:
 
     Adds ``ctem_sample.SCREENS_TECH_STACK`` to the saved profile (the products already there are kept) and
     writes ``ctem_sample.SCREENS_ASSETS`` through the asset records (``source`` ``lab``, stable external ids,
-    so a restart updates nothing), each with its installed version, then routes the sample OpenCTI and OpenAEV
-    readers (``ctem_sample.SCREENS_SIGNAL_ROUTES``, #5371). Read back: the gate resolves each issue to a
-    ``very_high`` asset and opens its case. ``LAB_ORG_CONTEXT=missing`` declares nothing: that lab renders the
-    screens with no profile. May raise.
+    so a restart updates nothing), each with its installed version, then adds the sample OpenCTI and OpenAEV as
+    signal sources and routes their readers (``ctem_sample.SCREENS_SIGNAL_ROUTES``, #5371). Read back: the gate
+    resolves each issue to a ``very_high`` asset and opens its case. ``LAB_ORG_CONTEXT=missing`` declares
+    nothing: that lab renders the screens with no profile. May raise.
     """
     if lab_switch("LAB_ORG_CONTEXT", LAB_ORG_CONTEXT_STATES) == "missing":
         return
@@ -6347,6 +6347,14 @@ def seed_ctem_screens_scope(token: str) -> None:
     api("POST", "/inventory/assets/records/batch", token, {
         "rows": [dict(row) for row in ctem_sample.SCREENS_ASSETS],
     })
+    # The sources before their routes, as the screens write them (#6998): a route whose integration is not added feeds
+    # nothing on the path page, beside a recompute row that reads On.
+    routed = {route["source_key"].split(":", 1)[0] for route in ctem_sample.SCREENS_SIGNAL_ROUTES}
+    rows = api("GET", "/integrations", token)
+    rows = rows.get("items", []) if isinstance(rows, dict) else rows
+    sources = [{"provider": r["provider"], "integration_id": str(r["id"])} for r in rows if r.get("provider") in routed]
+    if sources:
+        api("POST", "/ctem-signals/added-sources", token, {"sources": sources})
     api("POST", "/ctem-signals/routes", token, {
         "routes": [dict(route) for route in ctem_sample.SCREENS_SIGNAL_ROUTES],
     })

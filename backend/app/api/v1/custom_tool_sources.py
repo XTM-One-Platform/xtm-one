@@ -26,7 +26,7 @@ the agents that use them.
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -54,12 +54,17 @@ from app.services.custom_tool_sources import (
     run_sync,
     source_web_url,
 )
+from app.services.repository_hosts import HOSTS
 
 router = APIRouter()
 
-Provider = Literal["github", "gitlab"]
+if TYPE_CHECKING:
+    Provider = str
+else:
+    #: The code hosts the platform reads, published as an enumeration.
+    Provider = Literal[*HOSTS]
+#: The same vocabulary as the model's (pinned by tests/test_custom_tool_sources.py).
 Interval = Literal["manual", "6h", "12h", "daily", "weekly"]
-# The same vocabularies as the model's (pinned by tests/test_custom_tool_sources.py).
 
 
 # ---------------------------------------------------------------------------

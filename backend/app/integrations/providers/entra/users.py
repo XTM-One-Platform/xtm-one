@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     GRAPH_BASE,
@@ -435,6 +436,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_users",
+            effects=Effects.READ,
             description=(
                 "List or search Microsoft Entra ID (Azure AD) directory users. "
                 "Prefer the structured 'search' (matches display name, mail, UPN) "
@@ -472,6 +474,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_user",
+            effects=Effects.READ,
             description=(
                 "Get a single Entra ID user's full profile by id or UPN, with "
                 "the last password change time. Set "
@@ -496,6 +499,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="create_entra_user",
+            effects=Effects.ADDS,
             description=(
                 "Create a new Entra ID user (onboarding). Requires a display name, "
                 "userPrincipalName (login, e.g. jane@contoso.com), mailNickname, and "
@@ -544,6 +548,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="update_entra_user",
+            effects=Effects.CHANGES,
             description=(
                 "Update profile attributes on an Entra ID user. Only the fields you "
                 "provide are changed. Use the typed fields for common attributes, or "
@@ -572,6 +577,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="set_entra_user_account_enabled",
+            effects=Effects.CHANGES,
             description=(
                 "Enable or disable an Entra ID user account. Disabling (enabled=false) "
                 "is the standard first offboarding step - it blocks new sign-ins. "
@@ -594,6 +600,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="revoke_entra_user_sessions",
+            effects=Effects.DELETES,
             description=(
                 "Revoke all of a user's refresh tokens and browser sessions, forcing "
                 "re-authentication on every application. Use during offboarding or "
@@ -610,6 +617,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="reset_entra_user_password",
+            effects=Effects.CHANGES,
             description=(
                 "Reset a user's password (administrative reset, not the user's own). "
                 "Provide new_password, or omit it to have Entra generate a temporary "
@@ -644,6 +652,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_user_groups",
+            effects=Effects.READ,
             description=(
                 "List the groups and directory roles a user belongs to. Set "
                 "transitive=true to include nested (inherited) memberships. Use to "
@@ -671,6 +680,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_user_manager",
+            effects=Effects.READ,
             description="Get a user's assigned manager (display name, UPN, id).",
             input_schema={
                 "type": "object",
@@ -682,6 +692,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="set_entra_user_manager",
+            effects=Effects.CHANGES,
             description="Set (or change) a user's manager by the manager's user id or UPN.",
             input_schema={
                 "type": "object",
@@ -699,6 +710,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="manage_entra_user",
+            effects=Effects.CHANGES,
             description=(
                 "Consolidated user sub-operations. action is one of: "
                 "'list_licenses' (assigned SKUs), 'assign_license' (needs sku_id, "

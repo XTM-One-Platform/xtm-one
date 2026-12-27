@@ -519,10 +519,8 @@ LOGON_USERS = [
 
 
 def test_defender_filter_options_list_include_owner() -> None:
-    from app.services.inventory.platform_import import MICROSOFT_FILTER_VALUES
-
     assert "include_owner" in SOURCE_FILTERS[("assets", "defender")]
-    assert MICROSOFT_FILTER_VALUES["defender"]["include_owner"] == ("true",)
+    assert microsoft.FILTER_VALUES["defender"]["include_owner"] == ("true",)
 
 
 def test_defender_owner_is_the_user_whose_most_prevalent_machine_this_is() -> None:

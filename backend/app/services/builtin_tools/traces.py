@@ -67,6 +67,7 @@ from app.services.tracing.run_rollup import (
 )
 from app.services.tracing.store import build_trace_read_store
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 from .id_prefix import (
@@ -2821,6 +2822,7 @@ def build_trace_tools(
     definitions = [
         ToolDefinition(
             name="inspect_my_traces",
+            effects=Effects.INSPECTS,
             source="builtin:observability",
             # "inspect" is no verb the name classifier reads; the tool only reads traces.
             read_only=True,
@@ -2864,6 +2866,7 @@ def build_trace_tools(
         ),
         ToolDefinition(
             name="inspect_agent_traces",
+            effects=Effects.INSPECTS,
             source="builtin:observability",
             # "inspect" is no verb the name classifier reads; the tool only reads traces.
             read_only=True,
@@ -2909,6 +2912,7 @@ def build_trace_tools(
         ),
         ToolDefinition(
             name=TRACE_PAYLOAD_TOOL_NAME,
+            effects=Effects.READ,
             # Comes with either trace function of the group.
             source="builtin:observability",
             description=(

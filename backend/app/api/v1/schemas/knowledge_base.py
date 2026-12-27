@@ -26,7 +26,6 @@ from pydantic import (
 )
 
 from app.api.v1.schemas.column_limits import column_length_validator
-from app.core.utils import normalize_github_repo
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.services.chunking import chunk_param_type_problem, chunk_params_problem
 from app.services.kb_figures import MAX_DESCRIBED_PAGES, MAX_DESCRIPTION_CHARS
@@ -288,33 +287,6 @@ class AddTextDocumentRequest(BaseModel):
 class CrawlURLRequest(BaseModel):
     url: str
     max_depth: int = 0  # 0 = single page, 1 = follow links one level, etc.
-
-
-class SyncNotionRequest(BaseModel):
-    page_ids: list[str] | None = None
-    search_query: str | None = None
-
-
-class SyncDriveRequest(BaseModel):
-    folder_path: str = "/"
-    site_id: str | None = None  # SharePoint site ID (omit for OneDrive)
-    recursive: bool = False  # Whether to recurse into subfolders
-
-
-class SyncGoogleDriveRequest(BaseModel):
-    folder_id: str = "root"
-
-
-class SyncGitHubRequest(BaseModel):
-    repo: str  # e.g. "owner/repo-name"
-    branch: str = "main"
-    path: str = ""  # Optional subdirectory
-
-    @field_validator("repo")
-    @classmethod
-    def normalize_repo(cls, v: str) -> str:
-        """Accept full GitHub URLs and extract owner/repo."""
-        return normalize_github_repo(v)
 
 
 class SyncResponse(BaseModel):

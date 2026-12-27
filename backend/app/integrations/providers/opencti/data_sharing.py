@@ -17,6 +17,7 @@ import json
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .access import _refuse_unapplied
@@ -469,6 +470,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_data_sharing",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI data-sharing outputs (requires TAXIIAPI_SETCOLLECTIONS "
                 "for writes). share_type: 'live_stream' (live STIX event stream), "

@@ -105,6 +105,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -2488,6 +2489,7 @@ def build_tools(
         # ── 0. Hunting ────────────────────────────────────────────────────
         ToolDefinition(
             name="run_secops_udm_search",
+            effects=Effects.ADDS,
             description=(
                 "Run a Google SecOps UDM search for events over the last N hours. "
                 "query is UDM syntax, e.g. "
@@ -2508,6 +2510,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="translate_secops_udm_query",
+            effects=Effects.READ,
             description=(
                 "Translate a natural-language description into a Google SecOps "
                 "UDM search query (e.g. 'powershell launches on WIN-01 in the "
@@ -2523,6 +2526,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="validate_secops_udm_query",
+            effects=Effects.READ,
             description=(
                 "Validate (compile) a Google SecOps UDM search query without "
                 "running it, returning the syntax error and its position if the "
@@ -2539,6 +2543,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_iocs",
+            effects=Effects.READ,
             description=(
                 "List enterprise-wide IoC matches against ingested events over "
                 "the last N hours (domains/IPs seen in your environment that "
@@ -2557,6 +2562,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_secops_entity",
+            effects=Effects.READ,
             description=(
                 "Look up a single entity by value — IP, hostname, domain, file "
                 "hash, email, MAC, or username — and return the asset summary "
@@ -2582,6 +2588,7 @@ def build_tools(
         # ── 1. Cases (SOAR) ───────────────────────────────────────────────
         ToolDefinition(
             name="list_secops_cases",
+            effects=Effects.READ,
             description=(
                 "List Google SecOps cases with their priority, stage, assignee "
                 "and alert count. Returns the SIEM case_id used by the other "
@@ -2607,6 +2614,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_secops_case",
+            effects=Effects.READ,
             description=(
                 "Get full details of a SecOps case. case_id is the SIEM case id "
                 "from list_secops_cases (a bare id, a UUID, or a full resource "
@@ -2622,6 +2630,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_secops_case",
+            effects=Effects.CHANGES,
             description=(
                 "Update a SecOps case: priority (INFORMATIVE/LOW/MEDIUM/HIGH/"
                 "CRITICAL — note a case uses the bare names, unlike an alert's "
@@ -2646,6 +2655,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="bulk_change_secops_case_priority",
+            effects=Effects.CHANGES,
             description=(
                 "Change the priority of several SecOps cases at once. priority is "
                 "INFORMATIVE/LOW/MEDIUM/HIGH/CRITICAL; case_ids is a "
@@ -2664,6 +2674,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="bulk_assign_secops_cases",
+            effects=Effects.CHANGES,
             description=(
                 "Assign several SecOps cases to a user or group (e.g. "
                 '"@SecurityTeam"). case_ids is a comma-separated list.'
@@ -2681,6 +2692,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="close_secops_cases",
+            effects=Effects.CHANGES,
             description=(
                 "Close SecOps cases with a reason (MALICIOUS, NOT_MALICIOUS, "
                 "MAINTENANCE, INCONCLUSIVE, UNKNOWN) and an optional root cause "
@@ -2701,6 +2713,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="reopen_secops_cases",
+            effects=Effects.CHANGES,
             description=("Reopen closed SecOps cases, recording why. case_ids is a comma-separated list."),
             input_schema={
                 "type": "object",
@@ -2715,6 +2728,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_secops_case_comment",
+            effects=Effects.ADDS,
             description=(
                 "Post an investigative note to a SecOps case's comment wall — use "
                 "this to write triage findings and conclusions back to the case so "
@@ -2733,6 +2747,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_case_comments",
+            effects=Effects.READ,
             description=(
                 "Read a SecOps case's comment wall — prior analyst notes and "
                 "findings. Check this before re-investigating a case."
@@ -2750,6 +2765,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_case_alerts",
+            effects=Effects.READ,
             description=(
                 "List the alerts attached to a SecOps case with their priority, "
                 "status, product and event count. Returns the siem_alert_id for "
@@ -2773,6 +2789,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_case_events",
+            effects=Effects.READ,
             description=(
                 "List the UDM events behind a case's alerts — principal/target "
                 "hostname, IP, OS, user and process — plus a deduplicated "
@@ -2798,6 +2815,7 @@ def build_tools(
         # ── 2. Alerts ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_secops_alerts",
+            effects=Effects.READ,
             description=(
                 "List individual SIEM/SOAR alerts over the last N hours with "
                 "their triage feedback (status, priority, verdict) and the case "
@@ -2821,6 +2839,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_rule_alerts",
+            effects=Effects.READ,
             description=(
                 "List rule-engine generated alerts grouped per rule over the last "
                 "N hours. For individual alerts with triage feedback and case "
@@ -2839,6 +2858,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_secops_alert",
+            effects=Effects.READ,
             description=(
                 "Get an alert by ID with its detection details, the UDM events "
                 "that triggered it (IP, hostname, OS, user, process) and a "
@@ -2857,6 +2877,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_secops_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Update a SIEM alert's triage feedback: severity (0-100 score), "
                 "severity_display (the severity LABEL the SOAR alert view "
@@ -2913,6 +2934,7 @@ def build_tools(
         # ── 3. Detection rules ────────────────────────────────────────────
         ToolDefinition(
             name="list_secops_rules",
+            effects=Effects.READ,
             description="List YARA-L detection rules in the SecOps instance.",
             input_schema={
                 "type": "object",
@@ -2924,6 +2946,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_secops_rule",
+            effects=Effects.READ,
             description="Get a detection rule (including its YARA-L text) by rule ID.",
             input_schema={
                 "type": "object",
@@ -2935,6 +2958,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_secops_rule",
+            effects=Effects.ADDS,
             description=(
                 "Create a new YARA-L detection rule from its rule text (for authoring new detections / intelligence)."
             ),
@@ -2948,6 +2972,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_secops_rule",
+            effects=Effects.CHANGES,
             description="Update a detection rule's YARA-L text (creates a new revision).",
             input_schema={
                 "type": "object",
@@ -2962,6 +2987,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="toggle_secops_rule",
+            effects=Effects.CHANGES,
             description="Enable or disable a detection rule's live deployment.",
             input_schema={
                 "type": "object",
@@ -2976,6 +3002,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_rule_detections",
+            effects=Effects.READ,
             description=("List detections generated by a rule over the last N hours (default 7 days)."),
             input_schema={
                 "type": "object",
@@ -2992,6 +3019,7 @@ def build_tools(
         # ── 4. Retrohunts ─────────────────────────────────────────────────
         ToolDefinition(
             name="create_secops_retrohunt",
+            effects=Effects.ADDS,
             description=(
                 "Run a retrohunt for a rule over the last N hours of historical "
                 "data (default 7 days) to find past matches."
@@ -3009,6 +3037,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_secops_retrohunts",
+            effects=Effects.READ,
             description="List retrohunts previously run for a rule, with progress/state.",
             input_schema={
                 "type": "object",
@@ -3024,6 +3053,7 @@ def build_tools(
         # ── 5. Reference lists ────────────────────────────────────────────
         ToolDefinition(
             name="list_secops_reference_lists",
+            effects=Effects.READ,
             description=("List reference lists (collections of values used by detection rules for matching)."),
             input_schema={
                 "type": "object",
@@ -3035,6 +3065,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_secops_reference_list",
+            effects=Effects.READ,
             description="Get a reference list and its entries by name.",
             input_schema={
                 "type": "object",
@@ -3046,6 +3077,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_secops_reference_list",
+            effects=Effects.ADDS,
             description=(
                 "Create a reference list for IOC enforcement / threat intel. "
                 "entries is a comma/newline-separated list of values. "
@@ -3066,6 +3098,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_secops_reference_list_entries",
+            effects=Effects.ADDS,
             description=(
                 "Add entries to an existing reference list (merges with the "
                 "current entries). entries is comma/newline-separated."

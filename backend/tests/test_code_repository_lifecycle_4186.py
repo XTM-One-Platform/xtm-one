@@ -20,7 +20,7 @@ import pytest
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_inventory_staleness as staleness
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import code
+from app.services.inventory.connectors import code, openaev
 from app.services.organization.profile import AssetEntry
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
@@ -215,7 +215,7 @@ def _oaev(**extra: Any) -> dict[str, Any]:
     ],
 )
 def test_the_openaev_asset_states_its_lifecycle_as_an_inventory_tag(asset: dict[str, Any], tags: list[str]) -> None:
-    row = imp.openaev_asset(asset)
+    row = openaev.openaev_asset(asset)
     assert row is not None and row.tags == tags
 
 

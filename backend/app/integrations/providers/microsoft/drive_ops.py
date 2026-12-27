@@ -18,6 +18,7 @@ from app.integrations.file_content import keep_file, kept_file_line, kilobytes
 from app.integrations.file_delivery import untrusted_file_facts
 from app.integrations.http import AutoRefreshClient
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import _BASE_URL, _MS_MAX_FILE_BYTES, _PROVIDER, MicrosoftContext
 from ._drive import _encode_drive_filename, _encode_drive_path, _is_folder, _resolve_drive_url
@@ -708,6 +709,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="rename_microsoft_drive_file",
+            effects=Effects.CHANGES,
             description=(
                 "Rename a OneDrive / SharePoint file or folder in place, by url or item_path. "
                 "Refuses a name already taken in its folder unless overwrite=true; read back."
@@ -726,6 +728,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="move_microsoft_drive_file",
+            effects=Effects.CHANGES,
             description=(
                 "Move a OneDrive / SharePoint file or folder to another folder of the same drive "
                 "or library, optionally renaming it; library moves a file to another library of the same "
@@ -763,6 +766,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_drive_file",
+            effects=Effects.DELETES,
             description=(
                 "Move a OneDrive / SharePoint file to the recycle bin (restorable), by url or item_path; "
                 "answers its name, path, last modified and modified by. A folder needs recursive=true."
@@ -783,6 +787,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="convert_microsoft_drive_file_to_pdf",
+            effects=Effects.ASKS,
             description=(
                 "Export a Word, PowerPoint or Excel file of OneDrive / SharePoint to PDF (Graph conversion), "
                 "kept as a conversation file; upload=true also writes the PDF beside the source, read back."
@@ -809,6 +814,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_drive_folder",
+            effects=Effects.ADDS,
             description=(
                 "Create a folder, and its missing parents, in OneDrive or a SharePoint document library "
                 "(library names one other than the site's default). An existing folder is kept; read back."

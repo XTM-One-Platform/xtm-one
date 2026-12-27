@@ -77,6 +77,7 @@ from app.integrations.http import (
 )
 from app.integrations.providers.social_media import media_type, mp4_geometry
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1524,6 +1525,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_flashpoint_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Flashpoint connection and API token. Use first if "
                 "other Flashpoint tools fail with authentication errors."
@@ -1534,6 +1536,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_flashpoint_reports",
+            effects=Effects.READ,
             description=(
                 "Search Flashpoint finished intelligence reports (analyst-written "
                 "threat reporting: actor profiles, malware deep-dives, sector "
@@ -1573,6 +1576,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_flashpoint_report",
+            effects=Effects.READ,
             description=(
                 "Get one Flashpoint intelligence report by id: title, summary, "
                 "tags, body (truncated), and the Ignite platform link."
@@ -1592,6 +1596,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_flashpoint_related_reports",
+            effects=Effects.READ,
             description=(
                 "List intelligence reports related to a given Flashpoint report "
                 "- use to pivot from one report to the surrounding analyst "
@@ -1610,6 +1615,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_flashpoint_indicators",
+            effects=Effects.READ,
             description=(
                 "Hunt IOCs in the Flashpoint Technical Intelligence dataset with "
                 "structured filters: indicator types, actor/malware/source tags, "
@@ -1691,6 +1697,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_flashpoint_ioc",
+            effects=Effects.READ,
             description=(
                 "Reputation check for a single IOC (IP, domain, URL, file hash, "
                 "email) against the Flashpoint IOC dataset. Returns the score "
@@ -1714,6 +1721,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_flashpoint_indicator",
+            effects=Effects.READ,
             description=(
                 "Get one Flashpoint indicator by id: score, timeline, "
                 "malware/actor descriptions, MITRE ATT&CK techniques, file "
@@ -1739,6 +1747,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_flashpoint_events",
+            effects=Effects.READ,
             description=(
                 "List Flashpoint technical intelligence events (observations "
                 "grouping IOCs, newest first). Filter by MITRE ATT&CK ids, a "
@@ -1768,6 +1777,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_flashpoint_event",
+            effects=Effects.READ,
             description=(
                 "Get one technical intelligence event by FPID or UUID: name, "
                 "observed time, tags, malware description, and the IOC "
@@ -1788,6 +1798,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_flashpoint_communities",
+            effects=Effects.READ,
             description=(
                 "Full-text search of Flashpoint Communities Intelligence - "
                 "illicit forums, chat services, marketplaces, and paste sites. "
@@ -1821,6 +1832,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_flashpoint_community_post",
+            effects=Effects.READ,
             description=(
                 "Get one communities document (forum post, chat message, paste) "
                 "by id: full content, source site/container, actor handle, its "
@@ -1842,6 +1854,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_flashpoint_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a Flashpoint media asset - by the storage_uri a community "
@@ -1874,6 +1887,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_flashpoint_credentials",
+            effects=Effects.READ,
             description=(
                 "Search Flashpoint Compromised Credentials Monitoring (CCM) "
                 "sightings - employee credentials found in stealer logs, breach "
@@ -1927,6 +1941,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_flashpoint_alerts",
+            effects=Effects.READ,
             description=(
                 "List Flashpoint Ignite alert notifications - hits on your "
                 "saved searches and monitored assets (keyword mentions, data "
@@ -1971,6 +1986,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_flashpoint_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "Search Flashpoint VulnDB vulnerability intelligence (includes "
                 "100k+ vulnerabilities missing from NVD/CVE) with filters: "
@@ -2038,6 +2054,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_flashpoint_cve",
+            effects=Effects.READ,
             description=(
                 "Look up one or more CVE ids in Flashpoint VulnDB. Returns the "
                 "full vulnerability record(s): severity, CVSS/EPSS/ransomware "
@@ -2060,6 +2077,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_flashpoint_vulnerability",
+            effects=Effects.READ,
             description=(
                 "Get one vulnerability by its Flashpoint (VulnDB) numeric id - "
                 "full detail including scores, timeline, solution, CWEs, "
@@ -2081,6 +2099,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_flashpoint_affected_components",
+            effects=Effects.READ,
             description=(
                 "List the software components affected by a VulnDB "
                 "vulnerability: 'packages' (OS packages with distro/version "
@@ -2114,6 +2133,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_flashpoint_vuln_catalog",
+            effects=Effects.READ,
             description=(
                 "Search the VulnDB reference catalog of 'vendors' or 'products' "
                 "- resolve the exact vendor/product names and ids used by "

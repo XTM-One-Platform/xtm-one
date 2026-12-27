@@ -51,6 +51,7 @@ from typing import Any
 
 from app.core import database
 from app.core.utils import format_exception_message, safe_uuid
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -863,6 +864,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=GET_PLATFORM_AI_SETTINGS,
+            effects=Effects.READ,
             description=(
                 "Read the platform AI settings bounding every agent run: the wait policy (ceilings, env locks), "
                 "the default reasoning effort, the default model (serving_providers), default_routes and "
@@ -875,6 +877,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=UPDATE_PLATFORM_AI_SETTINGS,
+            effects=Effects.CHANGES,
             description=(
                 "Change the platform AI settings of every agent run: maximum_wait_time (seconds, one wait), "
                 "maximum_total_wait_time (seconds per run), wait_unbounded_with_until, default_reasoning_effort "
@@ -919,6 +922,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=PURGE_PLATFORM_STORAGE,
+            effects=Effects.ASKS,
             description=(
                 "Apply the storage retention now, by age: deletes check files (frames, sheets, crops an "
                 "agent looked at), media of ready recordings and AI shots no video uses (row kept), "
@@ -960,6 +964,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=GET_PLATFORM_STORAGE_REPORT,
+            effects=Effects.READ,
             description=(
                 "What fills the object store: bytes and objects per category (file:SOURCE, "
                 "tombstone:SOURCE, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
@@ -978,6 +983,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=REATTRIBUTE_LLM_USAGE,
+            effects=Effects.ASKS,
             description=(
                 "Re-resolve the department of stored LLM usage from since on (all if empty) with today's rules, "
                 "after a cost department change. Background walk: answers its state. Admins only, audited."
@@ -991,6 +997,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=GET_COST_CARRIERS,
+            effects=Effects.READ,
             description=(
                 "Who carries the quota and cost of agents and fleets instead of their owner, since when, and whether "
                 "active (false: deactivated, the owner pays). Admins only."
@@ -1004,6 +1011,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=SET_COST_CARRIER,
+            effects=Effects.CHANGES,
             description=(
                 "Charge the quota and whole cost of an agent, or of a fleet's home agents, to a person and their "
                 "department. The agent's carrier wins over its fleet's, then the owner. Ownership and access do not "
@@ -1027,6 +1035,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=LIST_OAUTH_DEFAULTS,
+            effects=Effects.READ,
             description=(
                 "List the admin OAuth defaults (Settings > Integrations > OAuth Defaults): per provider, whether a client id, a "
                 "client secret and extra config are stored (has_client_id, has_client_secret, has_extra_config) "
@@ -1039,6 +1048,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=UPSERT_OAUTH_DEFAULT,
+            effects=Effects.ASKS,
             description=(
                 "Create or replace a provider's admin OAuth default (Settings > Integrations > OAuth Defaults), the app every "
                 "OAuth integration of that provider created without its own client id is put on. client_secret "
@@ -1064,6 +1074,7 @@ def build_platform_admin_tools(
         ToolDefinition(
             source="builtin:platform_insights",
             name=DELETE_OAUTH_DEFAULT,
+            effects=Effects.DELETES,
             description=(
                 "Delete a provider's admin OAuth default (Settings > Integrations > OAuth Defaults). Integrations already on the "
                 "admin app keep their stored credentials. Administrators only (403 otherwise), audited."

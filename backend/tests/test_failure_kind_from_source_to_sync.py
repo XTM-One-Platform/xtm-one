@@ -181,7 +181,7 @@ async def test_an_opencti_refusal_passes_by_its_code(codes: list[str | None], ki
 async def test_a_device_reader_and_its_groups_keep_the_kind(
     monkeypatch: pytest.MonkeyPatch, answer: Any, kind: FailureKind | None
 ) -> None:
-    from app.services.inventory.connectors import groups, microsoft
+    from app.services.inventory.connectors import groups, intune_groups, microsoft
 
     async with _client(answer) as client:
         read = await microsoft.read_intune("token", {}, limit=5, client=client)
@@ -195,8 +195,8 @@ async def test_a_device_reader_and_its_groups_keep_the_kind(
         async def bearer(_db: Any, _user_id: str, _source: str) -> tuple[str, str]:
             return "token", ""
 
-        read_intune_groups = groups.read_intune_groups
-        monkeypatch.setattr(groups, "read_intune_groups", read_groups)
+        read_intune_groups = intune_groups.read_groups
+        monkeypatch.setattr(intune_groups, "read_groups", read_groups)
         monkeypatch.setattr(microsoft, "access_token", bearer)
         members = await groups.read_groups(None, str(uuid.uuid4()), "intune", {}, limit=5)
         assert members.error and kind_of(members.error) is kind

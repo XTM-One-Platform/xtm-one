@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -200,6 +201,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="get_gti_ioc_stream",
+            effects=Effects.READ,
             description=(
                 "Read the Google TI IoC Stream - the unified feed of IoC "
                 "notifications from Livehunt rulesets, Retrohunt jobs, "
@@ -249,6 +251,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="manage_gti_ioc_stream_notification",
+            effects=Effects.CHANGES,
             description=(
                 "Manage IoC Stream notifications: 'get' one notification's "
                 "detail (origin, date, tags, matched rule), 'delete' one "

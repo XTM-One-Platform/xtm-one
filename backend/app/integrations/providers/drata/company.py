@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -86,6 +87,7 @@ def register(
     return [
         ToolDefinition(
             name="get_drata_company",
+            effects=Effects.READ,
             description="Get the Drata company profile including domain, address, security settings.",
             input_schema=_empty,
             source="integration:drata",
@@ -93,6 +95,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_workspaces",
+            effects=Effects.READ,
             description="List Drata workspaces. Workspace IDs are required for controls, evidence, audits, frameworks, and monitoring tests.",
             input_schema=_empty,
             source="integration:drata",

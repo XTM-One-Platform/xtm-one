@@ -32,6 +32,7 @@ from typing import Any
 from app.core.log_once import fingerprint, log_once_soon
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 from app.tools.json_patch import JsonPatchError, apply_json_patch
 
 from ._shared import _bounded_display, _is_uuid_like
@@ -980,6 +981,7 @@ def build_stix_bundle_validator_tool(
 
     definition = ToolDefinition(
         name="stix_bundle_validator",
+        effects=Effects.ASKS,
         description=(
             "Validate your final STIX 2.1 bundle; fix errors and validate again. TLP "
             "markings are normalised for you: never drop one. Refs to objects absent "

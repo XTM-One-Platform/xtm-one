@@ -39,6 +39,7 @@ FALSE_UX = {
     "kind": "missing_automation",
     "member": UX,
     "subject": "",
+    "no_automation": True,
     "finding": "UX Director: pick up review work items is described, but the member lists no assignment.",
 }
 FALSE_ANALYST = {
@@ -71,6 +72,13 @@ def test_both_ceo_office_false_positives_are_dropped_before_storage() -> None:
     other_member = {"kind": "missing_automation", "member": "Legal", "finding": "Legal has no assignment."}
     kept = drop_contradicted(clean_findings([FALSE_UX, FALSE_ANALYST, real, other_member]), AUTOMATIONS)
     assert [f["finding"] for f in kept] == [real["finding"], other_member["finding"]]
+    # The claim is the model's own answer, whatever the language of the line; it is never stored.
+    french = {**FALSE_UX, "finding": "Aucune automatisation pour ce membre."}
+    assert drop_contradicted(clean_findings([french]), AUTOMATIONS) == []
+    unsaid = {**french, "no_automation": False}
+    assert len(drop_contradicted(clean_findings([unsaid]), AUTOMATIONS)) == 1
+    legal = {**other_member, "no_automation": True}
+    assert "no_automation" not in drop_contradicted(clean_findings([legal]), AUTOMATIONS)[0]
 
 
 def test_a_real_missing_automation_is_kept() -> None:

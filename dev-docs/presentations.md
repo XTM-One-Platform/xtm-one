@@ -3975,8 +3975,7 @@ there are two or more, creates the deck ONLY when the choice is demonstrably the
 user's — `template_choice_settled(request_text, template_id, options)`: the
 text the agent acts on (the `request_text` every chat entry point passes) names
 the chosen template (its name, folded case- and diacritics-insensitively by
-`fold_text`, or its id) or asks for no template in so many words
-(`_NO_TEMPLATE_PHRASES`, checked only for a `TEMPLATE_NONE_SENTINELS` opt-out) —
+`fold_text`, or its id) —
 or the question was already put to the user in this conversation
 (`template_choice_asked`, a Redis marker `presentation:template_asked:{conv}`
 written by `mark_template_choice_asked` whenever the list is returned, TTL
@@ -3986,7 +3985,11 @@ a blank `template_id`, OR one the model picked on its own after a
 `search_templates` — returns `format_template_choice(options, proposed=...)` as
 a non-error result and creates NOTHING: the agent relays the list (it may
 recommend what it picked, the text says so) and the user's answer is the next
-call's `template_id`. The `proposed` branch is the loophole this closes: the
+call's `template_id`. An opt-out
+(`template_id` 'none') is answered the same way the first time, and the text
+says to call again with 'none' when the user asked for no template: the model
+reads the request, in any language, instead of a list of phrases (#6761).
+The `proposed` branch is the loophole this closes: the
 blank-only check let a model look the templates up, like one and pass its id,
 and the user got a branded deck they were never asked about. When several
 option names appear in the text (`Filigran Brand Deck` is a substring of

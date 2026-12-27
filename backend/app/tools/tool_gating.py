@@ -82,6 +82,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.tools.base import ToolDefinition, ToolNameResolver, declared_aliases, tool_retention_key
+from app.tools.effects import Effects
 
 #: Name of the meta-tool the LLM calls to reveal gated tool groups.
 #:
@@ -306,6 +307,7 @@ def build_load_tools_definition(groups: dict[str, ToolGroup]) -> ToolDefinition:
     sample_ids = ", ".join(group_ids[:3])
     return ToolDefinition(
         name=LOAD_TOOLS_TOOL_NAME,
+        effects=Effects.ASKS,
         description=(
             "Reveal the full set of tools for one or more tool groups so you "
             "can call them. The available groups are listed in the system "

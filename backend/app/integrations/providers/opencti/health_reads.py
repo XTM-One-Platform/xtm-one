@@ -68,6 +68,7 @@ from typing import Any, Final
 
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 from .audit import STATUS_DISTRIBUTION_QUERY, outcome_filters, status_count
@@ -575,24 +576,28 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencti_connector_states",
+            effects=Effects.READ,
             description="Read-only: every OpenCTI connector with its active flag, type, last update and queued messages.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="list_opencti_feed_states",
+            effects=Effects.READ,
             description="Read-only: OpenCTI RSS, CSV, JSON and TAXII feeds with running flag and last execution.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="list_opencti_playbook_states",
+            effects=Effects.READ,
             description="Read-only: OpenCTI playbooks with their running flag and queued messages.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="list_opencti_background_tasks",
+            effects=Effects.READ,
             description=(
                 "Read-only: the newest OpenCTI background tasks with progress, completion and errors "
                 "(create one with create_opencti_background_task)."
@@ -602,42 +607,49 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencti_managers",
+            effects=Effects.READ,
             description="Read-only: OpenCTI platform managers with enabled, running and warning flags, classed stream or cron.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencti_platform_queues",
+            effects=Effects.READ,
             description="Read-only: OpenCTI workers consuming and messages queued, platform-wide totals.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="list_opencti_stream_consumers",
+            effects=Effects.READ,
             description="Read-only: OpenCTI live stream collections and their consumers' time lag.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencti_licence",
+            effects=Effects.READ,
             description="Read-only: OpenCTI enterprise licence state and expiry date.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencti_data_health",
+            effects=Effects.READ,
             description="Read-only: OpenCTI objects created and updated per day over 7 days, totals, newest works in error.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencti_data_completeness",
+            effects=Effects.READ,
             description="Read-only: OpenCTI knowledge objects in total and without author or marking, platform-wide.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencti_error_rate",
+            effects=Effects.READ,
             description="Read-only: OpenCTI activity log entries in error per day over 7 days, 403 denials left out.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,

@@ -33,6 +33,7 @@ from typing import Any
 
 from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, AikidoClient, seg
 
@@ -49,6 +50,28 @@ _SECRET_KEYS = frozenset(
 REDACTED = "[redacted]"
 
 _OPERATIONS_FILE = Path(__file__).with_name("operations.json")
+
+
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS: dict[str, ToolEffects] = {
+    "generate_aikido_container_sbom": Effects.ASKS,
+    "remove_aikido_cloud": Effects.REMOVES,
+    "remove_aikido_domain": Effects.REMOVES,
+    "remove_aikido_subdomain": Effects.REMOVES,
+    "remove_aikido_custom_rule": Effects.REMOVES,
+    "remove_aikido_endpoint_protection_device": Effects.REMOVES,
+    "remove_aikido_endpoint_protection_exception": Effects.REMOVES,
+    "remove_aikido_webhook": Effects.REMOVES,
+    "add_aikido_code_repo_label": Effects.DRAFTS,
+    "add_aikido_container_label": Effects.DRAFTS,
+    "update_aikido_code_repo_label": Effects.MARKS,
+    "update_aikido_container_label": Effects.MARKS,
+    "update_aikido_tag_filter": Effects.MARKS,
+    "mark_aikido_license_as_internal_for_package": Effects.MARKS,
+    "create_aikido_pentest_draft_assessment": Effects.DRAFTS,
+    "remove_aikido_code_repo_label": Effects.UNMARKS,
+    "remove_aikido_container_label": Effects.UNMARKS,
+}
 
 
 @cache
@@ -250,6 +273,7 @@ def build_operation_tools(
         tools.append(
             ToolDefinition(
                 name=op["name"],
+                effects=_EFFECTS.get(op["name"], effects_of_method(op["method"])),
                 description=_description(op),
                 input_schema=schema,
                 source=SOURCE,

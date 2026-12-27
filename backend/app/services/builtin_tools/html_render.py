@@ -60,6 +60,7 @@ from app.tools.base import (
     ToolResult,
     current_workspace,
 )
+from app.tools.effects import Effects
 
 from ._shared import EMBED_FILE_REF_RE, format_file_size, logger, persist_tool_artifact
 from ._shared import resolve_file_ref as _resolve_file_ref
@@ -1353,6 +1354,7 @@ def build_render_html_tool(
 
     definition = ToolDefinition(
         name="render_html_to_image",
+        effects=Effects.ASKS,
         description=(
             "Render HTML to a PNG figure in ONE call: a headless browser lays it out on a "
             "fixed canvas (default 1920x1080) with the deck fonts, runs the overflow / overlap "

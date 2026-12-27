@@ -15,7 +15,8 @@ import pytest
 
 from app.services.inventory import platform_import as imp
 from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
-from app.services.inventory.connectors import scanners
+from app.services.inventory.connectors import qualys, rapid7, scanners
+from app.services.inventory.connectors.scanner_rows import row_matches
 from app.services.inventory.sources import DISPLAY_NAMES
 from app.services.organization.profile import AssetEntry, AssetGroupEntry
 
@@ -106,52 +107,51 @@ def _rapid7_pages() -> _Client:
 def test_qualys_and_rapid7_are_registered_on_the_inventory() -> None:
     for source in ("qualys", "rapid7"):
         assert source in imp.SECTION_SOURCES["assets"] and source in imp.SECTION_SOURCES["asset_groups"]
-        assert imp.SOURCE_FILTERS[("assets", source)] == scanners.FILTERS[source]
-        assert imp.SOURCE_FILTERS[("asset_groups", source)] == scanners.GROUP_FILTERS
+        assert imp.SOURCE_FILTERS[("assets", source)] == ("scan_coverage", "last_seen_days")
+        assert imp.SOURCE_FILTERS[("asset_groups", source)] == ("search",)
         assert BUILTIN_SOURCE_CLASSES[source] == "vm"
-        assert set(scanners.FILTER_VALUES[source]) <= set(scanners.FILTERS[source])
-        assert "skip_software" not in scanners.FILTERS[source]
+        assert set(scanners.FILTER_VALUES[source]) == {"scan_coverage", "last_seen_days"}
     assert DISPLAY_NAMES["qualys"] == "Qualys" and DISPLAY_NAMES["rapid7"] == "Rapid7 InsightVM"
 
 
 def test_a_qualys_page_parses_its_hosts_and_next_id_min() -> None:
-    hosts, id_min, error = scanners.qualys_page(QUALYS_PAGE_1)
+    hosts, id_min, error = qualys.host_page(QUALYS_PAGE_1)
     assert error == "" and id_min == "103" and [h["id"] for h in hosts] == ["101", "102"]
     assert hosts[0]["tags"] == [("7001", "Paris")]
-    assert scanners.qualys_page("<not xml")[2]
+    assert qualys.host_page("<not xml")[2]
     assert (
-        scanners.qualys_page("<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE></RESPONSE></SIMPLE_RETURN>")[2]
+        qualys.host_page("<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE></RESPONSE></SIMPLE_RETURN>")[2]
         == "Qualys: API error 1965"
     )
 
 
 def test_qualys_hosts_map_with_coverage_and_identity_keys() -> None:
-    hosts, _, _ = scanners.qualys_page(QUALYS_PAGE_1)
-    agent = AssetEntry.model_validate(scanners.qualys_row(hosts[0]))
+    hosts, _, _ = qualys.host_page(QUALYS_PAGE_1)
+    agent = AssetEntry.model_validate(qualys.host_row(hosts[0]))
     assert (agent.hostname, agent.fqdn) == ("srv-db-01", "srv-db-01.corp.acme.io")
     assert agent.category == "host" and agent.os_family == "Windows" and agent.ip == ["10.0.4.12"]
     assert "qualys:agent" in agent.tags and "scanner:no_agent" not in agent.tags and "tag:Paris" in agent.tags
-    rogue = AssetEntry.model_validate(scanners.qualys_row(hosts[1]))
+    rogue = AssetEntry.model_validate(qualys.host_row(hosts[1]))
     assert {"qualys:unauthenticated", "scanner:no_agent"} <= set(rogue.tags)
     assert rogue.name == "10.0.9.77" and rogue.external_id == "102"
-    [cloud], _, _ = scanners.qualys_page(QUALYS_PAGE_2)
-    assert {"qualys:authenticated", "scanner:no_agent"} <= set(scanners.qualys_row(cloud)["tags"])
-    assert scanners.qualys_row({"id": ""}) == {}
+    [cloud], _, _ = qualys.host_page(QUALYS_PAGE_2)
+    assert {"qualys:authenticated", "scanner:no_agent"} <= set(qualys.host_row(cloud)["tags"])
+    assert qualys.host_row({"id": ""}) == {}
 
 
 def test_rapid7_assets_map_with_coverage_and_identity_keys() -> None:
-    agent = AssetEntry.model_validate(scanners.rapid7_row(RAPID7_ASSETS[0]))
+    agent = AssetEntry.model_validate(rapid7.asset_row(RAPID7_ASSETS[0]))
     assert (agent.hostname, agent.fqdn, agent.mac) == ("web-01", "web-01.corp.acme.io", ["00:50:56:a1:b2:c3"])
     assert agent.source == "rapid7" and "rapid7:agent" in agent.tags and "tag:Production" in agent.tags
-    creds = AssetEntry.model_validate(scanners.rapid7_row(RAPID7_ASSETS[1]))
+    creds = AssetEntry.model_validate(rapid7.asset_row(RAPID7_ASSETS[1]))
     assert {"rapid7:authenticated", "scanner:no_agent"} <= set(creds.tags) and creds.os_family == "Linux"
-    rogue = AssetEntry.model_validate(scanners.rapid7_row(RAPID7_ASSETS[2]))
+    rogue = AssetEntry.model_validate(rapid7.asset_row(RAPID7_ASSETS[2]))
     assert {"rapid7:unauthenticated", "scanner:no_agent"} <= set(rogue.tags) and rogue.name == "10.0.5.200"
-    assert scanners.rapid7_row({}) == {}
+    assert rapid7.asset_row({}) == {}
 
 
 def test_a_host_seen_by_qualys_rapid7_and_an_edr_is_one_asset() -> None:
-    hosts, _, _ = scanners.qualys_page(QUALYS_PAGE_1)
+    hosts, _, _ = qualys.host_page(QUALYS_PAGE_1)
     edr_row = {
         "name": "srv-db-01",
         "category": "host",
@@ -161,26 +161,26 @@ def test_a_host_seen_by_qualys_rapid7_and_an_edr_is_one_asset() -> None:
         "fqdn": "srv-db-01.corp.acme.io",
     }
     r7 = {**RAPID7_ASSETS[0], "host_name": "srv-db-01.corp.acme.io", "mac": None}
-    [canonical] = dedupe_section("assets", [scanners.qualys_row(hosts[0]), scanners.rapid7_row(r7), edr_row])
+    [canonical] = dedupe_section("assets", [qualys.host_row(hosts[0]), rapid7.asset_row(r7), edr_row])
     assert canonical.sources == ["crowdstrike", "qualys", "rapid7"]
 
 
 def test_row_filters_read_coverage_and_last_seen() -> None:
     now = datetime(2026, 12, 6, tzinfo=UTC)
-    rows = [scanners.rapid7_row(a) for a in RAPID7_ASSETS]
-    assert [scanners.row_matches(r, {"scan_coverage": ["unauthenticated"]}, now=now) for r in rows] == [
+    rows = [rapid7.asset_row(a) for a in RAPID7_ASSETS]
+    assert [row_matches(r, {"scan_coverage": ["unauthenticated"]}, now=now) for r in rows] == [
         False,
         False,
         True,
     ]
-    assert [scanners.row_matches(r, {"last_seen_days": "30"}, now=now) for r in rows] == [True, True, False]
-    assert scanners.row_matches({"source": "rapid7", "tags": [], "last_seen": ""}, {"last_seen_days": "7"}) is False
+    assert [row_matches(r, {"last_seen_days": "30"}, now=now) for r in rows] == [True, True, False]
+    assert row_matches({"source": "rapid7", "tags": [], "last_seen": ""}, {"last_seen_days": "7"}) is False
 
 
 @pytest.mark.asyncio
 async def test_read_qualys_assets_follows_every_page() -> None:
     client = _Client([_Resp(200, text=QUALYS_PAGE_1), _Resp(200, text=QUALYS_PAGE_2)])
-    read = await scanners.read_assets(QUALYS_TOKEN, {}, limit=2, client=client, source="qualys")
+    read = await qualys.read_assets(QUALYS_TOKEN, {}, limit=2, client=client)
     assert read.error is None and read.total == 3 and read.truncated
     assert [r["external_id"] for r in read.rows] == ["101", "102"]
     assert client.calls[0][1].endswith("/api/2.0/fo/asset/host/") and client.calls[1][2]["id_min"] == "103"
@@ -190,23 +190,23 @@ async def test_read_qualys_assets_follows_every_page() -> None:
 @pytest.mark.asyncio
 async def test_a_failed_qualys_page_reads_nothing_so_nothing_is_retired() -> None:
     client = _Client([_Resp(200, text=QUALYS_PAGE_1), _Resp(200, text="<broken")])
-    read = await scanners.read_assets(QUALYS_TOKEN, {}, limit=10, client=client, source="qualys")
+    read = await qualys.read_assets(QUALYS_TOKEN, {}, limit=10, client=client)
     assert read.error and read.rows == []
 
 
 @pytest.mark.asyncio
 async def test_a_refused_read_names_the_permission() -> None:
-    read = await scanners.read_assets(RAPID7_TOKEN, {}, limit=10, client=_Client([_Resp(401, {})]), source="rapid7")
+    read = await rapid7.read_assets(RAPID7_TOKEN, {}, limit=10, client=_Client([_Resp(401, {})]))
     assert read.error and "InsightVM" in read.error and read.rows == []
-    no_key = await scanners.read_assets("https://eu.api.insight.rapid7.com||", {}, limit=10, source="rapid7")
-    assert no_key.error == scanners.no_token_message("rapid7")
+    no_key = await rapid7.read_assets("https://eu.api.insight.rapid7.com||", {}, limit=10)
+    assert no_key.error == rapid7.ACCESS.no_token()
 
 
 @pytest.mark.asyncio
 async def test_read_rapid7_assets_follows_the_cursor_and_filters() -> None:
     client = _rapid7_pages()
-    read = await scanners.read_assets(
-        RAPID7_TOKEN, {"scan_coverage": ["agent", "authenticated"]}, limit=10, client=client, source="rapid7"
+    read = await rapid7.read_assets(
+        RAPID7_TOKEN, {"scan_coverage": ["agent", "authenticated"]}, limit=10, client=client
     )
     assert read.error is None and [r["external_id"] for r in read.rows] == ["site-1-asset-11", "site-1-asset-12"]
     assert client.calls[0][0] == "POST" and "/vm/v4/integration/assets" in client.calls[0][1]
@@ -216,18 +216,18 @@ async def test_read_rapid7_assets_follows_the_cursor_and_filters() -> None:
 @pytest.mark.asyncio
 async def test_a_rapid7_page_without_data_reads_nothing() -> None:
     client = _Client([_Resp(200, {"data": RAPID7_ASSETS[:1], "metadata": {"cursor": "c-2"}}), _Resp(200, {"oops": 1})])
-    read = await scanners.read_assets(RAPID7_TOKEN, {}, limit=10, client=client, source="rapid7")
+    read = await rapid7.read_assets(RAPID7_TOKEN, {}, limit=10, client=client)
     assert read.error == "Rapid7: asset page unreadable" and read.rows == []
 
 
 @pytest.mark.asyncio
 async def test_scanner_tags_are_groups_holding_their_assets() -> None:
-    read = await scanners.read_groups(RAPID7_TOKEN, {}, limit=10, client=_rapid7_pages(), source="rapid7")
+    read = await rapid7.read_groups(RAPID7_TOKEN, {}, limit=10, client=_rapid7_pages())
     assert read.error is None
     names = [AssetGroupEntry.model_validate(r).name for r in read.rows]
     assert names == ["Rapid7 tag Paris", "Rapid7 tag Production"]
     assert read.members["rapid7:tag:location:Paris"] == ["site-1-asset-11", "site-1-asset-13"]
     client = _Client([_Resp(200, text=QUALYS_PAGE_1), _Resp(200, text=QUALYS_PAGE_2)])
-    qualys = await scanners.read_groups(QUALYS_TOKEN, {"search": "par"}, limit=10, client=client, source="qualys")
-    assert [r["external_id"] for r in qualys.rows] == ["qualys:tag:7001"]
-    assert qualys.members["qualys:tag:7001"] == ["101", "102"]
+    tagged = await qualys.read_groups(QUALYS_TOKEN, {"search": "par"}, limit=10, client=client)
+    assert [r["external_id"] for r in tagged.rows] == ["qualys:tag:7001"]
+    assert tagged.members["qualys:tag:7001"] == ["101", "102"]

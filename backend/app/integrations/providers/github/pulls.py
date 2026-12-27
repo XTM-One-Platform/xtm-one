@@ -13,6 +13,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, workspace_ingest_requested
+from app.tools.effects import Effects
 
 from . import (
     _common,
@@ -2102,6 +2103,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_prs",
+            effects=Effects.READ,
             description=(
                 "List pull requests in a repository with body preview. Filter by state, sort order, base branch, "
                 "author (login) and head branch prefix; the author and prefix filters read up to 300 of the most "
@@ -2144,6 +2146,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_pr",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -2181,6 +2184,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_pr_diff",
+            effects=Effects.READ,
             description=(
                 "Get the unified diff of a pull request — the actual code changes in diff format. Essential for code "
                 "review. Large diffs are truncated; with to_workspace_path the whole diff lands in the sandbox "
@@ -2197,6 +2201,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_pr_files",
+            effects=Effects.READ,
             description=(
                 "The files a pull request changes, one line each (status, path, +/-), no patch. path narrows them, "
                 "pattern answers only the matching hunks, include_patch reads the patches by window."
@@ -2225,6 +2230,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_pr_commits",
+            effects=Effects.READ,
             description="List the commits that make up a pull request (short SHA + summary).",
             input_schema={
                 "type": "object",
@@ -2240,6 +2246,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_pr_review_comments",
+            effects=Effects.READ,
             description="List inline review comments (diff comments anchored to file/line) on a pull request, with author and location.",
             input_schema={
                 "type": "object",
@@ -2255,6 +2262,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_repo_review_comments",
+            effects=Effects.READ,
             description=(
                 "List inline review comments across every pull request of a repository, newest first, from a date: "
                 "PR number, date, author, location and text. Use it to see what reviewers wrote lately without "
@@ -2275,6 +2283,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_pr",
+            effects=Effects.ADDS,
             description=(
                 "Create a new pull request from head branch to base branch. A title that breaks the title rule "
                 "the repository declares ([pull_request] in .xtm-one/checks.toml) is refused, the rule named, nothing written. "
@@ -2336,6 +2345,7 @@ def register(
         ),
         ToolDefinition(
             name="update_github_pr",
+            effects=Effects.CHANGES,
             description="Update a pull request's title, body, base branch, or state (open/closed). Only provided fields change. Use state='closed' to close without merging.",
             input_schema={
                 "type": "object",
@@ -2357,6 +2367,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_pr_review",
+            effects=Effects.ADDS,
             description=(
                 "Submit a PR review: APPROVE, REQUEST_CHANGES, or COMMENT with optional body and line comments, "
                 "all posted together."
@@ -2403,6 +2414,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_pr_review_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add an inline review comment on a specific file and line of a pull request's diff. 'line' is the line "
                 "number in the file; side=RIGHT (added/context) or LEFT (deleted). Set start_line for a multi-line "
@@ -2435,6 +2447,7 @@ def register(
         ),
         ToolDefinition(
             name="merge_github_pr",
+            effects=Effects.CHANGES,
             description=(
                 "Merge a pull request using merge commit, squash, or rebase strategy. On a base protected by a "
                 "merge queue the PR is added to the queue (answered queued, with its position). A repository "
@@ -2470,6 +2483,7 @@ def register(
         ),
         ToolDefinition(
             name="request_github_reviewers",
+            effects=Effects.ADDS,
             description=(
                 "Request specific GitHub users as reviewers on a pull request. To request GitHub Copilot code review, "
                 'pass "copilot" as a reviewer name — it is automatically resolved to the correct bot account.'
@@ -2492,6 +2506,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_pr",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a pull request's draft / auto-merge / branch state. action=ready_for_review or convert_to_draft "
                 "toggles draft; update_branch merges the base branch into the PR branch (refused on a conflict, it merges "

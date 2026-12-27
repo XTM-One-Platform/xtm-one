@@ -37,6 +37,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from app.tools.base import HITL_APPROVAL_KEYWORD, CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _graphql
 from .knowledge import _LABEL_BY_NAME_QUERY, _LABEL_BY_VALUE_QUERY, _LABEL_ID_RE, _label_identity, _match_label
@@ -401,6 +402,7 @@ def register(
     return [
         ToolDefinition(
             name=TOOL_NAME,
+            effects=Effects.ADDS,
             description=(
                 "Apply one change to many OpenCTI objects as ONE background task (the UI's mass operation): "
                 "every object a FilterGroup matches (`filters`) or a list of `ids`. Use it instead of one "

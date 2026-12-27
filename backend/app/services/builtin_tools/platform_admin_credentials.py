@@ -42,6 +42,7 @@ from typing import Any
 
 from app.core import database
 from app.core.utils import format_exception_message, safe_uuid
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -347,6 +348,7 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
         ToolDefinition(
             source="builtin:platform_insights",
             name=CREATE_INTEGRATION_APP_SECRET,
+            effects=Effects.ADDS,
             description=(
                 "Create a client secret on an identity provider's app registration (app_id or object_id) with "
                 "this platform's app-only credential for that provider (an integration in API key mode of a "
@@ -383,6 +385,7 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
         ToolDefinition(
             source="builtin:platform_insights",
             name=APPLY_OAUTH_DEFAULT_TO_INTEGRATION,
+            effects=Effects.CHANGES,
             description=(
                 "Put an OAuth integration on its provider's admin OAuth default (client id, secret and the "
                 "default's extra config when the row has none), so a person only clicks Authorize. A row on "

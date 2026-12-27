@@ -43,6 +43,7 @@ from app.services.sub_agent_files import (
 from app.services.sub_agent_result_text import DEFAULT_WINDOW_CHARS, answer_window
 from app.services.time_after_write import delegated_result_note
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 from app.tools.session_input import prompt_safe_task_text
 
 from ._shared import _invalid_task_id_message, _is_uuid_like, logger
@@ -1028,6 +1029,7 @@ def build_sub_agent_tools(
     definitions = [
         ToolDefinition(
             name="spawn_background_task",
+            effects=Effects.ASKS,
             description=_spawn_desc,
             input_schema={
                 "type": "object",
@@ -1056,6 +1058,7 @@ def build_sub_agent_tools(
     definitions.append(
         ToolDefinition(
             name="list_background_tasks",
+            effects=Effects.READ,
             description=(
                 "List your recent background tasks and their statuses. "
                 "Optionally filter by status (pending, running, completed, failed)."
@@ -1077,6 +1080,7 @@ def build_sub_agent_tools(
     definitions.append(
         ToolDefinition(
             name="cancel_background_task",
+            effects=Effects.CHANGES,
             description=(
                 "Stop background tasks you spawned that are no longer needed: a "
                 "running one stops at its next step and its result is never "
@@ -1100,6 +1104,7 @@ def build_sub_agent_tools(
         definitions.append(
             ToolDefinition(
                 name="collect_task_results",
+                effects=Effects.CHANGES,
                 description=(
                     "Collect and merge completed background task results into a "
                     "session variable. Fetches results from the given task IDs, "
@@ -1139,6 +1144,7 @@ def build_sub_agent_tools(
         definitions.append(
             ToolDefinition(
                 name="read_collected",
+                effects=Effects.READ,
                 description=(
                     "Read one value of `$collected` by path (e.g. `$collected.rules[3].pattern`), "
                     "whole, to check it. Never retype what it returns into a write tool: pass "
@@ -1165,6 +1171,7 @@ def build_sub_agent_tools(
         definitions.append(
             ToolDefinition(
                 name="clear_collected",
+                effects=Effects.ASKS,
                 description=(
                     "Release the `$collected` session variable once you have "
                     "finished using it (e.g. after the Grouping / dashboard / "
@@ -1516,6 +1523,7 @@ def _task_result_reader_definitions() -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="check_task_status",
+            effects=Effects.READ,
             description=(
                 "Check the status of one or more background tasks. "
                 "Pass all task IDs as a comma-separated string to check them in one call. "
@@ -1546,6 +1554,7 @@ def _task_result_reader_definitions() -> list[ToolDefinition]:
         # the structured downstream-tool merge pattern.
         ToolDefinition(
             name="get_task_result",
+            effects=Effects.READ,
             description=(
                 "Get summaries of completed background tasks (status, size, preview). "
                 "Pass all task IDs comma-separated. Use get_full_task_result for one "
@@ -1567,6 +1576,7 @@ def _task_result_reader_definitions() -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_full_task_result",
+            effects=Effects.READ,
             description=(
                 "Retrieve the FULL output of a single completed background task "
                 "(or the error of a failed one). Use this to get the actual content "

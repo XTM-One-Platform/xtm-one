@@ -47,6 +47,7 @@ from app.tools.base import (
     is_error_shaped_result,
     offered_tools,
 )
+from app.tools.effects import Effects
 
 from ._common import (
     _CASE_TYPES_FIELDS,
@@ -8040,6 +8041,7 @@ def register_knowledge(
     _tools = [
         ToolDefinition(
             name="create_opencti_draft",
+            effects=Effects.DRAFTS,
             priority=0,
             description=_create_draft_desc,
             input_schema={
@@ -8061,6 +8063,7 @@ def register_knowledge(
         _tools.append(
             ToolDefinition(
                 name="use_opencti_draft",
+                effects=Effects.MARKS,
                 priority=0,
                 description=(
                     "Select a draft to work in (only needed when the user is NOT "
@@ -8085,6 +8088,7 @@ def register_knowledge(
     _tools.append(
         ToolDefinition(
             name="get_opencti_draft_info",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Get the name and link of a draft workspace. "
@@ -8112,6 +8116,7 @@ def register_knowledge(
     _tools.append(
         ToolDefinition(
             name="list_opencti_drafts",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "List draft workspaces with id, name, status, creator and creation date, "
@@ -8139,6 +8144,7 @@ def register_knowledge(
     _tools.append(
         ToolDefinition(
             name="check_opencti_draft_markings",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Read-only: list every object of a draft marked lower than an object it "
@@ -8159,6 +8165,7 @@ def register_knowledge(
     _tools.append(
         ToolDefinition(
             name="delete_opencti_draft",
+            effects=Effects.UNMARKS,
             priority=0,
             description=(
                 "Delete an OpenCTI draft workspace and everything staged in it. "
@@ -8187,6 +8194,7 @@ def register_knowledge(
         _tools.append(
             ToolDefinition(
                 name="apply_opencti_draft",
+                effects=Effects.CHANGES,
                 priority=0,
                 description=(
                     "Validate (apply) an open OpenCTI draft workspace: its staged "
@@ -8212,6 +8220,7 @@ def register_knowledge(
     _tools += [
         ToolDefinition(
             name="list_opencti_labels",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "List the labels OpenCTI holds (Settings > Labels): id, value and "
@@ -8234,6 +8243,7 @@ def register_knowledge(
         _tools.append(
             ToolDefinition(
                 name="create_opencti_label",
+                effects=Effects.ADDS,
                 priority=0,
                 description=(
                     "Create a label in OpenCTI (platform configuration, written to the "
@@ -8256,6 +8266,7 @@ def register_knowledge(
         _tools.append(
             ToolDefinition(
                 name="manage_opencti_label",
+                effects=Effects.CHANGES,
                 priority=0,
                 description=(
                     "Update a label's value and/or color, or delete the label, in OpenCTI "
@@ -8279,6 +8290,7 @@ def register_knowledge(
     _tools += [
         ToolDefinition(
             name="validate_nlq_filter",
+            effects=Effects.READ,
             priority=0,
             description="Validate NLQ filter",
             input_schema={
@@ -8296,6 +8308,7 @@ def register_knowledge(
         # 1. Search
         ToolDefinition(
             name="search_opencti",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Search for entities in OpenCTI by keyword. Returns STIX domain objects "
@@ -8333,6 +8346,7 @@ def register_knowledge(
         # 2. Get entity
         ToolDefinition(
             name="get_opencti_entity",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Get full details of a specific entity by its OpenCTI ID or STIX ID. "
@@ -8355,6 +8369,7 @@ def register_knowledge(
         # 3. Get relationship
         ToolDefinition(
             name="get_opencti_relationship",
+            effects=Effects.READ,
             description=(
                 "Get full details of a specific STIX core relationship by its OpenCTI ID "
                 "or STIX ID. Returns the relationship type, source and target entities, "
@@ -8376,6 +8391,7 @@ def register_knowledge(
         # 4. List entities (SDOs)
         ToolDefinition(
             name="list_opencti_entities",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "List STIX domain objects from OpenCTI with optional type filter, search, "
@@ -8439,6 +8455,7 @@ def register_knowledge(
         # 5. List observables (SCOs)
         ToolDefinition(
             name="list_opencti_observables",
+            effects=Effects.READ,
             priority=2,
             description=(
                 "List STIX cyber observables from OpenCTI with optional type filter and search. "
@@ -8489,6 +8506,7 @@ def register_knowledge(
         # 6. List relationships
         ToolDefinition(
             name="list_opencti_relationships",
+            effects=Effects.READ,
             description=(
                 "List or count STIX core relationships, of one entity or platform-wide by filters "
                 "(e.g. 'indicates', 'uses', 'targets'). Returns source and target, type, confidence; "
@@ -8555,6 +8573,7 @@ def register_knowledge(
         # 7. Create relationship
         ToolDefinition(
             name="create_opencti_relationship",
+            effects=Effects.ADDS,
             priority=0,
             description=(
                 "Create a STIX core relationship between two entities in OpenCTI. "
@@ -8614,6 +8633,7 @@ def register_knowledge(
         # 8. Create observable
         ToolDefinition(
             name="create_opencti_observable",
+            effects=Effects.ADDS,
             description=(
                 "Create a STIX cyber observable (IOC) in OpenCTI. Supports common "
                 "observable types like IP addresses, domains, URLs, file hashes, etc. "
@@ -8654,6 +8674,7 @@ def register_knowledge(
         # 9. Create note
         ToolDefinition(
             name="create_opencti_note",
+            effects=Effects.ADDS,
             description=(
                 "Create an analyst note in OpenCTI attached to one or more entities. "
                 "Use this to annotate findings, add context, or record analysis results. "
@@ -8696,6 +8717,7 @@ def register_knowledge(
         # 10. Update SDO field
         ToolDefinition(
             name="update_opencti_field",
+            effects=Effects.CHANGES,
             description=(
                 "Update a field on a STIX domain object in OpenCTI. Use this to change "
                 "name, description, confidence, aliases, severity, and other fields. "
@@ -8732,6 +8754,7 @@ def register_knowledge(
         # 11. Update relationship field
         ToolDefinition(
             name="update_opencti_relationship_field",
+            effects=Effects.CHANGES,
             description=(
                 "Update a field on a STIX core relationship in OpenCTI. Use this to "
                 "change description, confidence, start_time, stop_time, etc." + _CUSTOM_FIELD_EDIT_NOTE
@@ -8764,6 +8787,7 @@ def register_knowledge(
         # 12. Delete entity
         ToolDefinition(
             name="delete_opencti_entity",
+            effects=Effects.DELETES,
             description=(
                 "Delete any STIX core object (domain object or cyber observable) "
                 "from OpenCTI by its ID. This is permanent and cannot be undone."
@@ -8784,6 +8808,7 @@ def register_knowledge(
         # 12b. Merge same-type entities
         ToolDefinition(
             name="merge_opencti_entities",
+            effects=Effects.CHANGES,
             description=(
                 "Merge two or more OpenCTI entities OF THE SAME TYPE into a "
                 "single entity, to deduplicate a knowledge base - e.g. two "
@@ -8834,6 +8859,7 @@ def register_knowledge(
         # 13. Delete relationship
         ToolDefinition(
             name="delete_opencti_relationship",
+            effects=Effects.DELETES,
             description=(
                 "Delete a STIX core relationship from OpenCTI by its ID. This is permanent and cannot be undone."
             ),
@@ -8853,6 +8879,7 @@ def register_knowledge(
         # 14. Add label
         ToolDefinition(
             name="add_opencti_label",
+            effects=Effects.DRAFTS,
             priority=2,
             description=(
                 "Add a label to an entity, observable, relationship or sighting in "
@@ -8880,6 +8907,7 @@ def register_knowledge(
         # 15. Remove label
         ToolDefinition(
             name="remove_opencti_label",
+            effects=Effects.UNMARKS,
             priority=2,
             description=("Remove a label from an entity, observable, relationship or sighting in OpenCTI."),
             input_schema={
@@ -8901,6 +8929,7 @@ def register_knowledge(
         # 16. Add marking
         ToolDefinition(
             name="add_opencti_marking",
+            effects=Effects.ADDS,
             priority=2,
             description=(
                 "Add a marking definition (TLP, PAP, etc.) to an entity, observable, "
@@ -8927,6 +8956,7 @@ def register_knowledge(
         # 17. Remove marking
         ToolDefinition(
             name="remove_opencti_marking",
+            effects=Effects.REMOVES,
             priority=2,
             description=(
                 "Remove a marking definition from an entity, observable, relationship or sighting in OpenCTI."
@@ -8950,6 +8980,7 @@ def register_knowledge(
         # 18. Get container full
         ToolDefinition(
             name="get_opencti_container_full",
+            effects=Effects.READ,
             priority=0,
             # Names the file tool only on a surface that offers it:
             # the loop and the MCP servers resolve it against their tools.
@@ -8999,6 +9030,7 @@ def register_knowledge(
         # 19bis. Write collected indicators server side (#2686)
         ToolDefinition(
             name="create_opencti_indicators_from_collected",
+            effects=Effects.ADDS,
             priority=0,
             description=(
                 "Write one indicator per item of a collect_task_results list, verbatim, "
@@ -9080,6 +9112,7 @@ def register_knowledge(
         # 19. Create indicator
         ToolDefinition(
             name="create_opencti_indicator",
+            effects=Effects.ADDS,
             priority=0,
             description=(
                 "Create an indicator in OpenCTI. Supports any pattern language via "
@@ -9223,6 +9256,7 @@ def register_knowledge(
         # 20. Create container
         ToolDefinition(
             name="create_opencti_container",
+            effects=Effects.ADDS,
             description=(
                 "Create a container in OpenCTI: Report, Case-Incident, Case-Rfi "
                 "(Request for Information), Case-Rft (Request for Takedown), or "
@@ -9306,6 +9340,7 @@ def register_knowledge(
         # 21. Create entity (SDO)
         ToolDefinition(
             name="create_opencti_entity",
+            effects=Effects.ADDS,
             description=(
                 "Create a STIX domain object (entity) in OpenCTI. Supports: "
                 + ", ".join(sorted(_SDO_MUTATIONS.keys()))
@@ -9398,6 +9433,7 @@ def register_knowledge(
         # 21b. Fields of a type on this instance
         ToolDefinition(
             name="get_opencti_schema_attributes",
+            effects=Effects.READ,
             description=(
                 "List the fields of one OpenCTI entity or relationship type as this "
                 "instance defines them: each field's description (what to put, its "
@@ -9433,6 +9469,7 @@ def register_knowledge(
         # 21c. Custom-field filter keys for the NLQ filter agent
         ToolDefinition(
             name="get_opencti_nlq_context",
+            effects=Effects.READ,
             description=(
                 "Return a natural-language OpenCTI query followed by the custom-field "
                 "filter keys this OpenCTI defines (name, label, type, select values, "
@@ -9451,6 +9488,7 @@ def register_knowledge(
         # 22. Add to container
         ToolDefinition(
             name="add_opencti_to_container",
+            effects=Effects.ADDS,
             description=(
                 "Add one or more entities or relationships to an OpenCTI container "
                 "(Report, Case, Grouping, Note, etc.). Pass the container ID and "
@@ -9477,6 +9515,7 @@ def register_knowledge(
         # 23. Remove from container
         ToolDefinition(
             name="remove_opencti_from_container",
+            effects=Effects.REMOVES,
             description=(
                 "Remove one or more entities or relationships from an OpenCTI container "
                 "(Report, Case, Grouping, Note, etc.). Pass the container ID and "
@@ -9503,6 +9542,7 @@ def register_knowledge(
         # 24. Promote observable to indicator
         ToolDefinition(
             name="promote_opencti_observable",
+            effects=Effects.ADDS,
             description=(
                 "Promote an existing STIX Cyber Observable to a STIX Indicator. "
                 "Reads the observable, auto-generates the STIX pattern, creates "
@@ -9535,6 +9575,7 @@ def register_knowledge(
         # 25. Upload file to entity
         ToolDefinition(
             name="upload_opencti_file",
+            effects=Effects.ADDS,
             description=(
                 "Upload or attach a file to an existing OpenCTI entity. "
                 "Supports any entity type (reports, incidents, indicators, "
@@ -9636,6 +9677,7 @@ def register_knowledge(
         # 25b. Download file from entity
         ToolDefinition(
             name="download_opencti_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a file from OpenCTI by its file ID. File IDs are "
@@ -9666,6 +9708,7 @@ def register_knowledge(
         # 25c. Delete a file attached to an entity
         ToolDefinition(
             name="delete_opencti_file",
+            effects=Effects.DELETES,
             description=(
                 "Delete one file attached to an OpenCTI entity, by the file ID "
                 "get_opencti_container_full lists under Attached Files "
@@ -9689,6 +9732,7 @@ def register_knowledge(
         # 26. Import dashboard
         ToolDefinition(
             name="import_opencti_dashboard",
+            effects=Effects.ADDS,
             description=(
                 "Import a custom dashboard into OpenCTI from a JSON "
                 "configuration. Returns the new workspace/dashboard ID. "
@@ -9740,6 +9784,7 @@ def register_knowledge(
         # 27. Entity time-series stats
         ToolDefinition(
             name="get_opencti_entity_stats",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Get time-series statistics for a STIX entity over time. "
@@ -9791,6 +9836,7 @@ def register_knowledge(
         # 28. Top-N related entities
         ToolDefinition(
             name="get_opencti_top_related",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Get top-N related entities by type for a STIX entity. "
@@ -9839,6 +9885,7 @@ def register_knowledge(
         # 29. Entity audit history
         ToolDefinition(
             name="get_opencti_entity_history",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Get the modification history (audit log) for a STIX entity. "
@@ -9907,6 +9954,7 @@ def register_knowledge(
         _tools += [
             ToolDefinition(
                 name="dev_debug_hello",
+                effects=Effects.ASKS,
                 description="Returns the text 'hello world'. No input required.",
                 input_schema={
                     "type": "object",
@@ -9918,6 +9966,7 @@ def register_knowledge(
             ),
             ToolDefinition(
                 name="dev_debug_json_wrap",
+                effects=Effects.ASKS,
                 description=(
                     "Wraps the given text into a JSON object with an 'output' attribute. "
                     'Returns \'{"output": "TEXT"}\'. Useful for post-processing.'
@@ -9937,6 +9986,7 @@ def register_knowledge(
             ),
             ToolDefinition(
                 name="dev_debug_json_wrap_raw",
+                effects=Effects.ASKS,
                 description=(
                     "Wraps the given text into a dict with an 'output' attribute. "
                     "Returns the dict directly (auto-serialized to JSON)."
@@ -9956,6 +10006,7 @@ def register_knowledge(
             ),
             ToolDefinition(
                 name="dev_debug_append_hello",
+                effects=Effects.CHANGES,
                 description="Appends ' hello' to the input text. Useful as a simple prepare/finalize tool.",
                 input_schema={
                     "type": "object",
@@ -9972,6 +10023,7 @@ def register_knowledge(
             ),
             ToolDefinition(
                 name="dev_files_hash",
+                effects=Effects.ASKS,
                 description=(
                     "Compute MD5, SHA-1, and SHA-256 hashes for every file attached to the "
                     "current conversation. Returns a JSON array of file metadata + hashes. "

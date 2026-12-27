@@ -101,6 +101,7 @@ ee:
   - backend/app/services/relays.py
   - backend/app/services/report_*.py
   - backend/app/services/reports.py
+  - backend/app/services/repository_host*.py
   - backend/app/services/resource_exposure.py
   - backend/app/services/routing_evaluator.py
   - backend/app/services/runner_*.py
@@ -152,6 +153,7 @@ ee:
   - backend/app/api/v1/custom_tool_versions.py
   - backend/app/api/v1/custom_tools.py
   - backend/app/api/v1/datasets.py
+  - backend/app/api/v1/datasets_github.py
   - backend/app/api/v1/decision_model.py
   - backend/app/api/v1/decisions.py
   - backend/app/api/v1/desktop_login.py
@@ -160,6 +162,7 @@ ee:
   - backend/app/api/v1/flows.py
   - backend/app/api/v1/hitl_whitelist.py
   - backend/app/api/v1/investigation*.py
+  - backend/app/api/v1/kb_import*.py
   - backend/app/api/v1/knowledge_bases.py
   - backend/app/api/v1/learning.py
   - backend/app/api/v1/mcp_endpoint.py
@@ -831,9 +834,12 @@ except:
   # The tool contract, provider-agnostic: every integration provider and the
   # Platform MCP Servers build their tools on it.
   - backend/app/tools/base.py
-  # The read/write classifier of tool names: the integration catalog's "Read"
-  # badge and the Platform MCP Servers' tool annotations read it.
+  # What a call of a tool does, part of that contract: every tool declares it.
+  - backend/app/tools/effects.py
+  # The read/write classifier of tools: the integration catalog's "Read"
+  # badge and the read-only bindings read it, by definition or by name alone.
   - backend/app/services/tool_classification.py
+  - backend/app/services/tool_effects_index.py
   # The home dashboards' grid (CTEM command center, Copilot), not an agent-built dashboard.
   - backend/app/services/dashboard_layouts.py
 

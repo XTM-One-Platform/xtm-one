@@ -40,6 +40,7 @@ from app.services.inventory.connectors.microsoft import (
     has_credential,
     os_family,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 if TYPE_CHECKING:
     from app.services.inventory.connectors.groups import GroupRead
@@ -610,3 +611,6 @@ async def read_groups(token: str, filters: Mapping[str, Any], *, limit: int, cli
     if read.error:
         return GroupRead(error=read.error)
     return map_groups(read, filters, limit=limit)
+
+
+READER = ModuleReader(__name__, noun="resource")

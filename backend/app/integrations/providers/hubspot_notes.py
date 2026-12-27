@@ -22,6 +22,7 @@ from app.core.egress import egress_client
 from app.integrations.providers.hubspot_records import parse_hubspot_time
 from app.integrations.providers.hubspot_scope import api_object_type
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 _BASE_URL = "https://api.hubapi.com"
 
@@ -188,6 +189,7 @@ def note_definitions(source: str) -> list[ToolDefinition]:
     return [
         ToolDefinition(
             name="create_hubspot_note",
+            effects=Effects.ADDS,
             description="Write a note on a HubSpot record's timeline (contact, company, deal or ticket).",
             input_schema={
                 "type": "object",
@@ -203,6 +205,7 @@ def note_definitions(source: str) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="create_hubspot_task",
+            effects=Effects.ADDS,
             description=(
                 "Create a task on a HubSpot record (contact, company, deal or ticket), optionally assigned to an "
                 "owner with a due date."

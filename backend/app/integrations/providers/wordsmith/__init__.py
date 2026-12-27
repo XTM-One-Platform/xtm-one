@@ -65,6 +65,7 @@ from app.integrations.providers.wordsmith.operations import (
 from app.services import wordsmith_webhooks
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 __all__ = [
     "DEDICATED",
@@ -544,6 +545,7 @@ def _group_tool(group: Group, client: WordsmithClient, executor: CallableToolExe
         }
     return ToolDefinition(
         name=group.tool,
+        effects=Effects.READ if group.access == "read" else Effects.CHANGES,
         description=description,
         input_schema={"type": "object", "properties": properties, "required": ["operation"]},
         source=SOURCE,
@@ -808,6 +810,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
     tools += [
         ToolDefinition(
             name="get_wordsmith_me",
+            effects=Effects.READ,
             description="Who the Wordsmith credential acts as: user, email, organisation.",
             input_schema={"type": "object", "properties": {}},
             source=SOURCE,
@@ -816,6 +819,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="send_wordsmith_agent_question",
+            effects=Effects.ADDS,
             description=(
                 "Ask a Wordsmith agent a legal question (reviews, drafting, research), with up to 10 attachments. "
                 "Waits up to 20 s for the answer; a follow-up passes session_id. status filtered = declined, final."
@@ -847,6 +851,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="wait_wordsmith_operation",
+            effects=Effects.ASKS,
             description="Wait up to 20 s for a Wordsmith operation (a question, a review, a document action) and read its state.",
             input_schema={
                 "type": "object",
@@ -862,6 +867,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="upload_wordsmith_file",
+            effects=Effects.ADDS,
             description="Upload a file of this conversation to Wordsmith byte for byte; returns its Wordsmith file id.",
             input_schema={
                 "type": "object",
@@ -873,6 +879,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="download_wordsmith_file",
+            effects=Effects.READ,
             description="Download a Wordsmith file (or a task's file with task_id) as a file of this run.",
             input_schema={
                 "type": "object",
@@ -885,6 +892,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="get_wordsmith_api_request",
+            effects=Effects.READ,
             description="GET any Wordsmith /api/v1 route not covered by another tool.",
             input_schema={
                 "type": "object",
@@ -900,6 +908,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="wordsmith_api_request",
+            effects=Effects.CHANGES,
             description="Call any Wordsmith /api/v1 route with any method (a write): for a route no other tool covers.",
             input_schema={
                 "type": "object",

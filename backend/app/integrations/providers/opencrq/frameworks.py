@@ -23,6 +23,7 @@ import logging
 
 from app.core.module_versions import RegisteredVersionFn, version_answer
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _UUID,
@@ -996,6 +997,7 @@ def register(
     return [
         ToolDefinition(
             name="list_opencrq_tenants",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ tenants accessible to the current user. "
                 "Use the returned tenant IDs to scope other OpenCRQ tools."
@@ -1005,6 +1007,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_platform_version",
+            effects=Effects.READ,
             description=(
                 "Read the version the bound OpenCRQ platform runs (tRPC health). "
                 "Read-only; compare it with a release to tell whether an upgrade landed."
@@ -1014,6 +1017,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_organizations",
+            effects=Effects.READ,
             description=(
                 "List the organizations of an OpenCRQ tenant. Organizations "
                 "scope risk scenarios, assessments, and primary assets."
@@ -1023,6 +1027,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_organization",
+            effects=Effects.READ,
             description=(
                 "Read one OpenCRQ organization's stored fields: sector, countries, "
                 "domain, revenue band, employee count, estate mode, reaction "
@@ -1040,6 +1045,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_frameworks",
+            effects=Effects.READ,
             description=(
                 "List the compliance frameworks of an OpenCRQ tenant from "
                 "both sources, each labelled: the assessment catalog "
@@ -1054,6 +1060,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_framework",
+            effects=Effects.READ,
             description=(
                 "Get a Drata-mirror framework's details: readiness and "
                 "requirement counts. For an assessment-catalog framework, "
@@ -1074,6 +1081,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_framework_requirements",
+            effects=Effects.READ,
             description=(
                 "List the requirements of a Drata-mirror framework with "
                 "their code, category, scope, readiness and number of "
@@ -1095,6 +1103,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_drata_controls",
+            effects=Effects.READ,
             description=(
                 "List the Drata controls mirrored in OpenCRQ, either those "
                 "mapped to a Drata framework's requirements or those of one "
@@ -1125,6 +1134,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencrq_control_capabilities",
+            effects=Effects.READ,
             description=(
                 "List the control capabilities of an OpenCRQ tenant with their "
                 "assessment: strength and coverage (each L0 to L3, "
@@ -1144,6 +1154,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_control_capability",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ control capability's detail: its assessment and "
                 "what feeds each axis, its functions (prevent, detect), the "
@@ -1175,6 +1186,7 @@ def register(
         ),
         ToolDefinition(
             name="update_opencrq_control_capability_assessment",
+            effects=Effects.CHANGES,
             description=(
                 "Declare the assessment of an OpenCRQ control capability: "
                 "strength and coverage (each L0 to L3), "
@@ -1228,6 +1240,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_opencrq_scope_control_posture",
+            effects=Effects.CHANGES,
             description=(
                 "Declare or clear an OpenCRQ control capability's posture on one "
                 "organization (a scope), overriding the tenant's assessment there "
@@ -1294,6 +1307,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_opencrq_capability_techniques",
+            effects=Effects.CHANGES,
             description=(
                 "Change which MITRE ATT&CK techniques an OpenCRQ control capability "
                 "covers for this tenant, on one function (prevent or detect), as "
@@ -1340,6 +1354,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencrq_control_capability_history",
+            effects=Effects.READ,
             description=(
                 "Get the assessment history of an OpenCRQ control capability, "
                 "newest first: when its strength or coverage "

@@ -7,6 +7,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -477,6 +478,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_application",
@@ -487,6 +489,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"application_id": application_id},
             ["application_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_candidate_applications",
@@ -496,6 +499,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": id_schema("candidate")},
             ["candidate_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "create_ashby_application",
@@ -511,6 +515,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["candidate_id", "job_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "change_ashby_application_stage",
@@ -524,6 +529,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id", "interview_stage_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "update_ashby_application",
@@ -540,6 +546,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "transfer_ashby_application",
@@ -558,6 +565,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id", "job_id", "interview_plan_id", "interview_stage_id"],
             1,
+            effects=Effects.IRREVERSIBLE,
         ),
         definition(
             "list_ashby_application_history",
@@ -571,6 +579,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_application_criteria_evaluations",
@@ -583,6 +592,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "delete_ashby_application",
@@ -591,5 +601,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"application_id": application_id},
             ["application_id"],
             2,
+            effects=Effects.DELETES,
         ),
     ]

@@ -12,6 +12,7 @@ from app.core.egress import egress_client
 from app.integrations.file_delivery import uploaded_file_answer
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -1246,6 +1247,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_controls",
+            effects=Effects.READ,
             description=(
                 "List compliance controls in a Drata workspace. Filter by scope "
                 "with is_archived (false = in scope, true = out of scope); scope "
@@ -1309,6 +1311,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_control",
+            effects=Effects.READ,
             description="Get full details of a specific Drata control: scope (in/out of scope), readiness flags, owners, requirements, monitoring-test and evidence counts, topics, and custom fields. control_id may be a numeric ID or a code prefixed with 'code:' (e.g. code:DCF-542).",
             input_schema={
                 "type": "object",
@@ -1326,6 +1329,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_control",
+            effects=Effects.ADDS,
             description="Create a new custom compliance control. owner_ids / requirement_ids / policy_ids / report_ids / test_ids are CSV lists of numeric IDs. Map requirement_ids to attach frameworks (controls have no framework field).",
             input_schema={
                 "type": "object",
@@ -1352,6 +1356,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_control",
+            effects=Effects.CHANGES,
             description="Update an existing control. Only provided fields change; requirement_ids / policy_ids / report_ids / test_ids (CSV numeric IDs) REPLACE that mapping. Use set_drata_control_scope for scope and set_drata_control_owners for owners.",
             input_schema={
                 "type": "object",
@@ -1375,6 +1380,7 @@ def register(
         ),
         ToolDefinition(
             name="set_drata_control_scope",
+            effects=Effects.CHANGES,
             description=(
                 "Mark a control in scope or out of scope (the Controls 'Status: "
                 "In scope / Out of scope' status). in_scope='true' restores it "
@@ -1399,6 +1405,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_control_requirements",
+            effects=Effects.READ,
             description="List the framework requirements mapped to a control. Filter by framework_tag (CSV) or framework_slug (custom frameworks).",
             input_schema={
                 "type": "object",
@@ -1415,6 +1422,7 @@ def register(
         ),
         ToolDefinition(
             name="reset_drata_control_requirement_mappings",
+            effects=Effects.CHANGES,
             description="Reset controls to their template requirement mappings (control_ids = CSV of numeric IDs, max 100). Custom controls cannot be reset.",
             input_schema={
                 "type": "object",
@@ -1429,6 +1437,7 @@ def register(
         ),
         ToolDefinition(
             name="compare_drata_control_requirements",
+            effects=Effects.COMPARES,
             description="Compare controls' current requirement mappings against their template mappings (control_ids = CSV of numeric IDs, max 300).",
             input_schema={
                 "type": "object",
@@ -1443,6 +1452,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_control_notes",
+            effects=Effects.READ,
             description=(
                 "List the notes attached to a Drata control. Returns each note's "
                 "UUID id (the note_id that update/delete_drata_control_note take), "
@@ -1462,6 +1472,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_control_note",
+            effects=Effects.ADDS,
             description=(
                 "Add a note to a Drata control (comment up to 191 characters). Returns the new note's UUID id."
             ),
@@ -1479,6 +1490,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_control_note",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing control note by its UUID note_id (from "
                 "list_drata_control_notes). Only the note's owner - the Drata "
@@ -1506,6 +1518,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_control_note",
+            effects=Effects.DELETES,
             description=(
                 "Delete a control note by its UUID note_id (from "
                 "list_drata_control_notes). Only the note's owner - the Drata "
@@ -1532,6 +1545,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_control_owners",
+            effects=Effects.READ,
             description="List owners assigned to a Drata control.",
             input_schema={
                 "type": "object",
@@ -1546,6 +1560,7 @@ def register(
         ),
         ToolDefinition(
             name="add_drata_control_owner",
+            effects=Effects.ADDS,
             description="Add a user as owner of a Drata control.",
             input_schema={
                 "type": "object",
@@ -1561,6 +1576,7 @@ def register(
         ),
         ToolDefinition(
             name="remove_drata_control_owner",
+            effects=Effects.REMOVES,
             description="Remove a user from the owners of a Drata control.",
             input_schema={
                 "type": "object",
@@ -1576,6 +1592,7 @@ def register(
         ),
         ToolDefinition(
             name="set_drata_control_owners",
+            effects=Effects.CHANGES,
             description=(
                 "Bulk-assign (and optionally remove) owners across MANY Drata "
                 "controls in one call. Use this instead of add/remove_drata_"
@@ -1606,6 +1623,7 @@ def register(
         # ── External evidence (v1 API) ──
         ToolDefinition(
             name="list_drata_control_external_evidence",
+            effects=Effects.READ,
             description=(
                 "List external evidence mapped to a Drata control. External "
                 "evidence is a DISTINCT object family from the Evidence Library - "
@@ -1631,6 +1649,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_external_evidence_download",
+            effects=Effects.READ,
             description=(
                 "Get a signed download URL for a single external-evidence record "
                 "(by its ID from list_drata_control_external_evidence or "
@@ -1648,6 +1667,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_control_external_evidence",
+            effects=Effects.DELETES,
             description=(
                 "Permanently remove (detach) ONE external-evidence record from its "
                 "control by ID. This is the cleanup path for evidence left mapped "
@@ -1668,6 +1688,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_drata_control_external_evidence",
+            effects=Effects.ADDS,
             description=(
                 "Map a new external-evidence artifact to a control (distinct from "
                 "the Evidence Library). Provide exactly ONE source: source_file_id "

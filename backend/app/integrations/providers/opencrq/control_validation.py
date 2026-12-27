@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     OFFSET_PROP,
@@ -144,6 +145,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="get_opencrq_control_validation",
+            effects=Effects.READ,
             description=(
                 "Get the proven posture of an OpenCRQ control: which ATT&CK "
                 "techniques attack simulations showed it prevents or detects, "

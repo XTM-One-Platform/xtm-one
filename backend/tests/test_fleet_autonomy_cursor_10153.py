@@ -213,10 +213,15 @@ async def test_the_list_counts_each_fleets_effective_gates_in_two_reads(monkeypa
     monkeypatch.setattr(
         fleet_gate_proposals, "propose_gates", lambda agents, _tools, _labels: [dict(_HIGH)] if agents else []
     )
-    import app.api.v1.integration_catalog as catalog
+    from app.services import hitl_whitelist_derived
 
-    built: list[str] = []
-    monkeypatch.setattr(catalog, "build_tools_for_provider", lambda p: built.append(p) or [])
+    reads: list[str] = []
+
+    def _provider_tool_effects() -> dict[str, dict[str, object]]:
+        reads.append("effects")
+        return {"github": {}}
+
+    monkeypatch.setattr(hitl_whitelist_derived, "provider_tool_effects", _provider_tool_effects)
 
     def _fleet(**fields):
         base = {
@@ -236,7 +241,7 @@ async def test_the_list_counts_each_fleets_effective_gates_in_two_reads(monkeypa
     counts = await fleet_gate_proposals.fleets_gated_action_counts(db, fleets)
     assert counts == {computed.id: 1, computed_twin.id: 1, empty.id: 0, legacy.id: 0, builtin.id: 2}
     assert db.calls == 2
-    assert built == ["github"]
+    assert reads == ["effects"]
 
 
 async def test_the_list_count_reads_nothing_when_no_fleet_computes_gates():

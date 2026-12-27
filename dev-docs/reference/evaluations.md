@@ -331,7 +331,7 @@ A judge call that raises is not classified by these rules: `execute_evaluation_r
 `classify_execution_anomaly` reads the final output text, only in `full_loop`, `llm_only` and `llm_only_fallback` modes (`skip_llm` is never flagged). Transient wins when both match.
 
 - **Transient error** (`detect_execution_error`): the trimmed output starts with `Error:` or `Error code:` and either carries `Error code: NNN` with NNN in {429, 500, 502, 503, 504, 529} or a transient keyword (overloaded, rate limit, timeout, service unavailable, bad gateway, connection error, ...).
-- **Confirmation-seeking** (`detect_confirmation_seeking`): the output, stripped of trailing markdown, ends with `?`, or holds an enumerated option (`A)`, `1.`, `option B`) together with a choice cue (would you like, please choose, ...).
+- **Confirmation-seeking** (`detect_confirmation_seeking`): the output, stripped of trailing markdown, ends with a question mark, or closes on a list of options (`A)`, `1.`) introduced by a line that ends with one. No word is looked for, so the language does not matter.
 
 Detection is by text, so a genuine answer ending in a question is flagged confirmation-seeking (it still counts) and an error worded otherwise is judged as an answer. No anomaly entry is reused (`fingerprint.is_result_reusable`).
 

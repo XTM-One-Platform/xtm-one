@@ -28,6 +28,7 @@ from app.core.egress import egress_client
 from app.core.url_identity import redact_url
 from app.integrations.http import PLATFORM_USER_AGENT, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +274,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="fetch_rss_feeds",
+            effects=Effects.READ,
             description=(
                 "Fetch the latest entries from all configured RSS/Atom news feeds. "
                 "Returns articles with title, author, date, summary, URL, and tags. "
@@ -294,6 +296,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_rss_entries",
+            effects=Effects.READ,
             description=(
                 "Search across all configured RSS/Atom feeds by keyword. "
                 "Finds entries where the title, summary, or tags contain the search term. "
@@ -319,6 +322,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_rss_feeds",
+            effects=Effects.READ,
             description=(
                 "List all configured RSS/Atom feed URLs, their titles, entry count, "
                 "and latest article date. Useful for checking feed health and coverage."

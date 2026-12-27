@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.services.leaked_reasoning import strip_leading_reasoning
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -437,6 +438,7 @@ def build_memory_store_tool(
 
     definition = ToolDefinition(
         name="store_memory",
+        effects=Effects.ADDS,
         description=(
             "Store a piece of information in your persistent memory for future "
             "reference. Use this to save learned patterns (writing style, "
@@ -491,6 +493,7 @@ def build_memory_store_tool(
 
     invalidate_definition = ToolDefinition(
         name="invalidate_memory",
+        effects=Effects.ASKS,
         description=(
             "Retire memory entries that no longer hold: an observation of an "
             "object that has changed since, a fact that is no longer true. Name "
@@ -632,6 +635,7 @@ def build_memory_search_tool(
 
     definition = ToolDefinition(
         name="search_memory",
+        effects=Effects.READ,
         description=(
             "Search your own persistent memory for previously learned information, "
             "facts, preferences, and accumulated knowledge. Use this when you need "

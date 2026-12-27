@@ -543,11 +543,11 @@ graph LR
 | Crawl URL | `knowledge_bases.py` | `POST /knowledge-bases/{id}/documents/crawl` |
 | Reprocess all docs | `knowledge_bases.py` | `POST /knowledge-bases/{id}/documents/reprocess` |
 | Chat file attachment | `chat.py` | `POST /chat/conversations/{id}/files` |
-| Notion sync | `kb_sync.py` | Scheduled or manual |
-| Google Drive sync | `kb_sync.py` | Scheduled or manual |
-| OneDrive/SharePoint sync | `kb_sync.py` | Scheduled or manual |
-| GitHub repo sync | `kb_sync.py` | Scheduled or manual |
-| Drata sync | `kb_sync.py` | Scheduled or manual |
+| Notion sync | `kb_source_notion.py` | Scheduled or manual |
+| Google Drive sync | `kb_source_google_drive.py` | Scheduled or manual |
+| OneDrive/SharePoint sync | `kb_source_microsoft_drive.py` | Scheduled or manual |
+| GitHub repo sync | `kb_source_github.py` | Scheduled or manual |
+| Drata sync | `kb_source_drata.py` | Scheduled or manual |
 | Website crawl sync | `kb_sync.py` | Scheduled or manual |
 
 Each job has a 600-second timeout. If the worker is not running, documents remain in `pending` status and can be reprocessed later.

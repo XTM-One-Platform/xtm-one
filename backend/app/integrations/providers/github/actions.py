@@ -28,6 +28,7 @@ from app.tools.base import (
     register_fetched_file,
     workspace_ingest_requested,
 )
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _CONCLUSION_ICONS, _MAX_LOG_CHARS, _PROVIDER, _coerce_int, _json_headers, parse_repo
@@ -1377,6 +1378,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_workflows",
+            effects=Effects.READ,
             description="List the GitHub Actions workflows defined in a repository (name, active/disabled state, and .github/workflows file path).",
             input_schema={
                 "type": "object",
@@ -1391,6 +1393,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_workflow_runs",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -1444,6 +1447,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_workflow_run",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description="Get a single workflow run's status, conclusion, triggering event, commit, timing, and URL. Use the run_id from list_github_workflow_runs.",
@@ -1457,6 +1461,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_workflow_jobs",
+            effects=Effects.READ,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -1483,6 +1488,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_job_logs",
+            effects=Effects.READ,
             description=(
                 "Download a workflow job's logs. Default: failures first, the failure blocks (runner errors, the test "
                 "runner's FAILURES and short summary sections, linter and compiler findings) under the step that "
@@ -1521,6 +1527,7 @@ def register(
         ),
         ToolDefinition(
             name="dispatch_github_workflow",
+            effects=Effects.ASKS,
             description=(
                 "Trigger a workflow_dispatch run of a workflow on a given ref. workflow_id is the workflow file name "
                 "(e.g. 'ci.yml') or its numeric ID; ref is a branch or tag; inputs is an optional object of the "
@@ -1555,6 +1562,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_workflow_run",
+            effects=Effects.CHANGES,
             description=(
                 "Re-run or cancel a workflow run. action=rerun (all jobs), rerun_failed (only failed jobs), or cancel "
                 "(stop an in-progress run). A run that concluded with no job (classified no_jobs) is re-run whole, "
@@ -1574,6 +1582,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_artifacts",
+            effects=Effects.READ,
             description="List GitHub Actions build artifacts for a repository, or for a specific workflow run when run_id is provided. Shows name, size, expiry, and creation date.",
             input_schema={
                 "type": "object",
@@ -1589,6 +1598,7 @@ def register(
         ),
         ToolDefinition(
             name="download_github_workflow_artifact",
+            effects=Effects.READ,
             description=(
                 "Download a GitHub Actions artifact (artifact_id from list_github_artifacts: a test report, a "
                 "Playwright trace) with the integration's credential, up to 100 MB. With to_workspace_path it is "
@@ -1614,6 +1624,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_environments",
+            effects=Effects.READ,
             description="List a repository's deployment environments and a count of their protection rules.",
             input_schema={"type": "object", "properties": {"repo": _repo}, "required": ["repo"]},
             source=_SOURCE,
@@ -1621,6 +1632,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_actions_secrets",
+            effects=Effects.READ,
             description="List the NAMES of a repository's Actions secrets (the API never returns secret values). Use to see which secrets are configured.",
             input_schema={
                 "type": "object",
@@ -1635,6 +1647,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_actions_variables",
+            effects=Effects.READ,
             description="List a repository's Actions variables (name + value). Variables are non-secret configuration values used by workflows.",
             input_schema={
                 "type": "object",
@@ -1649,6 +1662,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_actions_variable",
+            effects=Effects.CHANGES,
             description="Create, update, or delete a repository Actions variable. action=create|update|delete. Variables are NOT secret - never store credentials here.",
             input_schema={
                 "type": "object",

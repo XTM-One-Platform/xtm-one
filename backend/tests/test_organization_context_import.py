@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import openaev, opencrq, opencti, reading
 from app.services.organization import profile as oc
 
 
@@ -60,7 +61,7 @@ def test_every_section_has_a_field_sources_and_filters():
 
 
 def test_openaev_asset_maps_exposure_and_provenance():
-    row = imp.openaev_asset(
+    row = openaev.openaev_asset(
         _aev_asset(
             "a1",
             "web-01",
@@ -80,16 +81,19 @@ def test_openaev_asset_maps_exposure_and_provenance():
         row.external_id,
     ) == ("web-01", "cloud_resource", "database", "very_high", "yes", "openaev", "a1")
     # A subcategory of another category is dropped; an unknown category reads generic.
-    assert imp.openaev_asset(_aev_asset("a5", "z", asset_category="HOST", asset_subcategory="ROUTER")).subcategory == ""
-    assert imp.openaev_asset(_aev_asset("a6", "w", asset_category="WHATEVER")).category == "generic_asset"
-    assert imp.openaev_asset(_aev_asset("a7", "v", endpoint_platform="Linux")).category == "host"
-    assert imp.openaev_asset(_aev_asset("a2", "db", asset_internet_facing=False)).internet_facing == "no"
-    assert imp.openaev_asset(_aev_asset("a3", "x")).internet_facing == "unknown"
-    assert imp.openaev_asset(_aev_asset("", "nameless id")) is None
+    assert (
+        openaev.openaev_asset(_aev_asset("a5", "z", asset_category="HOST", asset_subcategory="ROUTER")).subcategory
+        == ""
+    )
+    assert openaev.openaev_asset(_aev_asset("a6", "w", asset_category="WHATEVER")).category == "generic_asset"
+    assert openaev.openaev_asset(_aev_asset("a7", "v", endpoint_platform="Linux")).category == "host"
+    assert openaev.openaev_asset(_aev_asset("a2", "db", asset_internet_facing=False)).internet_facing == "no"
+    assert openaev.openaev_asset(_aev_asset("a3", "x")).internet_facing == "unknown"
+    assert openaev.openaev_asset(_aev_asset("", "nameless id")) is None
     # The batch's pick wins over the category; a flat type of #11543 is still read.
-    picked = imp.openaev_asset(_aev_asset("a4", "y", asset_category="HOST"), "cloud_resource/database")
+    picked = openaev.openaev_asset(_aev_asset("a4", "y", asset_category="HOST"), "cloud_resource/database")
     assert (picked.category, picked.subcategory) == ("cloud_resource", "database")
-    legacy = imp.openaev_asset(_aev_asset("a4", "y", asset_category="HOST"), "database")
+    legacy = openaev.openaev_asset(_aev_asset("a4", "y", asset_category="HOST"), "database")
     assert (legacy.category, legacy.subcategory) == ("cloud_resource", "database")
 
 
@@ -97,33 +101,33 @@ def test_openaev_endpoint_without_subcategory_takes_its_platform():
     """#12351: a Windows endpoint OpenAEV gives no subcategory is a workstation, so a user endpoint."""
     from app.services.asset_reachability import is_user_endpoint
 
-    ws = imp.openaev_asset(_aev_asset("w1", "pc", asset_category="HOST", endpoint_platform="Windows"))
+    ws = openaev.openaev_asset(_aev_asset("w1", "pc", asset_category="HOST", endpoint_platform="Windows"))
     assert (ws.category, ws.subcategory) == ("host", "workstation")
     assert is_user_endpoint(ws)
-    mac = imp.openaev_asset(_aev_asset("w2", "mac", endpoint_platform="MacOS"))
+    mac = openaev.openaev_asset(_aev_asset("w2", "mac", endpoint_platform="MacOS"))
     assert (mac.category, mac.subcategory) == ("host", "workstation")
-    srv = imp.openaev_asset(_aev_asset("s1", "srv", asset_category="HOST", endpoint_platform="Linux"))
+    srv = openaev.openaev_asset(_aev_asset("s1", "srv", asset_category="HOST", endpoint_platform="Linux"))
     assert (srv.category, srv.subcategory) == ("host", "server")
     assert not is_user_endpoint(srv)
-    phone = imp.openaev_asset(_aev_asset("m1", "phone", endpoint_platform="Android"))
+    phone = openaev.openaev_asset(_aev_asset("m1", "phone", endpoint_platform="Android"))
     assert (phone.category, phone.subcategory) == ("mobile_device", "smartphone")
     # OpenAEV's own subcategory wins over the platform.
-    vm = imp.openaev_asset(
+    vm = openaev.openaev_asset(
         _aev_asset("v1", "vm", asset_category="HOST", asset_subcategory="VIRTUAL_MACHINE", endpoint_platform="Windows")
     )
     assert vm.subcategory == "virtual_machine"
     # A platform that does not fit the endpoint's own category adds nothing.
-    cloud = imp.openaev_asset(_aev_asset("c1", "c", asset_category="CLOUD_RESOURCE", endpoint_platform="Linux"))
+    cloud = openaev.openaev_asset(_aev_asset("c1", "c", asset_category="CLOUD_RESOURCE", endpoint_platform="Linux"))
     assert (cloud.category, cloud.subcategory) == ("cloud_resource", "")
     # OpenAEV's internet_facing is kept when it knows it.
-    edge = imp.openaev_asset(_aev_asset("e1", "edge", endpoint_platform="Linux", asset_internet_facing=True))
+    edge = openaev.openaev_asset(_aev_asset("e1", "edge", endpoint_platform="Linux", asset_internet_facing=True))
     assert edge.internet_facing == "yes"
-    unknown = imp.openaev_asset(_aev_asset("u1", "u", endpoint_platform="Unknown"))
+    unknown = openaev.openaev_asset(_aev_asset("u1", "u", endpoint_platform="Unknown"))
     assert (unknown.category, unknown.subcategory) == ("host", "")
 
 
 def _aev_row(asset: dict[str, object]) -> oc.AssetEntry:
-    row = imp.openaev_asset(asset)
+    row = openaev.openaev_asset(asset)
     assert row is not None
     return row
 
@@ -148,11 +152,11 @@ def test_openaev_endpoint_carries_its_os_family_and_addresses() -> None:
 
 
 def test_batch_taxonomy_reads_a_category_a_pair_or_a_legacy_type():
-    assert imp.batch_taxonomy("identity") == ("identity", "")
-    assert imp.batch_taxonomy("host/server") == ("host", "server")
-    assert imp.batch_taxonomy("other") == ("generic_asset", "")
-    assert imp.batch_taxonomy("host/router") is None
-    assert imp.batch_taxonomy("not-a-type") is None
+    assert reading.batch_taxonomy("identity") == ("identity", "")
+    assert reading.batch_taxonomy("host/server") == ("host", "server")
+    assert reading.batch_taxonomy("other") == ("generic_asset", "")
+    assert reading.batch_taxonomy("host/router") is None
+    assert reading.batch_taxonomy("not-a-type") is None
 
 
 async def test_openaev_inventory_adds_the_non_endpoint_assets_once(monkeypatch):
@@ -176,23 +180,23 @@ async def test_openaev_inventory_adds_the_non_endpoint_assets_once(monkeypatch):
         calls.append(path)
         return imp.ReadResult(rows=list(rows[path]), total=len(rows[path]))
 
-    monkeypatch.setattr(imp, "_openaev_search", fake_search)
-    read = await imp._openaev_inventory("https://aev", {}, None)
+    monkeypatch.setattr(openaev, "_openaev_search", fake_search)
+    read = await openaev._openaev_inventory("https://aev", {}, None)
     assert calls == ["/api/endpoints/search", "/api/assets/search"]
     assert [r["asset_id"] for r in read.rows] == ["e1", "w1"]
     assert read.rows[0]["asset_hostname"] == "srv-01"
     assert read.total == 2
-    web = imp.openaev_asset(read.rows[1])
+    web = openaev.openaev_asset(read.rows[1])
     assert web is not None and web.name == "app.example.io" and web.external_id == "w1"
 
     calls.clear()
-    only = await imp._openaev_inventory("https://aev", {}, None, endpoints_only=True)
+    only = await openaev._openaev_inventory("https://aev", {}, None, endpoints_only=True)
     assert calls == ["/api/endpoints/search"]
     assert [r["asset_id"] for r in only.rows] == ["e1"]
 
 
 def test_openaev_asset_group_is_an_asset_groups_entry():
-    group = imp.openaev_asset_group(
+    group = openaev.openaev_asset_group(
         {"asset_group_id": "g1", "asset_group_name": "dmz", "asset_group_description": "edge"}
     )
     assert isinstance(group, oc.AssetGroupEntry)
@@ -206,7 +210,7 @@ def test_openaev_asset_group_is_an_asset_groups_entry():
 
 def test_opencti_system_takes_the_batch_type_labels_and_author():
     node = {"id": "s1", "name": "SAP", "createdBy": {"name": "IT"}, "objectLabel": [{"value": "erp"}]}
-    row = imp.opencti_system(node, "web_application/web_service")
+    row = opencti.opencti_system(node, "web_application/web_service")
     assert (row.category, row.subcategory, row.asset_owner, row.tags, row.source, row.external_id) == (
         "web_application",
         "web_service",
@@ -215,19 +219,19 @@ def test_opencti_system_takes_the_batch_type_labels_and_author():
         "opencti",
         "s1",
     )
-    assert imp.opencti_system(node, "not-a-type").category == "generic_asset"
+    assert opencti.opencti_system(node, "not-a-type").category == "generic_asset"
 
 
 def test_a_source_code_asset_is_read_from_openaev_and_opencti_once_they_carry_it():
     # xtm-one #1233: an OpenAEV asset or OpenCTI System typed SOURCE_CODE reads as source_code.
-    row = imp.openaev_asset(
+    row = openaev.openaev_asset(
         _aev_asset("r1", "xtm-one", asset_category="SOURCE_CODE", asset_subcategory="CODE_REPOSITORY")
     )
     assert (row.category, row.subcategory) == ("source_code", "code_repository")
     node = {"id": "s2", "name": "ci", "x_opencti_system_subcategory": "ci_cd_pipeline"}
-    system = imp.opencti_system(node, "")
+    system = opencti.opencti_system(node, "")
     assert (system.category, system.subcategory) == ("source_code", "ci_cd_pipeline")
-    assert imp.batch_taxonomy("source_code/software_package") == ("source_code", "software_package")
+    assert reading.batch_taxonomy("source_code/software_package") == ("source_code", "software_package")
 
 
 def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
@@ -245,7 +249,7 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
         "x_opencti_owner": "Infra team",
         "x_opencti_platform": "Linux",
     }
-    row = imp.opencti_system(node, "identity")
+    row = opencti.opencti_system(node, "identity")
     assert (row.category, row.subcategory, row.criticality, row.internet_facing, row.environment, row.asset_owner) == (
         "host",
         "server",
@@ -257,13 +261,13 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
     # The platform and the markings have no profile field: kept as tags.
     assert row.tags == ["dmz", "platform:Linux", "marking:TLP:AMBER"]
     # A subcategory of another category is dropped; a subcategory alone gives its category.
-    assert imp.opencti_system({**node, "x_opencti_system_subcategory": "ROUTER"}, "").subcategory == ""
-    alone = imp.opencti_system(
+    assert opencti.opencti_system({**node, "x_opencti_system_subcategory": "ROUTER"}, "").subcategory == ""
+    alone = opencti.opencti_system(
         {**node, "x_opencti_system_category": None, "x_opencti_system_subcategory": "ROUTER"}, ""
     )
     assert (alone.category, alone.subcategory) == ("network_device", "router")
     # No category: the batch type; no owner: the author; an unknown value: the default.
-    bare = imp.opencti_system(
+    bare = opencti.opencti_system(
         {"id": "s3", "name": "x", "createdBy": {"name": "IT"}, "x_opencti_environment": "lab"}, "identity"
     )
     assert (bare.category, bare.asset_owner, bare.environment, bare.criticality) == (
@@ -272,11 +276,11 @@ def test_opencti_system_maps_the_asset_taxonomy_of_opencti_19943():
         "other",
         "unknown",
     )
-    assert imp.opencti_system_has_type(node) and not imp.opencti_system_has_type({"id": "s3"})
+    assert opencti.opencti_system_has_type(node) and not opencti.opencti_system_has_type({"id": "s3"})
 
 
 def test_opencti_filters_cover_the_system_taxonomy_and_the_creator():
-    group = imp.opencti_filter_group(
+    group = opencti.opencti_filter_group(
         {"category": ["HOST"], "criticality": ["HIGH", "VERY_HIGH"], "creator": ["u1"], "internet_facing": "yes"}
     )
     keys = {tuple(f["key"]): f["values"] for f in group["filters"]}
@@ -286,23 +290,23 @@ def test_opencti_filters_cover_the_system_taxonomy_and_the_creator():
         ("x_opencti_criticality",): ["HIGH", "VERY_HIGH"],
         ("x_opencti_internet_facing",): ["yes"],
     }
-    assert "x_opencti_owner" in imp.opencti_systems_query(True)
-    assert "x_opencti_owner" not in imp.opencti_systems_query(False)
+    assert "x_opencti_owner" in opencti.opencti_systems_query(True)
+    assert "x_opencti_owner" not in opencti.opencti_systems_query(False)
 
 
 def test_openaev_filter_group_reads_the_criticality():
-    group = imp.openaev_filter_group({"criticality": ["HIGH"]})
+    group = openaev.openaev_filter_group({"criticality": ["HIGH"]})
     assert group["filters"] == [{"key": "asset_criticality", "mode": "or", "operator": "eq", "values": ["HIGH"]}]
 
 
 def test_a_subcategory_option_names_its_category_from_the_vocabulary():
-    rows = imp.opencti_vocabulary_options(
+    rows = opencti.opencti_vocabulary_options(
         "subcategory", [{"name": "SERVER", "description": "Physical or virtual server (category: HOST)"}, {"name": ""}]
     )
     assert rows == [
         {"value": "SERVER", "label": "SERVER", "description": "Physical or virtual server", "parent": "HOST"}
     ]
-    options = imp.taxonomy_options(upper=True)
+    options = reading.taxonomy_options(upper=True)
     assert {"value": "SERVER", "label": "SERVER", "description": "", "parent": "HOST"} in options["subcategory"]
 
 
@@ -314,7 +318,7 @@ def test_rows_that_left_the_source_are_reported_and_kept_unless_removed():
             oc.AssetEntry(name="other", source="opencti", external_id="s1"),
         ]
     )
-    rows = [imp.openaev_asset(_aev_asset("a1", "web-01"))]
+    rows = [openaev.openaev_asset(_aev_asset("a1", "web-01"))]
     kept = imp.plan_import(profile, "assets", "openaev", imp.ReadResult(rows=rows, total=1))
     assert kept.gone == ["old"] and kept.as_dict()["counts"]["gone"] == 1
     assert [a.name for a in kept.profile.assets_exposure] == ["old", "hand", "other", "web-01"]
@@ -336,9 +340,12 @@ def test_opencrq_threshold_keeps_that_level_and_above():
         {"id": "4", "name": "D"},
     ]
     # A primary asset with no need rated is always kept, as high.
-    assert [j.name for j in (imp.opencrq_primary_asset(a, "medium") for a in assets) if j] == ["B", "C", "D"]
-    assert [j.criticality for j in (imp.opencrq_primary_asset(a, "high") for a in assets) if j] == ["critical", "high"]
-    assert [j.name for j in (imp.opencrq_primary_asset(a) for a in assets) if j] == ["A", "B", "C", "D"]
+    assert [j.name for j in (opencrq.opencrq_primary_asset(a, "medium") for a in assets) if j] == ["B", "C", "D"]
+    assert [j.criticality for j in (opencrq.opencrq_primary_asset(a, "high") for a in assets) if j] == [
+        "critical",
+        "high",
+    ]
+    assert [j.name for j in (opencrq.opencrq_primary_asset(a) for a in assets) if j] == ["A", "B", "C", "D"]
 
 
 def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_row_kept() -> None:
@@ -349,7 +356,7 @@ def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_r
             oc.PrimaryAsset(name="Mail", source="manual"),
         ]
     )
-    rows = [imp.opencrq_primary_asset({"id": "p1", "name": "Messaging", "availability": "high"})]
+    rows = [opencrq.opencrq_primary_asset({"id": "p1", "name": "Messaging", "availability": "high"})]
     read = imp.ReadResult(rows=[r for r in rows if r], total=1, superseded={"s1"})
     plan = imp.plan_import(profile, "primary_assets", "opencrq", read)
     assert plan.superseded == ["Mail server"]
@@ -361,18 +368,20 @@ def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_r
 
 
 def test_openaev_filter_group_ands_every_filter():
-    group = imp.openaev_filter_group({"tags": ["t1"], "category": "ENDPOINT", "platform": ["Linux"]}, asset_ids=["a"])
+    group = openaev.openaev_filter_group(
+        {"tags": ["t1"], "category": "ENDPOINT", "platform": ["Linux"]}, asset_ids=["a"]
+    )
     assert group["mode"] == "and"
     assert [f["key"] for f in group["filters"]] == ["asset_id", "asset_tags", "asset_category", "endpoint_platform"]
-    assert imp.openaev_filter_group({}) is None
+    assert openaev.openaev_filter_group({}) is None
 
 
 def test_opencti_filter_group_nests_a_given_group():
     given = {"mode": "and", "filters": [{"key": ["x"], "values": ["y"]}], "filterGroups": []}
-    group = imp.opencti_filter_group({"labels": ["erp"], "created_after": "2026-01-01", "filter_group": given})
+    group = opencti.opencti_filter_group({"labels": ["erp"], "created_after": "2026-01-01", "filter_group": given})
     assert [f["key"] for f in group["filters"]] == [["objectLabel"], ["created"]]
     assert group["filterGroups"] == [given]
-    assert imp.opencti_filter_group({}) is None
+    assert opencti.opencti_filter_group({}) is None
 
 
 def test_assets_merge_counts_new_updated_unchanged_skipped_and_keeps_hand_rows():
@@ -384,12 +393,12 @@ def test_assets_merge_counts_new_updated_unchanged_skipped_and_keeps_hand_rows()
         ]
     )
     rows = [
-        imp.openaev_asset(_aev_asset("a1", "web-01", asset_internet_facing=True)),  # updated
-        imp.openaev_asset(_aev_asset("a2", "db-01")),  # unchanged (owner kept)
+        openaev.openaev_asset(_aev_asset("a1", "web-01", asset_internet_facing=True)),  # updated
+        openaev.openaev_asset(_aev_asset("a2", "db-01")),  # unchanged (owner kept)
         # New: a hand-typed row has the name, so this is a second record of it (#1178, S3),
         # added beside it for the asset store to merge; the hand-typed row is untouched.
-        imp.openaev_asset(_aev_asset("a3", "CRM")),
-        imp.openaev_asset(_aev_asset("a4", "mail-01")),  # new
+        openaev.openaev_asset(_aev_asset("a3", "CRM")),
+        openaev.openaev_asset(_aev_asset("a4", "mail-01")),  # new
     ]
     plan = imp.plan_import(profile, "assets", "openaev", imp.ReadResult(rows=rows, total=4))
     assert (plan.new, plan.updated, plan.unchanged, plan.skipped) == (["CRM", "mail-01"], ["web-01"], ["db-01"], [])
@@ -405,7 +414,7 @@ def test_assets_merge_counts_new_updated_unchanged_skipped_and_keeps_hand_rows()
 
 def test_a_rerun_from_another_source_never_touches_the_first_source_rows():
     profile = _profile(assets_exposure=[oc.AssetEntry(name="sap", source="openaev", external_id="a1")])
-    row = imp.opencti_system({"id": "a1", "name": "SAP"}, "application")
+    row = opencti.opencti_system({"id": "a1", "name": "SAP"}, "application")
     plan = imp.plan_import(profile, "assets", "opencti", imp.ReadResult(rows=[row], total=1))
     # Same external id, other source: not its row; a second record of the same thing, added
     # beside it (the asset store merges them, #1178 S3), the first source's row untouched.
@@ -422,7 +431,7 @@ def test_an_asset_group_of_another_source_with_the_same_name_is_still_skipped() 
 
 
 def test_the_same_import_twice_is_unchanged_the_second_time():
-    rows = [imp.openaev_asset(_aev_asset("a1", "web-01", asset_internet_facing=True))]
+    rows = [openaev.openaev_asset(_aev_asset("a1", "web-01", asset_internet_facing=True))]
     first = imp.plan_import(_profile(), "assets", "openaev", imp.ReadResult(rows=rows, total=1))
     second = imp.plan_import(first.profile, "assets", "openaev", imp.ReadResult(rows=rows, total=1))
     assert first.new == ["web-01"] and second.unchanged == ["web-01"] and not second.new
@@ -496,7 +505,7 @@ async def test_options_of_a_source_that_fails_name_the_reason(monkeypatch):
     async def boom(*_a, **_k):
         raise RuntimeError("down")
 
-    monkeypatch.setattr(imp, "_opencti_options", boom)
+    monkeypatch.setattr(opencti, "_opencti_options", boom)
     found = await imp.filter_options(None, user_id=uuid.uuid4(), section="assets", source="opencti")
     assert found.options == {} and found.unavailable["labels"] == "unreadable"
     assert (await imp.filter_options(None, user_id=uuid.uuid4(), section="pirs", source="openaev")).options == {}
@@ -546,11 +555,26 @@ async def test_a_source_that_cannot_feed_the_section_is_refused_without_io():
 
 
 @pytest.mark.asyncio
+async def test_a_source_whose_status_fails_never_hides_the_others(monkeypatch):
+    async def status(_db, _user_id, source):
+        if source == "opencti":
+            raise RuntimeError("down")
+        return imp.SourceStatus(source=source, available=True)
+
+    monkeypatch.setattr(imp, "reader_of", lambda _source: SimpleNamespace(status=status))
+    found = await imp.source_statuses(None, user_id=uuid.uuid4())
+    # The assets section lists every source, in the order of the dialog.
+    assert tuple(found) == imp.SECTION_SOURCES["assets"]
+    assert [key for key, value in found.items() if not value.available] == ["opencti"]
+    assert found["opencti"].reason == "unreadable" and found["opencti"].reason_code == ""
+
+
+@pytest.mark.asyncio
 async def test_an_unreadable_platform_is_reported_never_raised(monkeypatch):
     async def boom(*_a, **_k):
         raise RuntimeError("down")
 
-    monkeypatch.setattr(imp, "_read_openaev", boom)
+    monkeypatch.setattr(openaev, "_read_openaev", boom)
     read = await imp.read_source(None, user_id=uuid.uuid4(), section="assets", source="openaev", filters={})
     assert read.error == "openaev: RuntimeError" and read.rows == []
 
@@ -564,13 +588,13 @@ async def test_preview_counts_what_the_source_answered(monkeypatch):
 
     async def fake_read(_db, _user, section, filters, batch_type):
         assert filters == {"tags": ["prod"]}
-        return imp.ReadResult(rows=[imp.openaev_asset(_aev_asset("a1", "web-01"))], total=1)
+        return imp.ReadResult(rows=[openaev.openaev_asset(_aev_asset("a1", "web-01"))], total=1)
 
     async def no_records(*_a: object, **_k: object) -> None:
         return None  # no organization records yet: the profile plan
 
     monkeypatch.setattr(org_context, "current_version", current)
-    monkeypatch.setattr(imp, "_read_openaev", fake_read)
+    monkeypatch.setattr(openaev, "_read_openaev", fake_read)
     monkeypatch.setattr(imp, "_plan_on_records", no_records)
     plan, version = await imp.preview_import(
         None, user_id=uuid.uuid4(), section="assets", source="openaev", filters={"tags": ["prod"]}

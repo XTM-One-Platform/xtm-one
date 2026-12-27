@@ -25,6 +25,7 @@ from typing import Any
 
 from app.core.module_versions import RegisteredVersionFn, version_answer
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PlatformCapabilities, _api, _search_body, is_not_found_error, json_answer
 from .engine_schema import engine_entity_of, engine_filter_keys
@@ -946,6 +947,7 @@ def register(
     return [
         ToolDefinition(
             name="query_openaev_connectors",
+            effects=Effects.READ,
             description=(
                 "List OpenAEV connectors (read-only). kind: 'injectors' (inject "
                 "delivery types), 'collectors' (security platform data collectors), or "
@@ -967,6 +969,7 @@ def register(
         ),
         ToolDefinition(
             name="query_openaev_catalog",
+            effects=Effects.READ,
             description=(
                 "Browse the OpenAEV connector catalog (collectors / injectors / "
                 "executors that can be deployed via the XTM Composer). "
@@ -998,6 +1001,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_connector_instance",
+            effects=Effects.CHANGES,
             description=(
                 "Deploy and manage OpenAEV connector instances from the catalog "
                 "(collectors, injectors, executors). Actions: 'deploy' "
@@ -1072,6 +1076,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_settings",
+            effects=Effects.CHANGES,
             description=(
                 "Read or update OpenAEV platform settings, and discover what this "
                 "platform supports. Actions: 'capabilities' (version, default "

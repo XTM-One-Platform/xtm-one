@@ -52,6 +52,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -833,6 +834,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_tenable_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Tenable Vulnerability Management connection and report "
                 "the authenticated user/container. Use first if other Tenable tools fail."
@@ -843,6 +845,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tenable_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "List aggregated vulnerabilities across the environment (Tenable "
                 "workbenches), sorted by severity then instance count. Filter by "
@@ -868,6 +871,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tenable_vulnerability",
+            effects=Effects.READ,
             description=(
                 "Get full detail for a vulnerability by its plugin_id (CVSS v2/v3, "
                 "CVEs, risk factor, synopsis, description, remediation/solution)."
@@ -882,6 +886,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tenable_plugin",
+            effects=Effects.READ,
             description="Look up a Nessus plugin's metadata by id (CVE, CVSS, risk factor, synopsis, solution).",
             input_schema={
                 "type": "object",
@@ -893,6 +898,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tenable_assets",
+            effects=Effects.READ,
             description=(
                 "List assets (Tenable workbenches) with their exposure summary "
                 "(per-severity vuln counts, OS, IPs, last seen)."
@@ -910,6 +916,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tenable_asset",
+            effects=Effects.READ,
             description=(
                 "Get full detail of an asset by its UUID (FQDN/IPs, OS, system type, "
                 "last seen/scanned, total + per-severity vulnerability counts, tags)."
@@ -924,6 +931,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tenable_asset_vulnerabilities",
+            effects=Effects.READ,
             description="List the vulnerabilities found on a specific asset (by UUID), optionally filtered by severity.",
             input_schema={
                 "type": "object",
@@ -942,6 +950,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="export_tenable_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "Bulk-export vulnerabilities matching filters and return the first chunk "
                 "of findings (asset + plugin + state), the whole chunk also stored as "
@@ -973,6 +982,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tenable_scans",
+            effects=Effects.READ,
             description="List configured scans with status, owner, and enabled state (most recently modified first).",
             input_schema={
                 "type": "object",
@@ -984,6 +994,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_tenable_scan",
+            effects=Effects.READ,
             description="Get a scan's status and a summary of its results, including the top hosts by exposure.",
             input_schema={
                 "type": "object",
@@ -995,6 +1006,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="launch_tenable_scan",
+            effects=Effects.ADDS,
             description="Launch (run) a configured scan now. Returns the new scan run UUID.",
             input_schema={
                 "type": "object",
@@ -1006,6 +1018,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_tenable_scan",
+            effects=Effects.CHANGES,
             description="Control a running scan: pause, resume, or stop it.",
             input_schema={
                 "type": "object",
@@ -1020,6 +1033,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="export_tenable_scan",
+            effects=Effects.READ,
             description=(
                 "Export a scan's results and store the report as a file of the "
                 "conversation (download card + file_id to forward, read inline): "
@@ -1049,6 +1063,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="import_tenable_scan",
+            effects=Effects.ADDS,
             description=(
                 "Import a scan file of the conversation (a .nessus export - "
                 "attached, generated or downloaded, by file_id) into Tenable "
@@ -1071,6 +1086,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tenable_scanners",
+            effects=Effects.READ,
             description="List the scanners attached to the Tenable container (status, type, engine version).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -1078,6 +1094,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_tenable_tags",
+            effects=Effects.READ,
             description="List asset tag values (category:value) used to scope assets and scans.",
             input_schema={
                 "type": "object",
