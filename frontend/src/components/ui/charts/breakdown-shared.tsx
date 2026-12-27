@@ -22,7 +22,7 @@ export function CostValue({ value, available }: { value: number; available: bool
 }
 
 /** Text whose explanation lives in a tooltip, reachable from the keyboard as well as on hover. */
-export function HintText({ hint, className, children }: { hint: string; className?: string; children: ReactNode }) {
+export function HintText({ hint, className, children }: { hint: ReactNode; className?: string; children: ReactNode }) {
   return (
     <Tip content={hint}>
       <span

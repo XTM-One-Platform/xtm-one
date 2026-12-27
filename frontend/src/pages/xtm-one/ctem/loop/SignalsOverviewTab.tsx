@@ -21,6 +21,7 @@ import { PINNED_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { RankedBars } from "@/components/ui/charts/ranked-bars";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   useCtemSignalCounts,
   useCtemSignalPaths,
@@ -298,6 +299,10 @@ export function SignalsOverviewTab() {
       first: write(findingDay.current),
       closed: write(findingDay.closed),
     });
+  const chartTotalText = (write: (v: number) => string) =>
+    chartMeasure === "signals"
+      ? t_i18n("{count, plural, =0 {No signal recorded} one {{shown} signal recorded} other {{shown} signals recorded}}", { count: day.current, shown: write(day.current) })
+      : t_i18n("{count, plural, =0 {No new finding} one {{shown} new finding} other {{shown} new findings}}", { count: findingDay.current, shown: write(findingDay.current) });
 
   return (
     <div className="space-y-4" data-testid="ctem-signals-overview">
@@ -420,19 +425,12 @@ export function SignalsOverviewTab() {
           <span className="min-w-0 space-y-1.5">
             <CardTitle>{chartMeasure === "signals" ? t_i18n("Signals per day by lens") : t_i18n("New findings per day by kind")}</CardTitle>
             <p className="content-base text-default-secondary">
-              {chartMeasure === "signals" ? (
-                <>
-                  {t_i18n("{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}", { count: day.current })}
-                  {" · "}
-                  {t_i18n("The signals recorded each day of the last 30 days (UTC), stacked by lens.")}
-                </>
-              ) : (
-                <>
-                  {t_i18n("{count, plural, =0 {No new finding} one {# new finding} other {# new findings}}", { count: findingDay.current })}
-                  {" · "}
-                  {t_i18n("The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.")}
-                </>
-              )}
+              {/* Bottom-aligned: an inline box that hides its overflow otherwise sits above the line it is in. */}
+              <TruncatedText text={chartTotalText(n)} full={chartTotalText(whole)} className="inline-block max-w-full align-bottom" />
+              {" · "}
+              {chartMeasure === "signals"
+                ? t_i18n("The signals recorded each day of the last 30 days (UTC), stacked by lens.")
+                : t_i18n("The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.")}
             </p>
           </span>
           {/* shrink-0: beside a two-line subtitle at 1080 the switch must keep one row (#5598 self-check). */}

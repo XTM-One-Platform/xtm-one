@@ -4,7 +4,7 @@
 // The chip has its own status key: ja reads it as a status.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import en from "@/i18n/lang/en.json";
@@ -123,6 +123,86 @@ describe("Cost breakdown by agent", () => {
     expect(screen.getByTitle("2,345ms").textContent).toBe("2.3s");
     expect(screen.queryByTitle("921")).toBeNull();
     expect(screen.queryByTitle("$6.19")).toBeNull();
+  });
+
+  it("writes the user counts compact by user, the whole count in reach (#6876 UX r3 B1)", async () => {
+    const empty = { isLoading: false, isError: false };
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/observability?breakdown=users"]}>
+        <BreakdownCard
+          breakdown="users"
+          onBreakdownChange={() => {}}
+          totalCost={1}
+          costDataAvailable
+          linkEntities
+          agents={{ items: [], ...empty }}
+          users={{
+            data: {
+              items: [
+                {
+                  user_id: "u1",
+                  user_email: "ann@example.com",
+                  user_name: "Ann Example",
+                  is_active: true,
+                  group_names: [],
+                  agent_count: 1234,
+                  trace_count: 3,
+                  total_tokens: 10,
+                  total_cost: 1,
+                  avg_cost_per_trace: 0.3,
+                },
+              ],
+              total_users: 1501,
+              other_users: { user_count: 1086, trace_count: 40, total_tokens: 400, total_cost: 12, avg_cost_per_trace: 0.3 },
+              unattributed: null,
+            },
+            ...empty,
+          }}
+          groups={empty}
+          models={{ items: [], latency: [], ...empty }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTitle("1,234").textContent).toBe("1.2K");
+    const listed = screen.getByText(/^Showing the 1 users with the highest cost out of 1\.5K;/);
+    expect(listed.dataset.fullText).toContain("out of 1,501;");
+    const others = screen.getByText("1.1K other users");
+    act(() => others.focus());
+    const tip = (await screen.findByRole("tooltip")).textContent ?? "";
+    expect(tip).toContain("1,086 other users");
+    expect(tip).toContain("counted together");
+  });
+
+  it("writes the active users and members compact by group, the whole count on hover (#6876 UX r3 B1)", () => {
+    const empty = { isLoading: false, isError: false };
+    const usage = { trace_count: 3, total_tokens: 10, total_cost: 1, avg_cost_per_trace: 0.3 };
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/observability?breakdown=groups"]}>
+        <BreakdownCard
+          breakdown="groups"
+          onBreakdownChange={() => {}}
+          totalCost={1}
+          costDataAvailable
+          linkEntities
+          agents={{ items: [], ...empty }}
+          users={empty}
+          groups={{
+            data: {
+              items: [{ group_id: "g1", group_name: "Analysts", member_count: 2345, active_user_count: 1086, avg_cost_per_active_user: 1, ...usage }],
+              overlapping_membership: false,
+              ungrouped: { active_user_count: 1777, avg_cost_per_active_user: 1, ...usage },
+              unattributed: null,
+            },
+            ...empty,
+          }}
+          models={{ items: [], latency: [], ...empty }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTitle("1,086").textContent).toBe("1.1K");
+    expect(screen.getByTitle("2,345").textContent).toBe("2.3K");
+    expect(screen.getByTitle("1,777").textContent).toBe("1.8K");
+    expect(screen.getByTitle("1,086").closest("td")?.textContent).toBe("1.1K / 2.3K");
   });
 
   it("keeps every figure column sortable where the narrow card hides the secondary ones", () => {

@@ -44,6 +44,9 @@ describe("ErrorsCard", () => {
       </MemoryRouter>,
     );
     expect(screen.getByTitle("1,086").textContent).toBe("1.1K");
+    // The summary above the table writes its total on the same scale (UX r3 B1).
+    const summary = screen.getByText("1.1K failures in 1 group - 10.0% of the traces");
+    expect(summary.dataset.fullText).toBe("1,086 failures in 1 group - 10.0% of the traces");
   });
 
   // "Last seen" reads in the app language, not the browser's: no English month or AM/PM in ja or fr.

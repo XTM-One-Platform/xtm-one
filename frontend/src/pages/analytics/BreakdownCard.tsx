@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Info, Layers } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ChartCard } from "@/components/ui/charts/chart-card";
@@ -9,10 +9,11 @@ import { CostShare, CostValue, CountValue, HintText, LatencyValue } from "@/comp
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { TagList } from "@/components/ui/tag-list";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { cn, formatModelLabel } from "@/lib/utils";
 import { BREAKDOWN_LABELS, type Breakdown } from "@/pages/analytics/constants";
-import { formatScore } from "@/pages/analytics/format";
+import { exactCount, formatCount, formatScore } from "@/pages/analytics/format";
 import { TopAgentStatusBadge, topAgentHref, topAgentLabel } from "@/pages/analytics/top-agents";
 import type {
   TraceAnalyticsCostByAgentItem,
@@ -300,7 +301,7 @@ export function BreakdownCard({
         key: "agents",
         hideable: true,
         header: HEADERS.agents,
-        cell: (item) => item.agent_count,
+        cell: (item) => <CountValue value={item.agent_count} />,
         sortValue: (item) => item.agent_count,
         csv: (item) => item.agent_count,
         align: "right",
@@ -376,8 +377,11 @@ export function BreakdownCard({
         header: HEADERS.active,
         cell: (item) => (
           <>
-            {item.active_user_count}
-            <span className="text-default-secondary"> / {item.member_count}</span>
+            <CountValue value={item.active_user_count} />
+            <span className="text-default-secondary">
+              {" / "}
+              <CountValue value={item.member_count} />
+            </span>
           </>
         ),
         sortValue: (item) => item.active_user_count,
@@ -557,7 +561,7 @@ export function BreakdownCard({
     [costDataAvailable, totalCost, t_i18n],
   );
 
-  const remainderLabel = (label: string, hint: string, colSpan = 1) => (
+  const remainderLabel = (label: string, hint: ReactNode, colSpan = 1) => (
     <td className="px-3 py-2" colSpan={colSpan}>
       <HintText hint={hint} className="italic">
         {label}
@@ -575,7 +579,7 @@ export function BreakdownCard({
     </>
   );
   // The users table's remainders: user, groups and agents under the label.
-  const userRemainder = (key: string, label: string, hint: string, usage: TraceAnalyticsUsageTotals) => (
+  const userRemainder = (key: string, label: string, hint: ReactNode, usage: TraceAnalyticsUsageTotals) => (
     <tr key={key} className="border-t border-elevation-subtle-soft text-default-secondary">
       {remainderLabel(label, hint, 3)}
       <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.trace_count} /></td>
@@ -596,7 +600,7 @@ export function BreakdownCard({
   ) => (
     <tr key={key} className="border-t border-elevation-subtle-soft text-default-secondary">
       {remainderLabel(label, hint)}
-      <td className="px-3 py-2 text-right tabular-nums">{perUser ? perUser.active : "-"}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{perUser ? <CountValue value={perUser.active} /> : "-"}</td>
       <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.trace_count} /></td>
       <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.total_tokens} /></td>
       <td className="px-3 py-2 text-right tabular-nums">
@@ -648,6 +652,15 @@ export function BreakdownCard({
     );
   } else if (breakdown === "users") {
     const data = users.data;
+    const others = data?.other_users?.user_count ?? 0;
+    const othersText = (write: (value: number) => string) =>
+      t_i18n("{count, plural, one {{shown} other user} other {{shown} other users}}", { count: others, shown: write(others) });
+    const othersHint = t_i18n("The users who ran traces in this window past the ones listed, counted together.");
+    const listedText = (write: (value: number) => string) =>
+      t_i18n("Showing the {shown} users with the highest cost out of {total}; the others are counted together on the last page.", {
+        shown: write(data?.items.length ?? 0),
+        total: write(data?.total_users ?? 0),
+      });
     table = (
       <div className="space-y-2">
         <DataTable
@@ -673,8 +686,17 @@ export function BreakdownCard({
               {data?.other_users &&
                 userRemainder(
                   "other-users",
-                  t_i18n("{count, plural, one {# other user} other {# other users}}", { count: data.other_users.user_count }),
-                  t_i18n("The users who ran traces in this window past the ones listed, counted together."),
+                  othersText(formatCount),
+                  // The label already carries this tooltip: a rounded count is named whole in it, above the explanation.
+                  othersText(exactCount) === othersText(formatCount) ? (
+                    othersHint
+                  ) : (
+                    <>
+                      {othersText(exactCount)}
+                      <br />
+                      {othersHint}
+                    </>
+                  ),
                   data.other_users,
                 )}
               {data?.unattributed &&
@@ -688,12 +710,9 @@ export function BreakdownCard({
           }
         />
         {data && data.total_users > data.items.length && (
-          <p className="content-caption text-default-secondary">
-            {t_i18n("Showing the {shown} users with the highest cost out of {total}; the others are counted together on the last page.", {
-              shown: data.items.length,
-              total: data.total_users,
-            })}
-          </p>
+          <div className="content-caption text-default-secondary">
+            <TruncatedText text={listedText(formatCount)} full={listedText(exactCount)} lines={3} className="w-fit max-w-full" />
+          </div>
         )}
       </div>
     );

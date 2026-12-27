@@ -3,7 +3,7 @@
 // five number tiles, the signals per day by lens, the busiest sources and trigger paths; the first-run state unchanged.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -53,6 +53,7 @@ const fedPath = (id: string, count: number): CtemSignalPath =>
   }) as CtemSignalPath;
 
 let findingRows: (day: string) => unknown[] = () => [];
+let signalsToday = 5;
 let sourceCounts: { total: number; rows: unknown[] } = { total: 5, rows: [{ source: "github", count: 5 }] };
 
 function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations: unknown[] = []) {
@@ -63,7 +64,7 @@ function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations
     if (url.startsWith("/ctem-signals/added-sources?")) return { total: sources.length, offset: 0, limit: 200, sources };
     if (url === "/ctem-signals/paths") return { paths };
     if (url === "/exposure-findings/destinations") return { destinations };
-    if (url.includes("group_by=recorded_day")) return { total: 5, group_by: ["recorded_day", "lens"], rows: [{ recorded_day: day, lens: "inside", count: 5 }] };
+    if (url.includes("group_by=recorded_day")) return { total: signalsToday, group_by: ["recorded_day", "lens"], rows: [{ recorded_day: day, lens: "inside", count: signalsToday }] };
     if (url.includes("group_by=source")) return { ...sourceCounts, group_by: ["source"] };
     if (url.startsWith("/exposure-findings/by-day")) return { rows: findingRows(day) };
     return {};
@@ -83,6 +84,7 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     get.mockReset();
     auth.isAdmin = true;
     findingRows = () => [];
+    signalsToday = 5;
     sourceCounts = { total: 5, rows: [{ source: "github", count: 5 }] };
   });
 
@@ -114,6 +116,18 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(context.getAttribute("title")).toContain("2,345 first seen");
     // A figure drawn whole names nothing more.
     expect(screen.getByTestId("ctem-number-tile-overview-signals-value").getAttribute("title")).toBeNull();
+  });
+
+  it("writes the total under the chart title on the scale of the tile, for signals and for findings (#6876 UX r3 B1)", async () => {
+    signalsToday = 133326;
+    findingRows = (day) => [{ day, kind: "vulnerability", provider: "github", count: 2345, closed: 3 }];
+    serve([source("github", "gh-1", { findings_30d: 4 })], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const signals = await screen.findByText("133K signals recorded");
+    expect(signals.dataset.fullText).toBe("133,326 signals recorded");
+    fireEvent.click(within(screen.getByTestId("ctem-signals-overview-chart-measure")).getByRole("radio", { name: "Findings" }));
+    const findings = await screen.findByText("2.3K new findings");
+    expect(findings.dataset.fullText).toBe("2,345 new findings");
   });
 
   it("keeps the first-run state with no source added", async () => {
