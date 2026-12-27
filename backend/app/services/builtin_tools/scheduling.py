@@ -34,6 +34,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -353,6 +354,7 @@ def build_scheduling_tools(
     definitions = [
         ToolDefinition(
             name=SCHEDULE_TOOL,
+            effects=Effects.ADDS,
             description=(
                 "Schedule a ONE-OFF action this agent runs by itself at a given time, "
                 "as the person asking (no assignment needed; recurring work is an "
@@ -396,6 +398,7 @@ def build_scheduling_tools(
         ),
         ToolDefinition(
             name=LIST_TOOL,
+            effects=Effects.READ,
             description=(
                 "List the one-off actions this agent scheduled for the person asking, with their state and time."
             ),
@@ -416,6 +419,7 @@ def build_scheduling_tools(
         ),
         ToolDefinition(
             name=CANCEL_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Cancel a scheduled one-off action before it runs: nothing runs and no "
                 "run is created. Also one an agent you hand work to scheduled, or a "
@@ -432,6 +436,7 @@ def build_scheduling_tools(
         ),
         ToolDefinition(
             name=RESCHEDULE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Move a scheduled one-off action that has not run (waiting, blocked "
                 "or missed) to a new time, and/or change its notify or "

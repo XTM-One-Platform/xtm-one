@@ -44,6 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tools.base import CallableToolExecutor, ToolCall, ToolDefinition
+from app.tools.effects import Effects
 
 SUITE_TOOLS = ("list_workspaces", "create_workspace")
 FILE_TOOL = "file_this_conversation"
@@ -53,6 +54,7 @@ FILING_TOOLS = frozenset({FILE_TOOL, MOVE_TOOL})
 
 _FILE_DEFINITION = ToolDefinition(
     name=FILE_TOOL,
+    effects=Effects.ASKS,
     description=(
         "File the conversation you are in into a workspace the person can change "
         "(by id or exact name). The next messages then work with that workspace's "

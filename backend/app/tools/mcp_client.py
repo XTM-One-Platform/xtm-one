@@ -82,6 +82,7 @@ from app.tools.base import (
     is_auth_or_permission_error,
     is_rate_limit_error,
 )
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1775,6 +1776,7 @@ def resource_read_tool_definition() -> ToolDefinition:
     """The definition of :data:`READ_RESOURCE_TOOL_NAME`, offered with a run's MCP tools."""
     return ToolDefinition(
         name=READ_RESOURCE_TOOL_NAME,
+        effects=Effects.READ,
         description=(
             "Bring the file behind a '[Resource link: ...]' line of an MCP tool result into "
             "the conversation: reads it from the MCP server that linked it (MCP resources/read, "

@@ -57,10 +57,26 @@ def test_every_tool_keeps_its_class() -> None:
     assert not changed, "The class of these tools changed:\n" + "\n".join(changed)
 
 
+#: The definitions of tools the platform does not define: nothing it could declare, so each is read
+#: from its name. A tool of the platform never goes here.
+SOMEBODY_ELSES = [
+    "a2a/client/tool.py: name",
+    "a2a/client/tool.py: tool_name_for(integration, target, taken=taken)",
+    "api/v1/llm_proxy.py: func.get('name', '')",
+    "integrations/providers/openapi.py: name",
+    "services/builtin_tools/loaders.py: ct.name",
+    "services/evaluation/training/trajectories.py: str(item['name'])",
+    "services/flow_runner.py: tool.name",
+    "services/integration_tools.py: tool_name",
+    "services/integration_tools.py: tool_name",
+]
+
+
 def test_every_tool_of_the_platform_declares_its_effects() -> None:
     """A tool left out would be read from its name: declare ``effects`` beside its name (``app/tools/effects.py``)."""
     undeclared = sorted(name for name, tool in census.known_tools().items() if tool.definition.effects is None)
     assert not undeclared
+    assert census.undeclared_definitions() == SOMEBODY_ELSES
 
 
 @pytest.mark.parametrize("name", ["frobnicate", "poll_job", "", "cases"])
