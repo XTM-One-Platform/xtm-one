@@ -2939,8 +2939,8 @@ is an organization lesson that applies to the later cases it covers.
 CTEM_TICKET_PATH_RULE = (
     "\n- One ticket path: CTEM tickets are opened, synced, moved to another team (move_to) and adopted "
     "from a ticket written elsewhere (adopt_url) only through sync_ctem_case_ticket, so every ticket "
-    "carries the xtm-ctem and correlation labels, the same Why / Evidence / Steps / Done when body and "
-    "the case link, and the case status and re-test follow it. Never write a CTEM ticket with a "
+    "carries the xtm-ctem label, the same Why / Evidence / Steps / Done when body with its XTM One "
+    "reference and the case link, and the case status and re-test follow it. Never write a CTEM ticket with a "
     "tracker's own issue or comment tool (GitHub, Jira, ServiceNow). When the sync cannot do what the "
     "person asked, say so on the case with the sync's answer and record it as a platform gap, instead "
     "of writing the ticket by hand."

@@ -3,7 +3,8 @@
 
 The ticketing sync writes the title, the fields and the description only of a ticket it created. The
 sync record says which one it is (``origin``: :data:`CREATED` or :data:`LINKED`). A record without it
-proves nothing: the ticket itself is read (:func:`proves_created`), and without proof it is a person's.
+proves nothing: the ticket itself is read (:func:`proves_created`), and without proof it is a person's. Since #6871
+every new record says it, from what the sync did and never from a mark on the ticket: a person can type both marks.
 
 A description the sync did create is replaced only when nobody's words would be lost
 (:func:`keep_reason`): it is still what the sync last wrote (``body_digest``), or, on a record older
@@ -34,7 +35,9 @@ CREATED = "created"
 #: ``sync.origin`` of a ticket written elsewhere and linked to the case (relink, adopt, recorded by hand).
 LINKED = "linked"
 
-#: What every correlation label starts with, whatever the case or the target.
+#: The one label of every ticket the sync follows (#6871), on a system that takes labels.
+TICKET_LABEL = "xtm-ctem"
+#: What every reference starts with, whatever the case or the target. Before #6871 it was also a label of the ticket.
 CORRELATION_LABEL_PREFIX = "xtm-ctem-"
 
 #: Why a description was left as it is, in the words the ticket comment and the answer carry.
@@ -55,6 +58,16 @@ OUTDATED_NO_ASSETS = "no_assets"
 
 #: The line every body the sync wrote ends with, in the current format and in the one before #5688.
 _SIGNATURE = re.compile(r"^\W*(?:XTM One reference|Correlation):\s*`?" + CORRELATION_LABEL_PREFIX + r"\w", re.I | re.M)
+
+#: #6871: a whole reference, on the line the sync writes it. One is the start of another (a team's ends with its key).
+_REFERENCE = re.compile(
+    r"^\W*(?:XTM One reference|Correlation):[\s`*_]*(" + CORRELATION_LABEL_PREFIX + r"[\w-]*\w)", re.I | re.M
+)
+#: The part of a reference that names the case.
+_CASE_REFERENCE = re.compile(CORRELATION_LABEL_PREFIX + r"[0-9a-f]{16}(?![0-9a-f])")
+#: The heading of the section of one case in a shared description, and the case its link names.
+_SECTION = re.compile(r"^\W*Case: .*$", re.M)
+_CASE_LINK = re.compile(r"/ctem/cases/([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-", re.I)
 
 
 @dataclass(frozen=True)
@@ -85,8 +98,34 @@ def shared_origin(tickets: Iterable[Mapping[str, Any]]) -> str:
     return LINKED if found == {LINKED} else ""
 
 
+def references_in(text: str) -> set[str]:
+    """The references a description names (#6871, pure).
+
+    A shared description has one section per case and ends with the reference of the ticket. Every case is found from
+    it, under the reference of the ticket's own behaviour: a section names its case without the team, and one left out
+    for want of room keeps its heading alone, whose link names the case.
+    """
+    found = [reference.lower() for reference in _REFERENCE.findall(text or "")]
+    if not found:
+        return set()
+    sections = _SECTION.findall(text)
+    own = _CASE_REFERENCE.match(found[-1])
+    if not sections or own is None:
+        return set(found)
+    team = found[-1][own.end() :]
+    cases = [m.group(0) for m in map(_CASE_REFERENCE.match, found) if m]
+    cases += [
+        CORRELATION_LABEL_PREFIX + "".join(m.groups()).lower()
+        for m in map(_CASE_LINK.search, sections)
+        if m is not None
+    ]
+    return {case + team for case in cases}
+
+
 def proves_created(body: RemoteBody) -> bool:
     """Whether the ticket itself proves the sync opened it: its signature line and its stamp, both.
+
+    #6871: asked only of a record written before the origin was, and of a system whose stamp people do not write.
 
     The signature alone is not enough: a rewrite before #6448 may have put it on a person's ticket. The
     stamp alone is not either: an adoption labels a person's ticket.

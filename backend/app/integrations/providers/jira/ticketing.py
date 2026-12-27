@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from app.services import ctem_ticket_ownership as ownership
@@ -24,6 +25,7 @@ from app.services.ctem_ticket_contract import (
     TicketingAdapter,
     TicketingError,
     TicketingProvider,
+    is_refusal,
     map_status,
     sync_maps,
     unsent_priority_reason,
@@ -47,6 +49,8 @@ CREATE_PERMISSION_CODE = "grant_jira_create_permission"
 TARGET_FIX_CODES = frozenset({"fix_ticketing_project", CREATE_PERMISSION_CODE})
 #: #6608: the most pages of an issue's history read; a longer one proves nothing.
 MAX_HISTORY_PAGES = 10
+#: #6871: the most pages of 100 issues one search reads. A longer list fails the search, it is never cut.
+MAX_SEARCH_PAGES = 100
 _ISSUE_KEY = re.compile(r"(?:^|/browse/|selectedIssue=)([A-Z][A-Z0-9_]+-\d+)(?:$|[/?#&])")
 
 
@@ -59,19 +63,22 @@ def jira_failure(status: int | None, message: str) -> TicketingError:
     other answer keep ``reconnect_jira``.
     """
     text = message or "Jira did not answer"
+    refused = is_refusal(status)
     if status == 404 or (status == 400 and "project" in text.lower()):
         return TicketingError(
             text,
             fix="fix the ticketing project in Settings: it does not exist or cannot be read",
             fix_code="fix_ticketing_project",
+            refused=refused,
         )
     if status == 403:
         return TicketingError(
             text,
             fix="grant the Jira integration's account the permission to create issues in the ticketing project",
             fix_code=CREATE_PERMISSION_CODE,
+            refused=refused,
         )
-    return TicketingError(text, fix="reconnect the Jira integration", fix_code="reconnect_jira")
+    return TicketingError(text, fix="reconnect the Jira integration", fix_code="reconnect_jira", refused=refused)
 
 
 def issue_status(
@@ -210,6 +217,7 @@ class JiraAdapter:
                     fix=f"fix the Jira field {names} in the ticketing sync settings",
                     fix_code="fix_ticketing_field",
                     fields=sorted(fields),
+                    refused=True,
                 )
             message = err or f"Jira did not answer to {action}"
             if "project" in refused:
@@ -414,13 +422,48 @@ class JiraAdapter:
             external_status=f"{name} ({resolution})" if resolution and category == "done" else name,
             priority=str((fields.get("priority") or {}).get("name") or ""),
             title=str(fields.get("summary") or ""),
+            created_at=str(fields.get("created") or ""),
         )
 
-    async def find(self, correlation: str) -> RemoteTicket | None:
-        body = {"jql": f'labels = "{correlation}"', "fields": ["status", "priority", "resolution"], "maxResults": 1}
-        data = await self._call("post", "search/jql", "find the CTEM ticket", json=body)
-        issues = data.get("issues") or []
-        return self._remote(issues[0]) if issues else None
+    async def _search(self, clauses: Sequence[str]) -> list[dict[str, Any]]:
+        """Every issue the JQL *clauses* match together, with its description, read whole (#6871)."""
+        body: dict[str, Any] = {
+            "jql": f"{' AND '.join(clauses)} ORDER BY created ASC",
+            "fields": ["status", "priority", "resolution", "created", "description"],
+            "maxResults": 100,
+        }
+        found: list[dict[str, Any]] = []
+        for _page in range(MAX_SEARCH_PAGES):
+            data = await self._call("post", "search/jql", "find the CTEM ticket", json=body)
+            found += data.get("issues") or []
+            token = data.get("nextPageToken")
+            if not token:
+                return found
+            body = {**body, "nextPageToken": token}
+        raise TicketingError(
+            f"more than {MAX_SEARCH_PAGES * 100} Jira issues match {' AND '.join(clauses)}",
+            fix="send the tickets to another Jira project",
+            fix_code="fix_ticketing_project",
+        )
+
+    async def find_all(self, references: Sequence[str], *, since: datetime | None = None) -> list[RemoteTicket]:
+        """#6871: the issues of the project with the sync's label whose description names a reference, and those a
+        former label names, in any project as before."""
+        from app.integrations.providers.jira._common import adf_to_marked_text
+
+        # Jira reads the day in the time zone of the account: the caller leaves a day of margin in *since*.
+        after = [f'created >= "{since.astimezone(UTC):%Y-%m-%d}"'] if since is not None else []
+        project = [f'project = "{self.project}"'] if self.project else []
+        wanted = {reference.lower() for reference in references}
+        found = {
+            str(issue.get("key")): replace(self._remote(issue), referenced=True)
+            for issue in await self._search([*project, f'labels = "{ownership.TICKET_LABEL}"', *after])
+            if wanted & ownership.references_in(adf_to_marked_text((issue.get("fields") or {}).get("description")))
+        }
+        former = ", ".join(f'"{reference}"' for reference in references)
+        for issue in await self._search([f"labels in ({former})", *after]):
+            found.setdefault(str(issue.get("key")), self._remote(issue))
+        return list(found.values())
 
     async def create(self, draft: TicketDraft) -> RemoteTicket:
         from app.integrations.providers.jira._common import markdown_to_adf
@@ -430,7 +473,7 @@ class JiraAdapter:
             "summary": draft.title,
             "issuetype": {"name": draft.record_type or "Task"},
             "description": markdown_to_adf(draft.description),
-            "labels": [*draft.labels, draft.correlation],
+            "labels": list(draft.labels),
         }
         priority = await self.resolve_priority(draft)
         if priority:
@@ -647,7 +690,7 @@ class JiraAdapter:
         await self._issue_call(key, "put", f"issue/{key}", f"rename {key}", json={"fields": {"summary": title}})
 
     async def read_body(self, key: str) -> ownership.RemoteBody:
-        """#6448: the description as it is now, its marks kept, and whether the issue carries a correlation label."""
+        """#6448: the description as it is now, its marks kept, and whether it carries a label written before #6871."""
         from app.integrations.providers.jira._common import adf_to_marked_text
 
         issue = await self._issue_call(
@@ -723,14 +766,15 @@ class JiraAdapter:
             )
 
     async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
-        """#6692: take the labels *left* off the issue and give it *reference*, in one write; any other label stays."""
+        """#6692: take the labels *left* off the issue in one write; any other label stays.
+
+        *reference* is on no label (#6871): the description names it.
+        """
         issue = await self._issue_call(
             key, "get", f"issue/{key}", f"read the labels of {key}", params={"fields": "labels"}
         )
         labels = [str(label) for label in (issue.get("fields") or {}).get("labels") or []]
         moves = [{"remove": label} for label in dict.fromkeys(left) if label in labels]
-        if reference and reference not in labels:
-            moves.append({"add": reference})
         if moves:
             await self._issue_call(key, "put", f"issue/{key}", f"label {key}", json={"update": {"labels": moves}})
 
