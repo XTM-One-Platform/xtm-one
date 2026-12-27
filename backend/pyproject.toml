@@ -123,7 +123,7 @@ dependencies = [
   # (Cairo/freetype) required. svglib+reportlab were avoided on purpose: their
   # renderPM PNG path pulls rlPyCairo -> pycairo -> system Cairo, which has no
   # Linux wheel and fails to build in CI with `Dependency "cairo" not found`.
-  "resvg-py==0.5.0",
+  "resvg-py==0.6.0",
 
   # Code interpreter (sandboxed Python execution in chat)
   "matplotlib==3.11.2",
