@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 #: The member source of a signal attached to a case.
 SIGNAL_SOURCE = "signal"
 #: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids, then
-#: what tells a source's own ids from the hosts of a finding (``ctem_finding_subject.subject_of``, #6672).
+#: what tells a source's own ids from the hosts of a finding (``ctem_finding_subject.subject_of``, #6672), then the
+#: record an inventory pass raised it on (``ctem_case_signal_devices.record_ref``, #6854).
 _EVIDENCE_KEYS: tuple[str, ...] = (
     "event",
     "state",
@@ -53,6 +54,9 @@ _EVIDENCE_KEYS: tuple[str, ...] = (
     "source_entry",
     "unresolved_source_ids",
     "device_id",
+    "record_id",
+    "source",
+    "external_id",
 )
 #: The product members that name no asset: an OpenCTI issue is a vulnerability of a software.
 _NAMES_NO_ASSET = frozenset({"opencti"})

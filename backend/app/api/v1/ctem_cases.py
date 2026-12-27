@@ -1113,8 +1113,9 @@ async def rescope_ctem_cases(
 
     Administrators, ``dry_run`` by default. A case whose every member no longer holds (a
     ``stale_asset`` record or host seen within ``stale_after_days``) resolves ``not_relevant``,
-    its gates and timers cancelled. Answers ``matched``, ``would_close`` / ``closed``,
-    ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
+    its gates and timers cancelled. One kept open by another member closes the members a fact of their
+    source ended (#6854). Answers ``matched``, ``would_close`` / ``closed``, ``would_close_members`` /
+    ``members_closed``, ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
     #4283: with ``stale_asset`` in the filter and no case named, ``caseless_signals`` answers the
     ``to_validate`` / ``watchlist`` signals withdrawn (``threshold_rescoped``) or kept, with its own
     ``next_cursor`` (sent back as ``signal_cursor``).
