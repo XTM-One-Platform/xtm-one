@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services import channel_notices
+from app.channels.profile import channel_profile
 from app.services.channel_notices import (
     BUDGET_REASONS,
     DEFAULT_LANGUAGE,
@@ -368,7 +369,11 @@ def test_a_channel_notice_has_no_english_copy_outside_the_catalog():
             for node in app_sources.walk(app_sources.tree(path))
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         ]
+        # A profile is the catalog of the notices its channel alone sends.
+        profile = channel_profile(path.stem) if path.parent.name == "profiles" else None
         for key, texts in owned.items():
+            if profile and key in profile.notices:
+                continue
             for fragment in _fragments(texts[DEFAULT_LANGUAGE]):
                 if any(fragment in literal for literal in literals):
                     copies.append(f"{app_sources.relative(path)}: {key}")
