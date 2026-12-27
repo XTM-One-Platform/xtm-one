@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalPathSettings } from "./SignalPathSettings";
-import { canExclude, connectTarget, connectedProviders, pathStatus, profilePassPaths, sourceState } from "./signal-sources";
+import { canExclude, connectTarget, connectedProviders, passSourceRunsOn, pathStatus, profilePassPaths, sourceState } from "./signal-sources";
 
 const state = vi.hoisted(() => ({
   admin: true,
@@ -567,6 +567,62 @@ describe("the sources side panel (#1445)", () => {
     } finally {
       state.hooksOf = {};
     }
+  });
+
+  it("says a source taken off the path is not used here, never that no integration is used (#6998)", () => {
+    open(codePath(GH({ bound: false, excluded: true, available: true })));
+    const config = configOf("github");
+    expect(config.getAttribute("data-state")).toBe("excluded");
+    expect(within(config).getByTestId("ctem-path-source-honest-state").textContent).toBe("Not used on this path: it records nothing here.");
+    // Its integrations keep their own switches on.
+    for (const use of within(config).getAllByTestId("ctem-path-source-integration-use")) expect(use.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps the line of every other state of a webhook source (#6998)", () => {
+    const one = { id: "i-gh-1", name: "GitHub Filigran", status: "connected", webhook_secret_set: true, last_delivery_at: "2026-11-28T09:00:00Z", used: true };
+    const line = (integration: typeof one) => {
+      const view = open(codePath(GH({ integrations: [integration] })));
+      const text = screen.getByTestId("ctem-path-source-honest-state").textContent;
+      view.unmount();
+      return text;
+    };
+    expect(line(one)).toBe("Each delivery from its integrations is recorded as it arrives.");
+    expect(line({ ...one, used: false })).toBe("Off: no integration is used on it.");
+    expect(line({ ...one, webhook_secret_set: false })).toBe("It records nothing until a signed webhook from one of its integrations reaches XTM One.");
+    // Not connected: the Integrations section says it, alone.
+    open(codePath(GH({ bound: false, integrations: [{ ...one, status: "disconnected" }] })));
+    expect(screen.queryByTestId("ctem-path-source-honest-state")).toBeNull();
+    expect(screen.getByTestId("ctem-path-source-not-connected")).toBeTruthy();
+  });
+
+  it("names the other paths that use the source, never the ones it could feed (#6998)", () => {
+    const pass = (over: Partial<NonNullable<CtemSignalPath["sources"]>[number]>) => ({ ...(EXPOSURE.sources ?? [])[0], ...over });
+    const note = (own: ReturnType<typeof pass>, stale: ReturnType<typeof pass>) => {
+      const path = { ...EXPOSURE, sources: [own] };
+      const paths = [path, { ...OTHERS[0], sources: [stale] }, { ...OTHERS[1], sources: [pass({ bound: false, excluded: true })] }];
+      const view = renderWithProviders(
+        <MemoryRouter>
+          <SignalPathSettings path={path} paths={paths} connected={connectedProviders(paths)} />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByTestId("ctem-path-source-configure"));
+      const text = screen.getByTestId("ctem-path-source-use-row").textContent;
+      view.unmount();
+      return text;
+    };
+    const off = pass({ bound: false, excluded: true });
+    expect(note(pass({}), pass({}))).toContain("Other paths using it: Stale or orphaned asset.");
+    expect(note(off, pass({}))).toContain("Other paths using it: Stale or orphaned asset.");
+    expect(note(pass({}), off)).toContain("No other path uses it.");
+    expect(note(off, off)).toContain("No other path uses it.");
+  });
+
+  it("names the integration of a pass a reader cannot open, from the path answer (#6998)", () => {
+    const hidden = { id: "i-hidden", name: "Shodan team", status: "connected", webhook_secret_set: false, last_delivery_at: null, used: true };
+    const surface = { attack_surface: { enabled: true, integration: "i-hidden", integrations: [], cadence_hours: 24, stale_after_days: 30 } } as never;
+    expect(passSourceRunsOn({ provider: "shodan", kind: "pass", integrations: [hidden] }, surface, [])).toEqual(["Shodan team"]);
+    expect(passSourceRunsOn({ provider: "opencrq", kind: "pass", integrations: [{ ...hidden, name: "OpenCRQ risk" }] }, {}, [])).toEqual(["OpenCRQ risk"]);
+    expect(passSourceRunsOn({ provider: "opencrq", kind: "pass", integrations: [{ ...hidden, id: "oauth_default" }] }, {}, [])).toEqual([]);
   });
 
   it("counts the integrations not connected one by one in the header (#3040)", () => {
