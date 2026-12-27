@@ -44,6 +44,21 @@ class InventorySource:
     url_is_the_asset: bool = False
     #: It answers the owners it was sent, so an unknown name of its own is never a suggestion to map (#5583).
     echoes_owners: bool = False
+    #: Field -> its place among the classes and sources whose value wins when records merge, 1 the most trusted
+    #: (``asset_identity.CLASS_RANKS`` holds the places of the classes). ``code_repository/status`` is that field
+    #: of one subcategory, ``*`` a field no order names. A field left out ranks it with any other source.
+    ranks: Mapping[str, int] = field(default_factory=dict)
+    #: Its assets reference the EDR record of the same machine, so one follows the record it names (#6627).
+    references_edr_records: bool = False
+    #: Section -> why XTM One does not write it there, empty when an outbound sync does.
+    pushes: Mapping[str, str] = field(default_factory=dict)
+    #: What its push reports beyond the rows: ``matches`` (each asset matched to one it already holds),
+    #: ``objects`` (the software, the installations and the findings sent as objects); empty for the rows alone.
+    push_report: str = ""
+    #: The key a profile saved before #5263 named its row by.
+    saved_id_field: str = ""
+    #: The host a bare ``owner/repo`` names. One source at most: a host is never guessed between two.
+    bare_repository_host: str = ""
 
 
 _SEARCH = ("search",)
@@ -61,6 +76,29 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         group_rank=1,
         module_route="/admin/assets/{id}",
         echoes_owners=True,
+        ranks={
+            "os_family": 3,
+            "os_version": 3,
+            "os_build": 3,
+            "software": 3,
+            "criticality": 3,
+            "internet_facing": 1,
+            "category": 2,
+            "subcategory": 2,
+            "asset_owner": 2,
+            "code_repository/internet_facing": 3,
+            "code_repository/status": 3,
+            "*": 2,
+        },
+        references_edr_records=True,
+        pushes={
+            # #1501: the AI target assets only; its endpoints are owned by its agents.
+            "assets": "",
+            # #1982 S1: the groups XTM One owns, members linked to its assets; its own groups are never touched.
+            "asset_groups": "",
+            "software": "OpenAEV software inventory is read from its agents.",
+            "findings": "",
+        },
     ),
     InventorySource(
         key="opencti",
@@ -83,6 +121,22 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
             "pirs": ("pir_ids",),
         },
         module_route="/dashboard/id/{id}",
+        ranks={
+            "criticality": 4,
+            "category": 4,
+            "subcategory": 4,
+            "asset_owner": 4,
+            "code_repository/status": 5,
+            "*": 4,
+        },
+        pushes={
+            "pirs": "Planned: OpenCTI PIR writes are not wired for syncs yet.",
+            # #1982 S3: the assets XTM One owns as Systems, their software as Software and the installation as
+            # ``uses``; only what the sync created is touched, the Systems of its connectors never are.
+            "assets": "",
+            "findings": "",
+        },
+        push_report="objects",
     ),
     InventorySource(
         # #4193: its supporting assets, so its criticality reaches the merged asset.
@@ -98,6 +152,27 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         tenant_key="opencrq_tenant",
         url_is_the_asset=True,
         echoes_owners=True,
+        ranks={
+            "criticality": 1,
+            "internet_facing": 2,
+            "category": 3,
+            "subcategory": 3,
+            "asset_owner": 3,
+            "code_repository/internet_facing": 4,
+            "code_repository/status": 4,
+            "*": 3,
+        },
+        pushes={
+            # #5263: inbound reads its PRIMARY assets, outbound writes the ones XTM One holds; its own are never
+            # touched.
+            "primary_assets": "",
+            # #4230: written as supporting assets through its identity matcher (opencrq#669), so an asset it
+            # already knows is never duplicated; the inbound side is #4193.
+            "assets": "",
+            "findings": "",
+        },
+        push_report="matches",
+        saved_id_field="opencrq_asset_id",
     ),
     InventorySource(
         # #1251: devices, systems and software with versions; its groups are the Entra device groups (#1556).
@@ -158,6 +233,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         sections={"assets": ("organizations", "include_archived", "include_forks", "skip_dependencies")},
         categories=("source_code",),
         writes_software=True,
+        bare_repository_host="github.com",
     ),
     InventorySource(
         key="gitlab",
@@ -301,11 +377,22 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
 )
 
 BY_KEY: dict[str, InventorySource] = {source.key: source for source in INVENTORY_SOURCES}
+#: The sources that are a module registered with this instance: a record opens under the address registered.
+MODULE_SOURCES: tuple[str, ...] = tuple(source.key for source in INVENTORY_SOURCES if source.module_route)
+#: The host a bare ``owner/repo`` path names.
+BARE_REPOSITORY_HOST: str = next(
+    source.bare_repository_host for source in INVENTORY_SOURCES if source.bare_repository_host
+)
 
 
 def inventory_source(key: str) -> InventorySource | None:
     """The source of *key*, or ``None`` for a hand source, an agent's or an unknown one."""
     return BY_KEY.get((key or "").strip().lower())
+
+
+def sources_of_class(*classes: str) -> frozenset[str]:
+    """The keys of the sources registered under one of *classes*."""
+    return frozenset(source.key for source in INVENTORY_SOURCES if source.source_class in classes)
 
 
 def sources_of(section: str) -> tuple[str, ...]:
