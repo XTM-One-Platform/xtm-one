@@ -183,6 +183,11 @@ export function noDeliveryYet(source: CtemSignalPathSource): boolean {
   return !connectedIntegrations(source).some((i) => i.used && i.last_delivery_at);
 }
 
+/** Whether a webhook of an integration used on this source leaves out an event it reads, whatever else it delivers (#6860). */
+export function webhookIncomplete(source: CtemSignalPathSource): boolean {
+  return isWebhookListener(source) && connectedIntegrations(source).some((i) => i.used && !!i.incomplete_webhooks?.length);
+}
+
 export function sourceState(source: CtemSignalPathSource, connected: ReadonlySet<string>): SourceState {
   // A source XTM One provisions in error on one of its integrations reads Error, as its platform line does (#2442 UX r1 B1).
   if ((source.error_count ?? 0) > 0) return "error";

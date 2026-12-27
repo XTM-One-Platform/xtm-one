@@ -64,7 +64,10 @@ each other open one to its facts. Null, the usual case: one issue only.
 
 The findings an older build overwrote come back at the next whole read of their
 source; for a source that only delivers, `exposure_finding_issue_repair` rebuilds
-them once from the signals still kept.
+them once from the signals still kept. It reads which sources deliver once, then
+their signals alone, by id: never a question asked per signal, which read every
+finding of a source read whole each time. A run cut midway goes on from the last
+signal it read.
 
 ## Close and cut reads
 
@@ -72,6 +75,15 @@ them once from the signals still kept.
 marks a finding fixed. Only an asset a sync read covered whole has its
 no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
 closes nothing.
+
+A source read as several lists closes list by list (#6860). GitHub's open
+Dependabot, code scanning and secret scanning alerts
+(`inventory/connectors/code.GITHUB_ALERT_LISTS`) each fail, are reported and
+close alone: `covers` tells `record` which issue ids the read speaks of
+(`alert_scope`), and an issue of a list not read whole stays open behind its
+row (`exposure_finding_issues.keep_uncovered`). A 404 on the secret scanning
+list is "not read", never "no secret". That list is asked with
+`hide_secret=true` and only `SECRET_ALERT_FIELDS` of an alert are kept.
 
 ### A source that drops a silent device's findings (#6632)
 

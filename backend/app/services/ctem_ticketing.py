@@ -1717,6 +1717,7 @@ def _record_failed_creation(
     target: str = "",
     pinned: bool = False,
     replaces: str = "",
+    stands: Sequence[str] = (),
 ) -> None:
     """Keep a creation refused after the Mobilize decision on the case, as a pending entry (#2888).
 
@@ -1754,6 +1755,7 @@ def _record_failed_creation(
             **_target_extra(target),
             **({"pinned": True} if pinned else {}),
             **({"replaces": replaces} if replaces else {}),
+            **({"stands_for": list(stands)} if stands else {}),
         ),
     }
     kept = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
@@ -1822,6 +1824,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: says them (:func:`follow_description`), ``policy_waived`` a ticket a person opened with every asset of the case.
 #: ``parts_written`` are the digests of the parts of the description that follow the case, as the sync last wrote
 #: them; ``fields_written`` the value it last wrote on each field, ``fields_asked`` what the case asked of them then.
+#: #6983: ``stands_for`` are the behaviours whose devices the ticket carries, its own first (:func:`stands_for`).
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1844,6 +1847,7 @@ _ORIGIN_KEYS = (
 _PIN_KEYS = (
     "pinned",
     "moved_from",
+    "stands_for",
     "shared_signature",
     "undelivered_steps",
     "undelivered_proposed",
@@ -2211,7 +2215,14 @@ def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **ex
 
 
 #: Why a relink or a recreate changed nothing (#3174), a stable code the case page words in the reader's language.
-RELINK_REFUSALS = ("key_unreadable", "already_linked", "no_ticket_to_replace", "case_not_open", "not_connected")
+RELINK_REFUSALS = (
+    "key_unreadable",
+    "already_linked",
+    "no_ticket_to_replace",
+    "case_not_open",
+    "not_connected",
+    "assets_unread",
+)
 #: The relink actions that changed the case (``pending``: the new ticket's creation failed and is retried).
 RELINK_DONE = ("relinked", "created", "pending")
 #: Why a detach changed nothing (#4935).
@@ -2261,6 +2272,7 @@ async def ensure_ticket(
     shown_priority: str = "",
     pinned: bool = False,
     replaces: str = "",
+    stands: Sequence[str] = (),
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
@@ -2283,10 +2295,13 @@ async def ensure_ticket(
     *pinned* (#6692): the ticket takes the place of one a person gave to its behaviour (#5541), so routing never
     moves it either; a pending creation keeps it for its retry. *replaces* is the key of the ticket whose place it
     takes: a pending creation keeps it, so the retry stays with the same behaviour (:func:`pinned_targets`).
+    *stands* (#6983) are the behaviours the ticket it replaces stood for, kept the same way (:func:`stands_for`).
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
-    pinned = pinned or bool(((pending_creation(case, target) or {}).get("sync") or {}).get("pinned"))
+    waiting = (pending_creation(case, target) or {}).get("sync") or {}
+    pinned = pinned or bool(waiting.get("pinned"))
+    stands = list(dict.fromkeys([target or PROFILE_TICKET_TARGET, *(stands or waiting.get("stands_for") or ())]))
     if target:
         if managed_ticket(case, target) is not None:
             outcome.notes.append("already linked")
@@ -2345,6 +2360,7 @@ async def ensure_ticket(
             target=target,
             pinned=pinned,
             replaces=replaces,
+            stands=stands,
         )
         return outcome
     _drop_pending_creation(case, target)
@@ -2385,6 +2401,7 @@ async def ensure_ticket(
             **known,
             **_target_extra(target),
             **({"pinned": True} if pinned else {}),
+            stands_for=stands,
         ),
     )
     if outcome.created and attachment:
@@ -2649,7 +2666,7 @@ async def push_case_state(
                     priority=linked.priority,
                     **_target_extra(ticket_target(ticket)),
                     # #6448: the new ticket is the sync's own, whoever wrote the one it follows.
-                    **{k: v for k, v in _pin_extra(ticket).items() if k in ("pinned", "moved_from")},
+                    **{k: v for k, v in _pin_extra(ticket).items() if k in ("pinned", "moved_from", "stands_for")},
                     origin=ownership.CREATED,
                     body_format=BODY_FORMAT,
                     **await _written_body(adapter, linked.key),
@@ -4055,27 +4072,31 @@ async def _keep_current(
     now: datetime,
     base_url: str = "",
     target: str = "",
-    asset_lines: Sequence[str] = (),
+    asset_lines: Sequence[str] | None = (),
     read_after: datetime | None = None,
     budget: DescriptionBudget | None = None,
 ) -> None:
-    """The last steps of one sync whose read went well: the description, the fields (#6865), then the title (#6695)."""
+    """The last steps of one sync whose read went well: the description, the fields (#6865), then the title (#6695).
+
+    *asset_lines* ``None`` (#6983): nobody can say which assets the ticket carries, its description stays.
+    """
     ticket = managed_ticket(case, target)
     others = await linked_cases(db, case, ticket) if ticket is not None and _is_followed(case, ticket) else None
-    error, notes = await follow_description(
-        db,
-        case,
-        adapter,
-        sync,
-        now=now,
-        base_url=base_url,
-        target=target,
-        asset_lines=asset_lines,
-        others=others,
-        budget=budget,
-    )
-    outcome.error = outcome.error or error
-    outcome.notes += notes
+    if asset_lines is not None:
+        error, notes = await follow_description(
+            db,
+            case,
+            adapter,
+            sync,
+            now=now,
+            base_url=base_url,
+            target=target,
+            asset_lines=asset_lines,
+            others=others,
+            budget=budget,
+        )
+        outcome.error = outcome.error or error
+        outcome.notes += notes
     error, notes = await follow_fields(db, case, adapter, sync, now=now, target=target, others=others, budget=budget)
     outcome.error = outcome.error or error
     outcome.notes += notes
@@ -4647,18 +4668,22 @@ async def sync_case(
 
 async def _assets_of_target(
     db: AsyncSession, case: CtemCase, behaviors: Any, target: str, *, base_url: str
-) -> tuple[list[str], str]:
+) -> tuple[list[str], str, list[str]]:
     """The asset lines and attachment of a new ticket of *target* (#6692): the assets routed to it, or all of them
-    when a person chose that behaviour for the case (:func:`pinned_targets`) or routing gives it none."""
+    when a person chose that behaviour for the case (:func:`pinned_targets`) or routing gives it none; then the
+    behaviours the ticket it replaces stands for (#6983). Nothing is written on the case.
+    Raises ``AssetsUnreadError`` (#6983) when the devices of the case cannot be read."""
     from app.services import ctem_ticketing_targets as tt
 
     facts = list(await tt.case_asset_facts(db, case))
     assets = facts
+    held = _standing(case)
     if not pinned_targets(case, behaviors):
         routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
-        assets = next((part.assets for part in routed if part.target.id == target), facts) or facts
-    lines, attachment = tt.assets_block(assets, base_url=base_url)
-    return list(lines), attachment
+        held |= await _former_shares(db, case, behaviors, routed)
+        assets = tt.carried(routed, held).get(target) or facts
+    lines, attachment = tt.assets_block(tt.listed(assets) or assets, base_url=base_url)
+    return list(lines), attachment, held.get(target, [])
 
 
 async def relink_ticket(
@@ -4810,13 +4835,19 @@ async def relink_ticket(
         return SyncOutcome(
             notes=["the case is not open: link an existing ticket instead of creating one"], code="case_not_open"
         )
+    asset_lines: list[str] = []
+    attachment = ""
+    stands: list[str] = []
+    if target and behaviors is not None:
+        from app.services.ctem_ticketing_targets import AssetsUnreadError
+
+        try:
+            asset_lines, attachment, stands = await _assets_of_target(db, case, behaviors, target, base_url=base_url)
+        except AssetsUnreadError:
+            return SyncOutcome(notes=[f"{ASSETS_UNREAD}: the case keeps its ticket, try again"], code="assets_unread")
     refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
     if refused:
         return SyncOutcome(notes=[refused["reason"]], refused=refused)
-    asset_lines: list[str] = []
-    attachment = ""
-    if target and behaviors is not None:
-        asset_lines, attachment = await _assets_of_target(db, case, behaviors, target, base_url=base_url)
     pinned = bool((current.get("sync") or {}).get("pinned"))
     # #6692: a ticket other open cases follow is left to them, off this case for good, before the new one is opened:
     # its label no longer leads back to it, and a creation that fails is retried as a new ticket.
@@ -4846,6 +4877,7 @@ async def relink_ticket(
         attachment=attachment,
         pinned=pinned,
         replaces=str(current.get("key") or ""),
+        stands=stands,
     )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
@@ -5150,6 +5182,8 @@ async def sync_one(
 
 #: #5153: a ticket is moved to another target at most once in this window (damping of an owner that flips).
 MOVE_DAMPING = timedelta(hours=24)
+#: #6983: the note of a sync that could not read the devices of its case.
+ASSETS_UNREAD = "the devices of the case could not be read"
 #: #5153: the reason a ticket closed because the case's assets now route to another target.
 MOVED_REASON = "moved"
 
@@ -5261,6 +5295,113 @@ def parse_ticket_repository(key: str) -> str:
     return _keyed_repository(key)[1]
 
 
+def stands_for(ticket: Mapping[str, Any]) -> list[str]:
+    """The behaviours whose devices *ticket* carries (pure, #6983): its own, then the ones a corrected reading of
+    the case's device names routed its devices to."""
+    return list(dict.fromkeys([ticket_target(ticket), *((ticket.get("sync") or {}).get("stands_for") or ())]))
+
+
+def _standing(case: CtemCase) -> dict[str, list[str]]:
+    """Per behaviour holding a managed ticket of *case*, the behaviours that ticket stands for."""
+    return {ticket_target(t): stands_for(t) for t in managed_tickets(case)}
+
+
+async def _former_shares(
+    db: AsyncSession, case: CtemCase, behaviors: Any, routed: Sequence[Any]
+) -> dict[str, list[str]]:
+    """Per ticket of *case* that does not record it, by its behaviour, the behaviours it stands for (#6983).
+
+    The devices of these tickets were matched by name alone: where the routing differs from the tickets the case
+    holds, what the names alone answer tells a reading that was corrected, which moves nothing, from an owner that
+    changed. Raises ``AssetsUnreadError`` when that cannot be read.
+    """
+    from app.services import ctem_ticketing_targets as tt
+
+    tickets = managed_tickets(case)
+    before = [t for t in tickets if not (t.get("sync") or {}).get("stands_for")]
+    if not before:
+        return {}
+    held = [ticket_target(t) for t in before]
+    known = {target for t in tickets if t not in before for target in stands_for(t)}
+    known |= {ticket_target(t) for t in case.tickets or [] if is_pending_creation(t)}
+    wanted = [part.target.id for part in routed]
+    if set(held) <= set(wanted) <= {*held, *known}:
+        return {target: [target] for target in held}
+    return tt.corrected_shares(wanted, held, known, await tt.targets_by_name(db, case, behaviors))
+
+
+def _held_repository(case: CtemCase, target: str) -> str:
+    """The repository the managed ticket of *target* is in, ``""`` when its key names none."""
+    return parse_ticket_repository(str((managed_ticket(case, target) or {}).get("key") or ""))
+
+
+async def _part_adapter(
+    db: AsyncSession, target: Any, repository: str, adapters: dict[tuple[str, str], TicketingAdapter | str] | None
+) -> TicketingAdapter | str:
+    """The adapter of *target* on *repository*, or why there is none, kept in *adapters* for the pass (#5456)."""
+    key = (target.id, repository)
+    if adapters is not None and key in adapters:
+        return adapters[key]
+    adapter = await adapter_for(db, target=target, repository=repository)
+    if adapters is not None:
+        adapters[key] = adapter
+    return adapter
+
+
+async def _follow_unread(
+    db: AsyncSession,
+    case: CtemCase,
+    behaviors: Any,
+    outcome: SyncOutcome,
+    *,
+    base_url: str,
+    events: case_loop.PendingEvents | None,
+    now: datetime,
+    adapters: dict[tuple[str, str], TicketingAdapter | str] | None,
+    read_after: datetime | None,
+    hand_steps: Sequence[str],
+    asked: bool,
+) -> SyncOutcome:
+    """The sync of a case whose devices cannot be read now (#6983): the status of each ticket it holds, no more.
+
+    Nobody can say which devices a ticket carries nor who owns them, so nothing is opened, moved or closed as moved,
+    and no description is written. Steps to hand over wait on the ticket for the next pass.
+    """
+    outcome.notes.append(f"{ASSETS_UNREAD}: no ticket was opened or moved, and the lists stay as they are")
+    if asked:
+        outcome.code = "assets_unread"
+    plan = clean_steps(hand_steps)
+    for ticket in managed_tickets(case):
+        target = behaviors.by_id(ticket_target(ticket))
+        if target is None or not target.configured:
+            continue
+        adapter = await _part_adapter(db, target, _held_repository(case, target.id), adapters)
+        if isinstance(adapter, str):
+            outcome.notes.append(f"{target.id}: {adapter}")
+            continue
+        if push_due(case, ticket):
+            step = await push_case_state(db, case, adapter, target.sync, base_url=base_url, now=now, target=target.id)
+            step.action = "pushed"
+        else:
+            step = await pull_ticket_status(
+                db, case, adapter, target.sync, now=now, target=target.id, read_after=read_after
+            )
+            step.action = "pulled"
+        current = managed_ticket(case, target.id)
+        if plan and current is not None and case.state in OPEN_STATES:
+            _stamp_sync(case, current, **_owed_record(plan))
+            step.steps = StepsDelivery("steps: not written yet, the devices of the case could not be read")
+            step.notes.append(step.steps.note)
+        if outcome.action == "none":
+            outcome.action = step.action
+        _merge_outcome(outcome, step, target.id)
+    if outcome.retest_requested:
+        _raise_retest(events, case, now, db=db)
+    ask_loop_after_detach(db, events, case, outcome, now)
+    _frame_if_moved(events, case, outcome, now)
+    return outcome
+
+
 async def sync_case_routed(
     db: AsyncSession,
     case: CtemCase,
@@ -5295,6 +5436,10 @@ async def sync_case_routed(
     ticket, at most once per :data:`MOVE_DAMPING`, and only once every target now taking
     the case holds its own ticket (the scheduled pass never creates one). *hand_steps* (#6448) go on each
     ticket the case already has, with the assets routed to it.
+
+    #6983: a ticket the case holds is followed whatever routing says now, and it stands for the behaviours whose
+    devices it carries (:func:`stands_for`), so a routing only our reading of the names corrected opens, moves and
+    closes nothing. When the devices cannot be read, :func:`_follow_unread` reads the statuses alone.
     """
     from app.services import ctem_ticketing_targets as tt
 
@@ -5317,30 +5462,55 @@ async def sync_case_routed(
             else "no ticket for this case"
         )
         return outcome
-    facts = await tt.case_asset_facts(db, case)
     pinned = pinned_targets(case, behaviors)
-    if pinned:
-        # #5541: a ticket a person moved or adopted stays with its team; routing never moves it back.
-        routed = [tt.Routed(target, "pinned", list(facts)) for target in pinned]
-    else:
-        routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
+    try:
+        facts = await tt.case_asset_facts(db, case)
+        if pinned:
+            # #5541: a ticket a person moved or adopted stays with its team; routing never moves it back.
+            routed = [tt.Routed(target, "pinned", list(facts)) for target in pinned]
+        else:
+            routed = tt.route(behaviors, facts, str(getattr(case, "owner_group_id", None) or ""))
+            # Recorded once, so an owner that changes later is told from a name read better today.
+            for target_id, stands in (await _former_shares(db, case, behaviors, routed)).items():
+                if (ticket := managed_ticket(case, target_id)) is not None:
+                    _stamp_sync(case, ticket, stands_for=stands)
+    except tt.AssetsUnreadError:
+        return await _follow_unread(
+            db,
+            case,
+            behaviors,
+            outcome,
+            base_url=base_url,
+            events=events,
+            now=now,
+            adapters=adapters,
+            read_after=read_after,
+            hand_steps=hand_steps,
+            asked=create,
+        )
+    held = _standing(case)
     if not routed:
         outcome.notes.append("no ticket behavior takes this case")
-        outcome.notes.extend(_untaken_notes(case))
-        return outcome
+        if not held:
+            outcome.notes.extend(_untaken_notes(case))
+            return outcome
+    wanted_targets = {p.target.id for p in routed}
+    covered = {target_id for stands in held.values() for target_id in stands}
+    parts = list(routed)
+    if not pinned:
+        # #6983: a ticket the case holds is followed whatever routing says now, with the assets it carries.
+        carried = tt.carried(routed, held)
+        parts = [tt.Routed(p.target, p.reason, carried[p.target.id]) if p.target.id in carried else p for p in routed]
+        for target_id, assets in carried.items():
+            kept = behaviors.by_id(target_id) if target_id not in wanted_targets else None
+            if kept is not None and kept.configured:
+                parts.append(tt.Routed(kept, "kept", assets))
     gated_once: dict[str, str] | None = None
     gate_read = False
     new_links: list[str] = []
-    for part in routed:
+    for part in parts:
         target = part.target
-        repository = tt.repository_of(part)
-        cache_key = (target.id, repository)
-        if adapters is not None and cache_key in adapters:
-            adapter = adapters[cache_key]
-        else:
-            adapter = await adapter_for(db, target=target, repository=repository)
-            if adapters is not None:
-                adapters[cache_key] = adapter
+        adapter = await _part_adapter(db, target, tt.repository_of(part) or _held_repository(case, target.id), adapters)
         if isinstance(adapter, str):
             outcome.notes.append(f"{target.id}: {adapter}")
             continue
@@ -5356,7 +5526,10 @@ async def sync_case_routed(
             if pending is not None and case.state not in OPEN_STATES:
                 _drop_pending_creation(case, target.id)
                 continue
-            lines, attachment = tt.assets_block(part.assets, base_url=base_url)
+            if pending is None and target.id in covered:
+                # #6983: a ticket of the case already carries these devices, no second one is opened.
+                continue
+            lines, attachment = tt.assets_block(tt.listed(part.assets) or part.assets, base_url=base_url)
             if pending is not None and not create:
                 if not retry_due(pending, now):
                     continue
@@ -5409,14 +5582,20 @@ async def sync_case_routed(
             if refreshed is not None:
                 new_links.append(str(refreshed.get("url") or refreshed.get("key") or ""))
         else:
-            lines = tt.assets_block(part.assets, base_url=base_url)[0]
+            # #6983: a ticket whose devices all recovered, or that carries none any more, keeps the list it has.
+            shown = tt.listed(part.assets)
+            said_lines = tt.assets_block(shown, base_url=base_url)[0] if shown or not facts else None
             pulled = False
             if push_due(case, ticket):
                 step = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now, target=target.id)
                 step.action = "pushed"
             else:
-                said = await _refresh_body(
-                    db, case, adapter, sync, base_url=base_url, now=now, target=target.id, asset_lines=lines
+                said = (
+                    await _refresh_body(
+                        db, case, adapter, sync, base_url=base_url, now=now, target=target.id, asset_lines=said_lines
+                    )
+                    if said_lines is not None
+                    else []
                 )
                 step = await pull_ticket_status(
                     db, case, adapter, sync, now=now, target=target.id, read_after=read_after
@@ -5424,18 +5603,20 @@ async def sync_case_routed(
                 step.action = "pulled"
                 step.notes[:0] = said
                 pulled = not step.error
-            await _hand_steps(
-                db,
-                case,
-                adapter,
-                sync,
-                step,
-                hand_steps,
-                base_url=base_url,
-                now=now,
-                target=target.id,
-                asset_lines=lines,
-            )
+            # The steps go on the tickets that carry the devices of the case, never on one left with none.
+            if part.assets or not facts:
+                await _hand_steps(
+                    db,
+                    case,
+                    adapter,
+                    sync,
+                    step,
+                    hand_steps,
+                    base_url=base_url,
+                    now=now,
+                    target=target.id,
+                    asset_lines=said_lines or tt.assets_block(part.assets, base_url=base_url)[0],
+                )
             if pulled:
                 await _keep_current(
                     db,
@@ -5446,21 +5627,22 @@ async def sync_case_routed(
                     now=now,
                     base_url=base_url,
                     target=target.id,
-                    asset_lines=lines,
+                    asset_lines=said_lines,
                     read_after=read_after,
                     budget=budget,
                 )
-            new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
+            if wanted_targets.intersection(stands_for(ticket)):
+                new_links.append(str(ticket.get("url") or ticket.get("key") or ""))
         if outcome.action == "none" or step.action == "created":
             outcome.action = step.action
         _merge_outcome(outcome, step, target.id)
-    wanted_targets = {p.target.id for p in routed}
-    # A ticket moves only once every target now taking the case holds its own ticket: the
-    # scheduled pass never creates one, so retiring the old ticket earlier would leave the
+    # A ticket moves only once every target now taking the case holds its own ticket, or one that stands for it
+    # (#6983): the scheduled pass never creates one, so retiring the old ticket earlier would leave the
     # case with no live ticket and nothing to follow.
-    uncovered = sorted(t for t in wanted_targets if managed_ticket(case, t) is None)
-    for ticket in managed_tickets(case):
-        if ticket_target(ticket) in wanted_targets or not move_due(ticket, now):
+    covered = {target_id for stands in _standing(case).values() for target_id in stands}
+    uncovered = sorted(wanted_targets - covered)
+    for ticket in managed_tickets(case) if wanted_targets else []:
+        if wanted_targets.intersection(stands_for(ticket)) or not move_due(ticket, now):
             continue
         if uncovered:
             outcome.notes.append(f"{ticket.get('key')} kept: no ticket yet on {', '.join(uncovered)}")
@@ -5487,7 +5669,14 @@ async def sync_case_routed(
 # --- Move and adopt (#5541): one path for every ticket a person asks for -----------
 
 #: Why a move or an adoption changed nothing (#5541), stable codes for the agents.
-MOVE_REFUSALS = ("unknown_target", "key_unreadable", "already_linked", "case_not_open", "not_connected")
+MOVE_REFUSALS = (
+    "unknown_target",
+    "key_unreadable",
+    "already_linked",
+    "case_not_open",
+    "not_connected",
+    "assets_unread",
+)
 
 
 def _untaken_notes(case: CtemCase) -> list[str]:
@@ -5616,7 +5805,10 @@ async def move_case_ticket(
         )
     if current is None and case.state not in OPEN_STATES:
         return SyncOutcome(notes=["the case is not open: adopt an existing ticket instead"], code="case_not_open")
-    facts = await tt.case_asset_facts(db, case)
+    try:
+        facts = await tt.case_asset_facts(db, case)
+    except tt.AssetsUnreadError:
+        return SyncOutcome(notes=[f"{ASSETS_UNREAD}: nothing moved, try again"], code="assets_unread")
     part = tt.Routed(target, "moved", list(facts))
     adapter = await adapter_for(db, target=target, repository=tt.repository_of(part))
     if isinstance(adapter, str):
@@ -5628,7 +5820,7 @@ async def move_case_ticket(
         )
         if refused:
             return SyncOutcome(notes=[refused["reason"]], refused=refused)
-        lines, attachment = tt.assets_block(part.assets, base_url=base_url)
+        lines, attachment = tt.assets_block(tt.listed(part.assets) or part.assets, base_url=base_url)
         outcome = await ensure_ticket(
             db,
             case,

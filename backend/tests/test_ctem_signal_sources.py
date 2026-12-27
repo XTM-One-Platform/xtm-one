@@ -151,6 +151,9 @@ def test_the_catalog_carries_sources_status_and_activity() -> None:
         "also_feeds": ["credential_leak"],
         # #2736: the integrations the source reads; none when the caller asked for none.
         "integrations": [],
+        # #6860: no webhook set event by event.
+        "webhook_events": [],
+        "provider_webhook_events": [],
     }
     assert rows["new_exposure"]["last_signal_at"] is None
 
