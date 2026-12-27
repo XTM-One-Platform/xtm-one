@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_accepted_presence as presence
 from app.services import ctem_case_loop as loop
+from app.services import ctem_case_unaffected_close as close
 from tests import test_ctem_accepted_presence_6862_postgres as inventory
 from tests import test_ctem_unaffected_close_hold_6661_postgres as base
 
@@ -116,6 +117,39 @@ async def test_both_versions_listed_keep_it(world: World) -> None:
     """F."""
     await _listed(world, LIBRARY, NEWER, evidence={**REPORTED, **RANGE}, **NO_FIX)
     assert not await world.sweep(0)
+
+
+async def test_another_version_left_is_read_after_the_acceptance(world: World) -> None:
+    """H: read before the acceptance, it says nothing of what was accepted."""
+    await world.read(-4, SHELL, NEWER)
+    await world.accept(evidence={**REPORTED, **RANGE})
+    assert not await world.sweep(0)
+
+
+async def test_a_version_on_the_fix_line_resolves_as_before(world: World) -> None:
+    """I."""
+    await _listed(world)
+    await world.read(-1, SHELL, ("Acme", "Widget Library", "5.3.39"))
+    assert await world.sweep(0)
+    # A second sweep changes nothing.
+    before = len(await world.events("state"))
+    assert await close.close_unaffected_patch_cases(world.session, now=inventory._at(1)) == 0
+    assert len(await world.events("state")) == before
+
+
+async def test_a_conclusive_check_still_ends_a_risk_told_in_text(world: World) -> None:
+    """A."""
+    evidence = {"software": ["Widget Library"], "note": "version 5.3.13.0"}
+    await _listed(world, NEWER, evidence=evidence, validation_plan=True, **NO_FIX)
+    case = await loop.locked_case(world.session, world.case.id)
+    assert case is not None
+    await loop.record_validation(
+        world.session, case, provider="openaev", kind="simulation", ref="run-1", result="passed",
+        conclusive=True, now=inventory.NOW,
+    )  # fmt: skip
+    await world.session.commit()
+    await world.session.refresh(world.case)
+    assert world.case.state == "resolved"
 
 
 async def test_every_version_the_signal_reports_was_listed(world: World) -> None:
