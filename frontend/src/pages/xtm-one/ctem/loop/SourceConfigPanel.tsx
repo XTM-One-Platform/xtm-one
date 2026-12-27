@@ -47,6 +47,7 @@ import {
   noDeliveryYet,
   passSourceIntegrationIds,
   passSourceRunsOn,
+  pathsUsing,
   profilePassField,
   sourceKey,
   sourceReturnPath,
@@ -306,6 +307,7 @@ function FeedChips({
 
 export function SourceConfig({
   path,
+  paths,
   source,
   connected,
   labels,
@@ -319,6 +321,8 @@ export function SourceConfig({
   onOpenPath,
 }: {
   path: CtemSignalPath;
+  /** Every trigger path: which of them use the source now (#6998). */
+  paths: readonly CtemSignalPath[];
   source: CtemSignalPathSource;
   connected: ReadonlySet<string>;
   labels: Record<string, string>;
@@ -373,6 +377,8 @@ export function SourceConfig({
       ),
     ).values(),
   ];
+  const using = pathsUsing(paths, key);
+  const others = feeds.filter((f) => f.path !== path.id && using.has(f.path)).map((f) => f.label);
   const platform = PLATFORM_NAME[source.provider] ?? source.provider;
   const showObjects = provisioned && state !== "not_connected" && own.some((s) => (s.objects ?? []).length > 0 || (s.fleet_objects ?? []).length > 0);
   const showPaths = feeds.length > 1 || canExclude(source);
@@ -408,17 +414,20 @@ export function SourceConfig({
       <div className="flex flex-col gap-0.5 pb-2.5 content-compact" data-testid="ctem-path-source-header">
         {/* The event is on the row already (#2822): a webhook listener's header says what it does now, in its state's words. */}
         {source.event && !webhookListener && <p>{t_i18n(source.event)}</p>}
-        {webhookListener && (
+        {/* With no integration connected, the section below says so: no second line (#6998). */}
+        {webhookListener && state !== "not_connected" && (
           <p className="text-default-secondary" data-testid="ctem-path-source-honest-state">
-            {state === "waiting"
-              ? t_i18n("It records nothing until a signed webhook from one of its integrations reaches XTM One.")
-              : state === "bound" && noDeliveryYet(source)
-                ? t_i18n("On, but no delivery has reached XTM One yet.")
-                : state === "bound" && webhookIncomplete(source)
-                ? t_i18n("On, but a webhook of its integrations does not send the event it reads.")
-                : state === "bound"
-                  ? t_i18n("Each delivery from its integrations is recorded as it arrives.")
-                  : t_i18n("Off: no integration is used on it.")}
+            {state === "excluded"
+              ? t_i18n("Not used on this path: it records nothing here.")
+              : state === "waiting"
+                ? t_i18n("It records nothing until a signed webhook from one of its integrations reaches XTM One.")
+                : state === "bound" && noDeliveryYet(source)
+                  ? t_i18n("On, but no delivery has reached XTM One yet.")
+                  : state === "bound" && webhookIncomplete(source)
+                    ? t_i18n("On, but a webhook of its integrations does not send the event it reads.")
+                    : state === "bound"
+                      ? t_i18n("Each delivery from its integrations is recorded as it arrives.")
+                      : t_i18n("Off: no integration is used on it.")}
           </p>
         )}
         {provisioned && state !== "not_connected" && (
@@ -535,14 +544,14 @@ export function SourceConfig({
           {feeds.length > 1 && (
             <span className="flex min-w-0 flex-col gap-1" data-testid="ctem-path-source-shared">
               <FeedChips pathId={path.id} feeds={feeds} onOpenPath={onOpenPath} />
-              {/* One plain line: when the path switch shows, its note already says the source feeds the others. */}
+              {/* One plain line: when the path switch shows, its note already names the other paths using the source. */}
               {(provisioned || passField || !canExclude(source)) && (
                 <span className="text-default-secondary">
                   {provisioned
                     ? t_i18n("Turning off Provisioned stops all of them.")
                     : passField
                       ? t_i18n("Turning off the scheduled pass stops all of them.")
-                      : t_i18n("It feeds each of these paths.")}
+                      : t_i18n("It can feed each of these paths.")}
                 </span>
               )}
             </span>
@@ -551,7 +560,8 @@ export function SourceConfig({
             // One path alone: "Use on this path" never asks (#2784).
             <LabelledSwitch
               label={t_i18n("Use on this path")}
-              note={feeds.length > 1 ? t_i18n("Off here, it still feeds the other paths.") : t_i18n("It feeds this path only.")}
+              // The paths that use it now, never the ones it could feed (#6998).
+              note={others.length > 0 ? t_i18n("Other paths using it: {paths}.", { paths: others.join(", ") }) : t_i18n("No other path uses it.")}
               checked={!source.excluded}
               disabled={!isAdmin || saving}
               onCheckedChange={(use) => onUse(key, use)}

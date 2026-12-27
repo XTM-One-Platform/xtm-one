@@ -678,7 +678,7 @@ listener row of section 2 has no source row.
 
 | Source `kind` | What it is | `bound` when |
 |---|---|---|
-| `listener` | an integration delivery a listener row maps to the path | an integration of the provider is connected and visible to the reader; for the OpenCTI and OpenAEV listeners, which XTM One provisions, only when their objects exist and the last check passed (section 4bis) |
+| `listener` | an integration delivery a listener row maps to the path | an integration of the provider is connected and either visible to the reader or added as a signal source (#6998); for the OpenCTI and OpenAEV listeners, which XTM One provisions, only when their objects exist and the last check passed (section 4bis) |
 | `pass` | a scheduled pass: attack surface (Shodan, GTI; paths 5, 6, 7), evidence health (OpenCRQ; paths 9, 12) | the pass runs on a connected integration of the provider; `off` (never `bound`) when the provider is connected but the pass is off or names none of its integrations |
 | `pir_playbook` | the OpenCTI PIR playbook (CTEM-05), delivered through the OpenCTI listener (paths 1, 2) | an enabled platform source holds a provisioned playbook whose last check passed (section 4bis) |
 
@@ -730,7 +730,11 @@ connected integration, so the off holds: `evidenceHealthSavedIntegration`).
 and the tick, so the badge never reads Connected when the pass would skip. The
 attack surface pass stays opt-in (it needs owned domains or ranges and spends
 provider credits): a connected Shodan or GTI with the pass off reads `off`.
-Listeners are bound on the integrations visible to the caller; both passes
+Listeners are bound on the integrations visible to the caller and on the ones
+the organization added as signal sources (#6998): the page lists those for every
+CTEM right, so its status and counts read them too. For a reader who cannot open
+such an integration, its webhooks carry its name in place of their organization
+or repository, and its read gaps are left out. Both passes
 are read on the platform's connected integrations
 (`ctem_signal_sources.platform_connected_ids`), because a pass is
 organization-wide: a reader who cannot see the administrator's Shodan or
