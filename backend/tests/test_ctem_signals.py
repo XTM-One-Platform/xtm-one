@@ -423,7 +423,7 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
         return SimpleNamespace(id=ORG)
 
     async def _close(
-        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any = None
+        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, **_kw: Any
     ) -> int:
         asked.append((provider, external_id))
         return 1 if external_id == before["external_id"] else 0
