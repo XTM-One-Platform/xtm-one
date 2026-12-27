@@ -29,6 +29,8 @@ class MistralProvider(OpenAICompatibleProvider):
     context_window = 128_000
     max_output_tokens = 16_384
     default_model = "mistral-large-latest"
+    model_id_prefixes = ("mistral-", "open-mistral-", "codestral-", "pixtral-")
+    default_embedding_model = "mistral-embed"
     base_url = "https://api.mistral.ai/v1"
 
     async def list_models(self) -> list[str]:
@@ -57,9 +59,7 @@ class MistralProvider(OpenAICompatibleProvider):
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Mistral supports embeddings."""
-        from app.llm.router import EMBEDDING_DEFAULTS
-
-        model = model or EMBEDDING_DEFAULTS.get("mistral", "mistral-embed")
+        model = model or self.default_embedding_model
         response = await self.client.embeddings.create(input=text, model=model)
         return response.data[0].embedding
 

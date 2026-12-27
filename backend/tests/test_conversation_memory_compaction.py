@@ -29,7 +29,9 @@ from typing import Any
 import pytest
 
 from app.llm.base import ChatMessage, ChatResponse
+from app.llm.openai_provider import OpenAIProvider
 from app.services import conversation_memory as cm
+from app.services.structured_output import build_native_structured_output
 
 # ---------------------------------------------------------------------------
 # _parse_compaction_json — happy paths
@@ -746,9 +748,15 @@ class _StubLLM:
         return ChatResponse(content=self.canned_response, model="stub")
 
 
+class _SchemaStubLLM(_StubLLM):
+    """The same, for a provider whose API takes a schema."""
+
+    structured_output_format = OpenAIProvider.structured_output_format
+
+
 def test_compact_messages_passes_native_structured_output() -> None:
     """OpenAI-style provider must receive a JSON-schema response_format."""
-    llm = _StubLLM(provider_name="openai")
+    llm = _SchemaStubLLM()
     messages = [
         ChatMessage(role="user", content="hi"),
         ChatMessage(role="assistant", content="hello"),
@@ -803,6 +811,7 @@ class _RejectsStructuredOutputStub:
     """
 
     provider_name = "openai"
+    structured_output_format = OpenAIProvider.structured_output_format
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -840,6 +849,7 @@ def test_compact_messages_retries_without_structured_output_on_signature_mismatc
     one case it was designed for)."""
 
     llm = _RejectsStructuredOutputStub()
+    assert build_native_structured_output(llm, cm._COMPACTOR_SCHEMA), "the first attempt must carry the kwarg"
     messages = [
         ChatMessage(role="user", content="hi"),
         ChatMessage(role="assistant", content="hello"),
@@ -864,6 +874,7 @@ class _BuggyChatStub:
     """
 
     provider_name = "openai"
+    structured_output_format = OpenAIProvider.structured_output_format
 
     def __init__(self) -> None:
         self.call_count = 0
@@ -880,6 +891,7 @@ def test_compact_messages_does_not_retry_on_unrelated_type_error() -> None:
     Direct guard against an over-broad retry."""
 
     llm = _BuggyChatStub()
+    assert build_native_structured_output(llm, cm._COMPACTOR_SCHEMA), "the call must carry the kwarg"
     messages = [
         ChatMessage(role="user", content="hi"),
         ChatMessage(role="assistant", content="hello"),
@@ -1180,6 +1192,7 @@ class _StopReasonStub:
     """Scripted ``(content, stop_reason)`` answers, the last one repeated."""
 
     provider_name = "openai"
+    structured_output_format = OpenAIProvider.structured_output_format
 
     def __init__(self, *answers: tuple[str, str]) -> None:
         self._answers = answers

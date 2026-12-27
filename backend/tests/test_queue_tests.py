@@ -70,12 +70,13 @@ def test_the_selection_is_the_queue_s_own() -> None:
     """The script selects what ``select_backend`` selects for the same change, from the repository root."""
     changed = ["app/services/file_responses.py"]
     expected = selection.select_backend([f"backend/{p}" for p in changed], selection.Graph.read())
-    full, reasons, run = queue_tests.unit_files(changed)
+    full, reasons, run, close = queue_tests.unit_files(changed)
     assert full is None
     assert reasons == expected.reasons
     # The file the queue reached for #405 while its pull request's CI was green.
     assert "tests/test_file_inline_types.py" in reasons
     assert set(run) <= set(reasons)
+    assert set(close) <= set(run)
 
 
 def test_a_change_outside_backend_is_selected_as_the_queue_selects_it() -> None:
@@ -83,7 +84,7 @@ def test_a_change_outside_backend_is_selected_as_the_queue_selects_it() -> None:
     assert queue_tests.repo_path("../docker-compose.yml") == "docker-compose.yml"
     assert queue_tests.repo_path("app/x.py") == "backend/app/x.py"
     expected = selection.select_backend(["docker-compose.yml"], selection.Graph.read())
-    full, reasons, _run = queue_tests.unit_files(["../docker-compose.yml"])
+    full, reasons, _run, _close = queue_tests.unit_files(["../docker-compose.yml"])
     assert (full, reasons) == (expected.full, ({} if expected.full else expected.reasons))
 
 
@@ -91,7 +92,7 @@ def test_list_prints_the_selection_and_runs_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(
-        queue_tests, "unit_files", lambda changed: (None, {"tests/test_a.py": "imports app.x"}, ["tests/test_a.py"])
+        queue_tests, "unit_files", lambda changed: (None, {"tests/test_a.py": "imports app.x"}, ["tests/test_a.py"], {})
     )
 
     def never(*_args: object, **_kwargs: object) -> None:
@@ -133,7 +134,7 @@ def test_the_unit_job_s_files_run_under_its_marker_with_workers_and_the_stall_gu
     monkeypatch.setattr(
         queue_tests,
         "unit_files",
-        lambda changed: (None, {"tests/test_a.py": "r", "tests/test_b.py": "r"}, ["tests/test_a.py"]),
+        lambda changed: (None, {"tests/test_a.py": "r", "tests/test_b.py": "r"}, ["tests/test_a.py"], {}),
     )
     monkeypatch.setattr(queue_tests, "durations", lambda: {"tests/test_a.py": 12.0})
     monkeypatch.delenv("PYTEST_STALL_SECONDS", raising=False)
@@ -167,9 +168,10 @@ def test_a_file_reading_the_parsed_source_runs_in_a_process_of_its_own_without_w
     assert "5 file(s) in 4 pytest process(es), failed: 1 (2 file(s), exit 1); 2 (tests/test_b.py, exit 1)" in out
 
 
-def _heavy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _heavy(monkeypatch: pytest.MonkeyPatch, close: dict[str, str] | None = None) -> list[str]:
     files = [f"tests/test_{name}.py" for name in "abcd"]
-    monkeypatch.setattr(queue_tests, "unit_files", lambda changed: (None, dict.fromkeys(files, "r"), files))
+    selected = (None, dict.fromkeys(files, "r"), files, close or {})
+    monkeypatch.setattr(queue_tests, "unit_files", lambda changed: selected)
     monkeypatch.setattr(queue_tests, "durations", lambda: dict.fromkeys(files, 500.0))
     return files
 
@@ -179,7 +181,116 @@ def _printed_parts(out: str) -> list[list[str]]:
     return [json.loads(found) for found in re.findall(r'\["--part=[^\]]*\]', out)]
 
 
-def test_a_selection_over_the_budget_names_its_parts_and_runs_nothing(
+CHANGED, NAMES, IMPORTS = queue_tests.CLOSEST
+
+
+@pytest.mark.parametrize(
+    ("pytest_exit", "expected", "said"),
+    [
+        (0, 3, "the first run passed"),
+        (1, 1, "the first run failed"),
+        # pytest's own 3 (an internal error) is a failure for the guard, never "over the budget".
+        (3, 1, "the first run failed"),
+        (5, 5, "the first run failed"),
+    ],
+)
+def test_over_the_budget_the_closest_files_run_first_up_to_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    pytest_exit: int,
+    expected: int,
+    said: str,
+) -> None:
+    """#6798: nothing ran on a change over the budget, so its own tests first ran in the merge queue."""
+    close = {"tests/test_b.py": IMPORTS, "tests/test_c.py": CHANGED, "tests/test_d.py": NAMES}
+    _heavy(monkeypatch, close)
+    calls = _fake_run(monkeypatch, pytest_exit)
+    assert queue_tests.main(["--budget=1000", "app/x.py"], python="py") == expected
+    assert _selected(calls) == [["tests/test_c.py", "tests/test_d.py"]]
+    out = capsys.readouterr().out
+    assert "First run, NOT the whole selection: the 2 selected file(s) closest to the change, about 1000 s." in out
+    assert f"- first run: tests/test_c.py: {CHANGED}\n- first run: tests/test_d.py: {NAMES}\n" in out
+    assert f"{said}; 2 of the 4 selected file(s) were not run, 1 of them close to the change." in out
+    assert _printed_parts(out) == [["--part=1/2"], ["--part=2/2"]]
+
+
+@pytest.mark.parametrize("option", ["--budget=0", "--part=1/2"])
+def test_pytest_s_internal_error_is_never_read_as_over_the_budget(monkeypatch: pytest.MonkeyPatch, option: str) -> None:
+    _heavy(monkeypatch)
+    _fake_run(monkeypatch, 3)
+    assert queue_tests.main([option, "app/x.py"], python="py") == 1
+
+
+def test_a_file_heavier_than_what_is_left_gives_its_place_to_a_lighter_one() -> None:
+    close = {"tests/test_a.py": NAMES, "tests/test_b.py": NAMES, "tests/test_c.py": IMPORTS}
+    seconds = {"tests/test_a.py": 80.0, "tests/test_b.py": 30.0, "tests/test_c.py": 40.0}
+    assert queue_tests.first_run(close, seconds, 100) == ["tests/test_b.py", "tests/test_c.py"]
+    assert queue_tests.first_run(close, seconds, 10) == []
+
+
+def _graph(tmp_path: Path, files: dict[str, str]) -> selection.Graph:
+    for root in selection.GRAPH_ROOTS:
+        (tmp_path / root).mkdir()
+    for path, source in files.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+    return selection.Graph.read(tmp_path)
+
+
+def test_the_closest_files_are_the_changed_ones_then_those_naming_then_importing_a_changed_module(
+    tmp_path: Path,
+) -> None:
+    tests = {
+        "tests/test_changed.py": "",
+        "tests/test_reads_path.py": 'SOURCE = "app/pkg/thing.py"\n',
+        "tests/test_joins_path.py": 'SOURCE = ROOT / "pkg" / "thing.py"\n',
+        "tests/test_lists_module.py": 'READERS = {"app.pkg.thing"}\n',
+        "tests/test_imports.py": "from app.pkg import thing\n",
+        "tests/test_imports_in_a_test.py": "def test_x():\n    from app.pkg.thing import run\n",
+        "tests/test_patches.py": 'TARGET = "app.pkg.thing.run"\n',
+        # Another module's file of the same name, a sibling, a submodule of the changed package: not close.
+        "tests/test_other_thing.py": 'SOURCE = "app/other/thing.py"\n',
+        "tests/test_sibling.py": 'from app.pkg.sibling import run\nNAME = "app.pkg.sibling"\n',
+        "tests/test_reaches_deeper.py": "import app.user\n",
+    }
+    app = {
+        "app/__init__.py": "",
+        "app/pkg/__init__.py": "",
+        "app/pkg/thing.py": "def run(): ...\n",
+        "app/pkg/sibling.py": "def run(): ...\n",
+        "app/user.py": "from app.pkg import thing\n",
+    }
+    graph = _graph(tmp_path, app | tests)
+    close = queue_tests.closest(["app/pkg/thing.py", "tests/test_changed.py"], graph, sorted(tests))
+    assert close == {
+        "tests/test_changed.py": CHANGED,
+        "tests/test_reads_path.py": NAMES,
+        "tests/test_joins_path.py": NAMES,
+        "tests/test_lists_module.py": NAMES,
+        "tests/test_imports.py": IMPORTS,
+        "tests/test_imports_in_a_test.py": IMPORTS,
+        "tests/test_patches.py": IMPORTS,
+    }
+    # A changed package: importing it counts, naming one of its submodules does not.
+    package = queue_tests.closest(["app/pkg/__init__.py"], graph, sorted(tests))
+    assert "tests/test_sibling.py" not in package
+    assert package["tests/test_imports.py"] == IMPORTS
+
+
+def test_the_files_the_queue_ejected_a_change_on_are_close_to_it() -> None:
+    """#6798: the first three went red in the merge queue first; the tests of ``defender.py`` never write its path."""
+    graph = selection.Graph.read()
+    for changed, expected in (
+        ("app/services/agent_chat.py", "tests/test_email_signature_settings.py"),
+        ("app/integrations/providers/jira/ticketing.py", "tests/test_vault_secret_readers.py"),
+        ("app/integrations/providers/opencti/_common.py", "tests/test_opencti_draft_context_errors.py"),
+        ("app/integrations/providers/defender.py", "tests/test_defender_detection_rules.py"),
+    ):
+        assert expected in queue_tests.closest([changed], graph, [expected]), changed
+
+
+def test_a_selection_over_the_budget_with_no_close_file_says_so_and_names_its_parts(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _heavy(monkeypatch)
@@ -187,6 +298,8 @@ def test_a_selection_over_the_budget_names_its_parts_and_runs_nothing(
     assert queue_tests.main(["app/x.py"], python="py") == 3 == _spec().parts_exit
     assert calls == []
     out = capsys.readouterr().out
+    assert "no first run: no selected file is changed, names a changed file or imports a changed module" in out
+    assert "4 of the 4 selected file(s) were not run" in out
     assert "over the 900 s budget: run it in 3 parts" in out
     assert _printed_parts(out) == [["--part=1/3"], ["--part=3/3"]]
 

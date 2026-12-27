@@ -65,6 +65,8 @@ import {
 } from "@/components/decisions/DecisionCard";
 import { heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
+import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
+import { formatEndDay } from "@/lib/accepted-risk-end-day";
 import { WorkItemAskAgent, unappliedAnswerToast } from "@/components/work-items/WorkItemAskAgent";
 import { WorkItemCaseLink, itemCases, linksWithoutCase, noCasePirLink } from "@/components/work-items/WorkItemCaseLink";
 import { useAnswerWorkItem } from "@/hooks/api/useWorkItemApi";
@@ -74,6 +76,7 @@ import {
   acceptanceMaxDay,
   acceptsRisk,
   isRemediationDecision,
+  remediationCaseId,
   utcDayIn,
 } from "@/pages/xtm-one/ctem/case-acceptance";
 import type { WorkItem, WorkItemAskOption } from "@/types";
@@ -254,8 +257,9 @@ export function WorkItemDecisionCard({
   /** Runs once an answer that hands the item back left, with the option sent and its label (the CTEM case page shows it being applied, #2746). */
   onAnswerSent?: (sent: { option: string | null; label: string | null }) => void;
 }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
+  const openAcceptedRisk = useOpenAcceptedRisk();
   const answer = useAnswerWorkItem();
   // Remounts the card after a sent answer, so the typed words are cleared.
   const [round, setRound] = useState(0);
@@ -288,7 +292,14 @@ export function WorkItemDecisionCard({
               title: keeps ? t_i18n("Answer recorded") : t_i18n("Answer sent"),
               description: keeps
                 ? t_i18n("Your answer is recorded; the work item keeps waiting.")
-                : t_i18n("The work item is back with its agent, with your answer."),
+                : acceptedUntil
+                  ? t_i18n("The risk is accepted until {date}.", { date: formatEndDay(intl, acceptedUntil) })
+                  : t_i18n("The work item is back with its agent, with your answer."),
+              // An acceptance is found again in the ledger (#6744).
+              action:
+                acceptedUntil && !keeps
+                  ? { label: t_i18n("Open the accepted risk"), onClick: () => openAcceptedRisk(remediationCaseId(item.correlation_key)) }
+                  : undefined,
               variant: "success",
             },
       );

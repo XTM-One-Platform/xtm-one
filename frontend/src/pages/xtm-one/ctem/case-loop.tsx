@@ -190,7 +190,7 @@ function closedAtSourceSentence(provider: string | null, date: string | null, t_
   return t_i18n("Closed at source");
 }
 
-function CaseSeverityChip({ severity }: { severity: CtemCaseSeverity | null | undefined }) {
+export function CaseSeverityChip({ severity }: { severity: CtemCaseSeverity | null | undefined }) {
   if (!severity) return null;
   return <ToneBadge tone={SEVERITY_TONE[severity]}>{severity}</ToneBadge>;
 }

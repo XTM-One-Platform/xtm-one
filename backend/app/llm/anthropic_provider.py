@@ -756,6 +756,7 @@ class AnthropicProvider(BaseLLMProvider):
     # the FailoverLLMProvider can resolve per-model max_output_tokens
     # overrides for fallback calls that arrive with model=None.
     default_model = "claude-sonnet-5"
+    model_id_prefixes = ("claude-",)
     context_window = 1_000_000
     max_output_tokens = 8_192
     # Anthropic has no hard tool-count limit; the constraint is context-window
@@ -1185,6 +1186,11 @@ class AnthropicProvider(BaseLLMProvider):
             lambda: self.client.messages.create(**retry_params),
             is_retryable=_is_retryable_anthropic,
         )
+
+    def structured_output_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        from app.services.structured_output import build_anthropic_structured_output
+
+        return build_anthropic_structured_output(schema)
 
     async def chat(
         self,

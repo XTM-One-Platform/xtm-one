@@ -35,6 +35,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
 
     provider_name = "azure_openai"
     default_model = "gpt-4o"
+    default_embedding_model = "text-embedding-3-large"
     base_url = None  # Handled by AzureOpenAI client
 
     def __init__(self, api_key: str, **kwargs):
@@ -122,9 +123,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """An embedding from the deployment *model* (the Embeddings API of the Azure resource)."""
-        from app.llm.router import EMBEDDING_DEFAULTS
-
-        model = model or EMBEDDING_DEFAULTS["azure_openai"]
+        model = model or self.default_embedding_model
         response = await self.client.embeddings.create(input=text, model=model)
         return response.data[0].embedding
 

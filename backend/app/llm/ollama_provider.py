@@ -37,6 +37,7 @@ class OllamaProvider(OpenAICompatibleProvider):
     # conservative tool cap to avoid degraded tool selection quality.
     max_tools = 64
     default_model = "llama3.2"
+    default_embedding_model = "nomic-embed-text"
     base_url = "http://localhost:11434/v1"
     # Decision models (Clef) are served on Ollama's System One surface,
     # ``{base_url}/systemone``.
@@ -60,9 +61,7 @@ class OllamaProvider(OpenAICompatibleProvider):
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Ollama supports embeddings for some models."""
-        from app.llm.router import EMBEDDING_DEFAULTS
-
-        model = model or EMBEDDING_DEFAULTS.get("ollama", "nomic-embed-text")
+        model = model or self.default_embedding_model
         response = await self.client.embeddings.create(input=text, model=model)
         return response.data[0].embedding
 

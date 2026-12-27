@@ -33,6 +33,7 @@ class XAIProvider(OpenAICompatibleProvider):
     context_window = 256_000
     max_output_tokens = 16_384
     default_model = "grok-4.6"
+    model_id_prefixes = ("grok-",)
     base_url = "https://api.x.ai/v1"
 
     async def list_models(self) -> list[str]:

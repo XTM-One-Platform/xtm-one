@@ -1646,23 +1646,9 @@ def build_native_structured_output(
     format is selected instead of silently falling back to prompt-based
     SAP.
     """
-    from app.llm.openai_compat import OpenAICompatibleProvider
-
-    target = unwrap_failover_llm(llm)
-    schema = strip_platform_keywords(schema)
-
-    provider = getattr(target, "provider_name", "") or getattr(llm, "provider_name", "")
-    if provider in ("openai", "azure_openai"):
-        return build_openai_response_format(schema)
-    if isinstance(target, OpenAICompatibleProvider) or isinstance(llm, OpenAICompatibleProvider):
-        return build_openai_response_format(schema)
-    if provider == "gemini":
-        return build_gemini_response_schema(schema)
-    if provider == "anthropic":
-        return build_anthropic_structured_output(schema)
-    if provider == "bedrock":
-        return build_bedrock_structured_output(schema)
-    return None
+    build = getattr(unwrap_failover_llm(llm), "structured_output_format", None)
+    native = build(strip_platform_keywords(schema)) if callable(build) else None
+    return native if isinstance(native, dict) else None
 
 
 def build_native_json_mode(llm: object) -> dict | None:

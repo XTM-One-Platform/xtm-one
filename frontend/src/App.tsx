@@ -51,6 +51,8 @@ const CtemGovernance = lazyWithRetry(() => import("@/pages/xtm-one/CtemGovernanc
 const ExposureBriefing = lazyWithRetry(() => import("@/pages/xtm-one/ExposureBriefing"));
 const CtemCases = lazyWithRetry(() => import("@/pages/xtm-one/CtemCases"));
 const CtemCasesConfiguration = lazyWithRetry(() => import("@/pages/xtm-one/CtemCasesConfiguration"));
+const CtemAcceptedRisks = lazyWithRetry(() => import("@/pages/xtm-one/CtemAcceptedRisks"));
+const CtemAcceptedRiskDetail = lazyWithRetry(() => import("@/pages/xtm-one/CtemAcceptedRiskDetail"));
 const RetiredRiskRedirect = lazyWithRetry(() => import("@/pages/xtm-one/CtemCasesConfiguration").then((m) => ({ default: m.RetiredRiskRedirect })));
 const CtemSignals = lazyWithRetry(() => import("@/pages/xtm-one/CtemSignals"));
 const SignalsConfiguration = lazyWithRetry(() => import("@/pages/xtm-one/ctem/loop/SignalsConfiguration"));
@@ -718,6 +720,9 @@ export default function App() {
         <Route path="/ctem/cases/kanban" element={<CtemRoute><Page><CtemCases /></Page></CtemRoute>} />
         {/* Cases > Configuration (#5131): Exposure policy (the bare path) and Risk and response, before /ctem/cases/:id. */}
         <Route path="/ctem/cases/configuration/:tab?" element={<CtemRoute><Page><CtemCasesConfiguration /></Page></CtemRoute>} />
+        {/* Cases > Accepted risks (#6744), before /ctem/cases/:id. */}
+        <Route path="/ctem/cases/accepted-risks" element={<CtemRoute><Page><CtemAcceptedRisks /></Page></CtemRoute>} />
+        <Route path="/ctem/cases/accepted-risks/:id" element={<CtemRoute><Page><CtemAcceptedRiskDetail /></Page></CtemRoute>} />
         <Route path="/ctem/signals" element={<CtemRoute><Page><CtemSignals /></Page></CtemRoute>} />
         <Route path="/ctem/signals/:tab" element={<CtemRoute><Page><CtemSignals /></Page></CtemRoute>} />
         {/* The signals configuration (#4640): Sources, Paths, Destinations. */}

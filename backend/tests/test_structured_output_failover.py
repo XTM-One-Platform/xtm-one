@@ -8,6 +8,8 @@ silently fall back to prompt-based SAP because the wrapper was not an
 
 from types import SimpleNamespace
 
+from app.llm.anthropic_provider import AnthropicProvider
+from app.llm.openai_provider import OpenAIProvider
 from app.services.structured_output import (
     build_native_structured_output,
     unwrap_failover_llm,
@@ -21,21 +23,21 @@ _SCHEMA: dict = {
 
 
 def test_native_format_selected_for_bare_openai_provider():
-    llm = SimpleNamespace(provider_name="openai")
+    llm = object.__new__(OpenAIProvider)
     result = build_native_structured_output(llm, _SCHEMA)
     assert isinstance(result, dict)
     assert result["type"] == "json_schema"
 
 
 def test_native_format_selected_for_bare_anthropic_provider():
-    llm = SimpleNamespace(provider_name="anthropic")
+    llm = object.__new__(AnthropicProvider)
     result = build_native_structured_output(llm, _SCHEMA)
     assert isinstance(result, dict)
 
 
 def test_native_format_selected_when_provider_wrapped_in_failover():
     # FailoverLLMProvider exposes the wrapped instance via `.primary`.
-    primary = SimpleNamespace(provider_name="openai")
+    primary = object.__new__(OpenAIProvider)
     failover = SimpleNamespace(provider_name="", primary=primary)
     result = build_native_structured_output(failover, _SCHEMA)
     assert isinstance(result, dict)
@@ -57,8 +59,8 @@ def test_native_format_selected_for_openai_compat_subclass_via_failover():
 
     # `object.__new__` returns an `_FakeOpenRouter` instance without
     # ever calling the credential-requiring `__init__`. This is exactly
-    # what we need to exercise the `isinstance(target, OpenAICompatibleProvider)`
-    # branch in `build_native_structured_output`.
+    # what we need: the format is read off the class, which every
+    # OpenAI-compatible provider inherits.
     primary = object.__new__(_FakeOpenRouter)
     failover = SimpleNamespace(provider_name="", primary=primary)
     result = build_native_structured_output(failover, _SCHEMA)

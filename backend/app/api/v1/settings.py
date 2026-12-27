@@ -1879,12 +1879,6 @@ def _discovery_failure(provider: str, typed_key: str, api_key: str, exc: Excepti
 # the capability requested by the caller.
 _EMBEDDING_ONLY_PROVIDERS = EMBEDDING_ONLY_PROVIDERS
 
-# OpenAI-compatible providers eligible for the connectivity-probe validation
-# fallback when model discovery is unavailable. ``custom_openai`` / ``litellm``
-# also support chat, so they only fall back for the embedding capability; the
-# embedding-only providers fall back regardless of the requested capability.
-_PROBE_FALLBACK_PROVIDERS = frozenset({"custom_openai", "litellm"}) | _EMBEDDING_ONLY_PROVIDERS
-
 
 def _openai_compatible_auth_headers(raw_api_key: str) -> dict[str, str]:
     """Build Authorization headers for compound OpenAI-compatible credentials."""
@@ -2237,11 +2231,11 @@ async def validate_provider_with_key(
     # capability the client requested — otherwise validating it as
     # ``reasoning``/``image`` (e.g. from the generic "Add Provider" flow) hard
     # fails with "no fallback validation is available" and the provider can
-    # never be saved. ``custom_openai`` / ``litellm`` stay gated to the
-    # embedding capability (they support chat too, where model discovery is the
-    # right validation path).
-    if body.provider in _PROBE_FALLBACK_PROVIDERS and (
-        body.capability == "embedding" or body.provider in _EMBEDDING_ONLY_PROVIDERS
+    # never be saved. A provider that also chats
+    # (``embedding_validated_by_probe``) is probed for the embedding capability
+    # only: for chat, model discovery is the right validation path.
+    if body.provider in _EMBEDDING_ONLY_PROVIDERS or (
+        body.capability == "embedding" and getattr(provider_cls, "embedding_validated_by_probe", False)
     ):
         connection_ok, message = await _probe_openai_compatible_connection(api_key)
         return ValidateProviderResponse(
@@ -3143,7 +3137,7 @@ async def test_embedding_model(
         provider = provider_instance(provider_cls, api_key, config.id)
         requested_dimensions: int | None = None
         probe_candidates: tuple[int, ...] = ()
-        if body.provider == "custom_openai" and isinstance(provider, CustomOpenAIProvider):
+        if isinstance(provider, CustomOpenAIProvider) and provider.embedding_dimensions_probed:
             configured_or_default = max(configured_dims or 0, 4096)
             probe_candidates = _build_probe_candidates(max_probe=configured_or_default)
             vector, requested_dimensions = await provider.probe_supported_dimensions(
@@ -3157,7 +3151,7 @@ async def test_embedding_model(
 
         suggested_dimensions = _suggest_smaller_dimensions(dims)
 
-        # Dimensions that were tried before the successful one (custom_openai probe only)
+        # Dimensions that were tried before the successful one (``embedding_dimensions_probed`` only)
         failed_candidates: list[int] = []
         if probe_candidates and requested_dimensions is not None:
             for c in probe_candidates:

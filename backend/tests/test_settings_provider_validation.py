@@ -601,6 +601,8 @@ def test_a_failed_probe_still_says_why_discovery_failed(monkeypatch: pytest.Monk
     from app.api.v1 import settings as settings_api
 
     class _Fails:
+        embedding_validated_by_probe = True
+
         def __init__(self, api_key: str):
             pass
 

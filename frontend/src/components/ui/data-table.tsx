@@ -100,7 +100,7 @@ export interface DataTableColumn<T> {
   fill?: boolean;
   /**
    * Drawn only once the table's box reaches this container width (xl 36rem, 3xl 48rem,
-   * 4xl 56rem, 6xl 72rem, 7xl 80rem, 8xl 88rem): a secondary column steps aside in a narrow card instead of
+   * 4xl 56rem, 6xl 72rem, 7xl 80rem, 8xl 88rem, 9xl 112rem): a secondary column steps aside in a narrow card instead of
    * scrolling the table sideways. Still sorted, searched and exported.
    */
   hideBelow?: keyof typeof HIDE_BELOW;
@@ -204,6 +204,7 @@ const HIDE_BELOW = {
   "6xl": "hidden @6xl:table-cell",
   "7xl": "hidden @7xl:table-cell",
   "8xl": "hidden @min-[88rem]:table-cell",
+  "9xl": "hidden @min-[112rem]:table-cell",
 } as const;
 
 /** The same breakpoints in px (Tailwind container sizes), for a column the picker may bring back. */
@@ -214,6 +215,7 @@ const HIDE_BELOW_PX: Record<keyof typeof HIDE_BELOW, number> = {
   "6xl": 1152,
   "7xl": 1280,
   "8xl": 1408,
+  "9xl": 1792,
 };
 
 /**

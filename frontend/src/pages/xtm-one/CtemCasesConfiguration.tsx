@@ -5,7 +5,7 @@
  * - Exposure policy: the prioritization and intelligence policies, the outside lens and the evidence health pass,
  *   moved from CTEM > Inventory (#1511), each card's own Edit for administrators.
  * - Validation & Risk (Sam, 14 Dec 2026, #5511): the validation sample groups, moved from CTEM > Inventory > Sources,
- *   first and saved on their own; then the accepted risks in force, read from their ledger (#6744); then the risk
+ *   first and saved on their own; then the risk
  *   appetite and costs and the reference rates, moved from Settings > Organization (#1975), edited with the whole
  *   profile form, its Edit in the Risk appetite and costs card header.
  * - Response (#5151, #5258): who owns a case (the owner routing and the default case owner), who decides it (the
@@ -22,6 +22,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
 import {
+  ACCEPTED_RISKS_CARD,
+  ACCEPTED_RISKS_PATH,
   CASES_CONFIGURATION_PATH,
   CASES_RESPONSE_PATH,
   CASES_VALIDATION_RISK_PATH,
@@ -29,7 +31,6 @@ import {
   RISK_TAB_CARDS,
 } from "@/lib/organization-profile-tabs";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
-import { AcceptedRisksCard } from "./ctem/AcceptedRisksCard";
 import { CaseRoutingCard } from "./ctem/CaseRoutingCard";
 import { DecisionRoutingCard } from "./ctem/DecisionRoutingCard";
 import { EXPOSURE_TAB_CARDS } from "./ctem/inventory-tabs";
@@ -59,6 +60,7 @@ function casesConfigurationTabOf(raw: string | null | undefined): CasesConfigura
 export function RetiredRiskRedirect() {
   const { search } = useLocation();
   const card = new URLSearchParams(search).get("card");
+  if (card === ACCEPTED_RISKS_CARD) return <Navigate to={ACCEPTED_RISKS_PATH} replace />;
   const response = card === "ticketing" || card === "ticketing_targets";
   return <Navigate to={`${response ? CASES_RESPONSE_PATH : CASES_VALIDATION_RISK_PATH}${search}`} replace />;
 }
@@ -68,6 +70,9 @@ export default function CtemCasesConfiguration() {
   const [raw] = useTabParam<CasesConfigurationTab>("exposure");
   const tab = casesConfigurationTabOf(raw);
   const { isAdmin } = useAuth();
+  const { search } = useLocation();
+  // The accepted risks left this page for their own (#6744): a link kept to their card opens it.
+  if (new URLSearchParams(search).get("card") === ACCEPTED_RISKS_CARD) return <Navigate to={ACCEPTED_RISKS_PATH} replace />;
   return (
     <div className="space-y-4" data-testid="ctem-cases-configuration">
       <BackButton to="/ctem/cases" label="Back to Cases" />
@@ -86,8 +91,6 @@ export default function CtemCasesConfiguration() {
         <div className="space-y-4" data-testid="ctem-cases-configuration.panel-validation-risk">
           {/* First (#5511): the OpenAEV asset group a broad case's validation samples, saved on its own. */}
           <ValidationSampleCard />
-          {/* Second (#5511, #6744): the accepted risks in force, read from their ledger. */}
-          <AcceptedRisksCard />
           {/* The profile form's cards (#5131), no page header: Edit sits in the Risk appetite and costs card header. */}
           <OrganizationSection key="validation-risk" embed={{ cards: RISK_TAB_CARDS, readOnly: !isAdmin, header: true }} />
         </div>

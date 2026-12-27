@@ -201,17 +201,14 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     await waitFor(() => expect(card.querySelector("table")?.getAttribute("data-layout")).toBe("fixed"));
   });
 
-  it("draws Validation sample groups first, then Accepted risks, then Risk appetite and costs, with no Organization profile header (#5511)", async () => {
+  it("draws Validation sample groups first, then Risk appetite and costs, with no Organization profile header (#5511)", async () => {
     auth.isAdmin = false;
     page("/ctem/cases/configuration/validation-risk");
     const panel = await screen.findByTestId("ctem-cases-configuration.panel-validation-risk");
     await screen.findByTestId("settings.organization.risk");
     const sample = within(panel).getByTestId("ctem-cases-configuration.validation-sample");
-    const risks = await within(panel).findByTestId("ctem-accepted-risks-card");
     const risk = within(panel).getByTestId("settings.organization.risk");
-    expect(sample.compareDocumentPosition(risks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(risks.compareDocumentPosition(risk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(risks).getByText("Accepted risks")).toBeTruthy();
+    expect(sample.compareDocumentPosition(risk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText("Organization profile")).toBeNull();
     // The former path segment is no tab: it reads as the first tab.
     cleanup();
@@ -246,8 +243,8 @@ describe("CTEM > Cases > Configuration (#5131, #5151)", () => {
     const edit = await screen.findByTestId("settings.organization.edit");
     const card = screen.getByText("Risk appetite and costs").closest("[data-anchor='card']");
     expect(card?.contains(edit)).toBe(true);
-    // The accepted risks are no field of the profile (#6744): their card reads the ledger, with no Edit.
-    expect(screen.getByTestId("ctem-accepted-risks-card")).toBeTruthy();
+    // The accepted risks are no field of the profile (#6744): they have their own page.
+    expect(screen.queryByText("Accepted risks")).toBeNull();
     expect(screen.queryByTestId("settings.organization.edit-accepted_risks")).toBeNull();
     expect(screen.queryByTestId("settings.organization.draft-open")).toBeNull();
     auth.isAdmin = false;
@@ -261,8 +258,7 @@ describe("CTEM > Cases > Configuration, Exposure policy tab", () => {
     expect(await screen.findByText("Owned domains and outside lens")).toBeTruthy();
     expect(screen.getByText("Prioritization policy")).toBeTruthy();
     expect(screen.getByText("Evidence health")).toBeTruthy();
-    // Accepted risks moved to Validation & Risk (#5511).
-    expect(screen.queryByTestId("ctem-accepted-risks-card")).toBeNull();
+    // The accepted risks have their own page (#6744).
     expect(screen.queryByText("Accepted risks")).toBeNull();
     expect(screen.queryByText("Admin privileges required")).toBeNull();
     const called = get.mock.calls.map(([path]) => String(path));

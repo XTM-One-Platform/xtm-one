@@ -966,31 +966,37 @@ class EmbeddingConfigurationError(ValueError):
     """Raised when no embedding-capable provider/model is configured."""
 
 
-PROVIDER_MAP = {
-    "anthropic": AnthropicProvider,
-    "openai": OpenAIProvider,
-    "gemini": GeminiProvider,
-    "openrouter": OpenRouterProvider,
-    "ollama": OllamaProvider,
-    "mistral": MistralProvider,
-    "xai": XAIProvider,
-    "azure_openai": AzureOpenAIProvider,
-    "bedrock": BedrockProvider,
-    "litellm": LiteLLMProvider,
-    "custom_openai": CustomOpenAIProvider,
-    "tei": TEIEmbeddingProvider,
-    "filigran_gateway": FiligranGatewayProvider,
-    "elevenlabs": ElevenLabsProvider,
-    "kling": KlingProvider,
-    "seedance": SeedanceProvider,
-    "runway": RunwayProvider,
-    "vertex_ai": VertexAIProvider,
-    # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
-    AbliterationProvider.provider_name: AbliterationProvider,
-    MeraGPTProvider.provider_name: MeraGPTProvider,
-    OVHcloudAIEndpointsProvider.provider_name: OVHcloudAIEndpointsProvider,
-    # Keyed by its own name: an integration of that name feeds it (``integration_fed_only``).
-    LMStudioProvider.provider_name: LMStudioProvider,
+#: Every provider type, under the name its class declares. The order is the one a
+#: capability with no admin choice is looked for in (:data:`EMBEDDING_DEFAULTS`,
+#: :data:`IMAGE_DEFAULTS`, :data:`VIDEO_DEFAULTS`).
+PROVIDER_MAP: dict[str, type[BaseLLMProvider]] = {
+    cls.provider_name: cls
+    for cls in (
+        AnthropicProvider,
+        OpenAIProvider,
+        GeminiProvider,
+        AzureOpenAIProvider,
+        MistralProvider,
+        BedrockProvider,
+        OpenRouterProvider,
+        OllamaProvider,
+        XAIProvider,
+        LiteLLMProvider,
+        CustomOpenAIProvider,
+        TEIEmbeddingProvider,
+        FiligranGatewayProvider,
+        ElevenLabsProvider,
+        KlingProvider,
+        SeedanceProvider,
+        RunwayProvider,
+        VertexAIProvider,
+        # Model accounts an integration of the same name can also feed (``integration_llm_provider``).
+        AbliterationProvider,
+        MeraGPTProvider,
+        OVHcloudAIEndpointsProvider,
+        # Fed by the integration of its name only (``integration_fed_only``).
+        LMStudioProvider,
+    )
 }
 
 # Providers that serve ONE capability and never chat **by design** — an
@@ -1009,26 +1015,15 @@ EMBEDDING_ONLY_PROVIDERS: frozenset[str] = frozenset(
     name for name, cls in PROVIDER_MAP.items() if getattr(cls, "only_capability", None) == "embedding"
 )
 
-# Model-name prefix → provider mapping for inferring provider from model id
-_MODEL_PROVIDER_PREFIXES: list[tuple[tuple[str, ...], str]] = [
-    (("gpt-", "o1-", "o3-", "o4-", "chatgpt-"), "openai"),
-    (("claude-",), "anthropic"),
-    (("gemini-",), "gemini"),
-    (("mistral-", "open-mistral-", "codestral-", "pixtral-"), "mistral"),
-    (("grok-",), "xai"),
-    # OpenRouter uses org/model format
-    (("anthropic/", "openai/", "google/", "meta-llama/", "mistralai/", "x-ai/"), "openrouter"),
-    # Bedrock uses provider.model format
-    (("anthropic.", "meta.", "mistral.", "amazon.", "cohere."), "bedrock"),
-]
+#: How each provider's model ids start, as its class declares it (``model_id_prefixes``).
+MODEL_ID_PREFIXES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
+    (cls.model_id_prefixes, name) for name, cls in PROVIDER_MAP.items() if cls.model_id_prefixes
+)
 
 
 def _infer_provider_from_model(model_id: str) -> str | None:
-    """Infer the provider name from a model identifier prefix."""
-    for prefixes, provider in _MODEL_PROVIDER_PREFIXES:
-        if model_id.startswith(prefixes):
-            return provider
-    return None
+    """The provider whose model names *model_id* follows, ``None`` when it follows none."""
+    return next((name for prefixes, name in MODEL_ID_PREFIXES if model_id.startswith(prefixes)), None)
 
 
 # Substrings that identify a NON-chat model — image generation, embeddings,
@@ -3603,30 +3598,18 @@ async def configured_video_models(db: AsyncSession) -> tuple[str | None, list[st
     return default, [name for name in names if name != default]
 
 
-# Default models per provider when no admin preference is stored.
-# Also used by api/v1/settings.py for auto-setting defaults on first provider config.
+#: The model each provider embeds, or draws, with when no admin preference is
+#: stored, as its class declares it (``default_embedding_model``,
+#: ``default_image_model``), in the order the providers are tried. Also read by
+#: api/v1/settings.py to fill in the defaults on the first provider config. One
+#: that declares none (an Azure image deployment, a custom endpoint) is used once
+#: an admin names its model.
 EMBEDDING_DEFAULTS: dict[str, str] = {
-    "openai": "text-embedding-3-large",
-    "gemini": "text-embedding-004",
-    "mistral": "mistral-embed",
-    "ollama": "nomic-embed-text",
-    "azure_openai": "text-embedding-3-large",
-    "bedrock": "amazon.titan-embed-text-v2:0",
+    name: cls.default_embedding_model for name, cls in PROVIDER_MAP.items() if cls.default_embedding_model
 }
 IMAGE_DEFAULTS: dict[str, str] = {
-    "openai": "gpt-image-1",
-    "gemini": "imagen-3.0-generate-002",
+    name: cls.default_image_model for name, cls in PROVIDER_MAP.items() if cls.default_image_model
 }
-# Provider preference order for each capability
-_EMBEDDING_PROVIDERS = (
-    "openai",
-    "gemini",
-    "azure_openai",
-    "mistral",
-    "bedrock",
-    "ollama",
-)
-_IMAGE_PROVIDERS = ("openai", "gemini", "azure_openai")
 # Embedding-only providers (TEI) need no explicit embedding model — their
 # native ``/embed`` route ignores the model id. Same membership as
 # :data:`EMBEDDING_ONLY_PROVIDERS` by construction.
@@ -3729,7 +3712,7 @@ def implicit_embedding_fallback(
 ) -> tuple[LLMProviderConfig, str] | None:
     """The config and model embeddings use when no admin choice resolves.
 
-    The first provider of :data:`_EMBEDDING_PROVIDERS` that has a config - the
+    The first provider of :data:`EMBEDDING_DEFAULTS` that has a config - the
     newest config of that provider, *configs* being in
     :func:`select_provider_configs` order - with that provider's built-in
     default model. ``None`` when no embedding-capable provider is configured.
@@ -3741,10 +3724,10 @@ def implicit_embedding_fallback(
     configs_by_provider: dict[str, list[LLMProviderConfig]] = {}
     for cfg in configs:
         configs_by_provider.setdefault(cfg.provider, []).append(cfg)
-    for prov_name in _EMBEDDING_PROVIDERS:
+    for prov_name, built_in in EMBEDDING_DEFAULTS.items():
         matching = configs_by_provider.get(prov_name, [])
         if matching:
-            model = (embedding_model if embedding_provider == prov_name else None) or EMBEDDING_DEFAULTS[prov_name]
+            model = (embedding_model if embedding_provider == prov_name else None) or built_in
             return newest_config(matching), model
     return None
 
@@ -3765,7 +3748,7 @@ async def get_embedding_provider(
     1. Admin-configured ``embedding_provider`` / ``embedding_model`` from
        ``PlatformSettings``.
     2. Fallback: :func:`implicit_embedding_fallback`, the first configured
-       provider in :data:`_EMBEDDING_PROVIDERS` order, with its built-in
+       provider in :data:`EMBEDDING_DEFAULTS` order, with its built-in
        default model.
     3. With no embedding model stored, an AI Gateway's flagged embedding
        model, saved as the default where it re-embeds no stored vector
@@ -3883,9 +3866,8 @@ async def get_image_provider(
     Resolution:
     1. Admin-configured ``image_provider`` / ``image_model`` from
        ``PlatformSettings``.
-    2. Fallback: the first configured provider in :data:`_IMAGE_PROVIDERS`
-       order that has a model (its built-in default, or the admin's
-       ``image_model`` for that provider; Azure OpenAI has no default).
+    2. Fallback: the first configured provider in :data:`IMAGE_DEFAULTS` order,
+       with its built-in default model.
     3. Last: the default image model of the gateway the admin chose, else of
        the newest AI Gateway (:func:`gateway_default`).
 
@@ -3916,15 +3898,10 @@ async def get_image_provider(
             return await _cached_provider(config), ps.image_model
 
     # 2. Fallback: first image-capable provider
-    for prov_name in _IMAGE_PROVIDERS:
-        matching = configs_by_provider.get(prov_name, [])
-        if matching:
-            model = (ps.image_model if ps.image_provider == prov_name else None) or IMAGE_DEFAULTS.get(prov_name)
-            # Azure OpenAI has no built-in image model (its ids are deployment
-            # names), so it is only usable once an admin names one.
-            if model:
-                await ensure_not_excluded(db, matching[-1], "Image generation", user_id)
-                return await _cached_provider(matching[-1]), model
+    for prov_name, model in IMAGE_DEFAULTS.items():
+        if config := newest_config(configs_by_provider.get(prov_name, [])):
+            await ensure_not_excluded(db, config, "Image generation", user_id)
+            return await _cached_provider(config), model
 
     # 3. Last: the gateway's default image model
     chosen_first = sorted(reversed(configs), key=lambda c: c.id != getattr(ps, "image_provider_id", None))

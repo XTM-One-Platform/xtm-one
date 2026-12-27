@@ -12,6 +12,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from typing import Any
 
 import httpx
 from google import genai
@@ -860,6 +861,11 @@ class GeminiProvider(BaseLLMProvider):
     # embed
     # ------------------------------------------------------------------
 
+    def structured_output_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        from app.services.structured_output import build_gemini_response_schema
+
+        return build_gemini_response_schema(schema)
+
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Generate embeddings using Gemini's embedding model.
 
@@ -867,9 +873,7 @@ class GeminiProvider(BaseLLMProvider):
         text-embedding-004).  Configure Vector Dimensions in Settings to
         match.
         """
-        from app.llm.router import EMBEDDING_DEFAULTS
-
-        model = model or EMBEDDING_DEFAULTS.get("gemini", "text-embedding-004")
+        model = model or self.default_embedding_model
         response = await self.client.aio.models.embed_content(
             model=model,
             contents=text,
@@ -982,7 +986,7 @@ class GeminiProvider(BaseLLMProvider):
         ``gemini-*-image``) through ``generate_content``, asked for an image
         at the aspect ratio of *size*.
         """
-        model = model or "imagen-3.0-generate-002"
+        model = model or self.default_image_model
         if not model.startswith("gemini-"):
             response = await self.client.aio.models.generate_images(
                 model=model,
@@ -1048,6 +1052,9 @@ class GeminiProvider(BaseLLMProvider):
     # ------------------------------------------------------------------
 
     #: Veo is served by Vertex AI alone: the Gemini API makes videos with Gemini Omni.
+    model_id_prefixes: tuple[str, ...] = ("gemini-",)
+    default_embedding_model: str | None = "text-embedding-004"
+    default_image_model: str | None = "imagen-3.0-generate-002"
     default_video_model = "gemini-omni-1.1-flash"
 
     #: Offered when the model list cannot be read.

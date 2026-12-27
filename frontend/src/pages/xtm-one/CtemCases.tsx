@@ -67,8 +67,8 @@ import {
 import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
-import { CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
-import { PageConfigurationButton } from "@/components/ui/page-configuration-button";
+import { ACCEPTED_RISKS_PATH, CASES_CONFIGURATION_PATH } from "@/lib/organization-profile-tabs";
+import { PageConfigurationButton, PageHeaderLinkButton } from "@/components/ui/page-configuration-button";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -482,7 +482,10 @@ export default function CtemCases() {
         info={t_i18n("Open issues grouped by the fix that closes them. You see the cases holding at least one issue you can see in OpenCTI or OpenAEV.")}
         infoLabel={t_i18n("About cases")}
         actions={
-          <PageConfigurationButton to={CASES_CONFIGURATION_PATH} testId="ctem-cases-configuration-open" />
+          <>
+            <PageHeaderLinkButton to={ACCEPTED_RISKS_PATH} testId="ctem-cases-accepted-risks-open" icon="circle-check" label={t_i18n("Accepted risks")} />
+            <PageConfigurationButton to={CASES_CONFIGURATION_PATH} testId="ctem-cases-configuration-open" />
+          </>
         }
       />
       <CasesFreshness freshness={data?.freshness} />

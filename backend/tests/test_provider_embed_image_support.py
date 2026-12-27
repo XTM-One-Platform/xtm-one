@@ -24,12 +24,12 @@ from app.llm.openrouter_provider import OpenRouterProvider
 _EMBEDDING_STUBS = (OpenAICompatibleProvider.embed, BaseLLMProvider.embed)
 
 
-@pytest.mark.parametrize("name", sorted(set(router._EMBEDDING_PROVIDERS) | set(router.EMBEDDING_DEFAULTS)))
+@pytest.mark.parametrize("name", sorted(router.EMBEDDING_DEFAULTS))
 def test_every_embedding_provider_of_the_router_embeds(name):
     assert router.PROVIDER_MAP[name].embed not in _EMBEDDING_STUBS
 
 
-@pytest.mark.parametrize("name", sorted(set(router._IMAGE_PROVIDERS) | set(router.IMAGE_DEFAULTS)))
+@pytest.mark.parametrize("name", sorted({*router.IMAGE_DEFAULTS, "azure_openai"}))
 def test_every_image_provider_of_the_router_draws(name):
     assert router.PROVIDER_MAP[name].generate_image is not BaseLLMProvider.generate_image
 
