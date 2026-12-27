@@ -21,6 +21,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.v1.schemas.versioning import VersionDiffResponse
+from app.core.suite_products import DashboardTarget, ProductId
 from app.services.custom_dashboard_spec import (
     MAX_OPERATIONS,
     MAX_SHORT_TEXT_CHARS,
@@ -278,7 +279,7 @@ class PlatformSchemaRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    source: Literal["opencti", "openaev", "opencrq"]
+    source: ProductId
     integration_id: uuid.UUID
     kind: Literal["entity_types", "filter_keys", "attributes", "values", "labels", "entities", "saved_filters"]
     perspective: Literal["entities", "relationships", "audits"] | None = None
@@ -312,7 +313,7 @@ class PlatformSchemaResponse(BaseModel):
 class PlatformFormEntry(BaseModel):
     """One platform's widget editor: its name and its form description (``dashboard_platform.forms``)."""
 
-    source: Literal["opencti", "openaev", "opencrq"]
+    source: ProductId
     name: str
     form: dict
 
@@ -328,7 +329,7 @@ class DashboardPublishRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    target: Literal["opencti", "opencti-custom-view", "openaev"]
+    target: DashboardTarget
     integration_id: Annotated[str, Field(min_length=1, max_length=64)]
     name: Annotated[str | None, Field(default=None, min_length=1, max_length=MAX_TITLE_CHARS)] = None
 

@@ -40,25 +40,21 @@ widget is kept, for packs and publishing, and drawn as a link to the platform.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from importlib import import_module
+from typing import Any, Literal
 
-PlatformSource = Literal["opencti", "openaev", "opencrq"]
-PLATFORM_SOURCES: tuple[str, ...] = ("opencti", "openaev", "opencrq")
+from app.core.suite_products import PRODUCT_IDS, PRODUCT_NAMES, Can, products_with
+
+PLATFORM_SOURCES: tuple[str, ...] = PRODUCT_IDS
 
 #: The platforms' names, as they spell them.
-PLATFORM_NAMES: dict[str, str] = {"opencti": "OpenCTI", "openaev": "OpenAEV", "opencrq": "OpenCRQ"}
+PLATFORM_NAMES: Mapping[str, str] = PRODUCT_NAMES
 
 #: Where a dashboard is published: the platforms with custom dashboards of their
 #: own. OpenCRQ has none (its dashboards are pages of its app).
-PUBLISH_TARGETS: tuple[str, ...] = ("opencti", "openaev")
-
-#: What a platform widget's ``native`` configuration is, per source.
-NATIVE_FORMS: dict[str, str] = {
-    "opencti": "an OpenCTI dashboard widget {type, perspective, dataSelection, parameters}",
-    "openaev": "an OpenAEV custom dashboard widget {widget_type, widget_config}",
-    "opencrq": "an OpenCRQ metric {metric, organization_id?, window_days?}",
-}
+PUBLISH_TARGETS: tuple[str, ...] = products_with(Can.PUBLISH_DASHBOARDS)
 
 #: What a widget pack is imported from.
 IMPORT_FORMS = "an XTM One pack, an OpenCTI dashboard or widget export, or an OpenAEV dashboard export (ZIP)"
@@ -71,13 +67,8 @@ PUBLISH_NOTE = (
 
 
 def native_forms() -> list[str]:
-    """What ``native`` is for each source, in :data:`PLATFORM_SOURCES` order (OpenCRQ's metrics named)."""
-    from .opencrq import METRICS
-
-    return [
-        NATIVE_FORMS[source] + (f" with metric one of {', '.join(METRICS)}" if source == "opencrq" else "")
-        for source in PLATFORM_SOURCES
-    ]
+    """What ``native`` is for each source, in :data:`PLATFORM_SOURCES` order."""
+    return [platform_adapter(source).NATIVE_FORM for source in PLATFORM_SOURCES]
 
 
 def platform_list(sources: tuple[str, ...] | list[str] = PLATFORM_SOURCES, *, last: str = "or") -> str:
@@ -155,6 +146,42 @@ class NativeCheck:
     ignored: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class NativeDashboard:
+    """What a stored dashboard shares with a platform's own dashboards (``dashboard_native``, ``dashboard_grid``)."""
+
+    #: Pixels from one row of its grid to the next: the row height plus the gap.
+    row_pitch: int
+    #: The keys of a widget that hold its configuration.
+    widget_keys: tuple[str, ...]
+    #: How a filter value names a variable of the dashboard, ``{id}`` its id.
+    variable_reference: str
+    #: Whether a custom dashboard is stored as its manifest: its grid, its variables, its text widget.
+    stores_manifest: bool = False
+
+
+def platform_adapter(source: str) -> Any:
+    """The module of this package that knows *source*'s widgets, named by the product's id.
+
+    It has ``NATIVE_FORM`` (what ``native`` is, in a sentence), ``check_native(native)``,
+    ``describe(widget_type)`` and ``form()``; and ``DASHBOARD`` (:class:`NativeDashboard`) when the
+    platform has dashboards of its own (:data:`PUBLISH_TARGETS`).
+    """
+    if source not in PLATFORM_SOURCES:
+        raise NativeError(f"source must be one of: {', '.join(PLATFORM_SOURCES)}.")
+    return import_module(f"{__name__}.{source}")
+
+
+def native_dashboard(source: str) -> NativeDashboard:
+    """The form of *source*'s own dashboards (one of :data:`PUBLISH_TARGETS`)."""
+    return platform_adapter(source).DASHBOARD
+
+
+def manifest_source() -> str:
+    """The platform whose manifest a custom dashboard is stored as."""
+    return next(source for source in PUBLISH_TARGETS if native_dashboard(source).stores_manifest)
+
+
 def canonical_size(native: object) -> int:
     """The size of *native* as canonical JSON, in bytes."""
     return len(json.dumps(native, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8"))
@@ -162,20 +189,7 @@ def canonical_size(native: object) -> int:
 
 def check_native(source: str, native: object) -> NativeCheck:
     """Validate *native* for *source* (``opencti`` / ``openaev`` / ``opencrq``)."""
-    if source == "opencti":
-        from . import opencti
-
-        check = opencti.check_native(native)
-    elif source == "openaev":
-        from . import openaev
-
-        check = openaev.check_native(native)
-    elif source == "opencrq":
-        from . import opencrq
-
-        check = opencrq.check_native(native)
-    else:
-        raise NativeError(f"source must be one of: {', '.join(PLATFORM_SOURCES)}.")
+    check: NativeCheck = platform_adapter(source).check_native(native)
     if canonical_size(check.native) > MAX_NATIVE_BYTES:
         raise NativeError(f"The {source} configuration is too large (more than {MAX_NATIVE_BYTES // 1024} KB).")
     return check
@@ -184,11 +198,7 @@ def check_native(source: str, native: object) -> NativeCheck:
 def describe_widget(source: str, widget_type: str | None = None) -> dict:
     """What *source*'s widgets are (without *widget_type*), or one type with an example configuration that
     passes :func:`check_native` and the rules it follows: what an agent reads before writing one."""
-    if source not in PLATFORM_SOURCES:
-        raise NativeError(f"source must be one of: {', '.join(PLATFORM_SOURCES)}.")
-    from importlib import import_module
-
-    return {"source": source, **import_module(f"{__name__}.{source}").describe(widget_type)}
+    return {"source": source, **platform_adapter(source).describe(widget_type)}
 
 
 def resolve_view(check: NativeCheck, view: str | None) -> str | None:

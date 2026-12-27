@@ -37,7 +37,7 @@ from app.services.dashboard_interop.opencti import (
     encode_base64_json,
 )
 from app.services.dashboard_interop.pack_format import PACK_FORMAT, bind_widget, build_pack, validate_pack_widget
-from app.services.dashboard_platform import NativeError, check_native, resolve_view
+from app.services.dashboard_platform import NativeError, check_native, native_dashboard, resolve_view
 from app.services.dashboard_platform.opencrq import METRICS, procedure_input
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -1063,7 +1063,7 @@ def test_a_reader_without_the_grid_gets_the_closest_width(columns, width):
 
 def test_opencti_rows_are_the_dashboard_s_and_openaev_rows_come_back_within_one():
     # The dashboard's grid is OpenCTI's (D8): its rows are kept as they are.
-    assert ROW_PITCH["opencti"] == ROW_PITCH["xtm"]
+    assert (native_dashboard("opencti").row_pitch, native_dashboard("openaev").row_pitch) == (ROW_PITCH, 70) == (82, 70)
     assert [rows_to_platform(rows_from_platform(rows, "opencti"), "opencti") for rows in range(1, 60)] == list(
         range(1, 60)
     )
