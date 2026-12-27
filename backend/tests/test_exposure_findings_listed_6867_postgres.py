@@ -25,6 +25,7 @@ from app.models.exposure_finding import ExposureFinding, ExposureIntake
 from app.models.integration import Integration
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_finding_assets as links
+from app.services import exposure_finding_counts as counts
 from app.services import exposure_finding_states as states
 from app.services import exposure_findings as ef
 from app.services.ctem_signal_resync import finding_delivery
@@ -39,9 +40,17 @@ FIRST, LAST = NOW - timedelta(days=60), NOW - timedelta(days=40)
 HOST = "srv.example.com"
 
 
-def _raw(finding: str = "f1", *, asset: str = "SRV-1", value: str = f"{HOST}:3389 (ms-wbt-server)", **facts: Any) -> Any:
+def _raw(
+    finding: str = "f1", *, asset: str = "SRV-1", value: str = f"{HOST}:3389 (ms-wbt-server)", **facts: Any
+) -> Any:
     assets = [{"asset_id": "a-1", "asset_name": asset}] if asset else []
-    return {"finding_id": finding, "finding_type": "portscan", "finding_value": value, "finding_assets": assets, **facts}
+    return {
+        "finding_id": finding,
+        "finding_type": "portscan",
+        "finding_value": value,
+        "finding_assets": assets,
+        **facts,
+    }
 
 
 def _listed(raw: Mapping[str, Any], *, first: datetime = FIRST, last: datetime = LAST) -> ListedFinding:
@@ -53,7 +62,9 @@ class _World:
     def __init__(self, db: Any) -> None:
         self.sessions, self.engine, self.org = db.sessions, db.engine, uuid.uuid4()
 
-    async def check(self, *listed: ListedFinding, states_: dict[str, str] | None = None, **facts: Any) -> dict[str, Any]:
+    async def check(
+        self, *listed: ListedFinding, states_: dict[str, str] | None = None, **facts: Any
+    ) -> dict[str, Any]:
         async def reader(_iid: str, held: Sequence[HeldFinding], **_kw: Any) -> StateRead:
             known = states_ or {f.id: "open" for f in held if f.id in {one.id for one in listed}}
             return StateRead(known, listed=list(listed), **facts)
@@ -76,7 +87,9 @@ class _World:
                 )
                 assert not done.errors, done.error
             if values:
-                await session.execute(update(ExposureFinding).where(ExposureFinding.asset_key == asset).values(**values))
+                await session.execute(
+                    update(ExposureFinding).where(ExposureFinding.asset_key == asset).values(**values)
+                )
             await session.commit()
 
     async def rows(self) -> list[ExposureFinding]:
@@ -99,6 +112,7 @@ class _World:
 
 @pytest.fixture
 async def world() -> AsyncIterator[_World]:
+    ef.forget_intake()
     async with scratch_database("listedfindings", tables=ALL_TABLES, extensions=("vector",)) as db:
         world = _World(db)
         async with db.sessions() as session:
@@ -107,6 +121,7 @@ async def world() -> AsyncIterator[_World]:
             session.add(Integration(id=uuid.UUID(MINE), provider="openaev", name="OpenAEV", is_company_managed=True))
             await session.commit()
         yield world
+    ef.forget_intake()
 
 
 async def test_a_finding_the_platform_never_stored_is_written_with_its_source_s_dates(world: _World) -> None:
@@ -116,6 +131,8 @@ async def test_a_finding_the_platform_never_stored_is_written_with_its_source_s_
             case = (await session.execute(select(CtemCase))).scalar_one()
             return [signals, case.state, case.updated_at]
 
+    async with world.engine.connect() as conn:
+        await conn.run_sync(lambda sync_conn: counts.rebuild(sync_conn.engine))
     before = await beside()
     run = await world.check(_listed(_raw()))
     row = await world.row()
@@ -134,11 +151,7 @@ async def test_a_finding_the_platform_never_stored_is_written_with_its_source_s_
 
     async with world.sessions() as session:
         days = await ef.findings_by_day(session, world.org, since=NOW - timedelta(days=90))
-    assert [d["day"] for d in days if d.get("total") or d.get("findings") or d.get("count")] in (
-        [],
-        [FIRST.date().isoformat()],
-    )
-    assert FIRST.date().isoformat() in str(days) and NOW.date().isoformat() not in str([d for d in days if d == NOW])
+    assert [(d["day"][:10], d["count"]) for d in days] == [(FIRST.date().isoformat(), 1)], "its real day, not today"
 
 
 async def test_the_dates_of_a_stored_finding_only_widen(world: _World) -> None:
@@ -256,6 +269,7 @@ async def test_the_intake_switch_and_a_cut_read(world: _World) -> None:
     async with world.sessions() as session:
         await session.execute(update(ExposureIntake).values(enabled=False))
         await session.commit()
+    ef.forget_intake()
     run = await states.check(world.org, "openaev", MINE, reader, session_factory=world.sessions)
     assert asked == ["2026-11-19T00:00:00.000Z"], "the next list goes on where this one was cut"
     assert (run["written"], run["listed_after"], len(await world.rows())) == (0, "", 2)
@@ -273,9 +287,7 @@ async def test_an_added_source_that_holds_no_finding_is_read(
         return StateRead()
 
     async with world.sessions() as session:
-        session.add(
-            CtemAddedSource(organization_id=world.org, provider="openaev", integration_id=MINE, paused=paused)
-        )
+        session.add(CtemAddedSource(organization_id=world.org, provider="openaev", integration_id=MINE, paused=paused))
         await session.commit()
     monkeypatch.setattr(states, "_reader", lambda _declared: reader)
     await states.check_all(world.org, session_factory=world.sessions)
