@@ -289,9 +289,7 @@ def test_the_files_the_queue_ejected_a_change_on_are_in_its_first_run() -> None:
         ("app/integrations/providers/defender.py", "tests/test_defender_detection_rules.py"),
     ):
         run = selection.select_backend([queue_tests.repo_path(changed)], graph).files
-        first = queue_tests.first_run(
-            queue_tests.closest([changed], graph, run), seconds, queue_tests.BUDGET_SECONDS
-        )
+        first = queue_tests.first_run(queue_tests.closest([changed], graph, run), seconds, queue_tests.BUDGET_SECONDS)
         assert expected in first, changed
 
 
