@@ -5082,9 +5082,13 @@ async def record_source_contradiction(
     external_id: str,
     reason: str,
     evidence: Mapping[str, Any] | None = None,
+    kind: str = SOURCE_CONTRADICTION,
     now: datetime | None = None,
 ) -> int:
     """The source closed its object but the code says otherwise: keep the members open, tell the case (#4207).
+
+    *kind* ``note`` (#6849): the source says something of its object that proves no fix (no longer observed), told
+    the same way.
 
     One :data:`SOURCE_CONTRADICTION` event per open member of the signals *provider*
     recorded for *external_id*; nothing closes and the case state does not move. A member
@@ -5131,7 +5135,7 @@ async def record_source_contradiction(
                 select(CtemCaseEvent.reason)
                 .where(
                     CtemCaseEvent.case_id == signal.case_id,
-                    CtemCaseEvent.kind == SOURCE_CONTRADICTION,
+                    CtemCaseEvent.kind == kind,
                     CtemCaseEvent.issue == issue,
                 )
                 .order_by(CtemCaseEvent.at.desc())
@@ -5144,7 +5148,7 @@ async def record_source_contradiction(
             _event(
                 signal.case_id,
                 rules.SYSTEM_ACTOR,
-                SOURCE_CONTRADICTION,
+                kind,
                 now,
                 issue=issue,
                 reason=reason[:300],

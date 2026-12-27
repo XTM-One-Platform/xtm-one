@@ -69,4 +69,4 @@ async def validate_connection(region: str, api_key: str) -> tuple[bool, str]:
     return True, f"Connected to Horizon3 NodeZero{f' as {name}' if name else ''}."
 
 
-__all__ = ["build_tools", "validate_connection"]
+__all__ = ["NodeZeroClient", "build_tools", "validate_connection"]

@@ -31,6 +31,7 @@ Django REST Framework envelope ``{count, next, previous, results}``.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -41,7 +42,27 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
+
+# #6849: off until an administrator includes them, as every source added since #2436.
+register_signal_sources(
+    "attackiq",
+    SignalSource(
+        "proven_exploitable",
+        "sync",
+        "The AttackIQ read finds an assessment whose attack was not prevented on an asset",
+        default_on=False,
+        measures=False,
+    ),
+    SignalSource(
+        "mitigation_regression",
+        "sync",
+        "The AttackIQ read finds an attack that was prevented before and no longer is",
+        default_on=False,
+        measures=False,
+    ),
+)
 
 _PROVIDER = "AttackIQ"
 _DEFAULT_TIMEOUT = 30
@@ -131,17 +152,12 @@ def _detail(resp: dict | list | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str,
-    executor: CallableToolExecutor,
-    **_kwargs: Any,
-) -> list[ToolDefinition]:
-    """Build AttackIQ tools.
+#: ``(method, path, action, params=, json_body=) -> (body, error)`` of one AttackIQ tenant.
+Api = Callable[..., Awaitable[tuple[dict[str, Any] | list[Any] | None, str | None]]]
 
-    ``token`` is the compound ``base_url||api_token`` assembled by
-    ``integration_tools._get_token`` from the integration's stored tenant URL
-    and account API token.
-    """
+
+def api_client(token: str) -> Api:
+    """The request helper of one AttackIQ tenant, from its compound ``base_url||api_token``."""
     base_url, api_token = parse_compound_token(token, 2)
     base_url = (base_url or "").rstrip("/")
     headers = {
@@ -193,6 +209,22 @@ def build_tools(
                 return resp.json(), None
             except Exception:
                 return {}, None
+
+    return _api
+
+
+def build_tools(
+    token: str,
+    executor: CallableToolExecutor,
+    **_kwargs: Any,
+) -> list[ToolDefinition]:
+    """Build AttackIQ tools.
+
+    ``token`` is the compound ``base_url||api_token`` assembled by
+    ``integration_tools._get_token`` from the integration's stored tenant URL
+    and account API token.
+    """
+    _api = api_client(token)
 
     # ══════════════════════════════════════════════════════════════════════
     # 0. ASSESSMENTS (projects)

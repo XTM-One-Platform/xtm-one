@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -56,9 +57,29 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #6849: off until an administrator includes them, as every source added since #2436.
+register_signal_sources(
+    "picus",
+    SignalSource(
+        "proven_exploitable",
+        "sync",
+        "The Picus read finds a simulated attack that reached its objective on an asset",
+        default_on=False,
+        measures=False,
+    ),
+    SignalSource(
+        "mitigation_regression",
+        "sync",
+        "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped",
+        default_on=False,
+        measures=False,
+    ),
+)
 
 _PROVIDER = "Picus Security"
 _DEFAULT_BASE_URL = "https://api.picussecurity.com"
@@ -322,17 +343,12 @@ def _envelope_error(data: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str,
-    executor: CallableToolExecutor,
-    **_kwargs: Any,
-) -> list[ToolDefinition]:
-    """Build Picus Security tools.
+#: ``(method, path, action, params=, json=) -> (body, error)`` of one Picus account.
+Api = Callable[..., Awaitable[tuple[Any, str | None]]]
 
-    ``token`` is the compound ``base_url||refresh_token`` assembled by
-    ``integration_tools._get_token`` from the integration's stored manager URL
-    and refresh token.
-    """
+
+def api_client(token: str) -> Api:
+    """The request helper of one Picus account, from its compound ``base_url||refresh_token``."""
     # ``parse_compound_token`` does not strip its segments - a refresh token
     # stored with surrounding whitespace (pasted with a trailing newline)
     # would otherwise be sent verbatim to the token endpoint and fail auth
@@ -409,6 +425,22 @@ def build_tools(
                     "may be intercepting API traffic - check the manager "
                     "base URL."
                 )
+
+    return _api
+
+
+def build_tools(
+    token: str,
+    executor: CallableToolExecutor,
+    **_kwargs: Any,
+) -> list[ToolDefinition]:
+    """Build Picus Security tools.
+
+    ``token`` is the compound ``base_url||refresh_token`` assembled by
+    ``integration_tools._get_token`` from the integration's stored manager URL
+    and refresh token.
+    """
+    _api = api_client(token)
 
     # =====================================================================
     # 0. SIMULATIONS & RESULTS (read)

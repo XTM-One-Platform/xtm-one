@@ -922,6 +922,16 @@ async def _prisma_alerts(deadline: float) -> None:
         logger.info("CTEM Prisma Cloud alerts sync started")
 
 
+async def _validation_platforms(deadline: float) -> None:
+    """#6849: the 6-hourly reads of the validation platforms, each started detached, off until included."""
+    from app.services import ctem_source_reads
+
+    if await _paused():
+        return
+    if started := await ctem_source_reads.scheduled_pass(deadline):
+        logger.info("CTEM validation platform reads started: %s", ", ".join(started))
+
+
 async def _matcher_stack_warm(_deadline: float) -> None:
     """#4152: the case view's matcher stack recomputed here, detached, before it goes cold, never on a view build."""
     from app.services import ctem_cases_source
@@ -961,6 +971,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
     ("prisma cloud alerts", _prisma_alerts),
+    ("validation platforms", _validation_platforms),
     ("matcher stack warm-up", _matcher_stack_warm),
 )
 
