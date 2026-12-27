@@ -333,6 +333,7 @@ async def list_for_assets(
     The counts by state ignore *states*, so the filter's choices keep their figures. *kinds* and *severities*
     narrow the page, the total and the counts alike (every CTEM findings table filters on them, #5284).
     """
+    from app.models.exposure_finding import FINDING_STATES
     from app.models.exposure_finding import ExposureFinding as F
     from app.models.organization_asset import OrganizationAsset as A
     from app.services import exposure_findings as ef
@@ -397,5 +398,5 @@ async def list_for_assets(
         "total": total,
         "offset": max(0, int(offset)),
         "limit": size,
-        "counts": {"open": counts.get("open", 0), "fixed": counts.get("fixed", 0)},
+        "counts": {state: counts.get(state, 0) for state in FINDING_STATES},
     }

@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.exposure_finding import UNFIXED_STATES
 from app.services import ctem_old_reading as old_reading
 from app.services.inventory import systems
 
@@ -326,13 +327,14 @@ def _case_product_of(finding: Mapping[str, Any], case_products: Iterable[str], *
 
 #: What a source says of a finding, the word that wins first: it reports it open, it stopped listing it with no proof
 #: of a fix (#6632, a held finding, ``exposure_finding_holds``), it only lists the asset with nothing read open on it
-#: (#6698, ``ctem_exposure_hold.flag_listed``), it reports it fixed.
-_SOURCE_RANK = {"open": 0, "not_proven": 1, "listed": 2, "fixed": 3}
+#: (#6698, ``ctem_exposure_hold.flag_listed``), it ignored or deleted it (#6858, no proof of a fix), it reports it
+#: fixed.
+_SOURCE_RANK = {"open": 0, "not_proven": 1, "listed": 2, "ignored": 3, "deleted": 4, "fixed": 5}
 
 
 def _source_state(finding: Mapping[str, Any]) -> str:
-    if finding.get("state") != "open":
-        return "fixed"
+    if (state := finding.get("state")) != "open":
+        return str(state) if state in UNFIXED_STATES else "fixed"
     if finding.get("held_at") or finding.get("not_assessed"):
         return "not_proven"
     return "listed" if finding.get("listed_only") else "open"
@@ -478,7 +480,9 @@ def _sub_state(sub: Mapping[str, Any]) -> str:
     said = {s["state"] for s in sub.get("sources") or ()}
     if "open" in said:
         return "exposed"
-    return "not_proven" if "not_proven" in said else "fixed"
+    if "not_proven" in said:
+        return "not_proven"
+    return next((state for state in UNFIXED_STATES if state in said), "fixed")
 
 
 def _newest(sources: Iterable[Mapping[str, Any]]) -> str | None:
@@ -612,7 +616,7 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
     by = check["provider"] or "a check"
     # #6632: a source that stopped listing the finding with no proof of a fix keeps its last word. #6698: one that
     # only lists the asset says nothing against a check.
-    open_sources = [s for s in row.get("sources") or () if s["state"] not in {"fixed", "listed"}]
+    open_sources = [s for s in row.get("sources") or () if s["state"] in {"open", "not_proven"}]
     if result == evidence.FAILED:
         if any(s["state"] == "open" for s in open_sources) and not validated.get("status"):
             return None
@@ -620,7 +624,7 @@ def check_state(row: Mapping[str, Any]) -> tuple[str, str, Any] | None:
             return "exposed", f"{by} tested it and the test failed", at
         active = "active check " if check["source_mode"] == "active" else ""
         return "exposed", f"{by} {active}proved the exposure", at
-    if any(_sub_state(o) != "fixed" for o in row.get("other_products") or ()):
+    if any(_sub_state(o) in {"exposed", "not_proven"} for o in row.get("other_products") or ()):
         return None
     if result in evidence.CLEARED:
         newest_open = _newest(open_sources)
@@ -796,6 +800,9 @@ def row_state(
         return "fixed", _fixed_reason(fixed_sources[0]), newest_fixed
     if status == "not_affected" or (row.get("in_inventory") and row.get("apart_reason") == "product_not_seen"):
         return "not_affected", "the inventory reads the device and the product is not on it", row.get("reading_at")
+    # #6858: neither exposed nor fixed: the source dropped the finding, nothing else reads the asset.
+    if dropped := next((s for s in row.get("sources") or () if s["state"] in UNFIXED_STATES), None):
+        return "no_data", f"{dropped['provider']} {dropped['state']} the finding, no fix is proven", None
     if led_by_checks and not row.get("inferred") and (row.get("asset_id") or not row.get("ambiguous")):
         # #6581: no version closes the case, so what is missing is a check, never a product, a fix or a source.
         by = next((s["provider"] for s in row.get("sources") or () if s["state"] == "listed"), None)

@@ -900,6 +900,16 @@ async def _exposure_findings_retention(deadline: float) -> None:
         logger.info("Exposure findings on no asset, only on their signal's subject, deleted by kind: %s", on_no_asset)
 
 
+async def _exposure_finding_states(deadline: float) -> None:
+    """#6858: the hourly read of what the findings that arrive by delivery became at their source, detached."""
+    from app.services import exposure_finding_states
+
+    if await _paused():
+        return
+    if await exposure_finding_states.scheduled_pass(deadline):
+        logger.info("CTEM finding states check started")
+
+
 async def _okta_risk(deadline: float) -> None:
     """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
     from app.services import ctem_okta_risk_events
@@ -966,6 +976,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
     ("exposure findings retention", _exposure_findings_retention),
+    ("exposure finding states", _exposure_finding_states),
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
     ("prisma cloud alerts", _prisma_alerts),

@@ -7,7 +7,7 @@ id (``GET /api/findings/{id}``), which answers its status. The first identity Op
 integration (``ctem_openaev_events.reader_ids``).
 
 A finding OpenAEV does not know is deleted only when that identity listed findings, so it is proven able to read them,
-and only when the platform holds it under the finding's own id: a scenario or an asset OpenAEV reported is no finding.
+and only when its id is a finding's: OpenAEV also reports scenarios and simulations, unknown to its findings.
 """
 
 from __future__ import annotations
@@ -37,6 +37,24 @@ async def _page(base_url: str, headers: Any, page: int) -> tuple[dict[str, Any],
     return (answer, "") if isinstance(answer, dict) else ({}, "no list of the open findings")
 
 
+async def _is_finding(finding: HeldFinding) -> bool:
+    """Whether its id is an OpenAEV finding's: only one names a CVE, else its signal says which object was reported."""
+    if finding.finding_key.startswith("CVE-"):
+        return True
+    from sqlalchemy import select
+
+    from app.core.database import async_session
+    from app.models.ctem_signal import CtemSignal
+
+    reported = select(CtemSignal.id).where(
+        CtemSignal.source_provider == "openaev",
+        CtemSignal.source_external_id == finding.id,
+        CtemSignal.evidence["resource_type"].as_string() == "finding",
+    )
+    async with async_session() as db:
+        return (await db.execute(reported.limit(1))).first() is not None
+
+
 async def read_states(
     integration_id: str, held: Sequence[HeldFinding], *, after: str = "", limit: int = 100
 ) -> StateRead:
@@ -44,7 +62,8 @@ async def read_states(
     from app.services import ctem_openaev_events as events
 
     found = await events._readers(integration_id)
-    connection, first, err = None, {}, "no credential"
+    connection, err = None, "no credential"
+    first: dict[str, Any] = {}
     for user_id in (found[1] if found else [])[: events.MAX_READERS]:
         connection = await events.reader_connection(integration_id, user_id)
         if connection is None:
@@ -70,8 +89,7 @@ async def read_states(
         path = f"/api/findings/{quote(finding.id, safe='')}"
         resp, failed = await _api(base_url, headers, "get", path, "read a finding", retry_transient=True)
         if failed and is_not_found_error(failed):
-            known = finding.finding_key == f"id:{finding.id}"
-            return (DELETED if listed and known else ""), ""
+            return (DELETED if listed and await _is_finding(finding) else ""), ""
         if failed or resp is None:
             return "", failed or "no answer"
         read = parse_finding(resp.json())

@@ -626,8 +626,12 @@ def run_status(
     return out
 
 
-async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any]) -> None:
+async def record_run(
+    db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any], *, key: str = "last_run"
+) -> None:
     """Keep *run* as the last findings read of *integration_id* on its intake row (#5219); commits, never raises.
+
+    *key* (#6858): where another pass than the reader keeps its own.
 
     A reader that ran says so on the Sources row (rows read, written, skipped, its error); the intake switch
     is left as it is (a row created here is on, as no row is).
@@ -642,7 +646,7 @@ async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: 
         if row is None:
             row = ExposureIntake(integration_id=iid, provider=provider[:40], enabled=True, state={})
             db.add(row)
-        row.state = {**(row.state if isinstance(row.state, dict) else {}), "last_run": dict(run)}
+        row.state = {**(row.state if isinstance(row.state, dict) else {}), key: dict(run)}
         await db.commit()
     except Exception:
         logger.warning("findings reader run of %s not kept on its intake row", provider, exc_info=True)

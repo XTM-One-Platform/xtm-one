@@ -407,7 +407,8 @@ def evidence_body(
         "externalId": finding_id[:256],
         "asset": dict(asset_ref),
         **named,
-        "status": "fixed" if finding.get("state") == "fixed" else "open",
+        # OpenCRQ takes open or fixed: #6858, one its source ignored or deleted is withdrawn as fixed.
+        "status": "open" if finding.get("state") in (None, "open") else "fixed",
         "observedAt": finding.get("last_seen_at") or finding.get("first_seen_at"),
         "severity": (str(finding.get("severity") or "")[:32] or None),
         "externalReference": (str(finding.get("source_link") or "")[:2048] or None),

@@ -328,9 +328,9 @@ async def close_issues(
             await _write(db, row.id, {**_columns(fold(left)), "ended_issues": gone, "updated_at": now})
             continue
         count += 1
-        ended = {"fixed_at": now, "held_at": None, "silent_since": None, "returned_at": None}
-        ended |= {"state": outcome(gone.values()), "ended_issues": gone, "updated_at": now}
-        await _write(db, row.id, ended)
+        cleared = dict.fromkeys(("held_at", "silent_since", "returned_at"))
+        ended = {"state": outcome(gone.values()), "fixed_at": now, "ended_issues": gone, "updated_at": now}
+        await _write(db, row.id, {**cleared, **ended})
     return count
 
 

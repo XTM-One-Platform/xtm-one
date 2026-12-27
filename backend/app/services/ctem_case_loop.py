@@ -4908,6 +4908,8 @@ async def close_signal_members(
         )
         await db.flush()
         case = await locked_case(db, case_id)
+        if case is not None and case.state == "accepted_risk" and state != "fixed":
+            continue  # #6858: nothing proves the accepted risk is gone
         if case is not None and case.state == "accepted_risk":
             # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
             from app.services.ctem_accepted_risk_fixed import close_if_fixed
@@ -4937,6 +4939,11 @@ async def close_signal_members(
                     written = f"closed at source, another finding of the case {unfixed} there"
                 await resolve(db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events)
                 continue
+            passed_before = any(
+                (v.get("provider"), v.get("ref"), v.get("result")) == (provider, external_id, "passed")
+                for v in case.validations or ()
+                if isinstance(v, dict)
+            )
             await record_validation(
                 db,
                 case,
@@ -4951,6 +4958,11 @@ async def close_signal_members(
             )
             if hold:
                 db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+            elif passed_before and case.state in OPEN_STATES:
+                # #6858: closed, reopened and closed again: the same reference is a repeat and moves nothing (#1692).
+                from app.services.ctem_accepted_risk_fixed import resolve
+
+                await resolve(db, case, now=now, evidence=written, events=events)
     return closed
 
 

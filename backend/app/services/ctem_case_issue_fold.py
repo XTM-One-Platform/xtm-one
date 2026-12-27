@@ -360,7 +360,7 @@ async def _ended_findings(db: AsyncSession, signals: list[CtemSignal]) -> int:
     for provider, external_id, state, others in found.all():
         for issue_id in (external_id, *(others or ())):
             states.setdefault((str(provider), str(issue_id)), set()).add(str(state))
-    return sum(bool(found := states.get(pair)) and "open" not in found for pair in pairs)
+    return sum(pair in states and "open" not in states[pair] for pair in pairs)
 
 
 def fold_into_member(member: CtemSignal, signal: CtemSignal, *, now: datetime) -> None:

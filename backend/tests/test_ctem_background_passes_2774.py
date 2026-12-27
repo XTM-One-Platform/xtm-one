@@ -74,6 +74,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "ticketing sync",
         "scanner sync",
         "exposure findings retention",
+        "exposure finding states",
         "okta risk events",
         "snyk issues",
         "prisma cloud alerts",
