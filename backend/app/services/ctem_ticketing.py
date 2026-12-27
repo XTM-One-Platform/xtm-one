@@ -1929,6 +1929,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: them; ``fields_written`` the value it last wrote on each field, ``fields_asked`` what the case asked of them then.
 #: ``whole_check``: :data:`WHOLE_CHECK`.
 #: #6983: ``stands_for`` are the behaviours whose devices the ticket carries, its own first (:func:`stands_for`).
+#: #6871: ``reopen_asked_at`` is when the new ticket of a reopened case was asked, until it is known (:func:`_open_again`).
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1959,6 +1960,7 @@ _PIN_KEYS = (
     "title_refused",
     "title_noted",
     "description_outdated",
+    "reopen_asked_at",
     *_ORIGIN_KEYS,
 )
 

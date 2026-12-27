@@ -524,6 +524,9 @@ async def test_a_reopened_case_opens_one_linked_ticket_with_the_reference_of_its
     tracker.failing, tracker.store.answer = False, ""
     if answer in ("lost", "no_comment"):
         assert "looked for" in (await _push(later + timedelta(minutes=1))).error
+        # A read of the closed ticket in between rebuilds its record: the creation stays on it.
+        await tk.pull_ticket_status(db, case, tracker, SYNC, now=later + timedelta(minutes=2), target=target)
+        assert _held(case, target)["sync"]["reopen_asked_at"] == later.isoformat()
     if answer:
         assert (await _push(later + timedelta(minutes=6))).created
     assert len(tracker.store.held) == 2
