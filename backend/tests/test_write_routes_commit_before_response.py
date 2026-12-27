@@ -344,6 +344,26 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "
         "its only route caller, POST /ctem-cases/{case_id}/data-context/suggest, commits after it before answering"
     ),
+    r"passes the session to adapter\.app_installed\(\) in app\.api\.oauth_callbacks\.oauth_callback": (
+        "an app installed from the provider's own pages (GitHub's today, handle_app_install): it commits the "
+        "installations it records before the redirect; its other answers write nothing or roll back"
+    ),
+    r"passes the session to adapter\.read_on_connect\(\) in app\.api\.oauth_callbacks\._complete_integration_callback": (
+        "what a connect asks the provider before anything is stored (GitHub's installations): it reads, and the "
+        "callback commits the tokens and what record_on_connect stored before the redirect"
+    ),
+    r"passes the session to adapter\.client_edited\(\) in app\.api\.v1\.integrations\.update_integration": (
+        "an edited partner client (clear_on_credential_edit) writes in the caller's transaction, which "
+        "update_integration commits before answering"
+    ),
+    r"passes the session to issue_credential\(\) in app\.api\.v1\.integrations\.regenerate_a2a_credential": (
+        "the partner credential (mint_credential) is flushed in the caller's transaction, which the route "
+        "commits with its audit entry before answering"
+    ),
+    r"session captured by ToolBuild\(\) in app\.services\.integration_tools\._build_integration_tools_inner": (
+        "what a provider's builder_options reads to build its tools: the OpenAPI document, the OpenCRQ manifest "
+        "(in a savepoint), a field of the configuration; no adapter writes through it"
+    ),
 }
 
 
