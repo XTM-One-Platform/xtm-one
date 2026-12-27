@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.ctem_signal import CtemSignal
+from app.models.exposure_finding import ExposureFinding
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.services import ctem_case_asset_table as asset_table
@@ -191,6 +192,51 @@ async def test_a_windows_build_dates_the_reading_of_its_product() -> None:
         rows = {r["name"]: r for r in await close.read_case_rows(session, case, signals)}
         for name, days in {"lap-gone": 45, "lap-quiet": 45}.items():
             assert str(rows[name]["products_read_at"])[:10] == _at(days).date().isoformat()
+
+
+async def test_a_build_at_the_fix_read_since_an_older_check_is_fixed() -> None:
+    """#6763 stopped lending the build another product's date: undated, the row said nothing told which was newer."""
+    async with _organization() as (sessions, org), sessions() as session:
+        await _sync(session, "s1", _host("ws", "ws-1", 0.1, ON_FIX))
+        case = await _case(session, org, "ws-1", **WINDOWS)
+        read = {"asset": "ws-1", "product": "Windows 11 Version 25H2", "version": BELOW}
+        check = {"provider": "scan", "ref": "r1", "result": "failed", "conclusive": True, "evidence_type": "exposure"}
+        case.validations = [{**check, "at": _at(5).isoformat(), "running_versions": [read]}]
+        await session.commit()
+        (row,) = (await _table(session, case, "ws-1"))["rows"]
+        assert row["state"] == "fixed"
+        assert row["reading_at"][:10] == _at(0.1).date().isoformat()
+
+
+@pytest.mark.parametrize(("seen", "state"), [(0.1, "exposed"), (20, "old_reading")])
+async def test_a_build_below_the_fix_read_since_its_finding_closed_is_never_fixed(seen: float, state: str) -> None:
+    """An undated build is never newer than a dated source: the closed finding made the row read fixed."""
+    async with _organization() as (sessions, org), sessions() as session:
+        await _sync(session, "s1", _host("ws", "ws-1", seen))
+        case = await _case(session, org, "ws-1", **WINDOWS)
+        signal = (await session.execute(select(CtemSignal).filter_by(case_id=case.id))).scalar_one()
+        signal.source_provider, signal.source_external_id = "defender", "f1"
+        session.add(
+            ExposureFinding(
+                organization_id=org,
+                source_provider="defender",
+                asset_key="ws-1",
+                main_value="ws-1",
+                finding_key="CVE-2026-1001",
+                kind="vulnerability",
+                software_vendor="microsoft",
+                software_product="windows_11",
+                external_id="f1",
+                state="fixed",
+                first_seen_at=_at(60),
+                last_seen_at=_at(41),
+                fixed_at=_at(40),
+            )
+        )
+        await session.commit()
+        (row,) = (await _table(session, case, "ws-1"))["rows"]
+        assert [s["state"] for s in row["sources"]] == ["fixed"], "the closed finding is on the row"
+        assert row["state"] == state
 
 
 async def test_a_marked_device_a_signal_names_holds_when_the_live_issues_no_longer_list_it() -> None:
