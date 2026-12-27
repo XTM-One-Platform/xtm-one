@@ -13,6 +13,7 @@ import pytest
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_accepted_device as accepted
+from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
 from app.services import ctem_decided_hold as decided
@@ -89,6 +90,25 @@ def _accepted_case(until: datetime = UNTIL, keys: list[str] | None = None, demo:
     )
 
 
+def _entry(case: CtemCase, members: list[tuple[Member, str]], **facts: Any) -> ledger.Entry:
+    """The ledger entry (#6744) *case* gets when it is accepted holding *members*."""
+    keys = [str(key) for key in case.keys]
+    known = {"kev": False, "pir": False, "cvss": 6.8, "epss": 0.02, **facts}
+    return ledger.Entry(
+        id=uuid.uuid4(),
+        origin="case",
+        case_id=case.id,
+        title=case.title,
+        keys=frozenset(keys),
+        items=tuple(ledger.case_items(keys, members, [])),
+        facts=known,
+        owner_user_id=case.owner_user_id,
+        owner_group_id=None,
+        owner_name="",
+        expires_at=case.accepted_until,
+    )
+
+
 def _members(**facts: Any) -> dict[str, Any]:
     return {
         "members": [Member(decided.subject_of("asset", DEVICE), frozenset({CVE}), Devices((DEVICE.lower(),)), {})],
@@ -116,7 +136,8 @@ class _Session:
 
 @pytest.fixture
 def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    state: dict[str, Any] = {"taken": 0, "cases": [_accepted_case()], "members": _members()}
+    held = [(member, "") for member in _members()["members"]]
+    state: dict[str, Any] = {"taken": 0, "cases": [_accepted_case()], "held": held, "facts": {}}
 
     async def is_on(_db: object, _vertical: str) -> bool:
         return True
@@ -131,15 +152,14 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def not_declared(*_a: object, **_k: object) -> bool:
         return False
 
-    async def valid(_db: object, _org: object, _vertical: str, _held: object, now: datetime) -> list[Any]:
-        # The store read's own Python filter: a valid acceptance only; the keys are matched by its caller.
-        return [c for c in state["cases"] if accepted.is_valid_acceptance(c, now)]
+    async def in_force(_db: object, _org: object, _vertical: str, *, now: datetime) -> tuple[ledger.Entry, ...]:
+        return tuple(_entry(c, state["held"], **state["facts"]) for c in state["cases"] if c.accepted_until > now)
+
+    async def nothing_owed(*_a: object, **_k: object) -> bool:
+        return False
 
     async def no_inventory_hit(*_a: object, **_k: object) -> dict[str, tuple[str, ...]]:
         return {}
-
-    async def members(*_a: object, **_k: object) -> dict[str, Any]:
-        return dict(state["members"])
 
     async def owner(*_a: object, **_k: object) -> str:
         return "Owner"
@@ -153,10 +173,10 @@ def opening(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(drift, "drop_if_declared", not_declared)
     monkeypatch.setattr(settled, "settled_case_for_key", nothing)
     monkeypatch.setattr(decided, "decided_case_for_key", nothing)
-    monkeypatch.setattr(decided, "decided_members", members)
-    monkeypatch.setattr(accepted, "_valid_on", valid)
+    monkeypatch.setattr(ledger, "entries_in_force", in_force)
+    monkeypatch.setattr(ledger, "fill_owed", nothing_owed)
     monkeypatch.setattr(settled_devices, "_candidates", no_inventory_hit)
-    monkeypatch.setattr(accepted, "owner_name", owner)
+    monkeypatch.setattr(ledger, "owner_name", owner)
     return state
 
 
@@ -178,9 +198,11 @@ async def test_a_member_signal_with_no_new_fact_is_held_on_the_accepted_cve_case
     assert decision["outcome"] == "watchlist"
     assert decision["reason_code"] == accepted.ACCEPTED_SAME_DEVICES_CODE == "accepted_same_devices"
     held = {"owner": "Owner", "until": "2027-03-16", "case_id": str(case.id)}
-    assert decision["reason_params"] == {**held, "cvss_step": 1.0, "epss_step": 0.1}
+    params = dict(decision["reason_params"])
+    assert params.pop("entry_id")
+    assert params == {**held, "cvss_step": 1.0, "epss_step": 0.1}
     events = [r for r in session.added if isinstance(r, CtemCaseEvent)]
-    assert [(e.case_id, e.kind, e.reason) for e in events] == [(case.id, "signal", accepted.MEMBER_SIGHTING_NOTE)]
+    assert [(e.case_id, e.kind, e.reason) for e in events] == [(case.id, "signal", accepted.SIGHTING_NOTE)]
     assert events[0].to_value == "held_accepted"
     assert events[0].issue == f"signal:{signal.id}"
     # No state change, no member added, no case written.
@@ -226,7 +248,6 @@ def _edr_members() -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_a_member_signal_naming_a_fixed_version_no_member_recorded_is_held(opening: dict[str, Any]) -> None:
-    opening["members"] = _edr_members()
     case = opening["cases"][0]
     session = _Session()
     signal = _signal(fixed="7.13")
@@ -244,7 +265,6 @@ async def test_a_member_signal_naming_a_fixed_version_no_member_recorded_is_held
 async def test_a_new_fixed_version_with_a_new_fact_still_opens_a_case(
     opening: dict[str, Any], evidence: dict[str, Any]
 ) -> None:
-    opening["members"] = _edr_members()
     signal = _signal(fixed="7.13", **evidence)
     await loop.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
@@ -252,7 +272,6 @@ async def test_a_new_fixed_version_with_a_new_fact_still_opens_a_case(
 
 @pytest.mark.asyncio
 async def test_a_new_fixed_version_after_the_acceptance_ends_opens_a_case(opening: dict[str, Any]) -> None:
-    opening["members"] = _edr_members()
     opening["cases"] = [_accepted_case(until=NOW - timedelta(days=1))]
     signal = _signal(fixed="7.13")
     await loop.open_from_signal(_db(_Session()), signal, now=NOW)
@@ -269,6 +288,7 @@ def test_a_case_closed_by_decision_still_weighs_a_new_fixed_version() -> None:
 @pytest.mark.asyncio
 async def test_an_accepted_case_of_another_cve_holds_nothing(opening: dict[str, Any]) -> None:
     opening["cases"] = [_accepted_case(keys=["patch:vulnerability/cve-2026-0001"])]
+    opening["held"] = []
     signal = _signal()
     await loop.open_from_signal(_db(_Session()), signal, now=NOW)
     assert opening["taken"] == 1 and signal.state == "confirmed"
@@ -291,45 +311,3 @@ async def test_the_5618_passive_hold_still_answers_when_no_acceptance_holds(
     await loop.open_from_signal(_db(_Session()), signal, now=NOW)
     assert (signal.decision or {})["reason_code"] == "resolved_no_new_fact"
     assert opening["taken"] == 0
-
-
-@pytest.mark.asyncio
-async def test_the_5935_device_hold_answers_first(opening: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    device_case = _accepted_case(keys=[f"patch:asset/{DEVICE.lower()}"])
-
-    async def device_read(*_a: object, **_k: object) -> tuple[CtemCase, str]:
-        return device_case, f"CVE {CVE}"
-
-    async def never(*_a: object, **_k: object) -> Any:
-        raise AssertionError("the #5971 member read runs only when the #5935 device read held nothing")
-
-    monkeypatch.setattr(accepted, "_device_acceptance", device_read)
-    monkeypatch.setattr(accepted, "acceptances_of", never)
-    signal = _signal()
-    assert await loop.open_from_signal(_db(_Session()), signal, now=NOW) is None
-    assert opening["taken"] == 0
-
-
-# ── the store read ──────────────────────────────────────────────────────
-
-
-class _Rows:
-    def __init__(self, cases: list[CtemCase]) -> None:
-        self.cases = cases
-
-    async def execute(self, _statement: object, *_a: object, **_k: object) -> SimpleNamespace:
-        return SimpleNamespace(scalars=lambda: iter(self.cases))
-
-
-@pytest.mark.asyncio
-async def test_the_key_read_keeps_valid_non_demo_acceptances_holding_the_key_only() -> None:
-    keys = tuple(_cve_keys())
-    valid = _accepted_case()
-    expired = _accepted_case(until=NOW - timedelta(minutes=1))
-    demo = _accepted_case(demo=True)
-    other = _accepted_case(keys=["patch:vulnerability/cve-2026-0001"])
-    # A case keyed on devices alone is the #5935 read's, never joined through a CVE key.
-    device_only = _accepted_case(keys=[f"patch:asset/{DEVICE.lower()}"])
-    db = cast("AsyncSession", _Rows([valid, expired, demo, other, device_only]))
-    assert await accepted.accepted_cases_of_key(db, ORG, "cyber", keys, NOW) == [valid]
-    assert await accepted.accepted_cases_of_key(db, ORG, "cyber", ("",), NOW) == []

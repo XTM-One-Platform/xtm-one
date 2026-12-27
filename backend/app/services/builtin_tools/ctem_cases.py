@@ -1533,7 +1533,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             rows, await view_of.viewer_view(db, str(person), vertical)
         ):
             return "reason_by does not act on this case (its owner or a writer of the case edits the reason)"
-        if not store.edit_accepted_reason(db, case, reason, person=str(person), relayed_by=agent_id or None):
+        if store.edit_accepted_reason(db, case, reason, person=str(person), relayed_by=agent_id or None):
+            await store.follow_accepted_reason(db, case, person=str(person), now=datetime.now(UTC))
+        else:
             return "the accepted reason already reads this"
         return None
 
@@ -2009,15 +2011,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # and words; checked before any write of this call, so a refusal changes nothing.
                 accept_actor, accept_reason, accept_until, accept_owner = agent_id, reason or None, None, None
                 accepting = str(state or "").strip() == "accepted_risk"
+                acceptance = None
                 if accepting:
                     from app.services.ctem_gate_answer import ANSWERED_ACCEPT_EVIDENCE, answered_acceptance
 
-                    person, accept_reason, accept_until, decided = await answered_acceptance(
+                    accept_reason, accept_until, acceptance = await answered_acceptance(
                         db, case, decision_item_id, now=datetime.now(UTC)
                     )
+                    person = acceptance.by
                     accept_actor = str(person)
                     accept_owner = None if (case.owner_user_id or getattr(case, "owner_group_id", None)) else person
-                    evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=decided.id)
+                    evidence = ANSWERED_ACCEPT_EVIDENCE.format(agent=agent_id, person=person, item=acceptance.item)
                 # #6279: a close (dismissed, or without its re-test) a person decided in their own words is applied
                 # from that answered decision, checked for provenance only; the agent read the words by meaning.
                 # #6506, #6601: the close option they chose counts the same for a resolved close: it never stands
@@ -2143,6 +2147,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     events=owner_events,
                     recorded_for=str(scope) if scope else None,
                     acceptance_answered=accepting,
+                    accepted=acceptance,
                     acting_agent=agent_id,
                     # #6375: the close guard's side findings are answered with this call's own.
                     side_report=side_written,

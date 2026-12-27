@@ -38,8 +38,8 @@ Layers, in order (the PR body carries the same table):
 * ``policy``: that set narrowed by the saved prioritization policy, with the
   scope gate's rules: CVSS and EPSS minimums (an unscored vulnerability passes
   only when ``missing_score`` is ``pass``, KEV passes when ``kev_always_in``),
-  product and asset-group exclusions, the unscoped accepted risks on a CVE not
-  expired, and the minimum primary asset criticality. Not configured only when
+  product and asset-group exclusions, the CVEs accepted as a risk everywhere
+  (the accepted-risk ledger), and the minimum primary asset criticality. Not configured only when
   no policy was saved. Without a primary asset link it narrows the exploitable
   layer (``basis``).
 * ``open_issues``: the CTEM Cases, filled by the UI from the Cases API.
@@ -50,8 +50,7 @@ software of the inventory each one keeps and the OpenCTI filters of the policy.
 
 from __future__ import annotations
 
-import re
-from datetime import date
+from collections.abc import Sequence
 from typing import Any
 
 #: EPSS above which a vulnerability counts as likely exploited (the collector's
@@ -82,7 +81,6 @@ LAYERS: tuple[tuple[str, str, str | None], ...] = (
 
 
 _CRITICALITY = ("low", "medium", "high", "critical")
-_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 #: Most accepted CVE ids a policy filter carries (the rest stay counted, said in ``accepted_unfiltered``).
 MAX_ACCEPTED_FILTER = 200
 
@@ -104,8 +102,6 @@ def policy_rules(policy: Any) -> list[str]:
         rules.append("product_exclusions")
     if any(e.kind == "asset_group" for e in getattr(policy, "exclusions", []) or []):
         rules.append("asset_group_exclusions")
-    if getattr(policy, "accepted_risks", None):
-        rules.append("accepted_risks")
     if getattr(policy, "min_primary_asset_criticality", ""):
         rules.append("min_primary_asset_criticality")
     return rules
@@ -127,13 +123,14 @@ def funnel_scope(
     profile: Any,
     index: Any,
     stack: list[dict[str, Any]],
-    today: date,
+    accepted: Sequence[str] = (),
 ) -> dict[str, dict[str, Any]]:
     """What the ``business_impact`` and ``policy`` layers keep, from the live configuration. Pure.
 
     *profile* is the :class:`OrganizationProfile`, *index* the
     :class:`~app.services.ctem_primary_assets.PrimaryAssetIndex` of its
-    organization (``None``: not read), *stack* the software inventory the
+    organization (``None``: not read), *accepted* the CVEs accepted as a risk everywhere
+    (``ctem_accepted_risks.cves_everywhere``), *stack* the software inventory the
     relevant layer matches (``_organization_software``). Answers
     ``{"business": {...}, "policy": {...}}``; each holds ``configured``,
     ``labels`` (the stack labels whose vulnerabilities it counts, ``None``
@@ -146,7 +143,7 @@ def funnel_scope(
     reachers = list(getattr(index, "reachers", None) or [])
     primaries = {_norm(p.name)[:200]: p for p in getattr(profile, "primary_assets", None) or []}
     policy = getattr(profile, "prioritization_policy", None)
-    rules = policy_rules(policy)
+    rules = [*policy_rules(policy), *(["accepted_risks"] if accepted else [])]
 
     def labels_run_by(holders: list[Any]) -> list[str]:
         """The stack labels whose product one of *holders* runs (either direction, whole word).
@@ -224,18 +221,11 @@ def funnel_scope(
         groups.append(
             _score_filter("x_opencti_epss_score", policy.epss_min, policy.kev_always_in, keep_unscored=keep_unscored)
         )
-    accepted = sorted(
-        {
-            r.subject.strip().upper()
-            for r in policy.accepted_risks
-            if not r.scope.strip() and r.expires_on >= today and _CVE.match(r.subject.strip())
-        }
-    )
     if accepted:
         groups.append(
             {
                 "mode": "and",
-                "filters": [{"key": ["name"], "values": accepted[:MAX_ACCEPTED_FILTER], "operator": "not_eq"}],
+                "filters": [{"key": ["name"], "values": list(accepted[:MAX_ACCEPTED_FILTER]), "operator": "not_eq"}],
                 "filterGroups": [],
             }
         )

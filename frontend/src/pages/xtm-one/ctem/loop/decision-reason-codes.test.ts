@@ -101,4 +101,21 @@ describe("reason codes of the loop (#5183)", () => {
     // The policy acceptance, and the acceptance of the signal's own device, hold until they end.
     expect(step("accepted_risk")).toBe("Becomes a case when the accepted risk ends on {until}");
   });
+
+  it("writes whole sentences for an accepted risk with no end date (#6744 UX round 1 B2)", () => {
+    for (const code of ["accepted_risk", "accepted_same_devices", "accepted_no_new_fact"]) {
+      for (const known_exploited of [0, 1]) {
+        const held = { reason_code: code, outcome: "watchlist", reason_params: { owner: "CISO", until: "", known_exploited } };
+        expect(decisionSentence(held, t)).toMatch(/with no end date$/);
+        expect(nextStepSentence(held, t)).toMatch(/^Becomes a case if /);
+        for (const sentence of [decisionSentence(held, t), nextStepSentence(held, t)]) expect(sentence).not.toMatch(/until|ends on/);
+      }
+    }
+    // The same facts as with a date: a flaw already known exploited, a device not compared.
+    const step = (reason_code: string, known_exploited: number) =>
+      nextStepSentence({ reason_code, outcome: "watchlist", reason_params: { until: "", known_exploited } }, t) ?? "";
+    expect(step("accepted_same_devices", 1)).toMatch(/another device, matches a PIR/);
+    expect(step("accepted_no_new_fact", 0)).toMatch(/is known exploited/);
+    expect(step("accepted_no_new_fact", 1)).not.toMatch(/known exploited|another device/);
+  });
 });

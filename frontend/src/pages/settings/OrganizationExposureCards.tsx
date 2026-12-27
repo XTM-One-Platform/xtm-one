@@ -25,7 +25,6 @@ import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataTableColumn, type DataTableFilter, type SortValue } from "@/components/ui/data-table";
-import { DateFilterInput } from "@/components/ui/date-filter-input";
 import { Input } from "@/components/ui/input";
 import { RowRemoveButton } from "@/components/ui/row-remove-button";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
@@ -103,7 +102,6 @@ export const RECOMMENDED_POLICY: PrioritizationPolicy = {
   vulnerability_severity_min: "high",
   dev_dependency: "watchlist",
   exclusions: [],
-  accepted_risks: [],
 };
 
 /** The backend defaults of prioritization_policy.vulnerability_severity_min and dev_dependency (#4125). */
@@ -136,32 +134,17 @@ const EMPTY_POLICY: PrioritizationPolicy = {
   internet_exposure_required: false,
   min_primary_asset_criticality: "",
   exclusions: [],
-  accepted_risks: [],
 };
 
-/** Days before an accepted risk's expiry when the page starts warning. */
-const EXPIRY_REMINDER_DAYS = 30;
 const ANY_CRITICALITY = "any";
 /** The "any" choice of the policy's criticality. @i18n-keys */
 const ANY_CRITICALITY_LABEL = { any: "Any criticality" } as const;
 const POLICY_CRITICALITY_LABELS: Record<string, string> = { ...ANY_CRITICALITY_LABEL, ...CRITICALITY_LABELS };
 
-/** "expired", "soon" (within the reminder window) or "ok" for a yyyy-mm-dd expiry, against *today*. */
-export function expiryState(expiresOn: string, today: Date = new Date()): "expired" | "soon" | "ok" | "unset" {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiresOn);
-  if (!match) return "unset";
-  const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const days = Math.round((day.getTime() - start.getTime()) / 86_400_000);
-  if (days < 0) return "expired";
-  if (days <= EXPIRY_REMINDER_DAYS) return "soon";
-  return "ok";
-}
-
 /** A problem of one exposure row or field the page shows inline, and that blocks Save (UX B3). */
 export interface ExposureIssue {
-  section: "asset" | "group" | "risk" | "score";
-  /** The row in the form (rows left blank included), for an asset or a risk. */
+  section: "asset" | "group" | "score";
+  /** The row in the form (rows left blank included), for an asset or a group. */
   index?: number;
   field: string;
   /** The catalogued English text, translated where it is drawn. */
@@ -171,7 +154,6 @@ export interface ExposureIssue {
 /** @i18n-keys */
 const ISSUE_MESSAGES = {
   group: "Not an asset group of this list: pick a group or None.",
-  owner: "A decision owner is required.",
   refused: "This value is refused: check it and save again.",
 } as const;
 
@@ -184,9 +166,6 @@ export function exposureIssues(form: ProfileForm): ExposureIssue[] {
     if (asset.name.trim() && asset.group.trim() && !groups.has(asset.group.trim().toLowerCase())) {
       issues.push({ section: "asset", index, field: "group", message: ISSUE_MESSAGES.group });
     }
-  });
-  (form.prioritization_policy?.accepted_risks ?? []).forEach((risk, index) => {
-    if (risk.subject.trim() && !risk.owner.trim()) issues.push({ section: "risk", index, field: "owner", message: ISSUE_MESSAGES.owner });
   });
   return issues;
 }
@@ -203,7 +182,6 @@ function formIndex<R>(rows: R[], kept: (row: R) => boolean, n: number): number |
 /** A 422 of the save that names an exposure row or field, as the issue drawn on it; null for any other refusal. */
 export function exposureIssueFromRefusal(form: ProfileForm, detail: string): ExposureIssue | null {
   const assets = form.assets_exposure ?? [];
-  const risks = form.prioritization_policy?.accepted_risks ?? [];
   const inGroup = /^asset (['"])(.*)\1 is in group /.exec(detail);
   if (inGroup) {
     const index = assets.findIndex((asset) => asset.name.trim().toLowerCase() === inGroup[2].trim().toLowerCase());
@@ -218,11 +196,6 @@ export function exposureIssueFromRefusal(form: ProfileForm, detail: string): Exp
   if (group) {
     const index = formIndex(form.asset_groups ?? [], (row) => Boolean(row.name.trim()), Number(group[1]));
     return index === undefined ? null : { section: "group", index, field: group[2], message: ISSUE_MESSAGES.refused };
-  }
-  const risk = /^prioritization_policy\.accepted_risks\.(\d+)\.(\w+)/.exec(detail);
-  if (risk) {
-    const index = formIndex(risks, (row) => Boolean(row.subject.trim()), Number(risk[1]));
-    return index === undefined ? null : { section: "risk", index, field: risk[2], message: ISSUE_MESSAGES.refused };
   }
   const score = /^prioritization_policy\.(cvss_min|epss_min|relevance_min_score_threat)\b/.exec(detail);
   return score ? { section: "score", field: score[1], message: ISSUE_MESSAGES.refused } : null;
@@ -289,7 +262,6 @@ const AssetsIcon = glyph("network");
 const GroupsIcon = glyph("layers");
 const PolicyIcon = glyph("shield-check");
 const KnowledgeIcon = glyph("file-text");
-const RisksIcon = glyph("circle-check");
 
 interface Props {
   current: ProfileForm;
@@ -315,14 +287,14 @@ interface Props {
 }
 
 /**
- * The cards of this component, by their profile field. Accepted risks is its own card since #5511 (Sam, 14 Dec 2026):
- * CTEM > Cases > Configuration > Validation & Risk draws it, Exposure policy keeps the prioritization policy.
+ * The cards of this component, by their profile field. The accepted risks are no profile field (#6744): they are read
+ * from their ledger by AcceptedRisksCard.
  */
-export const EXPOSURE_SECTIONS = ["assets_exposure", "asset_groups", "prioritization_policy", "accepted_risks", "enterprise_knowledge"] as const;
+export const EXPOSURE_SECTIONS = ["assets_exposure", "asset_groups", "prioritization_policy", "enterprise_knowledge"] as const;
 type ExposureSection = (typeof EXPOSURE_SECTIONS)[number];
 
 /** The exposure cards that open in edit on their own (the policy thresholds too since #1540 UX r1 B2). */
-export type ExposureCard = "assets_exposure" | "asset_groups" | "prioritization_policy" | "accepted_risks" | "enterprise_knowledge";
+export type ExposureCard = "assets_exposure" | "asset_groups" | "prioritization_policy" | "enterprise_knowledge";
 
 /** The page size of an exposure table in edit, as the list cards' editor (#12271 UX r1 B2). */
 const EDIT_PAGE_SIZE = 25;
@@ -374,7 +346,6 @@ const NO_GROUP = "none";
 
 type AssetTableRow = { index: number; value: AssetRow };
 type GroupTableRow = { index: number; value: AssetGroupRow };
-type RiskRow = { index: number; value: PrioritizationPolicy["accepted_risks"][number] };
 type KnowledgeRow = { index: number; value: KnowledgeLink };
 
 const NEW_ASSET: AssetRow = {
@@ -448,7 +419,6 @@ export function OrganizationExposureCards({
   // A card is in edit with the whole form, or alone from its own Edit (#12256 slice 2).
   const assetsEditing = editing || cardEdit === "assets_exposure";
   const groupsEditing = editing || cardEdit === "asset_groups";
-  const risksEditing = editing || cardEdit === "accepted_risks";
   const knowledgeEditing = editing || cardEdit === "enterprise_knowledge";
   const assets = current.assets_exposure ?? [];
   const groups = current.asset_groups ?? [];
@@ -460,7 +430,6 @@ export function OrganizationExposureCards({
   const kbName = new Map((knowledgeBases.data ?? []).map((kb) => [kb.id, kb.name]));
   const assetsTable = useEditTable(assetsEditing, assets);
   const groupsTable = useEditTable(groupsEditing, groups);
-  const risksTable = useEditTable(risksEditing, policy.accepted_risks);
   const knowledgeTable = useEditTable(knowledgeEditing, knowledge);
   const anchor = { className: SECTION_BAR_ANCHOR_CLASS, "data-anchor": "card" };
   const shown = (section: ExposureSection) => cards.includes(section);
@@ -505,8 +474,6 @@ export function OrganizationExposureCards({
     );
   const types = typeOptions(t_i18n);
   const patchPolicy = (patch: Partial<PrioritizationPolicy>) => update({ prioritization_policy: { ...policy, ...patch } });
-  const patchRisk = (index: number, patch: Partial<RiskRow["value"]>) =>
-    patchPolicy({ accepted_risks: policy.accepted_risks.map((row, i) => (i === index ? { ...row, ...patch } : row)) });
   const patchKnowledge = (index: number, patch: Partial<KnowledgeLink>) =>
     update({ enterprise_knowledge: knowledge.map((row, i) => (i === index ? { ...row, ...patch } : row)) });
 
@@ -686,77 +653,6 @@ export function OrganizationExposureCards({
     },
   ];
 
-  const riskColumns = (editing: boolean): DataTableColumn<RiskRow>[] => [
-    {
-      key: "subject",
-      header: "Accepted risk",
-      cell: ({ index, value }) =>
-        editing ? (
-          <Input aria-label={t_i18n("Accepted risk")} placeholder="CVE-2024-3094" value={value.subject} onChange={(e) => patchRisk(index, { subject: e.target.value })} />
-        ) : (
-          readCell(value.subject)
-        ),
-      interactive: true,
-      sortValue: sortable<RiskRow>(editing, ({ value }) => value.subject.toLowerCase()),
-      csv: ({ value }) => value.subject,
-    },
-    {
-      key: "owner",
-      header: "Decision owner",
-      hideable: true,
-      cell: ({ index, value }) => {
-        if (!editing) return readCell(value.owner);
-        const issue = issueOf("risk", "owner", index);
-        const errorId = `${fieldId}-risk-${index}-owner-error`;
-        return withError(
-          <Input
-            aria-label={t_i18n("Decision owner")}
-            aria-invalid={issue ? true : undefined}
-            aria-describedby={issue ? errorId : undefined}
-            placeholder={t_i18n("Decision owner")}
-            value={value.owner}
-            onChange={(e) => patchRisk(index, { owner: e.target.value })}
-          />,
-          issue,
-          errorId,
-        );
-      },
-      interactive: true,
-      sortValue: sortable<RiskRow>(editing, ({ value }) => value.owner.toLowerCase()),
-      csv: ({ value }) => value.owner,
-    },
-    {
-      key: "expires_on",
-      header: "Expires on",
-      hideable: true,
-      // Wide enough for the date and its badge on one line at 1080 (UX B1).
-      headerClassName: "w-72",
-      sortValue: sortable<RiskRow>(editing, ({ value }) => value.expires_on),
-      firstSort: "asc",
-      csv: ({ value }) => value.expires_on,
-      cell: ({ index, value }) => {
-        if (editing) return <DateFilterInput aria-label={t_i18n("Expires on")} value={value.expires_on} onChange={(expires_on) => patchRisk(index, { expires_on })} />;
-        const state = expiryState(value.expires_on);
-        return (
-          <span className="inline-flex items-center gap-2 whitespace-nowrap" data-testid="settings.organization.accepted-risk-expiry" data-state={state}>
-            {value.expires_on.trim() ? <span className="shrink-0">{value.expires_on}</span> : readCell(value.expires_on)}
-            {state === "expired" && (
-              <Badge variant="destructive" className="shrink-0 whitespace-nowrap">
-                {t_i18n("Expired")}
-              </Badge>
-            )}
-            {state === "soon" && (
-              <Badge variant="warning" className="shrink-0 whitespace-nowrap">
-                {t_i18n("Expires soon")}
-              </Badge>
-            )}
-          </span>
-        );
-      },
-      interactive: true,
-    },
-  ];
-
   const knowledgeColumns = (editing: boolean): DataTableColumn<KnowledgeRow>[] => [
     {
       key: "knowledge_base",
@@ -846,7 +742,6 @@ export function OrganizationExposureCards({
   const policySet = (Object.keys(EMPTY_POLICY) as (keyof PrioritizationPolicy)[]).some(
     (key) => JSON.stringify(policy[key] ?? EMPTY_POLICY[key]) !== JSON.stringify(EMPTY_POLICY[key]),
   );
-  const soonCount = policy.accepted_risks.filter((risk) => expiryState(risk.expires_on) !== "ok" && expiryState(risk.expires_on) !== "unset").length;
 
   return (
     <>
@@ -1011,7 +906,7 @@ export function OrganizationExposureCards({
         action={
           policyEditing ? (
             !policySet && (
-              <Button variant="secondary" className="gap-1.5" onClick={() => patchPolicy({ ...RECOMMENDED_POLICY, accepted_risks: policy.accepted_risks, exclusions: policy.exclusions })}>
+              <Button variant="secondary" className="gap-1.5" onClick={() => patchPolicy({ ...RECOMMENDED_POLICY, exclusions: policy.exclusions })}>
                 {t_i18n("Use the recommended policy")}
               </Button>
             )
@@ -1125,73 +1020,6 @@ export function OrganizationExposureCards({
           </p>
         )}
         {saveBar("prioritization_policy")}
-      </SettingsCard>
-      )}
-
-      {/* Its own card since #5511 (Sam, 14 Dec 2026): CTEM > Cases > Configuration > Validation & Risk, Edit in its header. */}
-      {shown("accepted_risks") && (
-      <SettingsCard
-        id={`${fieldId}-accepted_risks`}
-        {...anchor}
-        {...fold("accepted_risks")}
-        tabIndex={-1}
-        data-testid="settings.organization.accepted-risks"
-        icon={RisksIcon}
-        title={t_i18n("Accepted risks")}
-        description={t_i18n("Findings a decision owner accepted until an expiry date: they are left out of the ranking.")}
-        action={
-          <>
-            {soonCount > 0 && (
-              <Badge variant="warning" data-testid="settings.organization.accepted-risks-reminder">
-                {t_i18n("{count, plural, one {# expires within 30 days or has expired} other {# expire within 30 days or have expired}}", { count: soonCount })}
-              </Badge>
-            )}
-            {editAction("accepted_risks")}
-            {risksEditing && (
-              <Button
-                variant="secondary"
-                className="gap-1.5"
-                onClick={() => {
-                  const risk = { subject: "", scope: "", owner: "", expires_on: "", reason: "" };
-                  risksTable.onAdd(risk);
-                  patchPolicy({ accepted_risks: [...policy.accepted_risks, risk] });
-                }}
-              >
-                <Icon name="plus" size={16} /> {t_i18n("Add an accepted risk")}
-              </Button>
-            )}
-          </>
-        }
-      >
-        {policy.accepted_risks.length === 0 ? (
-          <p className="text-default-secondary">{t_i18n("No accepted risk: every finding that passes the rules is ranked.")}</p>
-        ) : (
-          <DataTable
-            rows={policy.accepted_risks.map((value, index) => ({ index, value }))}
-            columns={riskColumns(risksEditing)}
-            layout="auto"
-            rowKey={(row) => String(row.index)}
-            searchFields={risksTable.search((value) => [value.subject, value.owner, value.scope])}
-            searchPlaceholder={t_i18n("Search...")}
-            noFilters="subject, owner and expiry are searched and sorted; the reminder badge counts the expiring ones"
-            exportName={risksEditing ? undefined : "accepted-risks"}
-            urlKey={risksEditing ? undefined : "oar_"}
-            {...risksTable.props}
-            storageKey="settings-organization-accepted-risks"
-            emptyLabel={t_i18n("No accepted risk: every finding that passes the rules is ranked.")}
-            rowTestId="settings.organization.accepted-risk-row"
-            rowActions={
-              risksEditing
-                ? (row) =>
-                    remove(true, () => {
-                      risksTable.onRemove(row.index);
-                      patchPolicy({ accepted_risks: policy.accepted_risks.filter((_, i) => i !== row.index) });
-                    })
-                : undefined
-            }
-          />
-        )}
-        {saveBar("accepted_risks")}
       </SettingsCard>
       )}
 

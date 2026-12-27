@@ -228,10 +228,10 @@ async def test_an_accept_on_any_card_of_the_case_is_applied_and_a_close_is_no_ac
     item, decision = _decision(
         f"ctem:scoping-unread:{case.id}", said={"option": "accept_risk", "label": "Accept the risk"}
     )
-    person, _reason, _until, found = await answer.answered_acceptance(
+    _reason, _until, accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
-    assert str(person) == PERSON and found is item
+    assert str(accepted.by) == PERSON and accepted.item == item.id
     for said in (CLOSE, {"option": "accept", "label": "Accept"}):
         item, decision = _decision(f"ctem:scoping-unread:{case.id}", said=said)
         with pytest.raises(rules.CaseRuleError, match="not answered with an accept"):

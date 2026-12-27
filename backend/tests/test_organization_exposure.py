@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Coroutine
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -259,33 +259,37 @@ def test_the_profile_round_trips_assets_links_policy_and_knowledge():
             "internet_exposure_required": True,
             "min_primary_asset_criticality": "high",
             "exclusions": [{"kind": "tag", "value": "lab", "reason": "test systems"}],
-            "accepted_risks": [{"subject": "CVE-2024-0001", "owner": "CISO", "expires_on": "2027-01-31"}],
         },
         "enterprise_knowledge": [{"knowledge_base_id": "8a0b3c1e-0000-4000-8000-000000000001", "kind": "patch_policy"}],
     }
     profile = oc.parse_profile(data)
     assert profile.primary_assets[0].asset_names == ["DMZ", "web-1"]
-    assert profile.prioritization_policy.accepted_risks[0].expires_on == date(2027, 1, 31)
     again = oc.parse_profile(json.loads(json.dumps(profile.model_dump(mode="json"))))
     assert again == profile
     assert imp.check_links(profile) == []
     assert oc.exposure_counts(profile) == {
         "assets_exposure": 1,
         "asset_groups": 1,
-        "prioritization_policy": 6,
+        "prioritization_policy": 5,
         "enterprise_knowledge": 1,
     }
 
 
-def test_a_policy_refuses_out_of_range_scores_and_an_accepted_risk_without_owner_or_expiry():
+def test_a_policy_refuses_out_of_range_scores():
     with pytest.raises(ValueError):
         oc.PrioritizationPolicy(cvss_min=11)
     with pytest.raises(ValueError):
         oc.PrioritizationPolicy(epss_min=1.5)
-    with pytest.raises(ValueError):
-        oc.AcceptedRisk.model_validate({"subject": "CVE-1", "expires_on": "2027-01-01"})
-    with pytest.raises(ValueError):
-        oc.AcceptedRisk.model_validate({"subject": "CVE-1", "owner": "CISO"})
+
+
+def test_the_policy_keeps_no_accepted_risk_and_a_save_that_sends_one_is_told():
+    """#6744: they live in the accepted-risk ledger; an old stored list is not read, an old page never loses one."""
+    policy = {"cvss_min": 7, "accepted_risks": [{"subject": "CVE-2024-0001", "owner": "CISO"}]}
+    profile = oc.parse_profile({**LEGACY, "prioritization_policy": policy})
+    assert "accepted_risks" not in profile.prioritization_policy.model_dump()
+    assert oc.sends_accepted_risks({"prioritization_policy": policy})
+    for quiet in ({}, {"prioritization_policy": None}, {"prioritization_policy": {**policy, "accepted_risks": []}}):
+        assert not oc.sends_accepted_risks(quiet)
 
 
 def test_the_recommended_policy_is_a_valid_policy_that_is_never_the_default():
@@ -453,7 +457,6 @@ FILLED = {
         "cvss_min": 7,
         "kev_always_in": True,
         "exclusions": [{"kind": "product", "value": "Legacy CRM"}],
-        "accepted_risks": [{"subject": "CVE-2024-0001", "owner": "CISO", "expires_on": "2027-01-31"}],
     },
     "enterprise_knowledge": [{"knowledge_base_id": "8a0b3c1e-0000-4000-8000-000000000001", "kind": "sop"}],
 }
@@ -473,7 +476,7 @@ def test_the_three_categories_are_in_the_registry_with_their_counts() -> None:
         == {
             "assets_exposure": 120,
             "asset_groups": 0,
-            "prioritization_policy": 3,
+            "prioritization_policy": 2,
             "enterprise_knowledge": 1,
         }
     )
@@ -497,8 +500,7 @@ def test_the_policy_rows_are_its_explicit_rules_only() -> None:
 
     rows = cats.policy_rows(oc.parse_profile(FILLED))
     assert rows[0] == {"rule": "cvss_min", "value": 7.0}
-    assert [r["rule"] for r in rows] == ["cvss_min", "exclusion", "accepted_risk"]
-    assert rows[2]["owner"] == "CISO" and rows[2]["expires_on"] == "2027-01-31"
+    assert [r["rule"] for r in rows] == ["cvss_min", "exclusion"]
     assert cats.policy_rows(oc.parse_profile(LEGACY)) == []
 
 
