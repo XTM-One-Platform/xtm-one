@@ -479,6 +479,16 @@ async def close_lost_background_run(
         )
         for span in spans:
             span.trace_id = trace.id
+        from app.services.tracing.span_usage import COST_BASIS_KEY, usage_from_generations
+
+        calls_usage = usage_from_generations(spans)
+        if calls_usage is not None:
+            trace.usage_details = calls_usage.usage_details
+            trace.input_tokens = calls_usage.input_tokens
+            trace.output_tokens = calls_usage.output_tokens
+            trace.total_tokens = calls_usage.total_tokens
+            # The checkpoint holds ended spans only: the call in flight is not in it.
+            trace.metadata = {**(trace.metadata or {}), COST_BASIS_KEY: calls_usage.cost_basis(may_miss_calls=True)}
         from app.services.tracing.dispatcher import submit_trace_for_flush
 
         submit_trace_for_flush(trace, spans)
