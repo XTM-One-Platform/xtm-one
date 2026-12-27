@@ -25486,7 +25486,7 @@
   "Risk accepted": "Riesgo aceptado",
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "Alguien modificó este riesgo aceptado mientras lo tenía abierto. No se guardó nada: cierre esta ventana y vuelva a leerlo.",
   "It never ends by itself: a person ends it.": "Nunca finaliza por sí solo: lo finaliza una persona.",
-  "On {date} their cases reopen as New and the signals held are judged again.": "El {date}, sus casos se reabren como Nuevo y las señales retenidas se evalúan de nuevo.",
+  "{count, plural, one {On {date} # case reopens as New and the signals held are judged again.} other {On {date} # cases reopen as New and the signals held are judged again.}}": "{count, plural, one {El {date}, # caso se reabre como Nuevo y las señales retenidas se evalúan de nuevo.} other {El {date}, # casos se reabren como Nuevo y las señales retenidas se evalúan de nuevo.}}",
   "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}": "{count, plural, =0 {No afecta a ninguna señal actual.} one {Afecta a # señal actual.} other {Afecta a # señales actuales.}}",
   "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}": "{count, plural, one {# caso abierto las contiene: sigue abierto.} other {# casos abiertos las contienen: siguen abiertos.}}",
   "It applies to what arrives from now on.": "Se aplica a lo que llegue a partir de ahora.",
