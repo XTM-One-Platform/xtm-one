@@ -2157,24 +2157,17 @@ async def findings_by_signal(
     from app.models.exposure_finding import ExposureFinding as F
     from app.services import exposure_findings as ef
     from app.services import exposure_replaced_records as replaced
+    from app.services.exposure_finding_issues import views
 
     keys = list(dict.fromkeys((p, e) for p, e in signals if p and e))
     rows: list[Any] = []
     for start in range(0, len(keys), ef.CASE_MATCH_BATCH):
         batch = keys[start : start + ef.CASE_MATCH_BATCH]
-        rows.extend(
-            (
-                await db.execute(
-                    select(F).where(
-                        F.organization_id == organization_id,
-                        *ef.of_signals(batch),
-                        ef.on_an_asset(),
-                    )
-                )
-            )
-            .scalars()
-            .all()
+        found = await db.execute(
+            select(F).where(F.organization_id == organization_id, *ef.of_signals(batch), ef.on_an_asset())
         )
+        # #6859: one row per issue of the signals: the version and product each one names, not the lead's.
+        rows.extend(views(found.scalars().all(), set(batch)))
     # #6688: a finding of a replaced EDR record says what its computer's current record makes of it, each once.
     current = await replaced.current_findings(db, organization_id, rows, list(products), flaw)
     unique = list({id(c.row): c for c in current}.values())

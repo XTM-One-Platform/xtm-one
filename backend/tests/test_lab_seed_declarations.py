@@ -1510,6 +1510,7 @@ def test_the_fleet_run_seed_covers_every_trigger_source_and_outcome_on_the_fleet
     """One run per trigger (four integration providers), and every outcome the timeline badges."""
     from datetime import UTC, datetime, timedelta
 
+    from app.models.assignment import AssignmentRun
     from app.services.run_outcome import run_outcome
 
     module = _seed_fleet_runs_module()
@@ -1529,7 +1530,9 @@ def test_the_fleet_run_seed_covers_every_trigger_source_and_outcome_on_the_fleet
     events = [c for c in contexts if c["type"] == "integration_event"]
     assert {c["provider"] for c in events} == {"opencti", "openaev", "opencrq", "github"}
     assert all(c.get("event") for c in events)
-    assert {run_outcome(r["status"], r["error"]) for r in rows} == {"ok", "failed", "interrupted", "other", "active"}
+    seeded = [AssignmentRun(status=r["status"], error=r["error"]) for r in rows]
+    outcomes = {run_outcome(run.status, run.interrupted) for run in seeded}
+    assert outcomes == {"ok", "failed", "interrupted", "other", "active"}
     assert all(timedelta(0) < now - r["created_at"] <= timedelta(hours=1) for r in rows)
     assert all(r["completed_at"] is None for r in rows if r["status"] == "running")
     assert {r["agent_id"] for r in rows} <= set(agents.values())
@@ -4738,9 +4741,7 @@ def test_the_ctem_fleet_optin_seed_plans_one_fleet_per_state_and_leaves_the_othe
     assert timedelta(hours=24) < module.STALE_AGE
     assert module.FAILED_AGE < run_outcome.HEALTH_WINDOW
     # The failed run is one of the agent's own work, never an interruption the verdict skips.
-    source = (LAB.parent / "seed_ctem_fleet_optin.py").read_text(encoding="utf-8")
-    error = next(line for line in source.splitlines() if "error=" in line and "Seeded by the lab" in line)
-    assert not run_outcome.is_interruption(error)
+    assert "INTERRUPTED" not in (LAB.parent / "seed_ctem_fleet_optin.py").read_text(encoding="utf-8")
     # Without the preferred slug, the first fleet with a trackable automation is on.
     assert module.plan({"b": [("1", True)], "a": [("2", False), ("3", False)], "c": [("4", False)]}) == {
         "a": "partial",

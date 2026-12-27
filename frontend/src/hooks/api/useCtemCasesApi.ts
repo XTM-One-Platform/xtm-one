@@ -86,7 +86,10 @@ export interface CtemCaseSummary {
   owner_user_id: string | null;
   /** The platform group owning the case as a team (#2577, by hand since #5246); `owner_user_id` is then null (#5271: one owner). */
   owner_group_id?: string | null;
+  /** The one date every page shows (#6869): the date a person or an agent chose, else the SLA. */
   due_at: string | null;
+  /** What `due_at` is: `chosen` by a person or an agent, or the `sla` (the same date as `sla_due_at`). */
+  due_source?: "chosen" | "sla" | null;
   accepted_reason: string | null;
   accepted_until: string | null;
   priority: CtemCasePriority;
@@ -233,6 +236,8 @@ export interface CtemCaseTicket {
     since?: string;
     /** #6227: `out_of_date` because the sync pass has not read the ticket in a full lap, not because a read failed. */
     read_overdue?: boolean;
+    /** #6865: why the ticket's description no longer matches the case (`kept`, `waiting`, `refused`, `no_assets`). */
+    description_outdated?: string | null;
     provider?: string;
     external_status?: string;
     /** The ticket's priority as the ticketing system names it (Jira priority, ServiceNow urgency), #3079. */

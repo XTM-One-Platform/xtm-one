@@ -151,8 +151,9 @@ def assets_block(
     """The ticket's asset lines (grouped by owner) and the CSV to attach when more than *limit* assets are listed.
 
     Within the limit: every asset inline and no CSV. Past it: the first *limit*
-    names inline, one line naming how many more are in the attached CSV, and the
-    CSV of every asset. With *base_url* (#5688) each name the inventory knows links its asset page.
+    names inline, one line naming how many more the case lists, and the CSV of every
+    asset. With *base_url* (#5688) each name the inventory knows links its asset page.
+    #6865: the line never points to the CSV, which says the assets of the day the ticket was opened.
     """
     from app.services.ctem_ticketing import asset_url, md_link
 
@@ -172,7 +173,7 @@ def assets_block(
         shown += len(part)
     if total <= limit:
         return lines, ""
-    lines += ["", f"{total - shown} more assets in the attached CSV ({total} in all)."]
+    lines += ["", f"{total - shown} more assets, listed on the case ({total} in all)."]
     return lines, assets_csv(assets)
 
 

@@ -168,6 +168,7 @@ async def _more_urgent_since(
 async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
     """Put one case back: ``repaired``, ``changed_since`` or ``not_proven``."""
     from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_case_due as case_due
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services import ctem_cases_store as store
@@ -216,16 +217,14 @@ async def _repair_case(db: AsyncSession, case: Any, now: datetime) -> str:
     if "severity" in taken:
         lines.append(f"priority {case.severity} -> {severity}")
         case.severity = severity
-    if "sla" in taken and sla is not None:
-        lines.append(f"SLA {taken['sla'][1].isoformat()} -> {sla.isoformat()}")
-        case.sla_due_at = sla
-        breached = rules.as_utc(case.sla_breached_at)
-        if breached is not None and breached >= merged_at and sla > now:
-            # The breach was the false SLA's: the one put back is still ahead.
-            case.sla_breached_at = None
     if "due" in taken and taken["due"][1] is not None and rules.as_utc(case.due_at) == taken["due"][1]:
         lines.append(f"due date {taken['due'][1].isoformat()} -> none")
         case.due_at = None
+        case.due_set_by = None
+    if "sla" in taken and sla is not None:
+        lines.append(f"SLA {taken['sla'][1].isoformat()} -> {sla.isoformat()}")
+        # The due date goes back with it, and a breach of the false SLA is cleared (#6869).
+        case_due.move_sla(case, sla)
     db.add(
         CtemCaseEvent(
             case_id=case.id,

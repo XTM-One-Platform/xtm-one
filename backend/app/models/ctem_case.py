@@ -178,7 +178,10 @@ class CtemCase(Base):
     #: routed to a fallback the fingerprint of its organization's owner texts. The sweep routes the case again
     #: only when the mark no longer matches; ``None`` before the first routing.
     owner_routed: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: The SLA until a person or an agent chooses another date (#6869); read it with ``ctem_case_due.due_of``.
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Who chose ``due_at`` (the actor of the ``due`` event); ``None`` while it follows the SLA.
+    due_set_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     accepted_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     accepted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # -- The loop (#857): where the case came from, how urgent, how it is proven.
@@ -192,7 +195,7 @@ class CtemCase(Base):
     risk_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     severity: Mapped[str | None] = mapped_column(String(2), nullable=True)
     sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    #: Set once, when the SLA was first found breached (the escalation is raised once).
+    #: Set once per SLA, when it was first found breached; cleared when the SLA moves (``ctem_case_due``).
     sla_breached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: The SLA is indicative only (#4312): the newest scoping verdict of the case is ``unproven``, so the
     #: sweep raises no breach and the case shows its due date without a countdown or an escalated mark.
@@ -290,6 +293,8 @@ class CtemCaseEvent(Base):
     #: | covered_devices (what a signal of a closed case said at the close, written before a later sighting changes
     #:   the devices it names: evidence the record as JSON, with the names compared since, to ``compared`` when none
     #:   is left to compare, never served, #6703, #6728)
+    #: | listed_software (which source listed a product of an accepted case on its devices: evidence the entries as
+    #:   JSON, never served, #6862)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     #: The member id (``source:external_id``) an issue event is about, else ``None``.
     issue: Mapped[str | None] = mapped_column(String(220), nullable=True)

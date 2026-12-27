@@ -75,6 +75,7 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
     from app.services.ctem_case_versions import flaw_of_case, patch_products
     from app.services.ctem_cases import as_utc
     from app.services.exposure_finding_holds import _stamp
+    from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
 
@@ -87,7 +88,7 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
         return {}
     organization_id = signals[0].organization_id
     found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
-    rows = list(found.scalars())
+    rows = views(found.scalars(), by_pair)
     products = patch_products(case) if case is not None else ()
     flaw = await flaw_of_case(db, case) if case is not None and rows else None
     out: dict[uuid.UUID, str] = {}
@@ -188,13 +189,10 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     reason = str(event.reason or "")
     if reason.startswith(ARCHIVED):
         return False
-    if is_source_close(event.kind, event.actor, reason):
-        return True
     if reason.startswith((loop.COVERED_BY_INVENTORY, loop.VERSION_READ_BY_SOURCE)):
         return True
     mark = (getattr(signal, "decision", None) or {}).get(CLOSED_AT_SOURCE)
-    closed_at = rules.as_utc(event.at)
-    return bool(mark) and closed_at is not None and mark == closed_at.isoformat()
+    return is_source_close(event.kind, event.actor, reason, at=event.at, mark=mark)
 
 
 async def unproven_closes(db: AsyncSession, case: CtemCase) -> str | None:

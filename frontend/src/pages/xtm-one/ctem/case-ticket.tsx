@@ -5,7 +5,7 @@
  * dev-docs/ctem-ticketing.md, dev-docs/ctem-loop-visibility.md): the system,
  * the key linking to the ticket, its status, and the sync state (linked, in
  * sync with its last read, read overdue, read failed or error with its fix,
- * #6227). A case with no ticket
+ * #6227, or a description that no longer matches the case, #6865). A case with no ticket
  * says nothing unless no ticketing is declared at all: then "No ticketing
  * connected" links to the settings. Shared by the Cases board (Mobilization) and
  * the case page, so both say the same thing in the same words; the
@@ -49,18 +49,31 @@ const TICKET_STATUS_LABELS = {
 
 /**
  * What the chip shows of a ticket's sync (#6227): the stored state, with `out_of_date` split into a read the
- * pass has not made in a full lap (`read_overdue`) and a read that failed (`read_failed`), never one word for both.
+ * pass has not made in a full lap (`read_overdue`), a read that failed (`read_failed`) and a ticket read well whose
+ * description no longer says what the case says (`description_outdated`, #6865), never one word for them all.
  */
-type TicketSyncView = "linked" | "in_sync" | "read_overdue" | "read_failed" | "error";
+type TicketSyncView = "linked" | "in_sync" | "description_outdated" | "read_overdue" | "read_failed" | "error";
 
 /** The sync state words. @i18n-keys */
 const SYNC_LABELS = {
   linked: "Linked",
   in_sync: "In sync",
+  description_outdated: "Description outdated",
   read_overdue: "Read overdue",
   read_failed: "Read failed",
   error: "Sync error",
 } as const satisfies Record<TicketSyncView, string>;
+
+/**
+ * Why the ticket's description no longer matches the case, by the stable code the backend records
+ * (ctem_ticket_ownership.OUTDATED_*, `sync.description_outdated`). @i18n-keys
+ */
+const OUTDATED_LABELS = {
+  kept: "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.",
+  waiting: "The case changed. The ticket's description will be updated at an upcoming sync.",
+  refused: "The case changed, but the ticketing system refused the new description. The next sync tries again.",
+  no_assets: "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.",
+} as const;
 
 /**
  * The fix of a sync failure, by the stable code the backend records
@@ -87,10 +100,11 @@ function fixSentence(sync: CtemCaseTicket["sync"], t_i18n: Translate): string | 
   return sync?.fix || sync?.error ? t_i18n(FIX_LABELS.check_integration) : null;
 }
 
-/** The tone of each sync view: a failure reads high, a read overdue by a full lap reads medium, healthy reads low. */
+/** The tone of each sync view: a failure reads high, a late read or an outdated description medium, healthy low. */
 const SYNC_TONE: Record<TicketSyncView, "high" | "medium" | "low" | "info"> = {
   linked: "info",
   in_sync: "low",
+  description_outdated: "medium",
   read_overdue: "medium",
   read_failed: "high",
   error: "high",
@@ -313,11 +327,15 @@ export function ticketSyncState(ticket: CtemCaseTicket): CtemTicketSyncState {
   return ticket.sync?.state ?? "linked";
 }
 
-/** #6227: what the chip shows: `out_of_date` reads overdue when the pass has not read it in a full lap, else failed. */
+/**
+ * What the chip shows: `out_of_date` reads overdue when the pass has not read it in a full lap, failed when the read
+ * did (#6227), else its description is what is out of date (#6865).
+ */
 export function ticketSyncView(ticket: CtemCaseTicket): TicketSyncView {
   const state = ticketSyncState(ticket);
   if (state !== "out_of_date") return state;
-  return ticket.sync?.read_overdue ? "read_overdue" : "read_failed";
+  if (ticket.sync?.read_overdue) return "read_overdue";
+  return ticket.sync?.description_outdated && !ticket.sync.error ? "description_outdated" : "read_failed";
 }
 
 /** The system name of a ticket: the provider the sync recorded, else unknown (never the integration id). */
@@ -358,6 +376,10 @@ export function ticketSyncSentence(
     else head = since ? t_i18n("The last read of the ticket failed on {date}.", { date: since }) : t_i18n("The ticket could not be read.");
     const fix = fixSentence(ticket.sync, t_i18n);
     return fix ? `${head} ${fix}` : head;
+  }
+  if (view === "description_outdated") {
+    const why = ticket.sync?.description_outdated;
+    return t_i18n(OUTDATED_LABELS[why && why in OUTDATED_LABELS ? (why as keyof typeof OUTDATED_LABELS) : "kept"]);
   }
   if (view === "in_sync") {
     // #6227: how long ago the sync read it, in plain words.

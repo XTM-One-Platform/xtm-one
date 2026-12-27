@@ -151,19 +151,19 @@ async def assignment_failing(db: AsyncSession, now: datetime, agents: list[uuid.
         .label("rank")
     )
     ranked = (
-        select(AssignmentRun.assignment_id, AssignmentRun.status, AssignmentRun.error, rank)
+        select(AssignmentRun.assignment_id, AssignmentRun.status, AssignmentRun.interrupted, rank)
         .where(AssignmentRun.assignment_id.in_([aid for aid, _ in assignments]))
         .subquery()
     )
-    runs: dict[uuid.UUID, list[tuple[str | None, str | None]]] = {}
-    for aid, status, error in (
+    runs: dict[uuid.UUID, list[tuple[str | None, bool]]] = {}
+    for aid, status, interrupted in (
         await db.execute(
-            select(ranked.c.assignment_id, ranked.c.status, ranked.c.error)
+            select(ranked.c.assignment_id, ranked.c.status, ranked.c.interrupted)
             .where(ranked.c.rank <= FAILING_RUNS * 3)
             .order_by(ranked.c.assignment_id, ranked.c.rank)
         )
     ).all():
-        runs.setdefault(aid, []).append((status, error))
+        runs.setdefault(aid, []).append((status, interrupted))
     return [
         _result(
             "agents.assignment_failing",

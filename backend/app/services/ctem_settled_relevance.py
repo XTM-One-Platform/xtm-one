@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -143,6 +143,17 @@ def _baseline(known: dict[str, Any], name: str, source: str) -> tuple[float | No
     return same, same is not None
 
 
+def new_score(known: dict[str, Any], name: str, value: float, source: str) -> str:
+    """What the score *name* of *value* from *source* brings over *known*, ``""`` when nothing (pure)."""
+    base, comparable = _baseline(known, name, source)
+    if not comparable:
+        return ""  # #6438: another source's figure for a flaw already weighed is no rise.
+    if base is None:
+        return f"{name.upper()} {value:g}, none recorded on the settled case"
+    step = CVSS_STEP if name == "cvss" else EPSS_STEP
+    return f"{name.upper()} {value:g}, up from {base:g}" if value - base >= step - 1e-9 else ""
+
+
 def new_relevance_fact(signal: Any, known: dict[str, Any]) -> str:
     """What *signal* brings that the settled relevance verdict did not weigh, ``""`` when nothing; pure.
 
@@ -161,17 +172,10 @@ def new_relevance_fact(signal: Any, known: dict[str, Any]) -> str:
         return "known exploited (KEV)"
     if facts["pir"] and not known.get("pir"):
         return "PIR match"
-    for name, step in (("cvss", CVSS_STEP), ("epss", EPSS_STEP)):
+    for name in ("cvss", "epss"):
         value = facts[name]
-        if value is None:
-            continue
-        base, comparable = _baseline(known, name, facts[f"{name}_source"])
-        if not comparable:
-            continue  # #6438: another source's figure for a flaw already weighed is no rise.
-        if base is None:
-            return f"{name.upper()} {value:g}, none recorded on the settled case"
-        if value - base >= step - 1e-9:
-            return f"{name.upper()} {value:g}, up from {base:g}"
+        if value is not None and (why := new_score(known, name, value, facts[f"{name}_source"])):
+            return why
     return ""
 
 
@@ -270,24 +274,27 @@ async def settled_record(db: AsyncSession, case: Any) -> dict[str, Any] | None:
 
 
 def known_facts(rows: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, Any]:
-    """What signals carried, each ``(evidence, decision, trigger path, provider)``: any KEV, any PIR match, the
-    highest CVSS and EPSS (pure).
+    """What signals carried, each ``(evidence, decision, trigger path, provider)``, added up (:func:`add_up`, pure)."""
+    return add_up(signal_facts(evidence, decision, path, provider) for evidence, decision, path, provider in rows)
+
+
+def add_up(read: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Any KEV, any PIR match, the highest CVSS and EPSS of what :func:`signal_facts` *read* (pure).
 
     ``by_source`` holds the highest of each score per source, ``""`` for an unnamed one (#6438).
     """
     by_source: dict[str, dict[str, float]] = {"cvss": {}, "epss": {}}
     known: dict[str, Any] = {"kev": False, "pir": False, "cvss": None, "epss": None, "by_source": by_source}
-    for evidence, decision, path, provider in rows:
-        facts = signal_facts(evidence, decision, path, provider)
-        known["kev"] = known["kev"] or facts["kev"]
-        known["pir"] = known["pir"] or facts["pir"]
+    for facts in read:
+        known["kev"] = known["kev"] or bool(facts.get("kev"))
+        known["pir"] = known["pir"] or bool(facts.get("pir"))
         for name in ("cvss", "epss"):
-            value = facts[name]
+            value = _number(facts.get(name))
             if value is None:
                 continue
             if known[name] is None or value > known[name]:
                 known[name] = value
-            source = facts[f"{name}_source"]
+            source = str(facts.get(f"{name}_source") or "")
             by_source[name][source] = max(value, by_source[name].get(source, value))
     return known
 
@@ -553,12 +560,14 @@ __all__ = [
     "HOLD_RULE",
     "Held",
     "HoldReading",
+    "add_up",
     "closes_for_key",
     "hold_on_settled",
     "known_facts",
     "member_cves",
     "member_facts",
     "new_relevance_fact",
+    "new_score",
     "read_hold",
     "settled_case_for_key",
     "settled_cases",

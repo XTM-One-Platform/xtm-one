@@ -64,6 +64,7 @@ async def _opened_before(case: CtemCase, tracker: Tracker, steps: list[str], *, 
     tracker.body = _before_6608(tracker.body, case, steps=bool(steps))
     record = _record(case)
     record |= {"body_format": tk.BODY_FORMAT_5688, "body_digest": ownership.body_digest(tracker.body)}
+    record.pop("rendered")
     if not recorded:
         record.pop("plan_steps", None)
     return tracker.body

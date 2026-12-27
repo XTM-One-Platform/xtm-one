@@ -48,36 +48,19 @@ HEALTH_WINDOW = timedelta(hours=24)
 #: How many of a member's latest runs the verdict reads.
 HEALTH_RECENT_RUNS = 10
 
-#: Words of the errors the platform writes when IT ends a run, not the agent.
-#: Each is pinned against the constant that writes it by
-#: ``tests/test_run_outcome.py``: a reworded constant fails the test.
-INTERRUPTION_MARKERS: tuple[str, ...] = (
-    # consult_watchdog.CONSULT_ROLLOUT_ERROR and ConsultCutError.
-    "cut by a rollout",
-    # consult_watchdog.CONSULT_CANCELLED_ERROR: the caller went first.
-    "Consult cancelled before the consulted agent answered",
-    # autonomous.STALE_ASSIGNMENT_CLEANUP_ERROR_PREFIX: shutdown, pod restart.
-    "Run marked as failed by stale-assignment-run cleanup.",
-    # orchestration_adapters.assignment.WORKER_GONE_DEAD_LETTER_ERROR.
-    "its worker was lost",
-)
 
+def run_outcome(status: str | None, interrupted: bool | None) -> str:
+    """What one run's end says about its agent (see the module docstring).
 
-def is_interruption(error: str | None) -> bool:
-    """Whether a run's error is one the platform wrote when it ended the run."""
-    if not error:
-        return False
-    return any(marker in error for marker in INTERRUPTION_MARKERS)
-
-
-def run_outcome(status: str | None, error: str | None) -> str:
-    """What one run's end says about its agent (see the module docstring)."""
+    *interrupted* is the row's own column (``AssignmentRun.interrupted``,
+    ``AgentDelegation.interrupted``), written with its error.
+    """
     from app.services.assignment_engine import ACTIVE_RUN_STATUSES
 
     if status == "completed":
         return OUTCOME_OK
     if status == "failed":
-        return OUTCOME_INTERRUPTED if is_interruption(error) else OUTCOME_FAILED
+        return OUTCOME_INTERRUPTED if interrupted else OUTCOME_FAILED
     if status in ACTIVE_RUN_STATUSES or status == "awaiting_human":
         return OUTCOME_ACTIVE
     return OUTCOME_OTHER
@@ -89,7 +72,7 @@ class RunFact:
 
     created_at: datetime
     status: str
-    error: str | None = None
+    interrupted: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,7 +100,7 @@ def member_verdict(runs: Sequence[RunFact], *, now: datetime | None = None) -> M
     now = now or datetime.now(UTC)
     latest = runs[0] if runs else None
     window = [r for r in runs[:HEALTH_RECENT_RUNS] if r.created_at >= now - HEALTH_WINDOW]
-    outcomes = [run_outcome(r.status, r.error) for r in window]
+    outcomes = [run_outcome(r.status, r.interrupted) for r in window]
     judged = [o for o in outcomes if o in (OUTCOME_OK, OUTCOME_FAILED)]
     return MemberVerdict(
         failing=bool(judged) and judged[0] == OUTCOME_FAILED,
@@ -126,5 +109,5 @@ def member_verdict(runs: Sequence[RunFact], *, now: datetime | None = None) -> M
         recent_interruptions=outcomes.count(OUTCOME_INTERRUPTED),
         last_run_at=latest.created_at if latest else None,
         last_run_status=latest.status if latest else None,
-        last_run_outcome=run_outcome(latest.status, latest.error) if latest else None,
+        last_run_outcome=run_outcome(latest.status, latest.interrupted) if latest else None,
     )

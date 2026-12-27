@@ -57,6 +57,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any
 
@@ -2781,18 +2782,16 @@ async def _loss_cause(api: Any, sandbox_id: str, *, started_at: object = None) -
     except TimeoutError:
         return "", False
     except Exception as exc:
-        if "404" in str(exc) or "not found" in str(exc).lower():
+        if getattr(exc, "status_code", None) == HTTPStatus.NOT_FOUND:
             return (
                 f"the sandbox server no longer knows container {sandbox_id} (removed with a deploy of the sandbox "
                 "server, its node going away, or a reap)"
             ), False
         return "", False
     status = getattr(info, "status", None)
-    state = str(getattr(status, "state", "") or "")
-    reason = str(getattr(status, "reason", "") or "")
-    message = str(getattr(status, "message", "") or "")
-    words = loss_cause_words(state, reason, message)
-    return words, bool(_OOM.search(f"{reason} {message}"))
+    return server_loss_cause(
+        *(str(getattr(status, name, "") or "") for name in ("state", "reason", "message")),
+    )
 
 
 async def _memory_refusal(command: ResolvedCommand, api: Any) -> str:
@@ -2821,35 +2820,27 @@ async def _memory_refusal(command: ResolvedCommand, api: Any) -> str:
     )
 
 
-#: A reason or message that names an out-of-memory kill.
-_OOM = re.compile(r"\boom|out of memory", re.I)
-
-#: What a container state's reason or message says about why it went, the first match winning.
-_LOSS_CAUSES = (
-    (
-        _OOM,
-        "out of memory (the command used more than the container's memory limit)",
-    ),
-    (
-        re.compile(r"evict|drain|preempt|node ?shutdown|node.*(lost|not ready)|scale ?down", re.I),
-        "node drain or eviction",
-    ),
-    (re.compile(r"expir|idle|ttl|lifetime|timeout|reap", re.I), "idle reap (the container's lifetime ended)"),
-    (re.compile(r"deploy|rollout|upgrade|restart", re.I), "a deploy or restart of the sandbox server"),
-)
+#: Characters of the sandbox server's reason and message quoted in a cause.
+_CAUSE_CHARS = 300
 
 
-def loss_cause_words(state: str, reason: str, message: str) -> str:
-    """The cause of a container's end in words from its *state*, *reason* and *message*; empty when they name none."""
+def server_loss_cause(state: str, reason: str, message: str) -> tuple[str, bool]:
+    """The sandbox server's account of a container's end, quoted (empty when it says nothing), and whether it ran out of memory.
+
+    The server answers its own reason code (``SANDBOX_EXPIRED``, ``PodDisrupted``...) and a message, passed on as
+    they are. An OOM kill is read from the kubelet's reason code alone (:func:`memory.names_oom_kill`).
+    """
+    from app.services.sandbox_workspace.memory import names_oom_kill
+
     said = " ".join(part for part in (reason, message) if part)
-    for pattern, words in _LOSS_CAUSES:
-        if pattern.search(said):
-            return f"{words} (sandbox server: {state or 'state unknown'}, {said[:160]})"
     if said:
-        return f"sandbox server: {state or 'state unknown'}, {said[:160]}"
+        cause = f"sandbox server: {state or 'state unknown'}, {said[:_CAUSE_CHARS]}"
+        if names_oom_kill(said):
+            return f"out of memory (the command used more than the container's memory limit; {cause})", True
+        return cause, False
     if state and state.upper() not in ("RUNNING", "PENDING"):
-        return f"sandbox server: {state}"
-    return ""
+        return f"sandbox server: {state}", False
+    return "", False
 
 
 async def _record_loss(

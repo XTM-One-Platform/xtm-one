@@ -1405,6 +1405,7 @@ def _make_run_detail_fixtures(*, run_user_id, attachment_source="agent_download"
         actions_taken=None,
         result_summary=None,
         error=None,
+        interrupted=False,
         pending_approvals=None,
         # Read by ``_run_to_response`` for the derived ``approval_answered``.
         # Present on every real row; the stub has to carry it too.

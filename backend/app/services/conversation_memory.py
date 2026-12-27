@@ -146,7 +146,9 @@ _DIRECTIVES_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 _SUMMARY_BLOCK_RE = re.compile(
-    rf"##\s*{re.escape(_SUMMARY_HEADING)}\s*\n(?P<body>.*?)(?=\n##\s|\Z)",
+    # Always the last block: read to the end, so a heading written inside the
+    # summary does not cut it.
+    rf"##\s*{re.escape(_SUMMARY_HEADING)}\s*\n(?P<body>.*)\Z",
     re.DOTALL,
 )
 
@@ -1388,8 +1390,8 @@ class _CompactionParse:
 
     ``clean`` distinguishes a usable JSON object (the Schema-Aligned
     Parsing pipeline returned directives and/or a summary) from a
-    fallback recovery (the model returned prose / bullets that we
-    salvaged after JSON parsing failed).  ``_compact_messages`` uses the
+    answer that is not that object (prose or bullets), kept whole as the
+    summary.  ``_compact_messages`` uses the
     flag to decide whether to trust the model's directive roll-forward
     (clean) or to re-attach the carried-forward ``prior_directives``
     itself (not clean) so accumulated user constraints are never
@@ -1625,12 +1627,11 @@ async def _compact_messages(
     # what it returned. On a FAILED parse the model almost certainly did
     # NOT honour that contract — returning empty here would silently wipe
     # every accumulated user constraint. Re-attach the carried-forward
-    # directives instead, with any recovered bullets appended after them.
-    recovered_list = parsed.directives
+    # directives instead; its own text is kept as the summary below.
     prior_list: list[str] = []
     if not parsed.clean and prior_directives:
         prior_list = _split_directive_lines(prior_directives)
-    directives_list = [*prior_list, *recovered_list]
+    directives_list = [*prior_list, *parsed.directives]
 
     # Render directives as a Markdown bullet list.  Strip a single leading
     # "-" / "*" / "•" marker (when followed by whitespace) that the LLM may
@@ -1665,7 +1666,10 @@ async def _compact_messages(
     directives_block = "\n".join(cleaned_directives)
     # Prefer the fresh summary; fall back to the prior summary so a
     # failed parse never drops the narrative recap either.
-    summary_block = parsed.summary.strip() or prior_summary.strip()
+    summary_block = parsed.summary.strip()
+    if summary_block and not parsed.clean:
+        summary_block = f"{_UNPARSED_ANSWER_LABEL}\n\n{summary_block}"
+    summary_block = summary_block or prior_summary.strip()
 
     # ── Context-aware diagnostics ─────────────────────────────────────
     # The raw parse failure is logged HERE (not inside the parser) so we
@@ -1682,27 +1686,25 @@ async def _compact_messages(
             logger.info(
                 "Compactor returned non-JSON output (provider=%r model=%r "
                 "raw_len=%d parse_error=%r); preserved %d prior directive(s), "
-                "%d recovered — no directives lost.",
+                "kept the answer as the summary — nothing lost.",
                 provider,
                 used_model,
                 parsed.raw_len,
                 parsed.parse_error,
                 len(prior_list),
-                len(recovered_list),
             )
         else:
             # No prior directives to fall back on (e.g. the first
-            # compaction of the conversation), so this cycle genuinely
-            # depends on bullet recovery — worth a WARNING.
+            # compaction of the conversation): this cycle pins none, the
+            # rules live in the summary alone — worth a WARNING.
             logger.warning(
                 "Compactor returned non-JSON output (provider=%r model=%r "
-                "raw_len=%d parse_error=%r); recovered %d directive(s) via "
-                "bullet fallback, no prior directives to preserve.",
+                "raw_len=%d parse_error=%r); kept as the summary, no prior "
+                "directives to preserve.",
                 provider,
                 used_model,
                 parsed.raw_len,
                 parsed.parse_error,
-                len(recovered_list),
             )
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug("Compactor raw_preview=%r", _preview_raw_output(raw))
@@ -1710,7 +1712,7 @@ async def _compact_messages(
     return directives_block, summary_block
 
 
-# Line-leading bullet markers used by the regex fallback recovery path:
+# Line-leading bullet markers of a directive list written as one string:
 # ``-``, ``*``, ``•``, ``▪``, ``·``, ``➤``, or any decimal number followed
 # by ``.`` or ``)`` (e.g. ``1.``, ``2)``). Tolerates leading whitespace,
 # unicode dashes (``–`` / ``—``), and the rare model that uses ``→`` as a
@@ -1720,58 +1722,6 @@ _BULLET_RE = re.compile(
     re.MULTILINE,
 )
 
-# Headings that mark the start of a SUMMARY / recap section in the
-# compactor's free-text fallback. Bullets BELOW one of these must NOT
-# be promoted to Pinned Directives — those are re-injected as active
-# instructions on every subsequent turn, so a conversation-recap line
-# like ``- discussed dashboards`` would become a permanent constraint
-# (``always discuss dashboards``) on the agent's behaviour.
-#
-# Anchored at line start, optional Markdown header marker, optional
-# trailing colon. Case-insensitive. Single-line bodies only (no
-# ``.+?`` matching that could swallow real directive bullets).
-_SUMMARY_HEADING_RE = re.compile(
-    r"(?im)^[ \t]*(?:#+\s*)?(?:"
-    r"(?:rolling\s+)?summary"
-    r"|topics\s+discussed"
-    r"|decisions(?:\s+made)?"
-    r"|open\s+questions?"
-    r"|recap"
-    r"|conversation\s+(?:summary|history|recap)"
-    r")[ \t]*:?[ \t]*$",
-)
-
-# Headings that mark the start of an explicit DIRECTIVES section. When
-# the compactor's free-text fallback labels the directives explicitly,
-# we trust that label absolutely and extract ONLY bullets in that
-# section — even if a ``Summary:`` heading appears earlier in the text
-# (a malformed response that puts
-# ``Summary:`` before ``Directives:`` was previously losing every
-# directive because the pre-summary slice was empty).
-#
-# Same anchoring rules as ``_SUMMARY_HEADING_RE``: line start, optional
-# Markdown header marker (``#``, ``##``, ...), optional trailing colon,
-# case-insensitive. Recognises the noun variants the prompt itself
-# enumerates ("constraints, corrections, preferences, format
-# requirements, or rules"), plus ``directives`` and the ``Active`` /
-# ``Pinned`` qualifiers the LLM tends to add for emphasis.
-_DIRECTIVES_HEADING_RE = re.compile(
-    r"(?im)^[ \t]*(?:#+\s*)?(?:"
-    r"(?:active\s+|pinned\s+|active\s+pinned\s+)?directives"
-    r"|constraints"
-    r"|corrections"
-    r"|rules"
-    r"|preferences"
-    # ``Format requirements`` (the prompt's exact noun phrase) and the
-    # bare ``Requirements`` shorthand. The two-word variant must come
-    # first or the alternation engine matches ``Requirements`` and
-    # leaves a stray ``Format `` prefix on the previous line, breaking
-    # the line-anchor.
-    r"|format[ \t]+requirements"
-    r"|requirements"
-    r")[ \t]*:?[ \t]*$",
-)
-
 # Cap on raw-output preview length attached to *debug* log lines. The
 # warning log itself only carries metadata (length + parse error) so
 # we don't leak conversation content into default production log
@@ -1779,10 +1729,17 @@ _DIRECTIVES_HEADING_RE = re.compile(
 # greppable and doesn't dwarf the surrounding log entry.
 _RAW_PREVIEW_CAP = 200
 
-# Last-resort parse fallback keeps at most this many chars when we can't
-# recover any directives and have to preserve a raw summary snippet so the
-# compacted message still carries *something* from the failed JSON response.
-_PARSE_SUMMARY_FALLBACK_CAP = 1500
+# What is kept, as the summary, of an answer that is not the JSON object asked
+# for: about the characters the compactor's own output budget holds, so a
+# complete answer is not cut and the rules it lists last are not lost.
+_UNPARSED_ANSWER_CAP = 4 * _COMPACTOR_MAX_TOKENS
+
+# Written above such an answer in the summary block. The block is background to
+# the agent, while the rules the answer lists are still in force.
+_UNPARSED_ANSWER_LABEL = (
+    "_(kept as the compactor wrote it: any constraint, correction, format or "
+    "preference of the user listed here is still active)_"
+)
 
 # Patterns redacted from the raw-output preview before it reaches a
 # log handler. The threat model is: the LLM occasionally echoes back
@@ -1830,72 +1787,23 @@ def _preview_raw_output(raw: str, *, max_chars: int = _RAW_PREVIEW_CAP) -> str:
     return flat
 
 
-def _extract_bullets_from_text(raw: str) -> list[str]:
-    """Best-effort recovery of directive-shaped lines from free-text output.
+def _bulleted_lines(block: str) -> list[str]:
+    """The text of each bulleted or numbered line of *block*, once each.
 
-    Used as a last resort when even json-repair cannot salvage a valid
-    object from the compactor's response. The scan is
-    **bidirectionally section-aware**:
-
-    1. If the raw text contains an explicit DIRECTIVES heading
-       (``Directives:``, ``Active directives:``, ``Pinned Directives:``,
-       ``Constraints:``, ``Rules:``, ...), the scan extracts ONLY the
-       bullets in that section — from the end of the heading line up
-       to either the next SUMMARY heading or end-of-text. This wins
-       unconditionally, even if a ``Summary:`` heading appears earlier
-       in the text.
-    2. Otherwise, if a SUMMARY heading is present anywhere, the scan
-       takes everything ABOVE it as candidate directives
-       (recap bullets below ``Summary:`` are never promoted).
-    3. Otherwise, the entire raw text is scanned.
-
-    Empty bullets and one-word fragments are filtered out (they're
-    almost always section headers like ``- Directives:`` rather than
-    actual constraints).
+    Read from the ``directives`` field alone, when the model wrote its list as
+    one string. A line under three characters or a short label ending with a
+    colon is not a directive.
     """
-    # Bidirectional section gate.
-    #
-    # Priority 1: an explicit ``Directives:``-style heading. When
-    # present, we trust it absolutely and ignore any bullets outside
-    # the labelled section. This handles the order-independent
-    # malformed-output case where the LLM emits the summary section
-    # first and the directives section second — without the directives
-    # heading taking priority, the ``cut at first summary
-    # heading`` rule would slice everything off and silently drop
-    # every directive the user had set (exactly the failure mode the
-    # bullet fallback exists to prevent).
-    dir_match = _DIRECTIVES_HEADING_RE.search(raw)
-    if dir_match is not None:
-        section_start = dir_match.end()
-        tail = raw[section_start:]
-        # Walk forward to the next summary heading inside the tail (if
-        # any) so a ``Directives: ... Summary: ...`` layout doesn't
-        # pull recap bullets into the directive list.
-        next_summary = _SUMMARY_HEADING_RE.search(tail)
-        scan_target = tail[: next_summary.start()] if next_summary else tail
-    else:
-        # Priority 2: no explicit directives heading — fall back to
-        # the pre-summary slice (everything above the first
-        # summary heading, or the whole text if no heading exists).
-        cut = _SUMMARY_HEADING_RE.search(raw)
-        scan_target = raw[: cut.start()] if cut is not None else raw
-
     out: list[str] = []
     seen: set[str] = set()
-    for match in _BULLET_RE.finditer(scan_target):
+    for match in _BULLET_RE.finditer(block):
         text = match.group("text").strip()
-        # Drop trailing colons left over from section headers
-        # (``Directives:``) and meta-labels (``Note:``) that occasionally
-        # leak in when the LLM emits a free-text breakdown.
-        if text.endswith(":") and len(text.split()) <= 3:
-            continue
-        if len(text) < 3:
+        if len(text) < 3 or (text.endswith(":") and len(text.split()) <= 3):
             continue
         key = text.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(text)
+        if key not in seen:
+            seen.add(key)
+            out.append(text)
     return out
 
 
@@ -1909,9 +1817,8 @@ def _parse_compaction_response(raw: str) -> _CompactionParse:
        quotes, unquoted keys, and partial truncation.
     2. On success, return a ``clean`` result with ``(directives,
        summary)`` typed against the compactor schema.
-    3. On total parse failure, try a regex-based bullet recovery as a
-       last resort so directive-shaped lines aren't silently dropped,
-       and return a NOT-``clean`` result so the caller can re-attach the
+    3. On total parse failure, keep the answer whole as the summary and
+       return a NOT-``clean`` result so the caller re-attaches the
        carried-forward directives instead of trusting the failed roll
        forward.
 
@@ -1944,17 +1851,15 @@ def _parse_compaction_response(raw: str) -> _CompactionParse:
         if isinstance(raw_directives, list):
             directives = [d for d in raw_directives if isinstance(d, str) and d.strip()]
         elif isinstance(raw_directives, str):
-            # String shape: run the bullet extractor over it. If the
-            # string has bullet markers we recover them; if it's a
-            # single sentence with no bullets the extractor returns []
-            # and the recovery path below runs over the full raw text.
-            directives = _extract_bullets_from_text(raw_directives)
+            # The list written as one string: its bulleted lines are the
+            # directives. A sentence with no bullet is not one.
+            directives = _bulleted_lines(raw_directives)
         else:
             directives = []
         # SAP returned *something* — even if validation flagged minor
         # issues (under ``allow_partial=True``) the coerced object is
-        # usually usable. Only fall through to bullet recovery on the
-        # raw text when we got absolutely nothing useful back.
+        # usually usable. Only an object holding neither field is treated
+        # as an answer that could not be read.
         if directives or summary.strip():
             return _CompactionParse(
                 directives=directives,
@@ -1964,24 +1869,17 @@ def _parse_compaction_response(raw: str) -> _CompactionParse:
                 parse_error=None,
             )
 
-    # ── Last-resort recovery ─────────────────────────────────────────
-    # Pull directive-shaped bullets out of the raw text so the user's
-    # imperative content isn't silently dropped.
-    recovered = _extract_bullets_from_text(raw)
-    first_error = errors[0] if errors else "no parse error reported"
-    # When the bullet fallback successfully extracted directives, the raw
-    # text was almost certainly a free-text directive list (no real
-    # summary content) — leave the summary block empty rather than
-    # duplicating the bullets there. Otherwise, keep the legacy
-    # summary-only fallback so the compacted message still carries
-    # *something* useful from the failed JSON response.
-    summary_fallback = "" if recovered else raw[:_PARSE_SUMMARY_FALLBACK_CAP]
+    # Not the object asked for: the answer is kept whole as the summary.
+    # Nothing in it says which lines are the user's rules and which recap the
+    # conversation, so none is pinned; ``_compact_messages`` labels it so the
+    # agent still applies the rules it lists, and the next compaction reads it
+    # as the previous summary.
     return _CompactionParse(
-        directives=recovered,
-        summary=summary_fallback,
+        directives=[],
+        summary=raw[:_UNPARSED_ANSWER_CAP],
         clean=False,
         raw_len=len(raw),
-        parse_error=first_error,
+        parse_error=errors[0] if errors else "no parse error reported",
     )
 
 
@@ -1996,8 +1894,8 @@ def _parse_compaction_json(raw: str) -> tuple[list[str], str]:
     provider/model-aware logging, so it does NOT route through this
     wrapper (avoiding a duplicate warning).
 
-    The WARNING log carries ONLY metadata (length + parse error +
-    recovered count) so we don't leak conversation content (which can
+    The WARNING log carries ONLY metadata (length + parse error) so we
+    don't leak conversation content (which can
     include credential-shaped tokens echoed back by the LLM) into default
     production log aggregators. The redacted raw preview ships at DEBUG
     level for operators with full log access — see
@@ -2008,9 +1906,7 @@ def _parse_compaction_json(raw: str) -> tuple[list[str], str]:
     # ``raw_len`` guard keeps empty input from logging a spurious warning.
     if not parsed.clean and parsed.raw_len:
         logger.warning(
-            "Compactor returned non-JSON output; recovered %d directive(s) via "
-            "bullet fallback (parse_error=%r, raw_len=%d)",
-            len(parsed.directives),
+            "Compactor returned non-JSON output; kept as the summary (parse_error=%r, raw_len=%d)",
             parsed.parse_error,
             parsed.raw_len,
         )
