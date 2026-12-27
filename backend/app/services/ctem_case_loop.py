@@ -1505,15 +1505,12 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     dropped; nothing is read from free text.
 
     #6721: past :data:`MAX_FIXED_PLATFORMS` products (or :data:`MAX_FIX_LINES` lines of one), the releases a device
-    runs are kept first: the Windows builds of *runs* and of the entries' own running versions. What is left out is
+    runs are kept first: the system builds of *runs* and of the entries' own running versions. What is left out is
     logged.
     """
-    from app.services.ctem_fixed_version import (
-        compare_versions,
-        names_macos_alone,
-        parse_version,
-    )
+    from app.services.ctem_fixed_version import compare_versions, parse_version
     from app.services.ctem_version_verdict import build_line, release_lines, system_line
+    from app.services.inventory import systems
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
     if isinstance(raw, dict):
@@ -1538,8 +1535,8 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
             for v in (running_raw if isinstance(running_raw, list) else [running_raw])
             if isinstance(v, (str, int, float)) and str(v).strip()
         ]
-        # #6694: every name of macOS (``mac_os``, ``Apple macOS``) is one product, written as first named.
-        product_key = "macos" if names_macos_alone(product) else product.casefold()
+        # #6694: every name of a system (``mac_os``, ``Apple macOS``) is one product, written as first named.
+        product_key = (systems.bare(product) or product).casefold()
         held = by_product.get(product_key)
         if held is None:
             held = by_product[product_key] = []
@@ -1564,7 +1561,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     for product_key, entries in kept_products:
         versions = [e["fixed_version"] for e in entries]
         lines = release_lines(versions)
-        if product_key == "macos":
+        if systems.bare(entries[0]["product"]):
             # #6694: the release line of an operating system is its first number.
             lines.update({v: line for v in versions if (line := system_line(v)) is not None})
         per_line: dict[Any, dict[str, Any]] = {}
@@ -1673,12 +1670,12 @@ def fix_count(fixes: Any) -> int:
 
 
 async def builds_past_bound(db: AsyncSession, organization_id: Any, offered: int) -> list[str]:
-    """#6721: the Windows builds the organization's devices run, read only when *offered* fixes may pass the bound."""
+    """#6721: the system builds the organization's devices run, read only when *offered* fixes may pass the bound."""
     if offered <= min(MAX_FIXED_PLATFORMS, MAX_FIX_LINES):
         return []
-    from app.services.ctem_case_versions import windows_builds
+    from app.services.ctem_case_versions import system_builds
 
-    return await windows_builds(db, organization_id)
+    return await system_builds(db, organization_id)
 
 
 def fixes_change(before: Any, after: Any, *, labels: tuple[str | None, str | None] | None = None) -> tuple[str, str]:
@@ -2893,12 +2890,13 @@ def shares_one_fix(fixes: Mapping[str, Any]) -> bool:
 
 
 def _label_names(fixes: Mapping[str, Any]) -> dict[str, str]:
-    """Per product of a fix map, the name a label says: ``Windows`` once for several Windows releases (#6721, pure)."""
+    """Per product of a fix map, the name a label says: a system once for several releases of it (#6721, pure)."""
     from app.services.ctem_case_versions import os_family_of
 
     products = [str(p) for p in fixes if str(p).strip()]
-    releases = {p for p in products if os_family_of(p) == "Windows"}
-    return {p: "Windows" if len(releases) > 1 and p in releases else p for p in products}
+    families = {p: family for p in products if (family := os_family_of(p))}
+    said = list(families.values())
+    return {p: families[p] if said.count(families.get(p, "")) > 1 else p for p in products}
 
 
 def products_label(fixes: Mapping[str, Any], current: str | None) -> str | None:
@@ -2907,7 +2905,7 @@ def products_label(fixes: Mapping[str, Any], current: str | None) -> str | None:
     One product keeps *current*; several are listed, *current* first when it is one of them and
     the others in the map's order, cut to the column (200), so the label, the title and the map
     agree. A *current* label the map does not name is kept: the #3949 rule replaces it. #6721: several
-    releases of Windows are said once, ``Windows``, never listed.
+    releases of one operating system are said once (``Windows``), never listed.
     """
     names = _label_names(fixes)
     products = list(names)
@@ -8578,10 +8576,11 @@ def cve_mappings(value: Any, field: str = "cves") -> list[dict[str, str]]:
 
 
 def _one_product(left: str | None, right: str | None) -> bool:
-    """Whether two labels are one product: the same name, or two names of macOS (pure, #6694)."""
-    from app.services.ctem_fixed_version import names_macos_alone
+    """Whether two labels are one product: the same name, or two names of one operating system (pure, #6694)."""
+    from app.services.inventory import systems
 
-    return bool(left and right) and (_fold(left) == _fold(right) or all(map(names_macos_alone, (left, right))))
+    family = systems.bare(left)
+    return bool(left and right) and (_fold(left) == _fold(right) or bool(family and family == systems.bare(right)))
 
 
 def record_mapped_fixes(

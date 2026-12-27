@@ -53,13 +53,12 @@ _BELOW_FIX = "below_fix"
 #: names the release (``release_named``) or a version nobody read (``unread``) compared nothing.
 _AFFECTED_VERSION = frozenset({_BELOW_FIX, "exact", "range"})
 
-_DISTRIBUTION_VENDORS = re.compile(
-    r"^(red ?hat|canonical|ubuntu|debian|(open)?suse|fedora|centos|rocky|alma ?linux|alpine|arch ?linux"
-    r"|amazon ?linux|oracle ?linux|gentoo)\b"
-)
-#: An epoch, a package revision (``-427.85.1``, ``-r2``) or a distribution's tag (``.el9_4``, ``+deb12u1``).
-_DISTRIBUTION_VERSION = re.compile(
-    r"^\d+:|-r?\d|(?:^|[.+~_-])(?:el|fc|amzn|azl|cm|deb|ubuntu|sles?|lp|oe|mga)\d|ubuntu"
+#: How a package manager writes the version of what it packages: an epoch, a package revision (``-427.85.1``, ``-r2``)
+#: or the tag of the distribution it is built for (``+deb12u1``, ``~bpo11``, a closing ``.el9_4``). A pre-release tag
+#: (``.rc1``, ``~beta2``) is the product's own.
+_PRE_RELEASE = r"(?!(?:alpha|beta|dev|pre|rc)\d)"
+_PACKAGE_BUILD = re.compile(
+    rf"^\d+:|-r?\d|[+~]{_PRE_RELEASE}[a-z]{{2,}}\d|\.{_PRE_RELEASE}[a-z]{{2,6}}\d+(?:_\d+)*(?:\.\d+)?$"
 )
 
 State = dict[str, Any]
@@ -148,14 +147,9 @@ async def of_case(db: AsyncSession, case: Any) -> GateProducts:
         return verified_products([decision for (decision,) in found.all()])
 
 
-def is_distribution_build(vendor: Any, version: Any) -> bool:
-    """Whether *version* is a distribution's own package build, by its vendor or by how it is written (pure)."""
-    from app.services.ctem_case_versions import publisher_key
-
-    return bool(
-        _DISTRIBUTION_VENDORS.match(publisher_key(vendor).replace("_", " "))
-        or _DISTRIBUTION_VERSION.search(str(version or "").strip().lower())
-    )
+def is_distribution_build(version: Any) -> bool:
+    """Whether *version* is a distribution's own package build, by how it is written (pure)."""
+    return _PACKAGE_BUILD.search(str(version or "").strip().lower()) is not None
 
 
 def fix_of(label: str, below_fix: bool, products: Iterable[tuple[str, str | list[str]]]) -> str | list[str] | None:
@@ -192,7 +186,7 @@ def member_states(
     packaged = {
         _key(r.get("name"))
         for r in versions.newest_readings(matching)
-        if is_distribution_build(r.get("vendor"), r.get("version"))
+        if is_distribution_build(r.get("version"))
     }
     states = versions.patch_product_states(label, fixed, matching, flaw or versions.NO_FLAW)
     for name, state in states.items():

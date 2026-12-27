@@ -15,10 +15,9 @@ import pytest
 
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cve_software
-from app.services import ctem_fixed_version as fv
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
-from app.services.inventory import platform_import, sync
+from app.services.inventory import platform_import, sync, systems
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 12, 25)
@@ -135,7 +134,8 @@ def test_an_exact_affected_version_is_exact_until_its_line_is_fixed() -> None:
     [
         ("macOS", True),
         ("Apple macOS 26.7.2", True),
-        ("macOS Tahoe", True),
+        # #6750: a release name alone is a word like another (``Windows Defender``): nothing says it is a release.
+        ("macOS Tahoe", False),
         ("macOS 0 (<27.2)", True),
         ("mac_os_x", True),
         (CPE, True),
@@ -147,7 +147,7 @@ def test_an_exact_affected_version_is_exact_until_its_line_is_fixed() -> None:
     ],
 )
 def test_only_macos_itself_is_macos(product: str, named: bool) -> None:
-    assert fv.names_macos(product) is named
+    assert (systems.family_of(product) == "macOS") is named
 
 
 def test_an_older_minor_is_below_unless_the_fixes_show_two_lines() -> None:

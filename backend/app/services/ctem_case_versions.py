@@ -49,6 +49,7 @@ from app.services import ctem_case_plan_reads as plan_reads
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_program_names import joined, program_key, program_words
+from app.services.inventory import systems
 
 if TYPE_CHECKING:
     from app.services.ctem_case_signal_devices import SignalNames
@@ -223,8 +224,7 @@ _LOCALE = re.compile(r"^[a-z]{2,3}$")
 _TRAILING_GROUP = re.compile(r"^(.*\S)\s*\(([^()]*)\)$")
 #: A trailing platform suffix, spaced or as one underscore key: ``google chrome for linux``,
 #: ``litellm_for_mac`` (#5411). Only the last words: ``teams for work client`` keeps its ``for``.
-PLATFORM_WORDS: tuple[str, ...] = ("mac", "macos", "linux", "windows", "win", "android", "ios")
-_PLATFORM_SUFFIX = re.compile(r"^(.*[^\s_])[\s_]+for[\s_]+(?:" + "|".join(PLATFORM_WORDS) + r")$")
+_PLATFORM_SUFFIX = re.compile(r"^(.*[^\s_])[\s_]+for[\s_]+(?:" + "|".join(systems.PLATFORM_WORDS) + r")$")
 
 
 def _trailing_qualifier(word: str) -> bool:
@@ -298,113 +298,30 @@ def product_keys(product_label: str | None) -> tuple[str, ...]:
     matches vendor ``Node.js Foundation`` and product ``Node.js`` (#2450): a vendor of
     several words is stripped too. The whole label stays first (the publisher-prefixed
     pattern of :func:`product_filter` reads it), so the read covers every row
-    :func:`matches_case` accepts, which still decides. #6694: a name of macOS stands for every name of it.
+    :func:`matches_case` accepts, which still decides. #6694: a name of a system stands for every name of it.
     """
     label = _key(product_label)
     if not label:
         return ()
     words = label.split(" ")
     keys = tuple(" ".join(words[start:]) for start in range(len(words)))
-    if fixed_versions.names_macos_alone(label):
-        return tuple(dict.fromkeys((label, *fixed_versions.MACOS_NAMES)))
+    if family := systems.bare(label):
+        return tuple(dict.fromkeys((label, *systems.names_of(family))))
     return keys
 
 
-#: Case product labels (folded) that name an operating system, and the ``os_family`` the
-#: assets carry for it (``organization_context_microsoft.os_family`` names). Whole labels
-#: only: ``Cisco IOS``, ``Google Chrome`` or ``Linux Kernel`` are not an asset's OS (#1430).
-OS_FAMILY_LABELS: dict[str, str] = {
-    "windows": "Windows",
-    "microsoft windows": "Windows",
-    "macos": "macOS",
-    "apple macos": "macOS",
-    "mac os": "macOS",
-    "apple mac os": "macOS",
-    "mac os x": "macOS",
-    "apple mac os x": "macOS",
-    "apple ios": "iOS",
-    "iphone os": "iOS",
-    "apple iphone os": "iOS",
-    "ipados": "iPadOS",
-    "apple ipados": "iPadOS",
-    "android": "Android",
-    "google android": "Android",
-    "chromeos": "ChromeOS",
-    "chrome os": "ChromeOS",
-    "google chromeos": "ChromeOS",
-    "google chrome os": "ChromeOS",
-}
-
-
-#: #6302: the words an OS product name may carry after its family name (``Windows 11 Version 25H2``,
-#: ``windows_server_2022``, ``Windows 10 for x64-based Systems``, ``(Server Core installation)``): a release,
-#: build, edition or architecture word. Any other word names another product (``Windows Defender``,
-#: ``Microsoft Windows Server Update Services``).
-_OS_TAIL = re.compile(
-    r"^(?:\d+(?:\.\d+)*|\d{2}h\d|r\d|sp\d|server|version|edition|ltsc|ltsb|for|based|systems|"
-    r"(?:x64|x86|arm64|32-bit|64-bit)(?:-based)?|enterprise|pro|professional|home|education|iot|core|"
-    r"installation|datacenter|standard|workstations?)$"
-)
-
-
-@lru_cache(maxsize=16384)
 def os_family_of(product_label: str | None) -> str | None:
     """The ``os_family`` an operating system case's product stands for, else ``None`` (#1430).
 
     #6302: a CPE-style label (``windows_11``, ``apple_macos``) and a per-release product name of a CVE
     case (``Windows 11 Version 25H2``, ``Windows Server 2025 (Server Core installation)``) name their
-    family too: the family name, optionally behind its publisher, followed only by release, build,
-    edition or architecture words (:data:`_OS_TAIL`). #6694: every label ``names_macos`` reads is macOS, and
-    ``macOS Server`` is another product (``server`` is an edition of Windows only).
+    family too (:func:`~app.services.inventory.systems.named`).
     """
-    key = _key(product_label)
-    direct = OS_FAMILY_LABELS.get(key)
-    if direct or not key:
-        return direct
-    words = re.sub(r"[()_,]", " ", key).split()
-    for size in range(len(words), 0, -1):
-        family = OS_FAMILY_LABELS.get(" ".join(words[:size]))
-        if family:
-            tail = words[size:]
-            if family == "macOS" and "server" in tail:
-                return None
-            named = all(_OS_TAIL.match(word) for word in tail) or fixed_versions.names_macos(key)
-            return family if named else None
-    return "macOS" if fixed_versions.names_macos(key) else None
+    return systems.family_of(product_label)
 
 
-@lru_cache(maxsize=16384)
-def windows_release(name: str | None) -> tuple[bool, str] | None:
-    """``(whether it is a server, its release number)`` of a product that is Windows itself, else ``None`` (pure, #6721).
-
-    ``windows_11`` and ``Microsoft Windows 11 Version 25H2`` are ``(False, "11")``, ``Windows Server 2012 R2`` is
-    ``(True, "2012 r2")``, ``Windows`` is ``(False, "")``. Windows Defender or the Windows SDK are other products.
-    """
-    key = _key(str(name or "").replace("_", " "))
-    if os_family_of(key) != "Windows":
-        return None
-    words = re.sub(r"[(),]", " ", key).split()
-    numbers = [w for w in words if re.fullmatch(r"\d+(?:\.\d+)?", w)][:1]
-    service = [w for w in words if re.fullmatch(r"r\d", w)] if numbers else []
-    return "server" in words, " ".join([*numbers, *service])
-
-
-def same_windows(label: str | None, other: str | None) -> bool:
-    """Whether two product names are one Windows (pure, #6721): the case's ``Windows`` is every release of it.
-
-    A name that says a release (``Windows 11``) is the same product whatever its version (24H2, 25H2): the build
-    says which fix applies. Windows Server and the client releases are two products.
-    """
-    one, two = windows_release(label), windows_release(other)
-    if one is None or two is None:
-        return False
-    if (False, "") in (one, two):
-        return True
-    return one[0] == two[0] and ("" in (one[1], two[1]) or one[1] == two[1])
-
-
-def windows_reading(reading: str | None) -> tuple[bool, str | None]:
-    """``(whether a reading is of Windows itself, its build)`` (pure, #6721).
+def system_reading(reading: str | None) -> tuple[bool, str | None]:
+    """``(whether a reading is of an operating system, its build)`` (pure, #6721).
 
     ``Windows 11 10.0.26300.9974`` is ``(True, "10.0.26300.9974")``; ``Windows 22H2`` and ``Windows unknown`` name no
     build: ``(True, None)``.
@@ -412,7 +329,17 @@ def windows_reading(reading: str | None) -> tuple[bool, str | None]:
     text = str(reading or "")
     build = verdicts.build_of(text)
     name = text.replace(build, " ") if build else re.sub(rf"\s+{UNKNOWN}\s*$", "", text, flags=re.IGNORECASE)
-    return windows_release(name) is not None, build
+    return systems.named(name) is not None, build
+
+
+def placed_by_build(reading: str | None) -> bool:
+    """Whether a reading is of an operating system numbered by builds, or says no version of it (pure, #6721).
+
+    A device on one is patched only where a fix of its own build line says so. ``macOS 26.5`` says a release number,
+    which the fixes of its line place.
+    """
+    of_system, build = system_reading(reading)
+    return of_system and (build is not None or not verdicts.read_version(reading)[0])
 
 
 def _build_line(version: Any, width: int) -> tuple[int, ...] | None:
@@ -536,8 +463,8 @@ class FixResolver:
         )
 
         # #6609, #6721: the product is an operating system: its releases are side by side, and the rule is the gate's.
-        self.macos = fixed_versions.names_macos(product)
-        self.system = self.macos or is_operating_system(product)
+        self.family = systems.family_of(product)
+        self.system = self.family is not None or is_operating_system(product)
         # #4360: the vulnerable ranges of a package case's advisories decide first: a version inside
         # one is below its fix, a version outside every one is not affected, whatever the fix.
         self.ranges = [dict(r) for r in ranges if fixed_versions.parse_range(r.get("range")) is not None]
@@ -646,7 +573,7 @@ class FixResolver:
             ranges=self.stated,
             partial=self.partial,
             system=self.system,
-            own_os=self.macos,
+            own_os=self.family is not None,
             at_least=self.upgrade,
         )
 
@@ -668,16 +595,17 @@ class FixResolver:
             return ("fixed" if on_target and self._past_a_range(version) else NOT_AFFECTED), None
         fixes = self.lines or [self.generic or ""]
         if self.by_platform and not self.lines:
-            fixed = self.by_platform.get(_key("macOS" if self.macos else platform))
+            # A system runs on no other platform than itself, whatever platform the source gives the version.
+            fixed = self.by_platform.get(_key(self.family or platform))
             if fixed is None:
-                return "not_comparable", None if self.macos else FIX_NOT_KNOWN_FOR_PLATFORM
+                return "not_comparable", None if self.family else FIX_NOT_KNOWN_FOR_PLATFORM
             fixes = [fixed]
         said = self._verdict(version, fixes)
         if said.status == verdicts.UNKNOWN:
             return "not_comparable", FIX_NOT_KNOWN_FOR_LINE if said.no_line else None
         if said.status == verdicts.BELOW:
             return "below_fixed", None
-        if self.unverified and not self.macos:
+        if self.unverified and not self.family:
             return "not_comparable", FIX_NOT_KNOWN_FOR_PLATFORM
         return "fixed", None
 
@@ -712,17 +640,17 @@ def os_rows(
 
     *assets* hold ``asset_id``, ``name``, ``os_version`` and ``source`` (the source of the
     asset's OS field). An asset in *skip* (already counted by a software row of the
-    product) is left out, so one asset never runs the OS twice. #6694: a label naming a macOS release line
-    (``macOS 26``) takes the assets of that line, and those whose version cannot be read.
+    product) is left out, so one asset never runs the OS twice. #6694: a label naming a release (``macOS 26``)
+    takes the assets on it, and those whose version does not say one (an unread version, a build).
     """
     skipped = {str(a) for a in skip}
-    named_line = fixed_versions.macos_named_line(product_label)
+    named = systems.named(product_label)
     rows: list[dict[str, Any]] = []
     for asset in assets:
         asset_id = str(asset.get("asset_id") or "")
         if not asset_id or asset_id in skipped:
             continue
-        if named_line and verdicts.system_line(asset.get("os_version")) not in {None, named_line}:
+        if named and verdicts.on_another_release(asset.get("os_version"), named.release):
             continue
         source = str(asset.get("source") or "").strip()
         rows.append(
@@ -806,7 +734,7 @@ def covered_keys(stored: Iterable[str], keys: tuple[str, ...]) -> tuple[str, ...
     label = keys[0]
     exact = set(keys)
     tail, head, middle = " " + label, label + " ", " " + label + " "
-    macos = fixed_versions.names_macos_alone(label)
+    family = systems.bare(label)
     distinct = tuple(dict.fromkeys(stored))
     respelled = _respelled_keys(distinct, keys)
     return tuple(
@@ -819,7 +747,7 @@ def covered_keys(stored: Iterable[str], keys: tuple[str, ...]) -> tuple[str, ...
             or k.endswith(tail)
             or k.startswith(head)
             or middle in k
-            or (macos and fixed_versions.names_macos(k))
+            or (family and _is_system_row(family, "", k))
         )
     )
 
@@ -1292,68 +1220,44 @@ def patch_products(case: Any) -> list[tuple[str, str | list[str]]]:
     return [(label, fixed)] if label and fixed else []
 
 
-#: #6325: the products that ship on another product's build numbers, by the folded name of that product.
-#: The Edge WebView2 Runtime follows Microsoft Edge's builds, so it is read against Edge's fix. Read only
-#: on a case whose own label or signals name the follower (:func:`patch_read_plan`).
-FOLLOWS_BUILDS_OF: dict[str, tuple[str, frozenset[str]]] = {
-    "microsoft edge": (
-        "Microsoft Edge WebView2 Runtime",
-        frozenset(
-            {"microsoft edge webview2 runtime", "edge webview2 runtime", "microsoft edge webview2", "webview2 runtime"}
-        ),
-    ),
-}
-#: #6325: the qualifier an advisory writes after a product name that is the same product (``Microsoft Edge (Chromium-based)``).
-_SAME_PRODUCT_QUALIFIER = re.compile(r"\s*\(chromium-based\)\s*$", re.IGNORECASE)
+#: #6325: the qualifier in words an advisory writes after a product name that is the same product (``Microsoft Edge
+#: (Chromium-based)``). A group with a number says a version or an architecture.
+_WORDED_QUALIFIER = re.compile(r"\s*\([^()\d]*\)\s*$")
 
 
-def _follower_key(name: str | None) -> str:
-    return _key(str(name or "").replace("_", " "))
-
-
-def read_group(label: str) -> str:
-    """The product a read *label* reports under: a follower's canonical name for any of its spellings (pure, #6325)."""
-    folded = _follower_key(label)
-    for canonical, aliases in FOLLOWS_BUILDS_OF.values():
-        if folded in aliases:
-            return canonical
-    return label
+def plain_name(product: str) -> str:
+    """*product* without the qualifier in words an advisory closes it with: what an inventory stores (pure, #6325)."""
+    text = str(product or "").strip()
+    return text if systems.named(text) else _WORDED_QUALIFIER.sub("", text).strip() or text
 
 
 def patch_read_plan(
     products: Iterable[tuple[str, str | list[str]]], named: Iterable[str | None] = ()
 ) -> list[tuple[str, str | list[str]]]:
-    """The ``(label, fix)`` reads of a patch case: each map product, then what follows its builds (pure, #6325).
+    """The ``(label, fix)`` reads of a patch case: each map product, under its :func:`plain_name` too (pure, #6325).
 
-    An advisory name with a same-product qualifier (``Microsoft Edge (Chromium-based)``) is read under
-    its plain name too, which is what an inventory stores. A product that follows another one's
-    builds (:data:`FOLLOWS_BUILDS_OF`) is read against that product's fix when the case's own label or
-    signals (*named*) name it: under the name they write and under its canonical name. One read per
-    label, first fix kept.
+    A product the case's own label or signals (*named*) name with no fix of its own is read against the one fix whose
+    product its name carries (``Microsoft Edge WebView2 Runtime`` against Microsoft Edge's), the rule the scope gate's
+    products follow (``ctem_case_gate_products.fix_of``). One read per label, first fix kept.
     """
+    given = [(product, fixed) for product, fixed in products if product.strip()]
     plan: list[tuple[str, str | list[str]]] = []
     seen: set[str] = set()
-    named_list = [str(n) for n in named if str(n or "").strip()]
 
     def add(label: str, fixed: str | list[str]) -> None:
-        if label.strip() and _key(label) not in seen:
-            seen.add(_key(label))
+        if (key := _key(label.replace("_", " "))) not in seen:
+            seen.add(key)
             plan.append((label, fixed))
 
-    for product, fixed in products:
+    for product, fixed in given:
         add(product, fixed)
-        base = _SAME_PRODUCT_QUALIFIER.sub("", product).strip()
-        if base and base != product:
-            add(base, fixed)
-        follower = FOLLOWS_BUILDS_OF.get(_key(base or product))
-        if follower is None:
-            continue
-        canonical, aliases = follower
-        written = [n for n in named_list if _follower_key(n) in aliases]
-        if written:
-            add(canonical, fixed)
-            for name in written:
-                add(name, fixed)
+        add(plain_name(product), fixed)
+    # A system is read on the build of its devices, never as part of a longer name.
+    carried = [(plain_name(product), fixed) for product, fixed in given if not systems.named(product)]
+    for name in named:
+        label = " ".join(str(name or "").replace("_", " ").split())
+        if label and not systems.named(label) and (fix := gate_products.fix_of(label, False, carried)) is not None:
+            add(label, fix)
     return plan
 
 
@@ -1391,19 +1295,18 @@ def merge_product_answers(
         read = True
         outside = read_one.get("devices_elsewhere") or (read_one.get("same_product_elsewhere") or {}).get("asset_ids")
         elsewhere.update(str(a) for a in outside or ())
-        shown = read_group(product)
         for asset, device in (read_one.get("devices") or {}).items():
             # #6661: a product only the scope gate names may have no known fix.
             if fixed is not None:
-                fixes[shown] = fixed
+                fixes[product] = fixed
             entry = devices.setdefault(str(asset), {"versions": [], "status": None, "sources": [], "also_reported": []})
-            # #6325: one product read under two spellings (a follower) lists its version once.
+            # #6325: one product read under two spellings lists its version once.
             entry["versions"] = list(
-                dict.fromkeys([*entry["versions"], *(f"{shown} {v}" for v in device.get("versions") or ())])
+                dict.fromkeys([*entry["versions"], *(f"{product} {v}" for v in device.get("versions") or ())])
             )
             # #4415: the versions one reading lists beside the one that decided, named per product.
             entry["also_reported"] = _bounded_also_reported(
-                [*entry["also_reported"], *(f"{shown} {v}" for v in device.get("also_reported") or ())]
+                [*entry["also_reported"], *(f"{product} {v}" for v in device.get("also_reported") or ())]
             )
             entry["sources"] = sorted({*entry["sources"], *(str(s) for s in device.get("sources") or ())})
             status, defers = device.get("status"), bool(device.get("defers"))
@@ -1412,10 +1315,10 @@ def merge_product_answers(
                 (deferred.add if defers else deferred.discard)(str(asset))
         # A product fixed per release line (#3954): each row already names the fix of its own line.
         rows += [
-            {**row, "product": shown, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
+            {**row, "product": product, "fixed_version": row.get("fixed_version") if isinstance(fixed, list) else fixed}
             for row in read_one.get("versions") or ()
             if not any(
-                r["product"] == shown
+                r["product"] == product
                 and r.get("version") == row.get("version")
                 and r.get("asset_ids") == row.get("asset_ids")
                 for r in rows
@@ -1429,7 +1332,7 @@ def merge_product_answers(
         return {"devices": {}} if with_devices else None
     if not fixes:
         # #6325: no product read on any member: the answer still names the fixes the members are held to.
-        fixes = {read_group(p): f for p, f, read_one in collected if read_one is not None and f is not None}
+        fixes = {p: f for p, f, read_one in collected if read_one is not None and f is not None}
     rows.sort(key=lambda r: (-int(r.get("asset_count") or 0), _key(r["product"]), str(r.get("version") or "")))
     statuses = [d["status"] for d in devices.values()]
     lined = any(isinstance(v, list) for v in fixes.values())
@@ -1517,8 +1420,8 @@ async def patch_versions(db: AsyncSession, case: Any, *, with_devices: bool = Fa
     """The running versions of a patch *case*'s products, each against its own fix (#3885), else ``None``.
 
     #6325: read on the case's own assets (:func:`patch_case_members`); the other assets running a
-    product are ``same_product_elsewhere``, never in the totals. A product that follows another's
-    builds and that the case names is read against that product's fix (:func:`patch_read_plan`).
+    product are ``same_product_elsewhere``, never in the totals. A product the case names whose name
+    carries a map product's is read against that product's fix (:func:`patch_read_plan`).
     """
     products = patch_products(case)
     if not products:
@@ -1743,9 +1646,9 @@ MAX_UNVERIFIED = 50
 def _product_compared(named: str, compared: Iterable[str]) -> bool:
     """Whether the product a signal *named* is one of the *compared* products of the case (pure, #5928)."""
     key = _key(named)
-    if fixed_versions.names_macos_alone(key):
-        # #6694: the fix of one release line (``macOS 26``) is not the fix of the product a signal names.
-        return any(fixed_versions.names_macos_alone(c) for c in compared)
+    if family := systems.bare(key):
+        # #6694: the fix of one release (``macOS 26``) is not the fix of the product a signal names.
+        return any(systems.bare(c) == family for c in compared)
     return bool(key) and any(
         key == _key(c) or keys_match(_key(c), "", key) or keys_match(key, "", _key(c)) for c in compared
     )
@@ -1862,7 +1765,7 @@ async def patch_case_unverified(db: AsyncSession, case: Any, answer: Mapping[str
     if members is None:
         return None
     products, rows = members
-    # #6325: a product that follows a compared product's builds (WebView2 Runtime with Edge) is compared too.
+    # #6325: a product whose name carries a compared product's is compared too.
     plan = patch_read_plan(patch_products(case), [*products, getattr(case, "product_label", None)])
     return patch_unverified(answer, products=products, compared=[p for p, _f in plan], rows=rows)
 
@@ -2423,8 +2326,8 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
             words = form.split(" ")
             for start in range(1, len(words)):
                 candidates.add(" ".join(words[start:]))
-        if _is_macos_row(vendor_key, product_key):
-            candidates.update(fixed_versions.MACOS_NAMES)
+        if (family := systems.bare(product_match_key(product_key))) and systems.published_by(family, vendor_key):
+            candidates.update(systems.names_of(family))
         # #6720: and the name compared without its separators, marked apart from a name as written.
         candidates.update(_RESPELLED + program for program in _program_candidates(vendor_key, product_key))
         for candidate in candidates:
@@ -2433,9 +2336,9 @@ def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[i
     return keys, index
 
 
-def _is_macos_row(vendor_key: str | None, product_key: str) -> bool:
-    """Whether a stored (vendor, product) is macOS under any of its names (pure, #6694)."""
-    return (not vendor_key or vendor_key.split(" ")[0] == "apple") and fixed_versions.names_macos(product_key)
+def _is_system_row(family: str, vendor_key: str | None, product_key: str) -> bool:
+    """Whether a stored (vendor, product) is the operating system *family* under any of its names (pure, #6694)."""
+    return systems.bare(product_match_key(product_key)) == family and systems.published_by(family, vendor_key)
 
 
 #: Marks an index entry of :func:`_row_index` as a :func:`program_key`, never a name as written.
@@ -2518,7 +2421,7 @@ def keys_match(label: str, vendor_key: str, product_key: str, *, package: bool =
             return True
         if _publisher_prefixed(label, vendor_key, prod):
             return True
-    if fixed_versions.names_macos_alone(label) and _is_macos_row(vendor_key, product_key):
+    if (family := systems.bare(label)) and _is_system_row(family, vendor_key, product_key):
         return True
     return not package and _same_program(label, vendor_key, product_key)
 
@@ -2600,8 +2503,8 @@ def matching_product_keys(stored: Iterable[str], labels: Iterable[str]) -> list[
         keys = product_keys(label)
         if not keys:
             continue
-        if fixed_versions.names_macos_alone(label):
-            out.update(dict.fromkeys(key for key in stored if fixed_versions.names_macos(key)))
+        if family := systems.bare(label):
+            out.update(dict.fromkeys(key for key in stored if _is_system_row(family, "", key)))
         for key in keys:
             for found in by_form.get(key, ()):
                 out[found] = None
@@ -3252,7 +3155,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     products = patch_products(case)
     if not products:
         return answer
-    # #6325: a product the case names that follows a map product's builds (WebView2 Runtime with Edge) is read too,
+    # #6325: a product the case names whose name carries a map product's is read too,
     # so its member is never set apart as running no affected product.
     _names, named, _ids = await patch_case_members(db, case)
     flaw = await flaw_of_case(db, case)
@@ -3349,13 +3252,12 @@ def _fold_product_states(
         entry = merged.setdefault(
             name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": [], "also_reported": []}
         )
-        named_as = read_group(product)
         entry["versions"] = list(
-            dict.fromkeys([*entry["versions"], *(f"{named_as} {v}" for v in seen.get("versions") or ())])
+            dict.fromkeys([*entry["versions"], *(f"{product} {v}" for v in seen.get("versions") or ())])
         )
         # #4415: the versions one reading lists beside the one that decided, named per product.
         entry["also_reported"] = _bounded_also_reported(
-            [*entry["also_reported"], *(f"{named_as} {v}" for v in seen.get("also_reported") or ())]
+            [*entry["also_reported"], *(f"{product} {v}" for v in seen.get("also_reported") or ())]
         )
         entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
         # #6661: every product was read at this time or later; ``None`` while one reading is undated.
@@ -3385,7 +3287,7 @@ def _fold_product_states(
             entry["status_reason"] = seen["status_reason"]
         if seen.get("affected_no_fix"):
             # #6757: the product that keeps the device off the fix, named with its versions.
-            named = (f"{named_as} {v}" for v in seen.get("versions") or ())
+            named = (f"{product} {v}" for v in seen.get("versions") or ())
             entry["affected_no_fix"] = list(dict.fromkeys([*entry.get("affected_no_fix", []), *named]))
 
 
@@ -4592,8 +4494,8 @@ async def _read_os_assets(
     ]
 
 
-async def windows_builds(db: AsyncSession, organization_id: uuid.UUID) -> list[str]:
-    """#6721: the distinct Windows builds the organization's devices run, ``[]`` when they cannot be read.
+async def system_builds(db: AsyncSession, organization_id: uuid.UUID) -> list[str]:
+    """#6721: the distinct operating system builds the organization's devices run, ``[]`` when they cannot be read.
 
     A patch case takes every device below the fix, so these are the releases its fixes must cover first.
     """
@@ -4602,13 +4504,12 @@ async def windows_builds(db: AsyncSession, organization_id: uuid.UUID) -> list[s
         async with db.begin_nested():
             result = await db.execute(
                 select(fields["os_version"]["value"].astext.distinct()).where(
-                    OrganizationAsset.organization_id == organization_id,
-                    fields["os_family"]["value"].astext == "Windows",
+                    OrganizationAsset.organization_id == organization_id
                 )
             )
             return sorted({build for (version,) in result.all() if (build := verdicts.build_of(version))})
     except Exception:  # the order of the kept fixes then follows the order received
-        logger.info("CTEM Windows builds of the organization unread", exc_info=True)
+        logger.info("CTEM system builds of the organization unread", exc_info=True)
         return []
 
 

@@ -40,7 +40,6 @@ from app.services.ctem_case_assets import asset_key
 from app.services.ctem_fixed_version import (
     compare_versions,
     fold_by_platform,
-    names_macos,
     smallest_fixing_every,
 )
 from app.services.ctem_version_verdict import FIXED, build_line, case_verdict
@@ -605,12 +604,14 @@ def fixed_below_running(issue: SourceIssue, running: Iterable[str] | None) -> bo
     running version (or one per-platform fix) cannot be compared. Per-platform fixes count too: the
     highest of them must be at or below every running version. An unknown is never read as fixed.
     """
+    from app.services.ctem_case_asset_table import own_lines
+
     running = [str(v).strip() for v in running or ()]
     fixes = [(issue.fixed_version or "").strip(), *(str(v).strip() for _p, v in issue.fixed_versions)]
     fixes = [f for f in fixes if f]
     if not running or not fixes or not (issue.fixed_version or "").strip():
         return False
-    if names_macos(issue.product):
+    if own_lines(issue.product, fixes):
         # #6694: an operating system keeps several maintained lines: 27.1 is not fixed by the 26.7.3 of another one.
         return all(case_verdict(version, fixes, own_os=True).status == FIXED for version in running)
     for fixed in fixes:

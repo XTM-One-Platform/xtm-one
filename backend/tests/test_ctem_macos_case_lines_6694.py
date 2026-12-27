@@ -19,6 +19,7 @@ from app.services import ctem_case_versions as versions
 from app.services import ctem_cases as rules
 from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_version_verdict as verdicts
+from app.services.inventory import systems
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 EARLY = (NOW - timedelta(days=3)).isoformat()
@@ -160,7 +161,7 @@ def test_every_name_of_macos_is_one_product(label: str) -> None:
 @pytest.mark.parametrize(("vendor", "product"), [("apple", "macOS Server"), ("apple", "Safari for macOS")])
 def test_a_product_that_only_mentions_macos_stays_another_one(vendor: str, product: str) -> None:
     assert versions.os_family_of(product) is None
-    assert not fixed_versions.names_macos_alone(product)
+    assert systems.bare(product) is None
     assert not versions.matches_case(product, "apple", "mac_os")
     assert table.fix_of_reading(f"{product} 5.1", table.product_fix_keys([("macOS", "26.7.3")])) is None
 
@@ -172,7 +173,7 @@ def test_the_family_of_a_windows_server_label_is_unchanged() -> None:
 
 def test_a_label_naming_a_line_never_takes_another_one() -> None:
     assert not versions.matches_case("macOS 26", "apple", "mac_os")
-    for label in ("macOS 26", "macOS Tahoe", "macOS Tahoe 26.5"):
+    for label in ("macOS 26", "macOS 26.5", "Apple macOS 26"):
         assert versions.os_family_of(label) == "macOS"
         assert table.is_case_product(_finding("26.5.2"), [label])
         assert not table.is_case_product(_finding("27.1"), [label])
