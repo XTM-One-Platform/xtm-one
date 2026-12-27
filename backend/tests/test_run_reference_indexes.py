@@ -74,7 +74,7 @@ def test_every_run_reference_is_indexed():
     )
 
 
-def test_every_reference_of_a_workset_item_is_indexed():
+def test_every_reference_of_a_workset_item_is_indexed() -> None:
     items = Base.metadata.tables["workset_items"]
     references = {fk.parent.name for fk in items.foreign_keys}
 

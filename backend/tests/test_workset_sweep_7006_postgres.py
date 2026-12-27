@@ -7,32 +7,40 @@ hour started again on the same one.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime, timedelta, tzinfo
+from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import select, text, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import Connection, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper
 from app.models.user import User
 from app.models.workset import Workset, WorksetItem
 from app.services import workset as workset_service
 from app.services.workset import sweep_worksets
-from tests.scratch_database import ALL_TABLES, scratch_database
+from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 
 pytestmark = pytest.mark.integration
 
 _FIRST, _SECOND, _THIRD = (uuid.UUID(int=n) for n in (1, 2, 3))
 _WEEK = timedelta(days=7)
+_REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/w7006refidx1_index_workset_item_references.py"
 
 
-def _database():
+def _database() -> AbstractAsyncContextManager[ScratchDatabase]:
     return scratch_database("wssweep", tables=ALL_TABLES, extensions=("vector",))
 
 
-async def _seed(factory: async_sessionmaker, *ids: uuid.UUID, resolved: bool = False) -> None:
+async def _seed(factory: async_sessionmaker[AsyncSession], *ids: uuid.UUID, resolved: bool = False) -> None:
     """One due workset of one item per id: expired an hour ago, or resolved a month ago."""
     now = datetime.now(UTC)
     async with factory() as session:
@@ -60,16 +68,16 @@ def _item(workset_id: uuid.UUID, *, created_at: datetime) -> WorksetItem:
     return WorksetItem(id=uuid.uuid4(), workset_id=workset_id, title="R", created_at=created_at)
 
 
-async def _left(factory: async_sessionmaker) -> list[uuid.UUID]:
+async def _left(factory: async_sessionmaker[AsyncSession]) -> list[uuid.UUID]:
     async with factory() as session:
         return list((await session.execute(select(Workset.id).order_by(Workset.id))).scalars())
 
 
-def _before_each_purge(monkeypatch, act) -> None:
+def _before_each_purge(monkeypatch: pytest.MonkeyPatch, act: Callable[[uuid.UUID], Awaitable[None]]) -> None:
     """Run *act* once the sweep has listed the due worksets, before it takes the lock of each."""
     real = workset_service._purge_if_due
 
-    async def _acted(workset_id, due, now):
+    async def _acted(workset_id: uuid.UUID, due: Any, now: datetime) -> str | None:
         await act(workset_id)
         return await real(workset_id, due, now)
 
@@ -77,7 +85,9 @@ def _before_each_purge(monkeypatch, act) -> None:
 
 
 @pytest.mark.parametrize("failing", [_FIRST, _SECOND, _THIRD], ids=["first", "second", "third"])
-async def test_a_purge_that_fails_neither_undoes_nor_stops_the_others(monkeypatch, caplog, failing):
+async def test_a_purge_that_fails_neither_undoes_nor_stops_the_others(
+    caplog: pytest.LogCaptureFixture, failing: uuid.UUID
+) -> None:
     """The database refuses one delete, as a statement timeout does, wherever it falls in the pass."""
     async with _database() as db:
         await _seed(db.sessions, _FIRST, _SECOND, _THIRD)
@@ -107,11 +117,11 @@ async def test_a_purge_that_fails_neither_undoes_nor_stops_the_others(monkeypatc
         assert "statement timeout" in caplog.text
 
 
-async def test_a_workset_renewed_since_it_was_listed_is_kept(monkeypatch):
+async def test_a_workset_renewed_since_it_was_listed_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _database() as db:
         await _seed(db.sessions, _FIRST, _SECOND)
 
-        async def _renew(workset_id):
+        async def _renew(workset_id: uuid.UUID) -> None:
             if workset_id == _FIRST:
                 async with db.sessions() as session:
                     await session.execute(
@@ -127,11 +137,13 @@ async def test_a_workset_renewed_since_it_was_listed_is_kept(monkeypatch):
         assert await _left(db.sessions) == [_FIRST]
 
 
-async def test_a_resolved_workset_that_took_an_item_since_it_was_listed_is_kept(monkeypatch):
+async def test_a_resolved_workset_that_took_an_item_since_it_was_listed_is_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async with _database() as db:
         await _seed(db.sessions, _FIRST, _SECOND, resolved=True)
 
-        async def _write(workset_id):
+        async def _write(workset_id: uuid.UUID) -> None:
             if workset_id == _FIRST:
                 async with db.sessions() as session:
                     session.add(_item(workset_id, created_at=datetime.now(UTC)))
@@ -143,7 +155,7 @@ async def test_a_resolved_workset_that_took_an_item_since_it_was_listed_is_kept(
         assert await _left(db.sessions) == [_FIRST]
 
 
-async def test_a_workset_held_by_a_writer_is_left_for_the_next_pass():
+async def test_a_workset_held_by_a_writer_is_left_for_the_next_pass() -> None:
     async with _database() as db:
         await _seed(db.sessions, _FIRST, _SECOND)
         async with db.sessions() as writer:
@@ -157,7 +169,7 @@ async def test_a_workset_held_by_a_writer_is_left_for_the_next_pass():
         assert await _left(db.sessions) == []
 
 
-async def test_a_pass_out_of_time_leaves_the_rest_to_the_next_one(monkeypatch):
+async def test_a_pass_out_of_time_leaves_the_rest_to_the_next_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workset_service, "SWEEP_BUDGET_SECONDS", 0.0)
     async with _database() as db:
         await _seed(db.sessions, _FIRST, _SECOND, _THIRD)
@@ -166,12 +178,12 @@ async def test_a_pass_out_of_time_leaves_the_rest_to_the_next_one(monkeypatch):
             assert len(await _left(db.sessions)) == left
 
 
-async def test_a_slow_failure_does_not_keep_the_others_from_being_reached(monkeypatch):
+async def test_a_slow_failure_does_not_keep_the_others_from_being_reached(monkeypatch: pytest.MonkeyPatch) -> None:
     """One failing purge can use a whole pass: another hour starts on another workset."""
     monkeypatch.setattr(workset_service, "SWEEP_BUDGET_SECONDS", 0.0)
     tried: list[uuid.UUID] = []
 
-    async def _fails(workset_id, _due, _now):
+    async def _fails(workset_id: uuid.UUID, _due: Any, _now: datetime) -> str | None:
         tried.append(workset_id)
         raise RuntimeError("canceling statement due to statement timeout")
 
@@ -180,7 +192,7 @@ async def test_a_slow_failure_does_not_keep_the_others_from_being_reached(monkey
 
     class _Clock(datetime):
         @classmethod
-        def now(cls, tz=None):
+        def now(cls, tz: tzinfo | None = None) -> Any:
             return hour
 
     async with _database() as db:
@@ -191,3 +203,34 @@ async def test_a_slow_failure_does_not_keep_the_others_from_being_reached(monkey
             hour += timedelta(hours=1)
 
     assert sorted(tried) == [_FIRST, _SECOND, _THIRD]
+
+
+async def test_the_migration_builds_the_indexes_the_model_declares() -> None:
+    spec = importlib.util.spec_from_file_location(_REVISION.stem, _REVISION)
+    assert spec is not None and spec.loader is not None
+    revision = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(revision)
+    names = {name for name, _definition in revision._INDEXES}
+
+    async def _run(db: ScratchDatabase, step: Callable[[], None]) -> dict[str, str]:
+        def _call(conn: Connection) -> None:
+            context = MigrationContext.configure(conn)
+            with Operations.context(context), context.begin_transaction():
+                step()
+
+        async with db.engine.connect() as conn:
+            await conn.run_sync(_call)
+            await conn.commit()
+            rows = await conn.execute(
+                text("SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'workset_items'")
+            )
+            return {row.indexname: row.indexdef for row in rows if row.indexname in names}
+
+    async with _database() as db:
+        # The database is built from the model.
+        declared = await _run(db, lambda: None)
+        assert set(declared) == names
+        assert await _run(db, revision.downgrade) == {}
+        assert await _run(db, revision.upgrade) == declared
+        # Run again: a replica that crashed after the build.
+        assert await _run(db, revision.upgrade) == declared
