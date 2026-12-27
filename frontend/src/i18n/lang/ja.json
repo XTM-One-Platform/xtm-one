@@ -25601,5 +25601,10 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "組織コンテキストに{fields}がありません。これがないとソースはプロビジョニングされません。",
   "Fill the missing fields of the organization context.": "組織コンテキストの不足している項目を入力してください。",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "同じ指標を組織コンテキスト(主要資産、ソフトウェア、業種、地域、PIR)に照らして評価します。入力が多いほど、スコアの信頼性が高まります。",
-  "{sentence}.": "{sentence}。"
+  "{sentence}.": "{sentence}。",
+  "vs prev. 6 months": "前の6か月間比",
+  "vs prev. month": "前月比",
+  "vs prev. quarter": "前四半期比",
+  "vs prev. week": "前週比",
+  "vs prev. year": "前年比"
 }
