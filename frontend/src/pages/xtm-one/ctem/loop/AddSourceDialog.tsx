@@ -4,15 +4,20 @@
  * The Add source dialog of the signals configuration (#4686, S1c refinement of 10 Dec 2026): a guided flow in three
  * steps, one direction, never a stacked drawer.
  *
- * 1. Provider: search the catalog of providers that produce signals (logo, kinds produced, compatible paths, a
- *    "Connected" badge when an integration of that provider exists).
+ * 1. Provider: search the catalog of providers that produce signals (logo, kinds produced, compatible paths, how many
+ *    of its integrations are added, else a "Connected" badge when one is connected). A provider that takes no
+ *    integration and is already added opens its source page.
  * 2. Integration: pick the integrations of that provider to add (several at once), or connect a new one on the
  *    Integrations page, which brings the person back here (`?return=`). A provider that takes no integration skips it.
+ *    One already added is ticked and disabled, with a link to its source page, where its paths are changed (#6853).
  * 3. Paths: the compatible trigger paths with their purpose, the suggested ones ticked since the person adds the
  *    source on purpose; then the summary and Add.
  *
  * Shared by the Sources tab and, in slice 3, the path page's "Add a new source" (`initialPath` ticks that path and
  * `onAdded` hands the new sources back so the picker can tick them).
+ *
+ * Nothing is offered as new until the added sources are read (#6853): going through a source again wrote back the
+ * paths a person had taken it off.
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -23,21 +28,54 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { SearchInput } from "@/components/ui/search-input";
 import { useToast } from "@/components/ui/toast";
+import { ToneBadge } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   useAddCtemSources,
   useCtemSignalPaths,
   useCtemSourceCatalog,
+  useEveryCtemAddedSource,
+  type CtemAddedSource,
   type CtemCatalogProvider,
-  type CtemRouteRef,
   type CtemSourceRef,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useIntegrations } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { addSourceRoutes, catalogMatches, providerDisplayName, suggestedPaths } from "./signals-sources-model";
+import { signalSourceHref } from "./signals-configuration";
+import {
+  ADDED_SOURCE_STATE_LABEL,
+  addedSourceKey,
+  addedSourceState,
+  addSourceRoutes,
+  catalogMatches,
+  providerDisplayName,
+  SOURCE_STATE_TONE,
+  suggestedPaths,
+} from "./signals-sources-model";
 
 type Step = "provider" | "integration" | "paths";
+
+const PROVIDER_CARD_CLASS =
+  "flex w-full min-w-0 items-start gap-3 rounded-md border border-elevation-subtle p-3 text-left hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+
+/** "Already added", and the source's state when it is not reading signals: an added source can be paused or in error. */
+function AlreadyAdded({ source, id }: { source: CtemAddedSource; id?: string }) {
+  const { t_i18n } = useFormatter();
+  const state = addedSourceState(source);
+  return (
+    <span id={id} className="inline-flex flex-wrap items-center gap-1.5">
+      <Badge variant="outline" className="whitespace-nowrap">
+        {t_i18n("Already added")}
+      </Badge>{" "}
+      {state !== "reading" && (
+        <ToneBadge tone={SOURCE_STATE_TONE[state]} className="whitespace-nowrap">
+          {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
+        </ToneBadge>
+      )}
+    </span>
+  );
+}
 
 export interface AddSourceDialogProps {
   open: boolean;
@@ -52,6 +90,7 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const catalog = useCtemSourceCatalog(open);
+  const every = useEveryCtemAddedSource(open);
   const { data: integrations } = useIntegrations();
   const { data: pathData } = useCtemSignalPaths();
   const add = useAddCtemSources();
@@ -61,6 +100,9 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
   const [picked, setPicked] = useState<string[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
 
+  // Known only once every added source is read: until then nothing is selectable.
+  const added = useMemo(() => (every.data && !every.isError ? new Map(every.data.map((s) => [addedSourceKey(s), s])) : null), [every.data, every.isError]);
+  const addedOf = (providerKey: string, integrationId: string) => added?.get(addedSourceKey({ provider: providerKey, integration_id: integrationId }));
   const pathById = useMemo(() => new Map((pathData?.paths ?? []).map((p) => [p.id, p])), [pathData]);
   const connected = useMemo(() => {
     const out = new Map<string, { id: string; name: string; status: string }[]>();
@@ -104,19 +146,31 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
       ? picked.map((id) => ({ provider: provider.provider, integration_id: id }))
       : [{ provider: provider.provider, integration_id: "" }]
     : [];
-  const routes: CtemRouteRef[] = provider ? addSourceRoutes(provider, sources, paths) : [];
 
   const submit = () => {
     if (!provider || sources.length === 0) return;
     add.mutate(
-      { sources, routes },
+      { sources, routesOf: (wrote) => addSourceRoutes(provider, wrote, paths) },
       {
-        onSuccess: () => {
+        onSuccess: ({ sources: wrote, routesError }) => {
+          const already = sources.length - wrote.length;
+          const notes: string[] = [];
+          if (already > 0) {
+            notes.push(
+              t_i18n(
+                "{count, plural, one {# source was already added: its paths were not changed.} other {# sources were already added: their paths were not changed.}}",
+                { count: already },
+              ),
+            );
+          }
+          if (routesError !== null) notes.push(t_i18n("The trigger paths were not set. Set them on the source page."), routesError);
           toast({
-            title: t_i18n("{count, plural, =0 {No source added} one {Source added} other {# sources added}}", { count: sources.length }),
-            variant: "success",
+            title: t_i18n("{count, plural, =0 {No source added} one {Source added} other {# sources added}}", { count: wrote.length }),
+            description: notes.length > 0 ? notes.join("\n") : undefined,
+            variant: routesError !== null ? "warning" : wrote.length > 0 ? "success" : "info",
           });
-          onAdded?.(sources);
+          // Only a source added with its paths feeds the caller's path: otherwise the path page's picker stays open.
+          if (wrote.length > 0 && routesError === null) onAdded?.(wrote);
           close(false);
         },
         onError: (err) => toast({ title: t_i18n("The source was not added"), description: err.message, variant: "error" }),
@@ -126,7 +180,55 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
 
   const name = provider ? providerDisplayName(provider.provider) : "";
   const returnTo = typeof window === "undefined" ? "" : `${window.location.pathname}${window.location.search}`;
-  const own = provider ? connected.get(provider.provider) ?? [] : [];
+  const integrationsOf = (key: string) => connected.get(key) ?? [];
+  // The integrations still to add first: an added one is only there to say so.
+  const own = provider
+    ? integrationsOf(provider.provider)
+        .map((i) => ({ ...i, source: addedOf(provider.provider, i.id) }))
+        .sort((a, b) => Number(Boolean(a.source)) - Number(Boolean(b.source)))
+    : [];
+  const allAdded = own.length > 0 && own.every((i) => i.source);
+  // A picked integration someone else adds meanwhile leaves the pick.
+  const selectable = added ? picked.filter((id) => own.some((i) => i.id === id && !i.source)) : [];
+  const connectLink = provider && (
+    <Link
+      to={`/integrations/new?provider=${encodeURIComponent(provider.provider)}&return=${encodeURIComponent(returnTo)}`}
+      className={allAdded ? undefined : "inline-flex items-center gap-1.5 content-base text-accent hover:underline"}
+      data-testid="ctem-add-source-connect"
+    >
+      <Icon name="plus" size={16} aria-hidden />
+      {t_i18n("Connect a new {name} integration", { name })}
+    </Link>
+  );
+  const addedError = every.isError && (
+    <p role="alert" className="content-base text-feedback-error-primary" data-testid="ctem-add-source-added-error">
+      {t_i18n("The signal sources could not be read. Try again in a moment.")}{" "}
+      <button type="button" className="underline" onClick={() => every.refetch()}>
+        {t_i18n("Retry")}
+      </button>
+    </p>
+  );
+  const providerBadge = (p: CtemCatalogProvider) => {
+    if (!p.needs_integration) {
+      const source = addedOf(p.provider, "");
+      return source ? <AlreadyAdded source={source} /> : null;
+    }
+    const all = integrationsOf(p.provider);
+    const count = all.filter((i) => addedOf(p.provider, i.id)).length;
+    const label =
+      count > 0
+        ? count === all.length
+          ? t_i18n("All added")
+          : t_i18n("{added} of {total} added", { added: count, total: all.length })
+        : all.some((i) => i.status === "connected" || i.status === "active")
+          ? t_i18n("Connected")
+          : null;
+    return label ? (
+      <Badge variant="outline" className="shrink-0 whitespace-nowrap" data-testid="ctem-add-source-provider-badge">
+        {label}
+      </Badge>
+    ) : null;
+  };
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -151,39 +253,39 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
                   </button>
                 </p>
               )}
+              {addedError}
               <ul className="grid grid-cols-1 gap-2 @container sm:grid-cols-2" aria-busy={catalog.isLoading} data-testid="ctem-add-source-catalog">
                 {catalog.isLoading &&
                   Array.from({ length: 6 }, (_, i) => <li key={i} className="h-16 animate-pulse rounded-md bg-elevation-hover" aria-hidden />)}
                 {providers.map((p) => {
-                  const has = (connected.get(p.provider) ?? []).length > 0 || !p.needs_integration;
+                  const card = (
+                    <>
+                      <ProviderLogo provider={p.provider} className="mt-0.5 size-5 shrink-0" decorative />
+                      <span className="min-w-0 flex-1">
+                        <span className={cn("flex min-w-0 items-center gap-2", !p.needs_integration && "flex-wrap")}>
+                          <TruncatedText text={providerDisplayName(p.provider)} className="font-medium" />
+                          {providerBadge(p)}
+                        </span>
+                        <TruncatedText text={p.paths.map(labelOf).join(", ")} className="block content-compact text-default-secondary" />
+                        <span className="block content-compact text-default-secondary">
+                          {t_i18n("{count, plural, =0 {No compatible path} one {# compatible path} other {# compatible paths}}", { count: p.paths.length })}
+                        </span>
+                      </span>
+                    </>
+                  );
+                  const shared = { className: PROVIDER_CARD_CLASS, "data-testid": "ctem-add-source-provider", "data-provider": p.provider };
+                  const source = p.needs_integration ? undefined : addedOf(p.provider, "");
                   return (
                     <li key={p.provider}>
-                      <button
-                        type="button"
-                        onClick={() => choose(p)}
-                        className="flex w-full min-w-0 items-start gap-3 rounded-md border border-elevation-subtle p-3 text-left hover:bg-elevation-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        data-testid="ctem-add-source-provider"
-                        data-provider={p.provider}
-                      >
-                        <ProviderLogo provider={p.provider} className="mt-0.5 size-5 shrink-0" decorative />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <TruncatedText text={providerDisplayName(p.provider)} className="font-medium" />
-                            {has && p.needs_integration && (
-                              <Badge variant="outline" className="shrink-0 whitespace-nowrap">
-                                {t_i18n("Connected")}
-                              </Badge>
-                            )}
-                          </span>
-                          <TruncatedText
-                            text={p.paths.map(labelOf).join(", ")}
-                            className="block content-compact text-default-secondary"
-                          />
-                          <span className="block content-compact text-default-secondary">
-                            {t_i18n("{count, plural, =0 {No compatible path} one {# compatible path} other {# compatible paths}}", { count: p.paths.length })}
-                          </span>
-                        </span>
-                      </button>
+                      {source ? (
+                        <Link to={signalSourceHref(addedSourceKey(source))} {...shared}>
+                          {card}
+                        </Link>
+                      ) : (
+                        <button type="button" disabled={!p.needs_integration && !added} onClick={() => choose(p)} {...shared}>
+                          {card}
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -196,23 +298,43 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
           {step === "integration" && provider && (
             <div className="space-y-2" data-testid="ctem-add-source-integrations">
               {own.length === 0 && <p className="content-base text-default-secondary">{t_i18n("No {name} integration is connected yet.", { name })}</p>}
-              {own.map((i) => (
-                <Checkbox
-                  key={i.id}
-                  id={`ctem-add-source-integration-${i.id}`}
-                  label={i.name}
-                  checked={picked.includes(i.id)}
-                  onCheckedChange={(on) => setPicked((list) => toggle(list, i.id, on === true))}
-                />
-              ))}
-              <Link
-                to={`/integrations/new?provider=${encodeURIComponent(provider.provider)}&return=${encodeURIComponent(returnTo)}`}
-                className="inline-flex items-center gap-1.5 content-base text-accent hover:underline"
-                data-testid="ctem-add-source-connect"
-              >
-                <Icon name="plus" size={16} aria-hidden />
-                {t_i18n("Connect a new {name} integration", { name })}
-              </Link>
+              {own.length > 0 && addedError}
+              {own.length > 0 && every.isLoading && (
+                <div className="h-16 animate-pulse rounded-md bg-elevation-hover" role="status" aria-label={t_i18n("Loading")} data-testid="ctem-add-source-loading" />
+              )}
+              {allAdded && <p className="content-base text-default-secondary">{t_i18n("Every {name} integration is already added. Connect a new one to add it as a source.", { name })}</p>}
+              {added &&
+                own.map((i) => {
+                  const id = `ctem-add-source-integration-${i.id}`;
+                  if (!i.source) {
+                    return (
+                      <Checkbox
+                        key={i.id}
+                        id={id}
+                        label={i.name}
+                        checked={picked.includes(i.id)}
+                        onCheckedChange={(on) => setPicked((list) => toggle(list, i.id, on === true))}
+                      />
+                    );
+                  }
+                  return (
+                    <div key={i.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="ctem-add-source-already" data-integration={i.id}>
+                      <Checkbox id={id} label={<span id={`${id}-name`}>{i.name}</span>} checked disabled aria-describedby={`${id}-added`} />
+                      <AlreadyAdded source={i.source} id={`${id}-added`} />
+                      <Link
+                        id={`${id}-open`}
+                        to={signalSourceHref(addedSourceKey(i.source))}
+                        className="content-compact text-accent hover:underline"
+                        // A disabled checkbox takes no focus: the link says which source it opens and why the row is disabled.
+                        aria-labelledby={`${id}-open ${id}-name`}
+                        aria-describedby={`${id}-added`}
+                      >
+                        {t_i18n("Open the source")}
+                      </Link>
+                    </div>
+                  );
+                })}
+              {allAdded ? <Button asChild>{connectLink}</Button> : connectLink}
             </div>
           )}
           {step === "paths" && provider && (
@@ -250,7 +372,14 @@ export function AddSourceDialog({ open, onOpenChange, initialPath, onAdded }: Ad
             {t_i18n("Cancel")}
           </Button>
           {step === "integration" && (
-            <Button disabled={picked.length === 0} onClick={() => setStep("paths")} data-testid="ctem-add-source-next">
+            <Button
+              disabled={selectable.length === 0}
+              onClick={() => {
+                setPicked(selectable);
+                setStep("paths");
+              }}
+              data-testid="ctem-add-source-next"
+            >
               {t_i18n("Next")}
             </Button>
           )}

@@ -67,6 +67,27 @@ def test_the_state_filter_accepts_every_state_at_once() -> None:
     assert [m.max_length for m in query.metadata if isinstance(m, MaxLen)] == [len(added.SOURCE_STATES)]
 
 
+async def test_adding_answers_the_sources_this_call_added(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6853: the dialog routes the answered sources only, so one already there is never routed again."""
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import ctem_signals as api
+
+    new = added.SourceRef("aikido", str(uuid.uuid4()))
+    monkeypatch.setattr(api, "_require_xtm_one", lambda: None)
+    monkeypatch.setattr(api, "_organization_id", AsyncMock(return_value=uuid.uuid4()))
+    monkeypatch.setattr(api, "_audit_sources", AsyncMock())
+    monkeypatch.setattr(added, "add_sources", AsyncMock(return_value=[new]))
+    body = api.AddedSourcesChange.model_validate(
+        {"sources": [{"provider": "aikido", "integration_id": i} for i in (new.integration_id, str(uuid.uuid4()))]}
+    )
+    user = AsyncMock(id=uuid.uuid4())
+    assert await api.add_ctem_added_sources(body, db=AsyncMock(), user=user) == {
+        "added": 1,
+        "sources": [{"provider": "aikido", "integration_id": new.integration_id}],
+    }
+
+
 def test_a_source_fed_by_a_pass_that_does_not_run_on_it_is_not_set_up() -> None:
     """B2 of UX round 3 on #4760: the Sources row, the source page and the path page read the pass's own state."""
     runs_on = {"shodan": {"S-1"}, "opencrq": set()}
