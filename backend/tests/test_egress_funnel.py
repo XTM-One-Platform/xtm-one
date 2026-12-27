@@ -104,6 +104,7 @@ PLATFORM_INTERNAL = {
         "previews of started sandbox services on the operator's own OpenSandbox proxy; a relay would see its API key"
     ),
     "services/google_chat_decision_cards.py": "Google Chat API calls (spaces.messages.create and patch, spaces.findDirectMessage) of the platform-hosted Chat app",
+    "services/sign_in_directories/microsoft.py": "Microsoft Graph with the platform's own SSO credentials (group names at sign-in)",
     "services/slack_decision_cards.py": "Slack Web API calls (chat.update, views.open) of the platform-hosted Slack bot",
     "services/slack_events.py": "Slack identity lookups for the platform-hosted Slack bot",
     "services/telemetry.py": "Filigran telemetry",

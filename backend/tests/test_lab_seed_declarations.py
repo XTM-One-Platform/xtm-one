@@ -3967,7 +3967,8 @@ def test_the_lab_seeds_disabled_mcp_servers_one_of_them_oauth_connected():
 def test_the_lab_seeds_one_stored_credential_secret_vault():
     """#10557: a database HashiCorp AppRole provider the real create route accepts; lab-only values, no network."""
     from app.api.v1.secret_vaults import SecretVaultProviderCreate
-    from app.services.vault.config import DATABASE_CREDENTIALS, DATABASE_SETTINGS, database_config
+    from app.services.vault.config import database_config
+    from app.services.vault.provider_types import VAULT_TYPES
     from app.services.vault.resolver import build_provider
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
@@ -3979,8 +3980,10 @@ def test_the_lab_seeds_one_stored_credential_secret_vault():
     body = ast.literal_eval(ast.unparse(declared).replace("f'{SEED_NAME} vault'", "'Lab sample vault'"))
     created = SecretVaultProviderCreate(**body)
     assert created.name == "lab_vault" and created.type == "hashicorp" and created.enabled
-    assert set(created.settings) <= {s.lower() for s in DATABASE_SETTINGS["hashicorp"]}
-    assert set(created.credentials) == {"secret_id"} <= {s.lower() for s in DATABASE_CREDENTIALS["hashicorp"]}
+    assert set(created.settings) <= {s.lower() for s in VAULT_TYPES["hashicorp"].database_settings}
+    assert (
+        set(created.credentials) == {"secret_id"} <= {s.lower() for s in VAULT_TYPES["hashicorp"].database_credentials}
+    )
     assert created.settings["auth_method"] == "approle"
     assert created.settings["address"].startswith("https://") and ".lab.invalid:" in created.settings["address"]
     assert all("lab-only-" in value for value in (created.settings["role_id"], created.credentials["secret_id"]))

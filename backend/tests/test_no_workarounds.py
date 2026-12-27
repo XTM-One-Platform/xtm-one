@@ -86,6 +86,7 @@ ADAPTER_PACKAGES = (
     "app.integrations.connection_adapters",
     "app.integrations.poll_adapters",
     "app.integrations.webhook_adapters",
+    "app.services.sign_in_directories",
 )
 
 #: Provider slugs too short or too common to tell from an ordinary literal

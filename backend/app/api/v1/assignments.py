@@ -83,6 +83,7 @@ from app.api.v1.helpers import (
     webhook_secret_visible,
     without_hidden_parent,
 )
+from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.api.v1.schemas.agent import RunProfileDeprecatedHandovers
 from app.api.v1.schemas.assignment import (
     ApprovalDecision,
@@ -746,30 +747,9 @@ async def create_assignment(
         if isinstance(body.integration_allowed_tools, dict)
         else body.integration_allowed_tools
     )
-    from app.services.openapi_import import openapi_integration_ids as _openapi_ids
-    from app.services.tool_scope_names import integration_allowed_or_422
-
-    # A tool name its provider does not expose is refused (422 naming the
-    # closest valid ones) instead of failing at run time; an ``openapi`` list
-    # is checked against the bound OpenAPI integrations.
-    _has_openapi_list = isinstance(assignment_allowed_tools, dict) and "openapi" in assignment_allowed_tools
-    await integration_allowed_or_422(
-        db,
-        assignment_allowed_tools,
-        _openapi_ids(body.integration_bindings or agent.integration_bindings) if _has_openapi_list else None,
+    assignment_allowed_tools = await _checked_tool_scopes(
+        db, assignment_allowed_tools, body.integration_bindings or agent.integration_bindings
     )
-    if _has_openapi_list:
-        # A list under the shared ``openapi`` key is read per integration.
-        from app.services.openapi_import import (
-            openapi_integration_ids,
-            per_integration_tool_scopes,
-        )
-
-        assignment_allowed_tools = await per_integration_tool_scopes(
-            db,
-            assignment_allowed_tools,
-            openapi_integration_ids(body.integration_bindings or agent.integration_bindings),
-        )
 
     if body.activation_check is not None:
         await _gate_fleet_or_422(db, body.activation_check)
@@ -3519,7 +3499,7 @@ def _trigger_config_str(value: object) -> str | None:
     hold a non-string where a string is expected (e.g. ``cron`` of ``[]`` / ``0``,
     or a list ``provider`` / ``event``). The schedule endpoint feeds these into
     ``str | None`` response fields and into dict/set membership checks
-    (``POLL_INTERVALS.get`` / ``in _PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS``), so a
+    (``POLL_INTERVALS.get``, ``PROVIDER_CATALOG.get``), so a
     single non-string row would 500 the whole endpoint — Pydantic validation, or
     ``TypeError: unhashable type`` on an unhashable key. Mirrors the defensive
     ``isinstance`` guard the scheduler already applies to the same data. Returns
@@ -3714,7 +3694,7 @@ async def list_assignment_schedule(
             integration_id = _trigger_config_str(config.get("integration_id")) or ""
             if event:
                 poll_interval = POLL_INTERVALS.get(event)
-            if integration_id and provider in _PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS:
+            if integration_id and _has_assignment_webhook(provider):
                 webhook_url = f"{settings.base_url}/api/hooks/integrations/{integration_id}/assignments/{w.id}"
 
         pending_at = pending_map.get(w.id)
@@ -4328,29 +4308,11 @@ async def update_assignment(
         if isinstance(raw, dict):
             cleaned = {k: v for k, v in raw.items() if v is not None}
             assignment.integration_allowed_tools = cleaned if cleaned else None
-        allowed = assignment.integration_allowed_tools
-        from app.services.openapi_import import openapi_integration_ids as _openapi_ids
-        from app.services.tool_scope_names import integration_allowed_or_422
-
-        await integration_allowed_or_422(
+        assignment.integration_allowed_tools = await _checked_tool_scopes(
             db,
-            allowed,
-            _openapi_ids(assignment.integration_bindings or agent_row.integration_bindings)
-            if isinstance(allowed, dict) and "openapi" in allowed
-            else None,
+            assignment.integration_allowed_tools,
+            assignment.integration_bindings or agent_row.integration_bindings,
         )
-        if isinstance(allowed, dict) and "openapi" in allowed:
-            # A list under the shared ``openapi`` key is read per integration.
-            from app.services.openapi_import import (
-                openapi_integration_ids,
-                per_integration_tool_scopes,
-            )
-
-            assignment.integration_allowed_tools = await per_integration_tool_scopes(
-                db,
-                allowed,
-                openapi_integration_ids(assignment.integration_bindings or agent_row.integration_bindings),
-            )
 
     # Normalize an empty read selection to NULL — read has no "none" state, an
     # empty list always means "inherit all agent KBs". This keeps the column
@@ -4730,18 +4692,23 @@ async def _assert_channel_override_additions(
         )
 
 
-# Providers that support per-assignment webhook URLs (dedicated URL per assignment).
-# These providers allow configuring as many webhooks as needed on their side,
-# so each Copilot assignment can have its own dedicated endpoint.
-_PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS: set[str] = {
-    "opencti",
-    "perk",
-    "github",
-    "hubspot",
-    "aikido",
-    "airwallex",
-    "learnworlds",
-}
+def _has_assignment_webhook(provider: object) -> bool:
+    """Whether *provider* delivers to a dedicated URL per assignment (``supports_assignment_webhooks``)."""
+    return isinstance(provider, str) and bool(PROVIDER_CATALOG.get(provider, {}).get("supports_assignment_webhooks"))
+
+
+async def _checked_tool_scopes(db: AsyncSession, allowed: Any, bindings: Any) -> Any:
+    """*allowed* as it is stored; a 422 naming the closest valid ones for a tool name its provider does not expose.
+
+    A list under the provider key several imported APIs share is checked against
+    the integrations *bindings* names, and stored per integration.
+    """
+    from app.services.openapi_import import openapi_integration_ids, per_integration_tool_scopes
+    from app.services.tool_scope_names import integration_allowed_or_422
+
+    integration_ids = openapi_integration_ids(bindings)
+    await integration_allowed_or_422(db, allowed, integration_ids)
+    return await per_integration_tool_scopes(db, allowed, integration_ids)
 
 
 async def _owner_paused(db: AsyncSession, assignment: Assignment, user: User) -> bool:
@@ -4775,7 +4742,7 @@ def _to_response(
             # Generic integration-level URL (fans out to all matching assignments)
             integration_webhook_url = f"{settings.base_url}/api/hooks/integrations/{integration_id}"
             # Per-assignment URL — only for providers that support it
-            if provider in _PROVIDERS_WITH_ASSIGNMENT_WEBHOOKS:
+            if _has_assignment_webhook(provider):
                 webhook_url = f"{settings.base_url}/api/hooks/integrations/{integration_id}/assignments/{w.id}"
 
     return AssignmentResponse(
