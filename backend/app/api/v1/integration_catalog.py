@@ -809,6 +809,8 @@ _PLANHAT_GUIDE_PERMISSIONS = [
 ]
 
 
+# ``serves_assignment_webhook_url``: an assignment of the provider is served a webhook URL of its own. Read by the
+# assignments API alone; the catalog API serves ``supports_assignment_webhooks``, which the interface reads.
 PROVIDER_CATALOG = {
     # --- Direct LLM-query integrations (query/evaluate external LLMs as tools) ---
     "anthropic": {
@@ -1924,6 +1926,7 @@ PROVIDER_CATALOG = {
         ],
         "needs_shared_webhook": True,
         "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "supports_webhook_management": True,
         "auth_type": "oauth",
         # OAuth app or a personal access token in the API Key field, as the
@@ -2244,6 +2247,7 @@ PROVIDER_CATALOG = {
         "integration_category": "business_operations",
         "integration_types": ["travel"],
         "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": "trip_created",
@@ -2419,7 +2423,7 @@ PROVIDER_CATALOG = {
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": ["crm"],
-        "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": "entity_created",
@@ -5180,6 +5184,7 @@ PROVIDER_CATALOG = {
         # fleet and keeps it out of the Vulnerability scanner one (#1434).
         "integration_types": ["vulnerability_management", "application_security"],
         "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": AIKIDO_TRIGGER_EVENTS[event],
@@ -5270,6 +5275,7 @@ PROVIDER_CATALOG = {
         "integration_category": "business_operations",
         "integration_types": ["finance"],
         "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": AIRWALLEX_TRIGGER_EVENTS[event],
@@ -5546,6 +5552,7 @@ PROVIDER_CATALOG = {
         # Each assignment gets its own URL; the receiver checks the school's
         # signature header on it as on the integration URL.
         "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": LEARNWORLDS_TRIGGER_EVENTS[event],
@@ -7170,6 +7177,7 @@ PROVIDER_CATALOG = {
         #: The route that opens any entity by its id, appended to the integration URL.
         "entity_link_route": "/dashboard/id/{id}",
         "supports_assignment_webhooks": True,
+        "serves_assignment_webhook_url": True,
         "supported_auth_types": ["api_key", "platform_managed"],
         "available_events": [
             {

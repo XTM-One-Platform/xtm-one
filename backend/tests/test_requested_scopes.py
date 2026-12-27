@@ -38,16 +38,14 @@ def test_every_other_entry_asks_for_its_scopes():
             assert requested_scopes(entry, page) == (entry.get("scopes") or None), provider
 
 
-def test_which_providers_deliver_to_an_assignments_own_url():
+def test_which_providers_serve_an_assignments_own_url():
     assert {provider for provider in PROVIDER_CATALOG if _has_assignment_webhook(provider)} == {
         "aikido",
         "airwallex",
         "github",
         "hubspot",
         "learnworlds",
-        "openaev",
         "opencti",
         "perk",
-        "spendesk",
     }
     assert not _has_assignment_webhook("") and not _has_assignment_webhook(["github"])
