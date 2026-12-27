@@ -206,9 +206,10 @@ async def cap_refusal(
 STEPS_HEADING = "### Remediation steps (approved at Mobilize)"
 #: #6637: the heading of steps no person approved (:class:`ProposedSteps`).
 PROPOSED_STEPS_HEADING = "### Remediation steps"
-#: The most steps a ticket lists, and the longest step kept (#4801).
-MAX_STEPS = 30
-MAX_STEP_CHARS = 1000
+#: How a plan was cut, without a word, before #6870: its first steps and the first characters of each. Only read, to
+#: recognize a plan recorded then (:func:`_as_cut_before`).
+FORMER_MAX_STEPS = 30
+FORMER_MAX_STEP_CHARS = 1000
 #: The line that replaces the steps a description has no room for; the case link stays below it.
 STEPS_CUT_LINE = "The remaining steps are on the case."
 #: #6608: what stands for the approved steps when the description has no room for one of them.
@@ -243,8 +244,8 @@ def _owed_record(steps: Sequence[str]) -> dict[str, Any]:
 def clean_steps(raw: Any) -> list[str]:
     """The remediation steps of *raw* in order (#4801): a list of strings, or one text with a step per line.
 
-    A leading bullet or number is dropped (the ticket numbers them again), blanks are left out,
-    each step is cut at :data:`MAX_STEP_CHARS` and the list at :data:`MAX_STEPS`. Anything else: none.
+    A leading bullet or number is dropped (the ticket numbers them again), blanks are left out. Anything else: none.
+    #6870: nothing is cut here. :func:`_steps_lines` alone cuts, to what the tracker holds, and the ticket says so.
     :class:`ProposedSteps` stay so.
     """
     if isinstance(raw, str):
@@ -259,8 +260,25 @@ def clean_steps(raw: Any) -> list[str]:
             continue
         text = " ".join(_STEP_MARK.sub("", item).split())
         if text:
-            out.append(text[:MAX_STEP_CHARS])
-    return _as_plan(out[:MAX_STEPS], isinstance(raw, ProposedSteps))
+            out.append(text)
+    return _as_plan(out, isinstance(raw, ProposedSteps))
+
+
+def _as_cut_before(steps: Sequence[str]) -> list[str]:
+    """*steps* as a record of before #6870 holds them: the first ones, each cut (pure)."""
+    return [step[:FORMER_MAX_STEP_CHARS].rstrip() for step in steps[:FORMER_MAX_STEPS]]
+
+
+def _maybe_cut(steps: Sequence[str]) -> bool:
+    """Whether recorded *steps* may be a plan cut before #6870 (pure): as long as that cut left one."""
+    return len(steps) == FORMER_MAX_STEPS or any(
+        FORMER_MAX_STEP_CHARS - 1 <= len(step) <= FORMER_MAX_STEP_CHARS for step in steps
+    )
+
+
+def _said_plan(said: object, steps: Sequence[str]) -> bool:
+    """Whether *said*, the ``comment_plan`` of a record, is the plan *steps*, cut before #6870 or not (pure)."""
+    return bool(said) and said in {ownership.body_digest("\n".join(plan)) for plan in (steps, _as_cut_before(steps))}
 
 
 def _steps_lines(steps: Sequence[str], room: int) -> list[str]:
@@ -459,6 +477,7 @@ def draft_of(
     now: datetime | None = None,
     shown_priority: str = "",
     steps_room: int | None = None,
+    reserved: int = 0,
 ) -> TicketDraft:
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
@@ -479,6 +498,7 @@ def draft_of(
     case page shows, :func:`ctem_cases_view.case_priority`), so the priority, the body line and the
     ``field_map`` fields follow it, and the body names that basis.
     *steps_room* (#6448) cuts the steps shorter than the provider's limit: the share of one case on a shared ticket.
+    *reserved* (#6870) is the room kept for what is added to the description afterwards (:func:`targeted_draft`).
     """
     link = case_url(base_url, case.id)
     severity, basis = ticket_severity(case.severity, shown_priority)
@@ -516,7 +536,7 @@ def draft_of(
     lines += ["---", reference_line(correlation_of(case))]
     if steps:
         limit = system.description_limit
-        room = limit - len("\n".join(lines)) - 2
+        room = limit - len("\n".join(lines)) - 2 - reserved
         block = _steps_lines(steps, room if steps_room is None else min(room, steps_room))
         elsewhere = PROPOSED_STEPS_ON_CASE_LINE if proposed else STEPS_ON_CASE_LINE
         lines[steps_at:steps_at] = [*(block or [elsewhere]), ""]
@@ -774,6 +794,29 @@ def _demoted(description: str) -> list[str]:
     return out
 
 
+#: #6870: what a shared description says when it has no room for the section of every case. Each case keeps its link.
+SECTIONS_CUT_LINE = "The sections left out are on the page of each case."
+
+
+def _shared_body(opening: str, cases: Sequence[tuple[str, str]], sections: Sequence[Sequence[str]], room: int) -> str:
+    """The sections of a shared description in *room* characters (pure, #6870).
+
+    Every case of *cases* (its title, its link) has its heading, then as many whole *sections* as fit. With no room for
+    the headings alone, the titles are cut and the links stay.
+    """
+
+    def _body(kept: int, width: int | None = None) -> str:
+        lines = [opening]
+        for at, ((title, link), section) in enumerate(zip(cases, sections, strict=True)):
+            shown = title if width is None or len(title) <= width else title[:width].rstrip() + "..."
+            lines += [SHARED_SECTION_PREFIX + md_link(shown, link), *(section if at < kept else [""])]
+        return "\n".join(lines if kept == len(sections) else [*lines, SECTIONS_CUT_LINE])
+
+    shapes = [*((kept, None) for kept in range(len(sections), -1, -1)), *((0, width) for width in (100, 60, 30))]
+    bodies = (_body(kept, width) for kept, width in shapes)
+    return next((body for body in bodies if len(body) <= room), _body(0, 10))
+
+
 def shared_draft(
     cases: Sequence[CtemCase],
     sync: Any,
@@ -794,6 +837,8 @@ def shared_draft(
     every case's correlation. *plans* (#6448) are the approved steps of each case by its id, listed in its own
     section, the room the description limit leaves shared between them. Preconditions and asset lists stay on
     each case's page. *shown* (#6865) are the shown priorities of the cases with no severity, by case id.
+    #6870: past the description limit whole sections go, the last ones first, never their heading, which links the
+    case, and :data:`SECTIONS_CUT_LINE` says so.
     """
     now = now or datetime.now(UTC)
     system = ticketing_provider(provider)
@@ -831,14 +876,13 @@ def shared_draft(
         "re-test; closing this ticket reaches every case below.",
         "",
     ]
-    for case, draft in zip(ordered, drafts, strict=True):
-        title = " ".join(str(case.title or "").split()) or "CTEM case"
-        lines += [SHARED_SECTION_PREFIX + md_link(title, draft.link), "", *_demoted(draft.description), ""]
-    limit = system.description_limit
-    body = "\n".join(lines)
-    room = limit - len("\n".join(footer)) - 2
-    if len(body) > room:
-        body = body[: max(room - 40, 0)].rstrip() + "\n\n(cut: every case is listed in XTM One)"
+    titles = [" ".join(str(case.title or "").split()) or "CTEM case" for case in ordered]
+    body = _shared_body(
+        "\n".join(lines),
+        [(title, draft.link) for title, draft in zip(titles, drafts, strict=True)],
+        [["", *_demoted(draft.description), ""] for draft in drafts],
+        system.description_limit - len("\n".join(footer)) - 2,
+    )
     labels = tuple(dict.fromkeys([*drafts[lead].labels, "xtm-ctem", *(correlation_of(c) for c in ordered)]))
     return replace(
         drafts[lead],
@@ -1031,15 +1075,23 @@ async def _say_kept(
     names = "; ".join(case_reference(c, base_url) for c in ordered_cases(cases)[:SHARED_LIMIT])
     lead = "Its plan is on" if steps else "It follows"
     text = f"XTM One left the description of this ticket as it is: {reason}. {lead} {names}."
-    limit = ticketing_provider(getattr(adapter, "provider", "")).description_limit
+    limit = ticketing_provider(getattr(adapter, "provider", "")).comment_limit
     block = _steps_lines(steps, limit - len(text) - 2)
     await adapter.comment(key, "\n".join([text, "", *block]) if block else text)
 
 
 async def _plan_of(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> list[str]:
-    """The approved steps *ticket* carries for *case*: the recorded ones (#6005), else the decision's."""
+    """The approved steps *ticket* carries for *case*: the recorded ones (#6005), whole (#6870), else the decision's."""
     recorded = recorded_plan(ticket)
-    return recorded if recorded is not None else await approved_steps(db, case.id)
+    return await _whole_plan(db, case, recorded) if recorded is not None else await approved_steps(db, case.id)
+
+
+async def _whole_plan(db: AsyncSession, case: CtemCase, steps: list[str]) -> list[str]:
+    """Recorded *steps*, whole again when they are the approved plan as it was cut before #6870, else as they are."""
+    if isinstance(steps, ProposedSteps) or not _maybe_cut(steps):
+        return steps
+    approved = await approved_steps(db, case.id)
+    return approved if _as_cut_before(approved) == steps else steps
 
 
 async def _unapproved_on(db: AsyncSession, case: CtemCase, ticket: dict[str, Any]) -> list[str]:
@@ -1067,8 +1119,8 @@ def _with_state(record: dict[str, Any], before: Mapping[str, Any]) -> dict[str, 
 
 
 def _describes(draft: TicketDraft) -> dict[str, Any]:
-    """What a sync record keeps once its description says the case values of *draft* (pure, #6865)."""
-    return {"rendered": draft.facts, "description_outdated": None}
+    """What a sync record keeps once its description says the case values of *draft*, and all of them (pure, #6865)."""
+    return {"rendered": draft.facts, "description_outdated": None, "whole_check": WHOLE_CHECK}
 
 
 async def _render_group(
@@ -1116,6 +1168,8 @@ async def _render_group(
             past = await own_draft(db, member, sync, base_url=base_url, provider=provider, now=now, steps=steps)
             replaced += [*steps, *await _unapproved_on(db, member, entry), *past.description.split("\n")]
     held = [recorded_plan(entry) or [] for _member, entry in group]
+    # #6870: the ticket lists a plan cut before as it was cut.
+    replaced += [step for steps in held for step in steps]
     if plan is not None:
         plans[case.id] = clean_steps(plan)
     if shared:
@@ -1766,6 +1820,11 @@ def _drop_pending_creation(case: CtemCase, target: str = "") -> None:
         case.tickets = [dict(t) for t in (case.tickets or []) if not (is_pending_creation(t) and _of_target(t, target))]
 
 
+def _room_of(target: str, asset_lines: Sequence[str]) -> int:
+    """The characters :func:`targeted_draft` adds to a description, its *target* in the reference included (#6870)."""
+    return (len(target) + 1 + (len("\n".join(asset_lines)) + 2 if asset_lines else 0)) if target else 0
+
+
 def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lines: Sequence[str] = ()) -> TicketDraft:
     """*draft* as the ticket of one named target (#5153): its own correlation and the assets routed to it (pure).
 
@@ -1787,6 +1846,24 @@ def targeted_draft(case: CtemCase, draft: TicketDraft, *, target: str, asset_lin
     return replace(draft, correlation=correlation, description="\n".join(lines), facts=facts)
 
 
+def _csv_comment(head: str, csv_text: str, limit: int, current: str) -> str:
+    """The asset CSV as one comment of at most *limit* characters (pure, #6870).
+
+    Cut at the end of a row; the comment then says how many assets it leaves out and where they are (*current*).
+    """
+    from app.services.ctem_ticketing_targets import first_rows
+
+    def _said(missing: int) -> str:
+        return f"{missing} more asset{'s' if missing != 1 else ''} did not fit in this comment: they are {current}."
+
+    fences = len("\n```\n```")
+    rows, missing = first_rows(csv_text, limit - len(head) - fences)
+    if not missing:
+        return f"{head}\n```\n{rows}```"
+    rows, missing = first_rows(csv_text, limit - len(head) - fences - len(_said(csv_text.count("\n") + 1)) - 2)
+    return f"{head}\n```\n{rows}```\n\n{_said(missing)}"
+
+
 async def attach_assets(adapter: Any, key: str, csv_text: str, *, now: datetime, link: str = "") -> None:
     """Attach the asset CSV of a long list to a new ticket (#5153); a provider without attachments gets a comment.
 
@@ -1801,8 +1878,8 @@ async def attach_assets(adapter: Any, key: str, csv_text: str, *, now: datetime,
         else:
             current = md_link("on the case", link)
             head = f"Affected assets on {day} (CSV), when this ticket was opened. The current list is {current}."
-            limit = ticketing_provider(getattr(adapter, "provider", "")).description_limit
-            await adapter.comment(key, f"{head}\n```\n" + csv_text[: max(limit - len(head) - 10, 0)] + "\n```")
+            limit = ticketing_provider(getattr(adapter, "provider", "")).comment_limit
+            await adapter.comment(key, _csv_comment(head, csv_text, limit, current))
     except TicketingError as exc:
         logger.warning("CTEM ticket %s: asset CSV not attached: %s", key, exc)
 
@@ -1822,6 +1899,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: says them (:func:`follow_description`), ``policy_waived`` a ticket a person opened with every asset of the case.
 #: ``parts_written`` are the digests of the parts of the description that follow the case, as the sync last wrote
 #: them; ``fields_written`` the value it last wrote on each field, ``fields_asked`` what the case asked of them then.
+#: ``whole_check``: :data:`WHOLE_CHECK`.
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1836,6 +1914,7 @@ _ORIGIN_KEYS = (
     "told",
     "title_written",
     "rendered",
+    "whole_check",
     "policy_waived",
     "parts_written",
     "fields_written",
@@ -2313,6 +2392,7 @@ async def ensure_ticket(
         steps=steps,
         now=now,
         shown_priority=shown_priority,
+        reserved=_room_of(target, asset_lines),
     )
     if target:
         draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
@@ -2625,7 +2705,7 @@ async def push_case_state(
     gated = await ctem_gate_order.waits_on_gate(db, case)
     try:
         if reopen and on_reopen == "linked":
-            plan = recorded_plan(ticket) or []
+            plan = await _whole_plan(db, case, recorded_plan(ticket) or [])
             fresh = draft_of(case, sync, base_url=base_url, provider=adapter.provider, now=now, steps=plan)
             linked = await adapter.create(fresh)
             await adapter.comment(
@@ -2750,8 +2830,7 @@ def _settled(plans: Sequence[tuple[Mapping[str, Any], Sequence[str]]]) -> bool:
     compared with the ticket's history.
     """
     if any(
-        r.get("body_kept") and r.get("comment_plan") and r["comment_plan"] != ownership.body_digest("\n".join(steps))
-        for r, steps in plans
+        r.get("body_kept") and r.get("comment_plan") and not _said_plan(r["comment_plan"], steps) for r, steps in plans
     ):
         return True
     return not any(steps for _record, steps in plans) and all(
@@ -2786,6 +2865,8 @@ async def own_draft(
     with_assets: bool = True,
     steps: Sequence[str] | None = None,
     record: Mapping[str, Any] | None = None,
+    target: str = "",
+    asset_lines: Sequence[str] = (),
 ) -> TicketDraft:
     """The body *case* alone carries on its ticket: :func:`draft_of` with its preconditions, approved steps and assets.
 
@@ -2795,6 +2876,7 @@ async def own_draft(
     (#6005) are the ones the ticket was written with (:func:`recorded_plan`); ``None`` reads the
     decision's. #6865: the eligibility policy (#4904) leaves the same assets off as at creation, unless the ticket's
     *record* says a person opened it with all of them, or the policy would leave none, which only a person can open.
+    #6870: the steps leave room for what :func:`targeted_draft` adds next for *target* and its *asset_lines*.
     """
     from app.services import ctem_case_versions
 
@@ -2816,6 +2898,7 @@ async def own_draft(
         steps=steps if steps is not None else await approved_steps(db, case.id),
         now=now,
         shown_priority=await _shown_priority(db, case),
+        reserved=_room_of(target, asset_lines),
     )
 
 
@@ -2879,7 +2962,7 @@ async def _plan_comment(
             assets = [ASSETS_SECTION_HEADING, "", *(f"- {name}" for name in scope["names"])]
             if scope["more"]:
                 assets.append(f"- and {int(scope['more'])} more (listed on the case)")
-    limit = ticketing_provider(provider).description_limit
+    limit = ticketing_provider(provider).comment_limit
     if len("\n".join(assets)) > limit // 2:
         while assets and len("\n".join(assets)) > limit // 2 - 60:
             assets.pop()
@@ -2956,6 +3039,8 @@ async def deliver_steps(
                 with_assets=not asset_lines,
                 steps=plan,
                 record=record,
+                target=target,
+                asset_lines=asset_lines,
             )
             if target:
                 draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
@@ -2971,8 +3056,10 @@ async def deliver_steps(
         if not kept:
             _delivered(db, case, ticket, now, **written)
             return StepsDelivery(STEPS_REWRITTEN, rewritten=True)
-        if record.get("comment_plan") == said:
-            _delivered(db, case, ticket, now)
+        # #6870: a plan said or written when it was cut without a word is the same plan: it is not said a second time.
+        listed = created and not record.get("comment_plan") and before is not None and _as_cut_before(plan) == before
+        if _said_plan(record.get("comment_plan"), plan) or listed:
+            _delivered(db, case, ticket, now, comment_plan=said)
             return StepsDelivery(unchanged + f"{kept}, and a comment already carries these steps")
         if created:
             await _say_kept(adapter, key, kept, [case], plan, base_url=base_url)
@@ -3040,7 +3127,9 @@ async def _hand_steps(
     """After a sync step, hand *steps* to the ticket, else the plan a past refusal left there (#6448)."""
     ticket = managed_ticket(case, target)
     owed = (ticket or {}).get("sync") or {}
-    plan = clean_steps(steps) or _as_plan(clean_steps(owed.get("undelivered_steps")), owed.get("undelivered_proposed"))
+    plan = clean_steps(steps) or await _whole_plan(
+        db, case, _as_plan(clean_steps(owed.get("undelivered_steps")), owed.get("undelivered_proposed"))
+    )
     if not plan:
         return
     if case.state not in OPEN_STATES and not outcome.error:
@@ -3138,12 +3227,17 @@ async def rewrite_body_once(
             with_assets=not (target and asset_lines),
             steps=plan,
             record=ticket.get("sync") or {},
+            target=target,
+            asset_lines=asset_lines,
         )
         if target:
             draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
         record = ticket.get("sync") or {}
         draft = _on_correlation(draft, str(record.get("correlation") or ""))
-        kept, stored = await _replace_body(adapter, key, draft, [record], plans=[recorded_plan(ticket) or []])
+        before = recorded_plan(ticket) or []
+        kept, stored = await _replace_body(
+            adapter, key, draft, [record], replaced=[*before, *_as_cut_before(plan)], plans=[before]
+        )
         if kept and kept != record.get("body_kept"):
             await _say_kept(adapter, key, kept, [case], base_url=base_url)
     except TicketingError as exc:
@@ -3761,6 +3855,44 @@ async def follow_fields(
 
 # --- The ticket's description (#6865) ----------------------------------------
 
+#: #6870: ``sync.whole_check`` of a description looked at for what earlier releases left out without repairing it: the
+#: link to a case, the end of a step, the steps a tracker had room for. One without it is looked at once.
+WHOLE_CHECK = "6870"
+
+
+def _lacks_text(
+    current: str,
+    draft: TicketDraft,
+    group: Iterable[tuple[CtemCase, dict[str, Any]]],
+    plans: Mapping[Any, Sequence[str]],
+) -> bool:
+    """Whether *current*, a text of the sync, lacks what *draft* gives: a case link or approved steps (pure, #6870).
+
+    A recorded plan that may be cut, and that no decision completes, asks for nothing: its missing text is unknown.
+    """
+    if ownership.SHARED_CUT in current:
+        return True
+    held = current.casefold()
+    for member, entry in group:
+        link = f"/ctem/cases/{member.id}".casefold()
+        # Alone on its ticket, a case has one link; on a shared one, its heading and its Links section each have one.
+        if held.count(link) < draft.description.casefold().count(link):
+            return True
+        plan = list(plans.get(member.id) or ())
+        if not plan or (_maybe_cut(plan) and plan == recorded_plan(entry)):
+            continue
+        plain = [markdown_to_plain(step) for step in plan]
+        listed = max(ownership.listed_steps(current, plan), ownership.listed_steps(current, plain))
+        if listed == len(plan):
+            continue
+        if ownership.says_cut(current):
+            if ownership.listed_steps(draft.description, plan) > listed:
+                return True
+        elif _as_cut_before(plan) != plan:
+            return True
+    return False
+
+
 #: How many descriptions one scheduled pass writes because their case changed: a tracker tells every watcher of each,
 #: and the first pass of a release may find many out of date. The others say so and wait for the next pass.
 DESCRIPTIONS_PER_PASS = 20
@@ -3811,6 +3943,8 @@ async def _current_draft(
         with_assets=not (target and asset_lines),
         steps=plans.get(case.id) or [],
         record=record,
+        target=target,
+        asset_lines=asset_lines,
     )
     if target:
         draft = targeted_draft(case, draft, target=target, asset_lines=asset_lines)
@@ -3847,6 +3981,8 @@ async def follow_description(
     (``parts_written``: the severity and SLA line, the title under Why, the assets) are replaced, by the adapter's
     ``rewrite_parts``, on a ticket of one case; the rest is left as it is, and the case says when it no longer matches
     (``description_outdated``, :func:`_state_after_read`) until somebody corrects it.
+    #6870: a text still the sync's own that lacks a case link or steps an earlier release left out (:func:`_lacks_text`)
+    is written the same way, though no case value changed; each ticket is looked at once (``whole_check``).
     A record from before #6865 holds no ``rendered``: the first pass reads its ticket once. *budget* bounds the
     writes of a scheduled pass. A linked or a closed ticket is never written, nor is a ticket whose set of cases
     changed, which :func:`render_shared` renders. Answers the refusal and the notes. The caller commits.
@@ -3891,7 +4027,8 @@ async def follow_description(
     compared = all(r.get("rendered") == draft.facts for r in records)
     # A record from before the parts were recorded: they are learnt once, while the text is still the sync's.
     learn = rewrite_parts is not None and not all(r.get("parts_written") for r in records)
-    settled = compared and not any(r.get("description_outdated") for r in records)
+    looked = all(r.get("whole_check") == WHOLE_CHECK for r in records)
+    settled = compared and looked and not any(r.get("description_outdated") for r in records)
     if settled and not learn:
         return "", []
     try:
@@ -3911,21 +4048,31 @@ async def follow_description(
         unlisted = [
             member.id
             for member, entry in group
-            if recorded_plan(entry) is None and not ownership.holds_steps(current.text, plans[member.id])
+            if recorded_plan(entry) is None
+            and not ownership.holds_steps(current.text, plans[member.id])
+            and not ownership.holds_steps(current.text, _as_cut_before(plans[member.id]))
         ]
         if unlisted:
             plans |= {case_id: [] for case_id in unlisted}
             draft = await _draft()
         draft = _with_shown_severity(draft, current.text or "")
         forms = [draft.description, markdown_to_plain(draft.description)]
+        # #6870: told by the text itself when no digest says whose it is (:func:`_keep_reason`).
+        lacking = (
+            not looked
+            and (ours or not any(r.get("body_digest") for r in records))
+            and _lacks_text(current.text, draft, group, plans)
+        )
         # The first look at a ticket from before #6865: one listed by team or not since is not written for that alone.
-        if ownership.same_facts(current.text, forms, by_team=all(r.get("rendered") for r in records)):
+        if not lacking and ownership.same_facts(current.text, forms, by_team=all(r.get("rendered") for r in records)):
             _stamp_record(group, **_describes(draft))
             return "", []
-        if compared and not ours:
+        if compared and not ours and not lacking:
             # Kept already for these values: only whether somebody corrected it since is asked.
             stale = ownership.stale_facts(current.text, forms)
-            _stamp_record(group, description_outdated=ownership.OUTDATED_KEPT if stale else None)
+            _stamp_record(
+                group, description_outdated=ownership.OUTDATED_KEPT if stale else None, whole_check=WHOLE_CHECK
+            )
             return "", []
         kept = await _kept_apart(db, group) or await _keep_reason(
             adapter,
@@ -3933,6 +4080,8 @@ async def follow_description(
             current,
             draft,
             records,
+            # #6870: the ticket lists a plan cut before as it was cut.
+            replaced=[step for plan in plans.values() for step in _as_cut_before(plan)],
             case_ids=[str(member.id) for member, _entry in group],
             plans=[recorded_plan(entry) or [] for _member, entry in group],
         )
@@ -3950,6 +4099,7 @@ async def follow_description(
                 **_CHECKED,
                 body_kept=kept,
                 rendered=draft.facts,
+                whole_check=WHOLE_CHECK,
                 description_outdated=ownership.OUTDATED_KEPT if stale else None,
             )
             return "", [
@@ -3994,6 +4144,7 @@ async def follow_description(
             **_CHECKED,
             body_kept=kept,
             rendered=draft.facts,
+            whole_check=WHOLE_CHECK,
             parts_written={**parts, **{name: after[name] for name in replaced}},
             description_outdated=ownership.OUTDATED_KEPT if stale else None,
         )
@@ -4002,6 +4153,12 @@ async def follow_description(
             notes.append(f"the ticket's description no longer matches the case, the rest was left as it is: {kept}")
         return "", notes
     _stamp_record(group, **_CHECKED, **_describes(draft), body_kept=None, **await _written_body(adapter, key))
+    for member, entry in _followers(case, managed_ticket(case, target) or ticket, others):
+        # #6870: a plan recorded cut is recorded whole once the ticket lists it.
+        if recorded_plan(entry) not in (None, plans[member.id]):
+            _stamp_sync(member, entry, **_plan_record(plans[member.id]))
+    if lacking:
+        return "", ["the ticket's description was written again with the link or the steps it lacked"]
     return "", ["the ticket's description was updated to what the case says"]
 
 
@@ -4040,7 +4197,7 @@ async def _kept_apart(db: AsyncSession, group: Sequence[tuple[CtemCase, dict[str
             return ownership.KEPT_UNAPPROVED
         record = entry.get("sync") or {}
         said, plan = record.get("comment_plan"), await _plan_of(db, member, entry)
-        if record.get("body_kept") and said and said != ownership.body_digest("\n".join(plan)):
+        if record.get("body_kept") and said and not _said_plan(said, plan):
             return str(record["body_kept"])
     return ""
 
@@ -4569,6 +4726,7 @@ async def sync_case(
             # The retry opens the ticket the person approved: the preconditions and steps the failed
             # creation carried, kept on the pending entry (#4801).
             kept_preconditions, kept_steps = pending_plan(pending)
+            kept_steps = await _whole_plan(db, case, kept_steps)
             outcome = await ensure_ticket(
                 db,
                 case,
@@ -4955,8 +5113,12 @@ async def sync_one(
     #6005, #6448: *rewrite_with* are approved steps for the ticket the case already has, or that this call
     links to it (:func:`deliver_steps`). The answer carries ``steps_rewritten`` (the ticket's steps section),
     ``steps_commented`` (one comment carries them) and a note saying what was written, or why nothing was.
+    #6870: *base_url* defaults to the platform's own, so no caller can leave the case links out of a ticket.
     """
+    from app.core.config import settings
     from app.services.organization import profile as oc
+
+    base_url = base_url or settings.frontend_url or ""
 
     if bool(getattr(case, "demo", False)):
         return {"connected": False, "reason": DEMO_CASE, "settings": SETTINGS_PATH}
@@ -5361,6 +5523,7 @@ async def sync_case_routed(
                 if not retry_due(pending, now):
                     continue
                 kept_preconditions, kept_steps = pending_plan(pending)
+                kept_steps = await _whole_plan(db, case, kept_steps)
                 step = await ensure_ticket(
                     db,
                     case,
@@ -5896,7 +6059,7 @@ def _held_steps(payload: Any, ask: Any = None, option: Any = None) -> tuple[list
     mine = _option_steps(payload, ask, chosen)
     keyed = isinstance(payload, dict) and isinstance(payload.get(STEPS_BY_OPTION_PAYLOAD_KEY), dict)
     if mine:
-        return (flat + mine)[:MAX_STEPS] if keyed else mine, STEPS_FROM_OPTION
+        return flat + mine if keyed else mine, STEPS_FROM_OPTION
     return (flat, STEPS_FROM_PAYLOAD) if flat else ([], "")
 
 
