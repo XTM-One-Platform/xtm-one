@@ -22,9 +22,8 @@ import httpcore
 import httpx
 import pytest
 
-from app.integrations import file_delivery
+from app.integrations import file_delivery, public_media
 from app.integrations.file_delivery import FetchError, fetch_file
-from app.integrations.providers import social_media
 from app.services import web_fetch
 from app.services.builtin_tools.image_assets import ImageAssetError, download_public_image
 
@@ -187,7 +186,7 @@ async def test_a_redirect_hop_keeps_the_callers_hooks(monkeypatch, connects):
 
 async def test_a_media_download_never_connects_to_a_rebound_address(monkeypatch, connects):
     resolver = _resolve(monkeypatch, {"cdn.example.test": ["93.184.216.36", "127.0.0.1"]})
-    answer = await social_media.fetch_public_media("https://cdn.example.test/v.mp4", source="X")
+    answer = await public_media.fetch_public_media("https://cdn.example.test/v.mp4", source="X")
     assert isinstance(answer, FetchError)
     assert "127.0.0.1" not in str(answer)
     assert connects == []
@@ -197,7 +196,7 @@ async def test_a_media_download_never_connects_to_a_rebound_address(monkeypatch,
 async def test_a_trusted_origin_on_the_private_network_is_connected_to(monkeypatch, connects):
     _resolve(monkeypatch, {"pds.corp.test": ["10.1.2.3"]})
     with pytest.raises(_ConnectAttemptError):
-        await social_media.fetch_public_media(
+        await public_media.fetch_public_media(
             "https://pds.corp.test/xrpc/com.atproto.sync.getBlob?cid=b",
             source="Bluesky",
             trusted_origin="https://PDS.corp.test:443/",
@@ -208,7 +207,7 @@ async def test_a_trusted_origin_on_the_private_network_is_connected_to(monkeypat
 @pytest.mark.parametrize("address", ["169.254.169.254", "127.0.0.1", "169.254.10.1"])
 async def test_a_trusted_origin_still_never_reaches_metadata_loopback_or_link_local(monkeypatch, connects, address):
     _resolve(monkeypatch, {"pds.corp.test": [address]})
-    answer = await social_media.fetch_public_media(
+    answer = await public_media.fetch_public_media(
         "https://pds.corp.test/xrpc/com.atproto.sync.getBlob?cid=b",
         source="Bluesky",
         trusted_origin="https://pds.corp.test",
@@ -221,7 +220,7 @@ async def test_a_trusted_origin_still_never_reaches_metadata_loopback_or_link_lo
 async def test_the_trusted_origin_on_another_port_is_held_to_the_public_policy(monkeypatch, connects):
     """Only the exact origin is admitted to the private network."""
     resolver = _resolve(monkeypatch, {"pds.corp.test": ["10.1.2.3"]})
-    answer = await social_media.fetch_public_media(
+    answer = await public_media.fetch_public_media(
         "https://pds.corp.test:8443/xrpc/com.atproto.sync.getBlob?cid=b",
         source="Bluesky",
         trusted_origin="https://pds.corp.test",

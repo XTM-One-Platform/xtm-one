@@ -84,7 +84,7 @@ def graph(monkeypatch):
     monkeypatch.setattr(ms._common, "safe_request", _fake)
     monkeypatch.setattr(mail, "record_mail_draft", _quiet)
     monkeypatch.setattr(mail, "record_mail_send", _quiet)
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _fetch)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _fetch)
     return state
 
 
@@ -218,7 +218,7 @@ async def test_a_failed_signature_image_fetch_never_logs_its_signed_url(monkeypa
     async def _refused(url: str, **_kwargs):
         return f"Error: the signature image at {url} redirected to {hop}, which is refused."
 
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _refused)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _refused)
     caplog.set_level("INFO", logger=images.logger.name)
     assert await images.fetch_image(signed) is None
     logged = caplog.text

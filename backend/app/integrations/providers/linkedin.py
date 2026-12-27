@@ -43,6 +43,7 @@ from urllib.parse import quote
 import httpx
 
 from app.core.egress import egress_client
+from app.integrations import public_media
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.file_delivery import FetchError, deliver_file, with_extension
 from app.integrations.http import (
@@ -57,14 +58,13 @@ from app.integrations.providers.social_media import (
     MediaLimits,
     MediaRule,
     PostMedia,
-    fetch_public_media,
     host_is,
-    is_https,
     media_kinds,
     media_type,
     read_post_media,
     with_summaries,
 )
+from app.integrations.public_media import fetch_public_media, is_https
 from app.services.web_fetch import guarded_client_options
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
@@ -475,7 +475,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if not is_https(url):
             return None, f"Error: LinkedIn returned no HTTPS upload URL to {action}."
         try:
-            url = await social_media.check_public_url(url)
+            url = await public_media.check_public_url(url)
         except ValueError as exc:
             return None, f"Error: the LinkedIn URL to {action} was refused: {exc}"
         headers = {"Content-Type": "application/octet-stream"}

@@ -575,12 +575,6 @@
         "app.integrations.providers.workramp"
       ]
     },
-    "channels/base.py": {
-      "family": "messaging_channels",
-      "imports": [
-        "app.integrations.providers.social_media"
-      ]
-    },
     "channels/router.py": {
       "family": "messaging_channels",
       "literals": {
@@ -819,12 +813,6 @@
       ],
       "word_lists": [
         "_ACTION_REGISTER_RE"
-      ]
-    },
-    "services/agent_accounts/teams_mentions.py": {
-      "family": "messaging_channels",
-      "imports": [
-        "app.integrations.providers.microsoft"
       ]
     },
     "services/agent_chat.py": {
