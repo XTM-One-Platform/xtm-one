@@ -51,13 +51,13 @@ flate2 = { version = "1", optional = true }
 
 # OS-native credential storage, one backend per platform (as in the runner).
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3", features = ["windows-native"], optional = true }
+keyring = { version = "4", features = ["windows-native"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3", features = ["apple-native"], optional = true }
+keyring = { version = "4", features = ["apple-native"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"], optional = true }
+keyring = { version = "4", features = ["sync-secret-service", "crypto-rust"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
