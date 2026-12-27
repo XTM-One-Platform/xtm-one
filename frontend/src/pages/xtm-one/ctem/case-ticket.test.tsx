@@ -65,6 +65,22 @@ describe("ticketSyncSentence", () => {
     expect(ticketSyncSentence(overdue, t, date, ago)).toBe("Not read in a full sync cycle. Last read 16 minutes ago.");
   });
 
+  it("says why a ticket read well no longer describes its case, after a late or a failed read (#6865)", () => {
+    const outdated = (sync: Partial<NonNullable<CtemCaseTicket["sync"]>>): CtemCaseTicket => ({
+      ...synced,
+      sync: { state: "out_of_date", since: "2026-11-20T08:00:00+00:00", provider: "jira", description_outdated: "kept", ...sync },
+    });
+    expect(ticketSyncView(outdated({}))).toBe("description_outdated");
+    expect(ticketSyncView(outdated({ read_overdue: true }))).toBe("read_overdue");
+    expect(ticketSyncView(outdated({ error: "503" }))).toBe("read_failed");
+    const kept = ticketSyncSentence(outdated({}), t, date, ago);
+    expect(kept).toContain("no longer matches the case");
+    expect(ticketSyncSentence(outdated({ description_outdated: "waiting" }), t, date, ago)).toContain("updated at a next sync");
+    expect(ticketSyncSentence(outdated({ description_outdated: "refused" }), t, date, ago)).toContain("refused the new description");
+    expect(ticketSyncSentence(outdated({ description_outdated: "no_assets" }), t, date, ago)).toContain("lists no affected asset now");
+    expect(ticketSyncSentence(outdated({ description_outdated: "a later code" }), t, date, ago)).toBe(kept);
+  });
+
   it("says the sync failed and its fix, never the raw backend error or fix text", () => {
     const failed = {
       ...synced,
@@ -112,6 +128,13 @@ describe("CaseTicketChip", () => {
     renderWithProviders(<CaseTicketChip tickets={[failed]} />);
     expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "read_failed");
     expect(screen.getByTestId("ctem-case-ticket-sync")).toHaveTextContent("Read failed");
+  });
+
+  it("draws an outdated description by its own word (#6865)", () => {
+    const outdated: CtemCaseTicket = { ...synced, sync: { state: "out_of_date", provider: "jira", description_outdated: "kept" } };
+    renderWithProviders(<CaseTicketChip tickets={[outdated]} />);
+    expect(screen.getByTestId("ctem-case-ticket")).toHaveAttribute("data-sync-state", "description_outdated");
+    expect(screen.getByTestId("ctem-case-ticket-sync")).toHaveTextContent("Description outdated");
   });
 
   it("words the fix in the reader's language on the sync chip (fr)", async () => {

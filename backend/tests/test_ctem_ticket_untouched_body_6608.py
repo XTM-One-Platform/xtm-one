@@ -2,8 +2,8 @@
 """#6608: a ticket nobody edited is corrected though its case changed since, and a kept one repeats no step.
 
 - With no digest, a case renamed or given other assets no longer passes for a person's words, once the tracker's
-  history says that the description never changed. Without that proof, or with a step the case does not hold,
-  the text stays.
+  history says that the description never changed, or (#6865) once the text holds nothing but what the sync
+  writes. With a person's words in it, or with a step the case does not hold, the text stays.
 - A ticket already kept for this reason is corrected once, without a second comment.
 - The comment on a kept description lists steps only when they are new to the ticket.
 """
@@ -79,6 +79,16 @@ async def _without_digest(case: CtemCase, tracker: Tracker, *, kept: bool = Fals
     return tracker.body
 
 
+NOTE = "Ana has two of them"
+
+
+def _noted(body: str) -> str:
+    """*body* with the note a person added under "Why" (the first one on a shared ticket)."""
+    head = "Why\n"
+    assert head in body
+    return body.replace(head, f"{head}\n{NOTE}\n", 1)
+
+
 def _change(case: CtemCase, what: str, monkeypatch: pytest.MonkeyPatch) -> None:
     if what in ("renamed", "both"):
         case.title = "Locate three Macs"
@@ -131,6 +141,8 @@ async def test_a_kept_ticket_without_approved_steps_is_compared_once_more(
 ) -> None:
     case, tracker = _stale(), History(edited=edited)
     old = await _without_digest(case, tracker, kept=True, steps=[])
+    if edited:
+        old = tracker.body = _noted(old)
     _change(case, what, monkeypatch)
     await _three_passes(sync, case, tracker)
     assert tracker.asked == 1 and tracker.comments == []
@@ -161,7 +173,10 @@ async def test_a_kept_shared_ticket_without_approved_steps_is_compared_once_more
     tracker, db = History(), cast(AsyncSession, Session(first, second))
     await _shared_before(first, second, tracker, [])
     tracker.edited = edited
-    old = tracker.body = tracker.body.replace(str(first.title), "Locate the lost Mac")
+    tracker.body = tracker.body.replace(str(first.title), "Locate the lost Mac")
+    if edited:
+        tracker.body = _noted(tracker.body)
+    old = tracker.body
     for case in (first, second):
         _record(case).pop("body_digest")
         _record(case).update(body_format=tk.BODY_FORMAT, body_kept=ownership.KEPT_DROPS)
@@ -189,7 +204,9 @@ async def test_a_kept_ticket_without_approved_steps_that_loses_no_line_is_correc
     case = _stale()
     _legacy(case)
     _record(case)["body_kept"] = ownership.KEPT_DROPS
-    tracker = History(_old_body(case), labels=("xtm-ctem", tk.correlation_of(case)))
+    tracker = History(
+        _old_body(case).replace("Fix: patch", "Fix: decommission"), labels=("xtm-ctem", tk.correlation_of(case))
+    )
     await _three_passes(sync, case, tracker)
     assert tracker.writes == ["body"] and tracker.comments == [] and tracker.asked == 0
     assert not _record(case).get("body_kept")
@@ -216,7 +233,7 @@ async def test_without_the_proof_the_text_stays_and_no_step_is_repeated(
 ) -> None:
     case = _stale()
     tracker: Tracker = Tracker() if why == "no history" else History(edited=why == "edited")
-    old = await _without_digest(case, tracker, kept=kept)
+    old = tracker.body = _noted(await _without_digest(case, tracker, kept=kept))
     case.title = "Locate three Macs"
     if why == "a step the case does not hold":
         _record(case)["plan_steps"] = LOCATE[:1]

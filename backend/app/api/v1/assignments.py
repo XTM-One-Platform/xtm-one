@@ -154,6 +154,7 @@ from app.services.audit import log_audit, redact_trigger_config
 from app.services.capabilities import require_capability
 from app.services.chat_approval_resume import record_approval_decision, record_refused_decision
 from app.services.element_scope import normalize_scope_enforcement
+from app.services.run_outcome import run_outcome
 from app.services.visibility import SegmentCounts, Visibility, segment_counts
 from app.services.wait_settings import checked_wait_policy_override
 
@@ -1133,6 +1134,7 @@ async def list_all_runs(
                 agent_name=ag.name if ag else "Unknown",
                 agent_icon=ag.icon if ag else "Bot",
                 status=r.status,
+                outcome=run_outcome(r.status, r.interrupted),
                 is_company_managed=r.is_company_managed,
                 notification_sent=r.notification_sent,
                 notify_on_complete=wf.notify_on_complete if wf else False,
@@ -1447,6 +1449,7 @@ async def get_run_descendants(
                 agent_name=ag.name if ag else "Unknown",
                 agent_icon=ag.icon if ag else "bot",
                 status=r.status,
+                outcome=run_outcome(r.status, r.interrupted),
                 is_company_managed=r.is_company_managed,
                 notification_sent=r.notification_sent,
                 parent_run_id=str(parent_id) if parent_id else None,
@@ -1678,6 +1681,7 @@ async def get_run_detail(
         agent_name=ag.name if ag else "Unknown",
         agent_icon=ag.icon if ag else "Bot",
         status=r.status,
+        outcome=run_outcome(r.status, r.interrupted),
         is_company_managed=r.is_company_managed,
         notification_sent=r.notification_sent,
         notify_on_complete=wf.notify_on_complete if wf else False,
@@ -4866,6 +4870,7 @@ def _run_to_response(
         assignment_id=str(r.assignment_id) if r.assignment_id else None,
         agent_id=str(r.agent_id),
         status=r.status,
+        outcome=run_outcome(r.status, r.interrupted),
         is_company_managed=r.is_company_managed,
         notification_sent=r.notification_sent,
         parent_run_id=str(r.parent_run_id) if r.parent_run_id and parent_shown else None,

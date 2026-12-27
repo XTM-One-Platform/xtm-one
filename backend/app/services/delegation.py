@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import failure
 from app.models.agent_delegation import AgentDelegation
 from app.services.sub_agent_result_text import stored_answer
 
@@ -68,7 +69,7 @@ async def log_delegation(
         description=description,
         status=status,
         result=(stored_answer(result) if result else None),
-        error=(error[:5_000] if error else None),
+        error=(failure(error[:5_000], error) if error else None),
         duration_ms=duration_ms,
         metadata_json=metadata or {},
         started_at=(datetime.now(UTC) if status in ("running", "completed", "failed") else None),
@@ -135,7 +136,7 @@ async def update_delegation(
     if result is not None:
         delegation.result = stored_answer(result)
     if error is not None:
-        delegation.error = error[:5_000]
+        delegation.error = failure(error[:5_000], error)
     # Scope the flush to the delegation row: callers (task body, dead-letter
     # cleanup) invoke this best-effort helper with unrelated pending changes
     # (SubAgentTask / AssignmentRun) in the same session — an unscoped flush
@@ -236,7 +237,7 @@ def _serialize(d: AgentDelegation) -> dict:
         "status": d.status,
         "result": d.result,
         "error": d.error,
-        "outcome": run_outcome(d.status, d.error),
+        "outcome": run_outcome(d.status, d.interrupted),
         "duration_ms": d.duration_ms,
         "metadata": d.metadata_json,
         "created_at": d.created_at.isoformat() if d.created_at else None,
