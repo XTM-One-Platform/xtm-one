@@ -26,7 +26,11 @@ Every reader writes first, then routes:
   before the routing check.
 - Webhook deliveries through `ctem_signal_listeners.note_event`: the intake is
   checked first, the routing next; the finding the delivery carries is written
-  either way (`_keep_finding`), a resync replay writes nothing.
+  either way (`_keep_finding`), a resync replay writes nothing. The asset is the
+  one the evidence names (`finding_asset`). A vulnerability, a threat or an
+  identity (an address, an account) is what the signal is about, never an asset
+  (`REF_IS_NO_ASSET`, #5820, #6863): with no asset in its evidence, the delivery
+  records its signal and no finding.
 
 ## Rows
 
@@ -137,6 +141,17 @@ destination took it). The `exposure findings retention` background pass
 only the ones on no inventory asset (#5204): a finding linked to an asset is
 kept whatever its age (it still moves to `fixed`), and one whose link was never
 resolved is kept until the linker has tried it.
+
+The same pass then deletes the findings older builds stored on the subject of an
+OpenCTI signal (#6863, `ctem_signal_listeners.delete_subject_findings`): written
+by OpenCTI, no asset named in the evidence, the asset key equal to the signal's
+label (a CVE, a GHSA id, an address), and no inventory asset found by the linker.
+It runs every hour and not once at upgrade, because a process of the previous
+build still writes such rows while a rollout ends. 500 rows per transaction,
+the number deleted logged by kind. The triggers of `exposure_finding_counts`
+correct every count, the findings by day included. The signals stay as they are;
+a case reads their address or CVE from them. The leaked accounts Entra ID
+Protection reports are kept: another source, and evidence that names the account.
 
 ## Inventory asset link (#5204)
 

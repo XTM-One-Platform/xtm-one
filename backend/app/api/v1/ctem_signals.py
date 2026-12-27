@@ -756,7 +756,8 @@ async def add_ctem_added_sources(
     user: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Add signal sources (#4686): each must be an integration of a provider that produces signals; one refused
-    source writes nothing (422). Adding one twice is not an error."""
+    source writes nothing (422). Adding one twice is not an error: ``sources`` names the ones this call added,
+    so the caller routes those only and never writes back a path taken off a source already there (#6853)."""
     _require_xtm_one()
     from app.services import ctem_added_sources as added
 
@@ -767,7 +768,10 @@ async def add_ctem_added_sources(
     if new:
         await _audit_sources(db, user, "create", f"Added {len(new)} signal source(s)", new)
     await db.commit()
-    return {"added": len(new)}
+    return {
+        "added": len(new),
+        "sources": [{"provider": r.provider, "integration_id": r.integration_id} for r in new],
+    }
 
 
 async def _pause(body: AddedSourcesChange, db: AsyncSession, user: User, paused: bool) -> dict[str, Any]:
