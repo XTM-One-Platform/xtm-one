@@ -189,9 +189,6 @@ class ExposureFinding(Base):
     trigger_path: Mapped[str | None] = mapped_column(String(30), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
-    #: #6867: when its source last listed it open, for a source that says apart when it last detected it
-    #: (``last_seen_at``): the retention keeps it on either. Null: its source gives no date of its own.
-    listed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: When it left the open state, whatever it ended in.
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: #6632: since when its source no longer lists it with no proof of a fix (``exposure_finding_holds``): the state

@@ -315,10 +315,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/inventory/opencrq_primary_assets.py",
-        # The scanner inventory sources (#3928 S2): the scanner integration visible to the administrator
-        # who runs the sync (organization_context_microsoft._integration), a token minted for that
-        # administrator; it only reads the asset export (read_assets, read_groups).
-        "services/inventory/connectors/scanners.py",
+        # The endpoint, CMDB and scanner inventory sources (#1556, #3928 S2): the integration of the source
+        # visible to the administrator who runs the sync (connectors.microsoft._integration), a token minted
+        # for that administrator (SourceAccess.credential); its readers only read assets and groups.
+        "services/inventory/connectors/source_access.py",
         # The Kubernetes inventory source (#3928 S3): the Kubernetes integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).

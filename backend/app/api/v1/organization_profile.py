@@ -28,6 +28,7 @@ from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.models.organization_profile import OrganizationProfileRecord
 from app.models.user import User
+from app.services.inventory.source_catalog import BY_KEY, SourceKey, sources_of
 from app.services.organization import profile as org_context
 from app.services.organizations import get_primary as get_primary_organization
 
@@ -1853,9 +1854,10 @@ async def list_primary_asset_link_counts(
     if org is None:
         return {"items": {}}
     counts = await records.primary_asset_link_counts(db, org)
+    link_sources = ("manual", *sources_of("primary_assets"), "rule")
     return {
         "items": {
-            key: {"total": sum(by_source.values()), **{s: by_source.get(s, 0) for s in ("manual", "opencrq", "rule")}}
+            key: {"total": sum(by_source.values()), **{s: by_source.get(s, 0) for s in link_sources}}
             for key, by_source in counts.items()
         }
     }
@@ -2344,7 +2346,7 @@ async def get_canonical_asset(
     (``/asset-owners``) is what routes a case.
     """
     from app.services.ctem_crypto_store import components_for_asset
-    from app.services.inventory.asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
+    from app.services.inventory.asset_links import record_bases, with_record_urls
     from app.services.inventory.asset_people import linked_people
     from app.services.inventory.asset_store import get_asset
 
@@ -2365,10 +2367,7 @@ async def get_canonical_asset(
         raise HTTPException(status_code=404, detail="Asset not found")
     found["crypto"] = await components_for_asset(db, org, found.get("name"), found.get("records") or [])
     records = found.get("records") or []
-    bases = await module_bases(db)
-    if "opencrq" in bases and has_source(records, "opencrq"):
-        bases["opencrq_tenant"] = await opencrq_tenant(db, str(_user.id))
-    found["records"] = with_record_urls(records, bases)
+    found["records"] = with_record_urls(records, await record_bases(db, records, str(_user.id)))
     found["people"] = (await linked_people(db, org, {str(asset_id): found.get("fields")})).get(str(asset_id), {})
     return found
 
@@ -2562,10 +2561,11 @@ async def refresh_intelligence_policy(
     result = await refresh_all(db, acting_user_id=admin.id)
     await db.commit()
     rows = await list_rows(db)
+    [pir_source] = sources_of("pirs")
     errors = [
         IntelligencePolicyReadError(
             integration_id=integration_id,
-            integration=result.get("names", {}).get(integration_id, "OpenCTI"),
+            integration=result.get("names", {}).get(integration_id, BY_KEY[pir_source].name),
             reason=reason,
         )
         for integration_id, reason in result.get("errors", {}).items()
@@ -2597,32 +2597,7 @@ class ImportSourcesResponse(BaseModel):
 
 class ImportRequest(BaseModel):
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"]
-    source: Literal[
-        "openaev",
-        "opencti",
-        "opencrq",
-        "intune",
-        "defender",
-        "tanium",
-        "crowdstrike",
-        "servicenow",
-        "github",
-        "gitlab",
-        "wiz",
-        "aws",
-        "azure",
-        "runzero",
-        "gcp",
-        "tenable",
-        "qualys",
-        "rapid7",
-        "kubernetes",
-        "entra",
-        "okta",
-        "prisma_cloud",
-        "sentinelone",
-        "snyk",
-    ]
+    source: SourceKey
     filters: dict[str, Any] = {}
     #: The asset type of the batch, for a source without a type taxonomy (OpenCTI Systems).
     batch_type: str = ""
@@ -2688,32 +2663,7 @@ class ImportFilterOptionsResponse(BaseModel):
 @router.get("/import/options", response_model=ImportFilterOptionsResponse)
 async def list_organization_import_options(
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs"],
-    source: Literal[
-        "openaev",
-        "opencti",
-        "opencrq",
-        "intune",
-        "defender",
-        "tanium",
-        "crowdstrike",
-        "servicenow",
-        "github",
-        "gitlab",
-        "wiz",
-        "aws",
-        "azure",
-        "runzero",
-        "gcp",
-        "tenable",
-        "qualys",
-        "rapid7",
-        "kubernetes",
-        "entra",
-        "okta",
-        "prisma_cloud",
-        "sentinelone",
-        "snyk",
-    ],
+    source: SourceKey,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> ImportFilterOptionsResponse:
@@ -2875,33 +2825,7 @@ async def list_organization_imports(
 class OrganizationSyncRequest(BaseModel):
     #: A section of the import, or ``all`` for the global schedule that runs every section sync.
     section: Literal["assets", "asset_groups", "software", "primary_assets", "pirs", "all"]
-    source: Literal[
-        "openaev",
-        "opencti",
-        "opencrq",
-        "intune",
-        "defender",
-        "tanium",
-        "crowdstrike",
-        "servicenow",
-        "github",
-        "gitlab",
-        "wiz",
-        "aws",
-        "azure",
-        "runzero",
-        "gcp",
-        "tenable",
-        "qualys",
-        "rapid7",
-        "kubernetes",
-        "entra",
-        "okta",
-        "prisma_cloud",
-        "sentinelone",
-        "snyk",
-        "",
-    ] = ""
+    source: Literal[SourceKey, ""] = ""
     filters: dict[str, Any] = {}
     batch_type: str = ""
     #: A deletion upstream deletes the row here (default since #1134).

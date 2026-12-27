@@ -26,8 +26,7 @@ Every reader writes first, then routes:
   before the routing check.
 - Webhook deliveries through `ctem_signal_listeners.note_event`: the intake is
   checked first, the routing next; the finding the delivery carries is written
-  either way (`_keep_finding`), a resync replay writes nothing: what a source still
-  lists is read by its own pass (#6867, below). The asset is the
+  either way (`_keep_finding`), a resync replay writes nothing. The asset is the
   one the evidence names (`finding_asset`). A vulnerability, a threat or an
   identity (an address, an account) is what the signal is about, never an asset
   (`REF_IS_NO_ASSET`, #5820, #6863): with no asset in its evidence, the delivery
@@ -62,11 +61,6 @@ each other open one to its facts. Null, the usual case: one issue only.
 - An issue read under another key (an advisory that got its CVE, a key an older
   build wrote) takes its row with it before anything is closed: same id, same
   first sighting, never a false fix.
-- An issue delivered under another asset key (#6867: an asset renamed at the source or
-  attached after the first delivery, a value an older build read no host in) takes its
-  row to it (`record(one_asset=True)`): same id, first sighting and last use, and its
-  inventory link is resolved again. When the asset has that finding already, the two
-  rows become one. A whole read, and a delivery about an issue group, never do.
 - Read a finding by issue id with `of_signals`, then `views`: the row is answered
   with the version, product and severity of the issue asked, not its lead's.
 
@@ -129,28 +123,6 @@ read whole by no reader and declares nothing.
 - **Deliveries** go first when they come: Aikido `issue.ignored.manual`,
   `issue.unignored` and `issue.unignored.manual`; OpenAEV `finding_updated` and
   `finding_deleted`, written as OpenAEV reads the finding then.
-
-### The open findings a source lists (#6867)
-
-A webhook tells of a finding once. One older than the findings layer, or whose delivery
-was lost, was never stored, and a stored one never got a newer last seen. A reader that
-lists the open findings hands them over (`StateRead.listed`, `lists_open` in its
-declaration: OpenAEV), each as the delivery its webhook would have made, so the same
-check writes them with the mapping of a live delivery (`keep_listed`). The first pass is
-the backfill.
-
-- **Findings only**: no signal, no case, nothing stamped used. Nothing while the intake is
-  off. An added source, not paused, is read even when it holds no finding yet.
-- **Dates are the source's** (`finding_first_seen`, `finding_last_seen`): the first one only
-  moves earlier, the last one only later. The findings by day show them on their real day.
-- **Only what changed is written** (missing, another asset or key, other dates), each asset
-  in a transaction of its own. The others are stamped `listed_at`, at most every 6 hours.
-- **A cut list closes nothing** and goes on at the next run (`listed_after` in the run).
-  OpenAEV's is sorted on the creation time, which no scan moves.
-- **What XTM One pushed is not a finding of the source.** OpenAEV answers `finding_origin`,
-  set when the finding is created, and `finding_observation`: one XTM One created is
-  skipped on every path while it is `PASSIVE`, and is OpenAEV's own once a simulation
-  proved it (`ACTIVE`). A copy already stored is deleted, never marked fixed.
 
 ### A source that drops a silent device's findings (#6632)
 
@@ -220,8 +192,7 @@ destination took it). The `exposure findings retention` background pass
 `EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them), but
 only the ones on no inventory asset (#5204): a finding linked to an asset is
 kept whatever its age (it still moves to `fixed`), and one whose link was never
-resolved is kept until the linker has tried it. A source that dates its findings may
-still list one it last detected long ago: `listed_at` keeps it (#6867).
+resolved is kept until the linker has tried it.
 
 The same pass then deletes the findings older builds stored on the subject of an
 OpenCTI signal (#6863, `ctem_signal_listeners.delete_subject_findings`): written

@@ -94,7 +94,7 @@ from .threat_arsenal import register as register_threat_arsenal
 logger = logging.getLogger(__name__)
 
 # Its findings arrive by delivery: the state of each is read back in OpenAEV.
-register_finding_states("openaev", FindingStates(module=f"{__name__}.finding_states", lists_open=True))
+register_finding_states("openaev", FindingStates(module=f"{__name__}.finding_states"))
 
 __all__ = [
     "_aev_link",

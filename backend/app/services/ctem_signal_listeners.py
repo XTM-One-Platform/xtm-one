@@ -38,14 +38,11 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.integrations.providers.opencti.cvss import opencti_cvss
 from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
 from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
-
-if TYPE_CHECKING:
-    from app.services.exposure_findings import FindingRow
 
 logger = logging.getLogger(__name__)
 
@@ -872,9 +869,6 @@ def finding_meta(finding: Any) -> dict[str, Any]:
     )
     if getattr(finding, "source", ""):
         meta["finding_source"] = finding.source
-    # #6867: what the loop guard reads (``delivery_is_xtm_one_authored``): a finding XTM One pushed comes back with it.
-    if getattr(finding, "origin", ""):
-        meta["finding_origin"] = finding.origin
     if getattr(finding, "tags", ()):
         meta["finding_tags"] = list(finding.tags)
     if getattr(finding, "severity", ""):
@@ -1880,14 +1874,6 @@ def finding_asset(fields: Mapping[str, Any], subject_kind: str) -> str:
     return str(fields.get("ref") or "").strip()
 
 
-def delivered_finding(fields: Mapping[str, Any], *, trigger_path: str, subject_kind: str) -> FindingRow | None:
-    """The finding the signal fields of one delivery carry (pure), ``None`` when they name no asset or no finding."""
-    from app.services.exposure_findings import from_signal_fields
-
-    asset = finding_asset(fields, subject_kind)
-    return from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path) if asset else None
-
-
 async def _keep_finding(
     db: Any,
     organization_id: Any,
@@ -1903,9 +1889,9 @@ async def _keep_finding(
 ) -> bool:
     """Write the finding one delivery carries to the exposure findings layer (#4642); never raises.
 
-    A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay (#3193) writes
-    nothing: what a source still lists is read by its own pass (``exposure_finding_states``, #6867). ``False`` when
-    nothing was written (no asset, a replay). The caller checked the integration's intake.
+    A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay
+    (#3193) writes nothing: the finding was kept when it was first delivered. ``False`` when nothing
+    was written (no asset, a replay). The caller checked the integration's intake.
 
     #5820, #6863: the asset is :func:`finding_asset`; a vulnerability, threat or identity signal whose evidence names
     no asset writes nothing (it stays a signal).
@@ -1914,7 +1900,10 @@ async def _keep_finding(
 
     if replay:
         return False
-    finding = delivered_finding(fields, trigger_path=trigger_path, subject_kind=subject_kind)
+    asset = finding_asset(fields, subject_kind)
+    if not asset:
+        return False
+    finding = exposure_findings.from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path)
     if finding is None:
         return False
     done = await exposure_findings.record(
@@ -1925,8 +1914,6 @@ async def _keep_finding(
         integration_id=integration_id,
         rows={finding.asset_key: [finding]},
         close_gone=False,
-        # An issue group's id stands on every asset of the group.
-        one_asset=not fields.get("one_of_several"),
     )
     if done.written and used:
         await exposure_findings.mark_used(
