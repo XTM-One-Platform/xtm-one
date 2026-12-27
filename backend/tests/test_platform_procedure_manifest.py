@@ -25,9 +25,9 @@ from app.api.deps import get_db
 from app.api.v1 import helpers as helpers_api
 from app.api.v1 import platform as platform_api
 from app.core import platform_identity
+from app.core import procedure_manifest as pm
 from app.core.config import settings
 from app.core.registration_token import PUBLISHED_DEFAULT_REGISTRATION_TOKEN
-from app.integrations.providers.opencrq import procedure_manifest as pm
 from app.models.integration import Integration
 from app.models.platform_procedure_manifest import PlatformProcedureManifest
 from app.models.platform_registration import PlatformRegistration

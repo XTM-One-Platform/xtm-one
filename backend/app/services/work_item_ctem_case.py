@@ -38,7 +38,7 @@ the case itself:
   serves (a PIR desk draft can hold content of several), each read as above;
   a read that times out, meets a rebuilding view or an HTTP error answers a
   ``pending`` lead instead of nothing, and every drop is logged as a warning.
-* :func:`draft_link` / :func:`no_case_block` (#5627): a PIR desk draft card
+* :func:`with_draft_link` / :func:`no_case_block` (#5627): a PIR desk draft card
   always carries "Open the draft", derived from its key at read time, and a
   draft card that serves no case says so with its PIR.
 * :func:`derived_cases` (#5680): a PIR desk draft card that names no CTEM case
@@ -61,6 +61,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
+from app.services import opencti_pir_desk_cards as desk_cards
 
 logger = logging.getLogger(__name__)
 
@@ -87,12 +88,6 @@ CASE_LINKS_FIELD = "ctem_case_ids"
 #: The payload field a PIR desk card names its PIR by (#5627): the "No CTEM case" line links it.
 PIR_FIELD = "pir_id"
 
-#: The ``kind`` of the derived draft link in ``ask.links`` (#5627).
-DRAFT_LINK_KIND = "opencti_draft"
-
-#: The PIR desk's draft approval keys (``opencti_pir_desk.DRAFT_APPROVAL_PREFIX``): ``<prefix><draft id>``.
-PIR_DESK_DRAFT_PREFIX = "opencti:pir-desk:approval:draft:"
-
 #: Cases one item names at most: a card is a decision, never a case list.
 MAX_CASES = 10
 
@@ -113,9 +108,6 @@ THREAT_CAP = 20
 
 #: An OpenCTI internal id (a UUID) in a card's payload, ask or text (``pir_desk_case_fold._OPENCTI_ID``).
 _OPENCTI_ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
-
-#: #5680: a case key naming a threat by its OpenCTI id (``<kind>:threat/opencti:<id>``, #4953).
-_THREAT_KEY = re.compile(r"threat/opencti:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.I)
 
 #: #5680: why a PIR desk draft card serves no CTEM case, strongest first (``ctem_no_case.reason``).
 REASON_SCOPING_PENDING = "scoping_pending"
@@ -191,7 +183,7 @@ def case_ids_of(correlation_key: object, payload: object = None) -> list[uuid.UU
     (``ctem:evidence:<case id>``, #2876).
     """
     out = payload_case_ids(payload)
-    opencti_case_only = not out and draft_id_of(correlation_key) is not None
+    opencti_case_only = not out and desk_cards.draft_id_of(correlation_key) is not None
     if isinstance(payload, dict) and payload.get("case_id") and not opencti_case_only:
         found = _uuid(payload.get("case_id"))
         if found is not None and found not in out:
@@ -374,20 +366,6 @@ async def readable_case(item: dict[str, Any], user: Any, read: CaseReader | None
     return leads[0] if leads else None
 
 
-def draft_id_of(correlation_key: object) -> str | None:
-    """The OpenCTI draft id of a PIR desk draft approval key, else ``None`` (#5627). Pure."""
-    key = str(correlation_key or "").strip()
-    if not key.startswith(PIR_DESK_DRAFT_PREFIX):
-        return None
-    draft = key[len(PIR_DESK_DRAFT_PREFIX) :].strip()
-    return draft if draft and "/" not in draft and not any(ch.isspace() for ch in draft) else None
-
-
-def draft_url(opencti_url: str, draft_id: str) -> str:
-    """The draft's page in OpenCTI (the integration's own deep link, ``knowledge.py``)."""
-    return f"{opencti_url.rstrip('/')}/dashboard/data/import/draft/{draft_id}"
-
-
 def with_draft_link(
     ask: dict[str, Any] | None, correlation_key: object, opencti_url: str | None
 ) -> dict[str, Any] | None:
@@ -397,13 +375,13 @@ def with_draft_link(
     the agent wrote to the same draft is kept as the draft link (no second
     button); the derived one goes right after the case links.
     """
-    draft = draft_id_of(correlation_key)
+    draft = desk_cards.draft_id_of(correlation_key)
     if not isinstance(ask, dict) or draft is None or not opencti_url:
         return ask
     links = [link for link in (ask.get("links") or []) if isinstance(link, dict)]
-    if any(f"/import/draft/{draft}" in str(link.get("url") or "") for link in links):
+    if any(desk_cards.links_draft(link, draft) for link in links):
         return ask
-    derived = {"label": "Open the draft", "url": draft_url(opencti_url, draft), "kind": DRAFT_LINK_KIND}
+    derived = desk_cards.draft_link(opencti_url, draft)
     cases = [link for link in links if link.get("kind") == CASE_LINK_KIND]
     others = [link for link in links if link.get("kind") != CASE_LINK_KIND]
     return {**ask, "links": [*cases, derived, *others]}
@@ -424,7 +402,7 @@ def no_case_block(
     ``below_relevance_bar``, ``case_closed``, ``no_case_yet``, ``no_threat_named``)
     and ``resolution`` (the resolution of a closed case), when the platform knows.
     """
-    if leads or draft_id_of(item.get("correlation_key")) is None:
+    if leads or desk_cards.draft_id_of(item.get("correlation_key")) is None:
         return None
     if case_ids_of(item.get("correlation_key"), item.get("payload")):
         return None
@@ -433,8 +411,7 @@ def no_case_block(
     raw = item.get("payload")
     payload: dict[str, Any] = raw if isinstance(raw, dict) else {}
     pir = str(payload.get(PIR_FIELD) or "").strip()
-    pir_url = f"{opencti_url.rstrip('/')}/dashboard/pirs/{pir}" if pir and opencti_url and "/" not in pir else None
-    block: dict[str, Any] = {"pir_id": pir or None, "pir_url": pir_url}
+    block: dict[str, Any] = {"pir_id": pir or None, "pir_url": desk_cards.pir_url(opencti_url, pir)}
     if derived is not None and derived.reason:
         block["reason"] = derived.reason
         if derived.resolution:
@@ -485,7 +462,8 @@ def card_threat_ids(item: dict[str, Any]) -> list[str]:
     if isinstance(stamped, list | tuple):
         out = [str(v).strip().lower() for v in stamped if _OPENCTI_ID.fullmatch(str(v).strip())]
         return list(dict.fromkeys(out))[:THREAT_CAP]
-    skip = {str(draft_id_of(item.get("correlation_key")) or "").lower(), str(item.get("id") or "").lower()}
+    draft = desk_cards.draft_id_of(item.get("correlation_key"))
+    skip = {str(draft or "").lower(), str(item.get("id") or "").lower()}
     if isinstance(payload, dict):
         skip |= {str(payload.get(k) or "").strip().lower() for k in _NOT_THREAT_FIELDS}
         skip |= {str(c) for c in payload_case_ids(payload)}
@@ -498,12 +476,6 @@ def card_threat_ids(item: dict[str, Any]) -> list[str]:
                 if len(found) >= THREAT_CAP:
                     return found
     return found
-
-
-def threat_of_key(key: object) -> str | None:
-    """The OpenCTI id of a case key ``<kind>:threat/opencti:<id>``, lower-case, else ``None`` (#5680). Pure."""
-    found = _THREAT_KEY.search(str(key or "").strip())
-    return found.group(1).lower() if found else None
 
 
 def derive_from(
@@ -530,7 +502,7 @@ def derive_from(
     ranked: list[tuple[int, Any]] = []
     closed: list[Any] = []
     for case in cases:
-        ranks = [order[t] for t in (threat_of_key(k) for k in case.keys or []) if t in order]
+        ranks = [order[t] for t in (desk_cards.threat_of_key(k) for k in case.keys or []) if t in order]
         if not ranks:
             continue
         if getattr(case, "state", None) in OPEN_STATES:
@@ -558,7 +530,7 @@ def derive_from(
 
 def _derivable(item: dict[str, Any]) -> bool:
     """A PIR desk draft card with no explicit CTEM link in its payload (#5680). Pure."""
-    return draft_id_of(item.get("correlation_key")) is not None and not payload_case_ids(item.get("payload"))
+    return desk_cards.draft_id_of(item.get("correlation_key")) is not None and not payload_case_ids(item.get("payload"))
 
 
 class DerivedBatch:
@@ -678,7 +650,7 @@ async def _derive_many(items: list[dict[str, Any]], db: Any) -> list[Derived]:
 
     cases: list[Any] = []
     if threat_ids:
-        tails = [f"threat/opencti:{oid}" for oid in threat_ids]
+        tails = [desk_cards.threat_key_tail(oid) for oid in threat_ids]
         case_query = (
             select(CtemCase)
             .where(or_(*(cast(CtemCase.keys, Text).contains(tail) for tail in tails)))
@@ -702,7 +674,7 @@ async def _derive_many(items: list[dict[str, Any]], db: Any) -> list[Derived]:
                 and str(getattr(signal, "subject_ref", "") or "").lower() in named_set
             )
         ]
-        card_cases = [case for case in cases if any(threat_of_key(k) in named_set for k in case.keys or [])]
+        card_cases = [case for case in cases if any(desk_cards.threat_of_key(k) in named_set for k in case.keys or [])]
         out.append(derive_from(named, signal_case, card_cases, card_signals))
     return out
 
@@ -743,44 +715,3 @@ def without_concluded_scoping_wait(ask: dict[str, Any] | None, leads: list[dict[
     if ask.get("recommendation") not in {o.get("key") for o in kept}:
         out.pop("recommendation", None)
     return out
-
-
-async def opencti_public_url(user_id: str) -> str | None:
-    """The web UI URL of the OpenCTI *user_id* reaches (its own, else the company's), ``None`` when none (#5627).
-
-    Read through ``get_integration_public_url`` (secret-free, scheme-checked),
-    on the platform's registered URL when XTM One reaches it internally. Never raises.
-    """
-    from sqlalchemy import select
-
-    from app.api.v1.helpers import integration_visible_filter
-    from app.core.database import async_session
-    from app.core.platform_identity import platforms_reached_internally
-    from app.models.integration import Integration
-    from app.services.integration_tools import get_integration_public_url
-
-    try:
-        owner = uuid.UUID(str(user_id))
-        async with async_session() as db:
-            rows = (
-                (
-                    await db.execute(
-                        select(Integration).where(
-                            Integration.provider == "opencti",
-                            # The OpenCTI integrations the reader sees (own, shared, company-managed it may use).
-                            await integration_visible_filter(db, owner),
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            rows = sorted(rows, key=lambda r: (r.user_id != owner, str(r.id)))
-            platforms = await platforms_reached_internally(db, [r.id for r in rows])
-        for row in rows:
-            url = get_integration_public_url(row, platforms.get(str(row.id)))
-            if url:
-                return url
-    except Exception as exc:  # a link never fails the item read
-        logger.warning("work item draft link: OpenCTI URL unreadable: %s", exc)
-    return None

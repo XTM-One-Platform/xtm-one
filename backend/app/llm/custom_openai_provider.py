@@ -37,6 +37,7 @@ class CustomOpenAIProvider(OpenAICompatibleProvider):
     """Custom OpenAI-compatible endpoint — bring your own server."""
 
     provider_name = "custom_openai"
+    base_url_from_env_default = True
     default_model = "default"
     embedding_validated_by_probe = True
     embedding_dimensions_probed = True

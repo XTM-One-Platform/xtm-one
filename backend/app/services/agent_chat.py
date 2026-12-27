@@ -7239,7 +7239,7 @@ async def run_agent_chat(
                 narrowed = strip_openaev_write_tools(narrowed, allow_arsenal=not _arsenal_consult_readonly)
                 if len(narrowed) != _before:
                     logger.info(
-                        "Advisory consult: withheld %d OpenAEV write tool(s) from '%s'",
+                        "Advisory consult: withheld %d platform write tool(s) from '%s'",
                         _before - len(narrowed),
                         agent.name,
                     )

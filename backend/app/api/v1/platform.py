@@ -63,6 +63,7 @@ from app.api.v1.schemas.settings import QuotaPeriodUsage
 from app.core import module_versions
 from app.core.config import settings
 from app.core.http_body import read_bounded_body
+from app.core.procedure_manifest import MAX_MANIFEST_BYTES, parse_registered_manifest, valid_fingerprint
 from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
 from app.core.redaction import bind_known_secrets, known_secrets_scoped, redact_known_secrets_for_display
 from app.core.registration_token import (
@@ -76,6 +77,7 @@ from app.core.registration_token import (
 )
 from app.core.security import decrypt_json, decrypt_value, encrypt_value
 from app.core.security_options import security_option
+from app.core.suite_products import PRODUCT_IDS, PRODUCT_NAMES, SUITE_PRODUCTS
 from app.core.url_identity import url_identity
 from app.core.utils import (
     format_exception_message,
@@ -93,11 +95,6 @@ from app.enterprise.licensing import (
     license_end,
 )
 from app.enterprise.platform_license_validator import validate_platform_license
-from app.integrations.providers.opencrq.procedure_manifest import (
-    MAX_MANIFEST_BYTES,
-    parse_registered_manifest,
-    valid_fingerprint,
-)
 from app.models.integration import Integration
 from app.models.platform_procedure_manifest import PlatformProcedureManifest
 from app.models.platform_registration import PlatformRegistration
@@ -218,26 +215,13 @@ _PLATFORM_SCOPE_CONFIG = {
     "resolve_from_platform": "platform_url",
 }
 
-# Friendly display names for the embedding host application, keyed by the
-# lowercase ``X-Platform-Product`` header value the host's chatbot proxy sends
-# server-side (the "Ask Ariane" embedded chat): OpenCTI sends ``opencti``
-# (httpChatbotProxy.ts), OpenAEV sends ``openaev`` (XtmOneClient.java),
-# OpenCRQ sends ``opencrq`` (xtm-one feature chat proxy). Unknown products
-# fall back to the raw header value so a new host still gets a sensible
-# label.
-_HOST_PRODUCT_DISPLAY_NAMES = {
-    "opencti": "OpenCTI",
-    "openaev": "OpenAEV",
-    "opencrq": "OpenCRQ",
-}
-
-# Every identifier an OpenCTI, OpenAEV or OpenCRQ platform registers under.
-# The integration catalog in Settings lists the registrations of these
-# products only. A former identifier (``openbas``, ``opengrc``) is not one.
-PRODUCT_PLATFORM_IDENTIFIERS = frozenset({"opencti", "openaev", "opencrq"})
+# Every identifier a product of the suite registers under. The integration
+# catalog in Settings lists the registrations of these products only. A former
+# identifier (``openbas``, ``opengrc``) is not one.
+PRODUCT_PLATFORM_IDENTIFIERS = frozenset(PRODUCT_IDS)
 # Former identifiers a registration is refused under (#5257), with the current
 # one the refusal names. Stored rows moved by revision ``s5257nolegacy01``.
-FORMER_PLATFORM_IDENTIFIERS = {"openbas": "openaev", "opengrc": "opencrq"}
+FORMER_PLATFORM_IDENTIFIERS = {former: product.id for product in SUITE_PRODUCTS for former in product.former_ids}
 
 
 def _resolve_api_url_override(provider_key: str) -> tuple[str, str]:
@@ -281,7 +265,10 @@ def _enrich_page_context(
         return context
 
     enriched: dict = dict(context) if context else {}
-    enriched["host_application"] = _HOST_PRODUCT_DISPLAY_NAMES.get(product.lower(), product)
+    # The host's chatbot proxy sends its product id server-side (the "Ask Ariane"
+    # embedded chat). An unknown product keeps the raw header value, so a new host
+    # still gets a sensible label.
+    enriched["host_application"] = PRODUCT_NAMES.get(product.lower(), product)
     return enriched
 
 
@@ -385,11 +372,7 @@ class SubLicenses(BaseModel):
     openaev_ids: list[str] = []
     opencrq_ids: list[str] = []
     modules: dict[str, ModuleCoverage] = Field(
-        default_factory=lambda: {
-            "opencti": ModuleCoverage(),
-            "openaev": ModuleCoverage(),
-            "opencrq": ModuleCoverage(),
-        }
+        default_factory=lambda: {product_id: ModuleCoverage() for product_id in PRODUCT_IDS}
     )
 
     @classmethod
@@ -401,9 +384,8 @@ class SubLicenses(BaseModel):
             openaev_ids=info.openaev_ids,
             opencrq_ids=info.opencrq_ids,
             modules={
-                "opencti": ModuleCoverage.from_ids(xtm_sublicensed_ids(info, "opencti")),
-                "openaev": ModuleCoverage.from_ids(xtm_sublicensed_ids(info, "openaev")),
-                "opencrq": ModuleCoverage.from_ids(xtm_sublicensed_ids(info, "opencrq")),
+                product_id: ModuleCoverage.from_ids(xtm_sublicensed_ids(info, product_id))
+                for product_id in PRODUCT_IDS
             },
         )
 
@@ -459,7 +441,6 @@ class PlatformFeatures(BaseModel):
 # fresh is that answer?". Only the coarse state and the verification timestamp
 # are exposed; platform URLs, titles, versions, and license details stay on the
 # authenticated ``/platform/registrations`` endpoint.
-PLATFORM_LINK_IDENTIFIERS = ("opencti", "openaev")
 
 # Closed tri-state, declared as a Literal so the enum reaches the OpenAPI
 # schema (this is a public contract — consumers generate clients off it) and
@@ -502,6 +483,12 @@ class PlatformIntegrationStatus(BaseModel):
     # single read tells how fresh ``linked`` is. ``None`` when neither product
     # has ever registered.
     last_checked_at: str | None = None
+
+
+# The products the link is about: the published model names them, one entry each.
+PLATFORM_LINK_IDENTIFIERS: tuple[str, ...] = tuple(
+    name for name, entry in PlatformIntegrationStatus.model_fields.items() if entry.annotation is PlatformLinkStatus
+)
 
 
 # ── Editions ────────────────────────────────────────────────────────────────

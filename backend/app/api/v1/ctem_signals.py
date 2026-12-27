@@ -12,6 +12,7 @@ anyone else gets 403 on every route (#2441). The rules are
 
 from __future__ import annotations
 
+import importlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -246,12 +247,16 @@ async def list_ctem_signal_sources(
     from app.models.integration import Integration
     from app.services import ctem_platform_sources as platform_sources
     from app.services.integration_tools import get_integration_public_url
-    from app.services.opencti_trigger_provisioning import legacy_pending
 
     providers = sorted({p for p, _ in platform_sources.PROVISIONED})
-    # Legacy Threat response objects XTM One still holds, per OpenCTI integration (#2627): the
-    # "Remove legacy OpenCTI objects" action shows only while some are left.
-    pending = await legacy_pending(db)
+    # Legacy Threat response objects XTM One still holds, per integration of each provider whose
+    # provisioning module counts them (#2627): the "Remove legacy objects" action shows only while
+    # some are left.
+    legacy_pending: dict[str, dict[str, int]] = {}
+    for (provider, _), spec in platform_sources.PROVISIONED.items():
+        count_legacy = getattr(importlib.import_module(spec.module), "legacy_pending", None)
+        if count_legacy is not None and provider not in legacy_pending:
+            legacy_pending[provider] = await count_legacy(db)
     integrations = (
         (
             await db.execute(
@@ -312,8 +317,8 @@ async def list_ctem_signal_sources(
             others = platform_sources.fleet_objects(configs, provider, str(integration.id))
             item["objects"] = platform_sources.with_shared_events(item.get("objects") or [], others)
             item["fleet_objects"] = others if kind == "listener" else []
-            if provider == "opencti":
-                item["legacy_pending"] = pending.get(str(integration.id), 0)
+            if provider in legacy_pending:
+                item["legacy_pending"] = legacy_pending[provider].get(str(integration.id), 0)
             out.append(item)
     return {"sources": out}
 

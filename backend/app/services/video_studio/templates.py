@@ -75,6 +75,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
+from app.core.suite_products import PRODUCT_IDS
 from app.services.video_studio.spec import (
     BRAND_ASSETS,
     MAX_OVERLAYS_PER_SCENE,
@@ -1025,7 +1026,7 @@ def draws_brand_card(spec: Any) -> bool:
 
 #: The products a brand card's row of marks shows, in this order, by the file name stem of their
 #: ``product_logo`` asset (``<stem>-logo.svg``, ``<stem>-logo-light.svg`` on a light video).
-CARD_PRODUCTS: tuple[str, ...] = ("xtm-one", "opencti", "openaev", "opencrq")
+CARD_PRODUCTS: tuple[str, ...] = ("xtm-one", *PRODUCT_IDS)
 
 
 async def card_product_logos(

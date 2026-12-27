@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.suite_products import PRODUCT_IDS
 from app.enterprise.licensing import XTMLicenseInfo, get_xtm_license_info
 from app.enterprise.xtm_ca import XTM_CA_PEM
 from app.models.platform_registration import PlatformRegistration
@@ -89,10 +90,6 @@ async def ee_platform_status(
     return (has_ee, len(active_regs))
 
 
-# Every platform type a Filigran license sub-licenses.
-_MODULE_PLATFORM_TYPES = frozenset({"opencti", "openaev", "opencrq"})
-
-
 def xtm_sublicensed_ids(xtm_info: XTMLicenseInfo, platform_identifier: str) -> list[str]:
     """Sub-licensed platform ids of the Filigran license for a platform type.
 
@@ -104,12 +101,13 @@ def xtm_sublicensed_ids(xtm_info: XTMLicenseInfo, platform_identifier: str) -> l
     Enterprise Edition to every module by design: ``["global"]`` for every
     known platform type whatever its module extensions say. A licence without
     the model claim keeps the per-module grants it was issued with.
+
+    The license holds one ``<product id>_ids`` extension per product of the suite; a platform
+    of any other type is granted nothing.
     """
-    if getattr(xtm_info, "covers_every_module", False) and platform_identifier in _MODULE_PLATFORM_TYPES:
+    if platform_identifier not in PRODUCT_IDS:
+        return []
+    if getattr(xtm_info, "covers_every_module", False):
         return ["global"]
-    type_to_ids: dict[str, list[str]] = {
-        "opencti": xtm_info.opencti_ids,
-        "openaev": xtm_info.openaev_ids,
-        "opencrq": xtm_info.opencrq_ids,
-    }
-    return type_to_ids.get(platform_identifier) or []
+    granted: list[str] | None = getattr(xtm_info, f"{platform_identifier}_ids")
+    return granted or []
