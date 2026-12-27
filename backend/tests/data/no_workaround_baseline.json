@@ -12,10 +12,6 @@
       "what": "the words of a tool or script name decide whether it reads, writes or destroys",
       "replaced_by": "a property declared on the ToolDefinition, the MCP annotations or the check"
     },
-    "free_text_words": {
-      "what": "words of a document, a work item, a mail or a report decide its meaning",
-      "replaced_by": "a structured field, a standard header or a structured answer of the model"
-    },
     "model_providers": {
       "what": "a model provider or a model family is named where any provider is served",
       "replaced_by": "a capability the provider adapter or the model catalog declares"
@@ -595,12 +591,6 @@
         "opencti": 2
       }
     },
-    "evaluation_metrics/quality/families/stix_bundle/alignment.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_GENERIC_WORDS"
-      ]
-    },
     "integrations/directory.py": {
       "family": "integration_connection",
       "literals": {
@@ -772,15 +762,6 @@
       "literals": {
         "google": 1
       }
-    },
-    "services/action_register.py": {
-      "family": "free_text_words",
-      "phrase_lists": [
-        "_TITLE_HEADERS"
-      ],
-      "word_lists": [
-        "_ACTION_REGISTER_RE"
-      ]
     },
     "services/agent_accounts/teams_mentions.py": {
       "family": "messaging_channels",
@@ -1114,24 +1095,6 @@
         "teams_chat": 1
       }
     },
-    "services/decision_ask.py": {
-      "family": "free_text_words",
-      "literals": {
-        ".notion.site": 1,
-        ".notion.so": 1,
-        "Jira": 1,
-        "github.com": 1,
-        "https://github.com/": 1,
-        "notion.site": 1,
-        "notion.so": 1
-      },
-      "phrase_lists": [
-        "_TYPED_VALUE"
-      ],
-      "word_lists": [
-        "_UNREADABLE"
-      ]
-    },
     "services/decision_card_delivery.py": {
       "family": "messaging_channels",
       "literals": {
@@ -1229,15 +1192,6 @@
         "microsoft": 2
       }
     },
-    "services/fleet_about.py": {
-      "family": "free_text_words",
-      "literals": {
-        "grant_jira_create_permission": 1
-      },
-      "phrase_lists": [
-        "_GENERIC_NAMES"
-      ]
-    },
     "services/fleet_datasheet.py": {
       "family": "suite_products",
       "literals": {
@@ -1248,18 +1202,6 @@
         "opencrq": 1,
         "opencti": 1
       }
-    },
-    "services/fleet_doc_findings.py": {
-      "family": "free_text_words",
-      "phrase_lists": [
-        "_NONE_CLAIM"
-      ]
-    },
-    "services/fleet_doc_generation.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_CONNECT_WORDS"
-      ]
     },
     "services/fleet_docs.py": {
       "family": "suite_products",
@@ -1278,12 +1220,6 @@
         "DESTRUCTIVE_TOKENS",
         "LOW_TOKENS",
         "SEND_TOKENS"
-      ]
-    },
-    "services/fleet_health_cards.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_NEW_DUE"
       ]
     },
     "services/fleet_run_as.py": {
@@ -1831,12 +1767,6 @@
         "app.integrations.providers.virustotal"
       ]
     },
-    "services/mail_send_guard.py": {
-      "family": "free_text_words",
-      "phrase_lists": [
-        "_AUTO_REPLY_SUBJECT_RE"
-      ]
-    },
     "services/mcp_packages/__init__.py": {
       "family": "suite_products",
       "literals": {
@@ -2074,21 +2004,6 @@
         "teams_agent_account": 1
       }
     },
-    "services/readable_ids.py": {
-      "family": "free_text_words",
-      "phrase_lists": [
-        "_NOUNS"
-      ],
-      "word_lists": [
-        "_PARENS_LEFT"
-      ]
-    },
-    "services/roi_suggest.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_STOP_WORDS"
-      ]
-    },
     "services/sandbox_workspace/detect.py": {
       "family": "tool_name_words",
       "word_lists": [
@@ -2100,39 +2015,6 @@
       "literals": {
         "microsoft.microsoftedge": 1
       }
-    },
-    "services/stix_extraction/iocs.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_NOT_A_FILE_DIGEST",
-        "_VERSION"
-      ]
-    },
-    "services/stix_extraction/knowledge.py": {
-      "family": "free_text_words",
-      "literals": {
-        "mitre_attack": 1
-      },
-      "imports": [
-        "app.integrations.providers.mitre_attack"
-      ]
-    },
-    "services/stix_extraction/pipeline.py": {
-      "family": "free_text_words",
-      "literals": {
-        "misp_galaxy_aliases.json": 1,
-        "mitre-attack": 2,
-        "opencti_sectors.json": 1
-      },
-      "imports": [
-        "app.integrations.providers.opencti"
-      ],
-      "phrase_lists": [
-        "_PRODUCT_QUALIFIER"
-      ],
-      "word_lists": [
-        "_TABLE_WORDS"
-      ]
     },
     "services/sub_agent.py": {
       "family": "messaging_channels",
@@ -2223,12 +2105,6 @@
         "opencti": 1
       }
     },
-    "services/video_studio/voice.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_ENGLISH_WORDS"
-      ]
-    },
     "services/web_search.py": {
       "family": "model_providers",
       "literals": {
@@ -2245,24 +2121,6 @@
         "x-opencti-token": 1,
         "x-slack-signature": 1
       }
-    },
-    "services/work_item.py": {
-      "family": "free_text_words",
-      "word_lists": [
-        "_FILLER_WORDS"
-      ]
-    },
-    "services/work_item_case_decision_fold.py": {
-      "family": "free_text_words",
-      "literals": {
-        "openaev:detection-desk:execution-failure:": 1,
-        "openaev:detection-desk:execution-repair:": 1,
-        "openaev:detection-desk:launch:": 1
-      },
-      "phrase_lists": [
-        "_FOLDED_DRAFTS",
-        "_SLA_FRAMING"
-      ]
     },
     "services/work_item_ctem_case.py": {
       "family": "suite_products",
