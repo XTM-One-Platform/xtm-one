@@ -705,7 +705,7 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "openaev {event, resource_type, resource_id, platform_url}; for a simulation whose launch declared "
             "its window (#3620) also simulation_id, scenario_id, assets, started_at and finished_at, and raised "
             "with case_id null for a caseless launch. A re-test on another validation platform "
-            "(services/ctem_case_retest.py) carries validation {provider, integration_id, ref, result: passed | "
+            "(services/ctem/validation/retest.py) carries validation {provider, integration_id, ref, result: passed | "
             "failed | inconclusive, detail} instead of openaev. Heard only by readers of the case."
         ),
         "filter_keys": _CTEM_CASE_VALIDATION_KEYS,

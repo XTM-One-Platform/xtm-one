@@ -3422,7 +3422,7 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "failed steps only, #5646), and one whose payload names excluded_injectors without the injects of "
     "those injectors."
 )
-#: A finding another validation platform raised is re-tested there (#6849, services/ctem_case_retest.py):
+#: A finding another validation platform raised is re-tested there (#6849, services/ctem/validation/retest.py):
 #: the tool files the decision itself, from the scope it read, when the gate waits.
 CTEM_PLATFORM_RETEST_RULE = (
     "A finding another validation platform raised can be re-tested on that platform: "

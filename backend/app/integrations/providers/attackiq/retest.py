@@ -11,9 +11,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services import ctem_attackiq_findings as findings
-from app.services import ctem_simulation_findings as simulations
-from app.services.ctem_validation_contract import (
+from app.integrations.providers import attackiq
+from app.services.ctem.sources import simulations
+from app.services.ctem.sources.contract import CutReadError, text_of
+from app.services.ctem.validation.contract import (
     RetestError,
     RetestLaunch,
     RetestResult,
@@ -21,11 +22,9 @@ from app.services.ctem_validation_contract import (
     failed_launch,
 )
 
+from . import signals as findings
+
 UNREAD_SCOPE = "AttackIQ did not name every asset this assessment runs on, so its scope cannot be shown."
-
-
-def _text(value: Any) -> str:
-    return " ".join(str(value if value is not None else "").split())
 
 
 def assets_of(test: Mapping[str, Any]) -> list[str]:
@@ -45,21 +44,19 @@ class AttackIQRetest:
 
     async def scope(self, token: str, evidence: Mapping[str, Any]) -> RetestScope:
         """The assessment, whole, and every machine its tests are assigned to."""
-        from app.integrations.providers.attackiq import api_client
-
-        assessment = _text(evidence.get("simulation_id"))
+        assessment = text_of(evidence.get("simulation_id"))
         if not assessment:
             raise RetestError("This finding names no assessment to run again.")
-        tenant, assets = findings.Tenant(api_client(token)), []
+        tenant, assets = findings.Tenant(attackiq.api_client(token)), []
         try:
             for test in await tenant.rows("/v1/tests", "list the tests of an assessment", {"project": assessment}):
-                body = await tenant.get(f"/v1/tests/{_text(test.get('id'))}", "read a test")
+                body = await tenant.get(f"/v1/tests/{text_of(test.get('id'))}", "read a test")
                 assets += assets_of(body if isinstance(body, Mapping) else {})
-        except findings.CutReadError as exc:
+        except CutReadError as exc:
             raise RetestError(str(exc).removeprefix("Error: ")) from exc
         if not assets:
             raise RetestError(UNREAD_SCOPE)
-        name = _text(evidence.get("simulation")) or assessment
+        name = text_of(evidence.get("simulation")) or assessment
         return RetestScope(
             target=f"every test of the assessment {name}",
             assets=tuple(sorted(set(assets), key=str.lower)),
@@ -68,31 +65,27 @@ class AttackIQRetest:
 
     async def launch(self, token: str, check: Mapping[str, Any]) -> RetestLaunch:
         """Run the assessment now, once."""
-        from app.integrations.providers.attackiq import api_client
-
         path = f"/v1/assessments/{check['assessment_id']}/run_all"
-        body, err = await api_client(token)("post", path, "run the assessment", json_body={})
+        body, err = await attackiq.api_client(token)("post", path, "run the assessment", json_body={})
         if err:
             return failed_launch(err)
-        ref = _text(body.get("run_id")) if isinstance(body, Mapping) else ""
+        ref = text_of(body.get("run_id")) if isinstance(body, Mapping) else ""
         return RetestLaunch(ref=ref) if ref else RetestLaunch(error="AttackIQ answered no run id", unknown=True)
 
     async def result(
         self, token: str, ref: str, check: Mapping[str, Any], *, finding: str, integration_id: str
     ) -> RetestResult | None:
         """What the run says of the machine of *finding*, ``None`` while it runs or before it has a result."""
-        from app.integrations.providers.attackiq import api_client
-
-        tenant, assessment = findings.Tenant(api_client(token)), _text(check.get("assessment_id"))
+        tenant, assessment = findings.Tenant(attackiq.api_client(token)), text_of(check.get("assessment_id"))
         try:
             if await tenant.running(assessment):
                 return None
             results = await tenant.results(assessment, ref)
-        except findings.CutReadError as exc:
+        except CutReadError as exc:
             raise RetestError(str(exc).removeprefix("Error: ")) from exc
         if not results:
             return None
-        run = findings.tested_run(ref, "", _text(check.get("name")), results)
+        run = findings.tested_run(ref, "", text_of(check.get("name")), results)
         verdict, detail = simulations.verdict(integration_id, assessment, run, finding)
         return RetestResult(verdict, detail)
 

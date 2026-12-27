@@ -50,7 +50,7 @@ register_validation_platform(
     ValidationPlatform(
         "attackiq",
         "AttackIQ",
-        module="app.services.ctem_attackiq_retest",
+        module=f"{__name__}.retest",
         launch_tool="run_attackiq_assessment",
         controls_only=True,
     )
@@ -73,6 +73,7 @@ register_signal_sources(
         default_on=False,
         measures=False,
     ),
+    scheduled_read=f"{__name__}.signals",
 )
 
 _PROVIDER = "AttackIQ"

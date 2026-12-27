@@ -2,8 +2,8 @@
 
 """The scheduled reads of the validation platforms: one schedule, one recording, no source named (#6849).
 
-A source gives a :class:`SourceReading`: its provider, its trigger paths, how each kind of finding becomes a
-signal (:class:`~app.services.ctem_code_findings.FindingSpec`) and the read itself. Everything else is here:
+A source gives a ``SourceReading`` (``contract``): its provider, its trigger paths, how each kind of finding
+becomes a signal (:class:`~app.services.ctem_code_findings.FindingSpec`) and the read itself. Everything else is here:
 the 6-hour slot, the paths an administrator included, the integrations taken off a path, the credential of
 each connected integration, and the recording through ``ctem_code_findings.record_findings``.
 
@@ -11,7 +11,7 @@ What a read says of a finding it no longer sees open is explicit, never deduced 
 
 - a group with its finding: recorded, and reopened when the source had closed it;
 - a group left empty: the source PROVED the finding gone, its case member closes;
-- an :class:`Observation`: said on the case, nothing closes;
+- an ``Observation``: said on the case, nothing closes;
 - a finding the read does not mention: nothing happens.
 
 A read that failed or was cut records nothing, closes nothing and says nothing.
@@ -20,75 +20,27 @@ A read that failed or was cut records nothing, closes nothing and says nothing.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.ctem_code_findings import FindingSpec
+from app.services.ctem.sources.contract import SOURCE_KIND, SourceRead, SourceReading
 
 logger = logging.getLogger(__name__)
 
-#: The kind of every source read here, as the signal sources dialog lists it (``<provider>:sync``).
-SOURCE_KIND = "sync"
 CADENCE_SECONDS = 6 * 3600
 
 
-@dataclass(frozen=True)
-class Observation:
-    """What a source says of a finding without proving it gone: a note on its case, once per new wording."""
-
-    external_id: str
-    reason: str
-    evidence: Mapping[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class SourceRead:
-    """What one read answers. ``findings``: per spec name, per group (one finding each), the finding or nothing."""
-
-    findings: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
-    observations: list[Observation] = field(default_factory=list)
-    #: Why the read is not whole. Any entry voids the read.
-    errors: list[str] = field(default_factory=list)
-
-    def add(self, spec: str, finding: dict[str, Any]) -> None:
-        """Record *finding* (its ``external_id`` is ``<group>:<id>``) under *spec*."""
-        self.findings.setdefault(spec, {})[finding["external_id"].split(":", 1)[0]] = [finding]
-
-    def gone(self, spec: str, external_id: str) -> None:
-        """The source proved the finding *external_id* gone."""
-        self.findings.setdefault(spec, {}).setdefault(external_id.split(":", 1)[0], [])
-
-
-#: ``(credential, paths included, integration id) -> read``.
-Reader = Callable[[str, tuple[str, ...], str], Awaitable[SourceRead]]
-
-
-@dataclass(frozen=True)
-class SourceReading:
-    """One source read on the schedule."""
-
-    provider: str
-    #: Per spec name, how its findings become signals.
-    specs: Mapping[str, FindingSpec]
-    read: Reader
-
-    @property
-    def paths(self) -> tuple[str, ...]:
-        """Every trigger path the source feeds."""
-        return tuple(dict.fromkeys(spec.trigger_path for spec in self.specs.values()))
-
-
 def readings() -> tuple[SourceReading, ...]:
-    """Every source read on this schedule."""
-    from app.services import ctem_attackiq_findings, ctem_nodezero_findings, ctem_picus_findings
+    """Every source read on this schedule: the ``READING`` of each module a provider declared."""
+    from app.services.ctem_signal_sources import SCHEDULED_READERS
 
-    return (ctem_nodezero_findings.READING, ctem_picus_findings.READING, ctem_attackiq_findings.READING)
+    return tuple(importlib.import_module(module).READING for module in SCHEDULED_READERS.values())
 
 
 async def _known_ids(db: AsyncSession, organization_id: uuid.UUID, provider: str) -> set[str]:

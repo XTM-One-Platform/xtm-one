@@ -3330,7 +3330,7 @@ async def record_validation(
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
 
     ``run`` (#6849): what the platform needs to read the run it launched for the case
-    (``ctem_case_retest``), kept on the pending entry and on the final one of the same reference. An
+    (``ctem.validation.retest``), kept on the pending entry and on the final one of the same reference. An
     entry of a validation platform other than the native one is ``validation`` evidence whatever the
     writer said, never a source re-scan, and ``mitigation_only`` when that platform tests controls.
 
@@ -3403,7 +3403,7 @@ async def record_validation(
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
     if not (provider or "").strip() or not (ref or "").strip():
         raise rules.CaseRuleError("a validation reference needs its provider and its id")
-    from app.services.ctem_validation_contract import platform_of
+    from app.services.ctem.validation.contract import platform_of
 
     platform = platform_of(provider)
     if platform is not None and not platform.native:

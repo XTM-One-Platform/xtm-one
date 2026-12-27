@@ -446,11 +446,11 @@ async def _atomic_test_watch(deadline: float) -> None:
 
 async def _retest_watch(deadline: float) -> None:
     """#6849: the re-tests a case waits on outside the native platform; a finished one moves its case."""
-    from app.services import ctem_case_retest
+    from app.services.ctem.validation import retest
 
     if await _paused():
         return
-    counts = await ctem_case_retest.watch(deadline)
+    counts = await retest.watch(deadline)
     if counts.get("finished"):
         logger.info("CTEM re-test watch: %s", counts)
 
@@ -943,11 +943,11 @@ async def _prisma_alerts(deadline: float) -> None:
 
 async def _validation_platforms(deadline: float) -> None:
     """#6849: the 6-hourly reads of the validation platforms, each started detached, off until included."""
-    from app.services import ctem_source_reads
+    from app.services.ctem.sources import reads
 
     if await _paused():
         return
-    if started := await ctem_source_reads.scheduled_pass(deadline):
+    if started := await reads.scheduled_pass(deadline):
         logger.info("CTEM validation platform reads started: %s", ", ".join(started))
 
 

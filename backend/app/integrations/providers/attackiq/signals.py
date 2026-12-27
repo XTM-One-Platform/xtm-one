@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""AttackIQ assessment results as CTEM signals (#6849), by the rule of ``ctem_simulation_findings``.
+"""AttackIQ assessment results as CTEM signals (#6849), by the rule of ``services.ctem.sources.simulations``.
 
 Read every 6 hours: the assessments, their runs, and the results of the last two finished runs. AttackIQ
 publishes no public reference of its results. What its own scenario write-ups say, and what is read here: a
@@ -18,8 +18,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services import ctem_simulation_findings as simulations
-from app.services.ctem_source_reads import SourceRead, SourceReading
+from app.integrations.providers import attackiq
+from app.services.ctem.sources import simulations
+from app.services.ctem.sources.contract import CutReadError, SourceRead, SourceReading, text_of
 
 PROVIDER = "attackiq"
 LABEL = "AttackIQ"
@@ -29,36 +30,31 @@ MAX_PAGES = 50
 NOT_PREVENTED, PREVENTED = "not prevented", "prevented"
 
 
-class CutReadError(Exception):
-    """A list that failed or went past its bound."""
-
-
-def _text(value: Any) -> str:
-    return " ".join(str(value if value is not None else "").split())
-
-
 def outcome_of(result: Mapping[str, Any]) -> str:
     """The outcome a result names, as this read compares it (pure)."""
     named = result.get("outcome_name") or result.get("outcome")
     if isinstance(named, Mapping):
         named = named.get("name")
-    return _text(named).lower().replace("_", " ")
+    return text_of(named).lower().replace("_", " ")
 
 
 def machine_of(result: Mapping[str, Any]) -> simulations.Machine | None:
     """The machine a result was measured on, ``None`` when the result names none (pure)."""
     asset = result.get("asset")
     asset = asset if isinstance(asset, Mapping) else {}
-    names = [_text(asset.get("hostname")) or _text(result.get("asset_hostname")), _text(asset.get("ipv4_address"))]
+    names = [
+        text_of(asset.get("hostname")) or text_of(result.get("asset_hostname")),
+        text_of(asset.get("ipv4_address")),
+    ]
     names = [n for n in names if n]
-    key = _text(asset.get("id")) or (names[0] if names else "")
+    key = text_of(asset.get("id")) or (names[0] if names else "")
     return simulations.Machine(key, tuple(names)) if key and names else None
 
 
 def scenario_of(result: Mapping[str, Any]) -> str:
     """The scenario a result plays (pure)."""
     scenario = result.get("scenario")
-    return _text(scenario.get("name") if isinstance(scenario, Mapping) else result.get("scenario_name"))
+    return text_of(scenario.get("name") if isinstance(scenario, Mapping) else result.get("scenario_name"))
 
 
 def tested_run(ref: str, finished_at: str, assessment: str, results: list[Mapping[str, Any]]) -> simulations.TestedRun:
@@ -130,18 +126,16 @@ class Tenant:
 def newest_first(runs: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The runs of an assessment, newest first (pure)."""
     return sorted(
-        (r for r in runs if r.get("id")), key=lambda r: _text(r.get("created") or r.get("created_at")), reverse=True
+        (r for r in runs if r.get("id")), key=lambda r: text_of(r.get("created") or r.get("created_at")), reverse=True
     )
 
 
 async def read_account(token: str, _paths: tuple[str, ...], integration_id: str) -> SourceRead:
     """Every assessment of the tenant read against its previous run, or the error that cut the read."""
-    from app.integrations.providers.attackiq import api_client
-
-    tenant, read = Tenant(api_client(token)), SourceRead()
+    tenant, read = Tenant(attackiq.api_client(token)), SourceRead()
     try:
         for row in await tenant.rows("/v1/assessments", "list assessments"):
-            ref, name = _text(row.get("id")), _text(row.get("name"))
+            ref, name = text_of(row.get("id")), text_of(row.get("name"))
             if not ref:
                 continue
             found, _more = await tenant.page(
@@ -152,9 +146,9 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
                 continue
             tested: list[simulations.TestedRun] = []
             for run in runs:
-                run_id = _text(run.get("id"))
+                run_id = text_of(run.get("id"))
                 results = await tenant.results(ref, run_id)
-                finished = _text(run.get("modified") or run.get("ended_at"))
+                finished = text_of(run.get("modified") or run.get("ended_at"))
                 tested.append(tested_run(run_id, finished, name or f"Assessment {ref}", results))
             before = tested[1] if len(tested) > 1 else None
             simulation = simulations.Simulation(ref, name or f"Assessment {ref}")

@@ -590,7 +590,7 @@ what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
 new, they mirror no default-on source), one integration taken off them per
 #2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 
-The validation platforms (#6849, `ctem_source_reads`): one detached read every 6
+The validation platforms (#6849, `services/ctem/sources/reads.py`): one detached read every 6
 hours per provider (background pass `validation platforms`) of each connected
 Horizon3 NodeZero, Picus Security and AttackIQ integration, off by default, one
 integration taken off per #2736, never on copilot. The shared module holds the
@@ -599,7 +599,7 @@ slot, the exclusions and the recording; each provider's reader answers a
 finding the read does not mention stays as it is: only a finding a reader reports
 as proven gone closes its members, an `Observation` is a note on the case.
 
-- **NodeZero** (`ctem_nodezero_findings`): open and regressed weakness series, on
+- **NodeZero** (`providers/horizon3/signals.py`): open and regressed weakness series, on
   `proven_exploitable` when the last weakness has `has_proof`, else on
   `new_vulnerability`; subject the CVE when it has one, else the asset. Rapid
   Response assets no series tracks. Credentials a pentest captured and used, on
@@ -612,8 +612,8 @@ as proven gone closes its members, an `Observation` is a note on the case.
   starts the assignments listening to `nodezero_tripwire_alert`,
   `nodezero_tripwire_test` or `nodezero_tripwire_unlabelled`: the vendor documents
   no body, so an event with no `is_test` label is never announced as a real alert.
-- **Picus and AttackIQ** (`ctem_picus_findings`, `ctem_attackiq_findings`, one rule in
-  `ctem_simulation_findings`): the last two completed runs of each simulation or
+- **Picus and AttackIQ** (`providers/picus/signals.py`, `providers/attackiq/signals.py`, one rule in
+  `services/ctem/sources/simulations.py`): the last two completed runs of each simulation or
   assessment. An attack that reached its objective is `proven_exploitable` on the
   machine; one stopped before and not now, or a score down 10 points or more, is
   `mitigation_regression`. The first run read has no baseline, so it proves no

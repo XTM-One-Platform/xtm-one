@@ -13,13 +13,14 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.attackiq import signals as attackiq
 from app.integrations.providers.horizon3 import _common as nodezero_client
+from app.integrations.providers.horizon3 import signals as nodezero
 from app.integrations.providers.horizon3._common import GqlResult
-from app.services import ctem_attackiq_findings as attackiq
-from app.services import ctem_nodezero_findings as nodezero
-from app.services import ctem_picus_findings as picus
-from app.services import ctem_simulation_findings as simulations
-from app.services.ctem_source_reads import SourceRead, recordable
+from app.integrations.providers.picus import signals as picus
+from app.services.ctem.sources import simulations
+from app.services.ctem.sources.contract import SourceRead
+from app.services.ctem.sources.reads import recordable
 
 ALL = (nodezero.PROVEN_PATH, nodezero.VULNERABILITY_PATH, nodezero.CREDENTIAL_PATH)
 SECRET = "Summ3r-2026-secret"

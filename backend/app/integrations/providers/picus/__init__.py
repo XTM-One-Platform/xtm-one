@@ -67,7 +67,7 @@ register_validation_platform(
     ValidationPlatform(
         "picus",
         "Picus Security",
-        module="app.services.ctem_picus_retest",
+        module=f"{__name__}.retest",
         launch_tool="run_picus_simulation",
         controls_only=True,
     )
@@ -90,6 +90,7 @@ register_signal_sources(
         default_on=False,
         measures=False,
     ),
+    scheduled_read=f"{__name__}.signals",
 )
 
 _PROVIDER = "Picus Security"

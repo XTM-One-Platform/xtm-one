@@ -764,6 +764,7 @@ ce:
   - backend/app/enterprise
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
+  - backend/app/integrations/providers/attackiq  # a connector
   - backend/app/integrations/providers/carta  # a connector
   - backend/app/integrations/providers/spendesk  # a connector
   - backend/app/integrations/providers/learnworlds  # a connector
@@ -785,6 +786,7 @@ ce:
   - backend/app/integrations/providers/opencti  # a connector
   - backend/app/integrations/providers/ovhcloud  # a connector
   - backend/app/integrations/providers/pennylane  # a connector
+  - backend/app/integrations/providers/picus  # a connector
   - backend/app/integrations/providers/purview  # a connector
   - backend/app/integrations/providers/recorded_future  # a connector
   - backend/app/integrations/providers/rydoo  # a connector
@@ -794,6 +796,7 @@ ce:
   - backend/app/integrations/providers/wordsmith  # a connector
   - backend/app/integrations/providers/legora  # a connector
   - backend/app/integrations/providers/workramp  # a connector
+  - backend/app/services/ctem  # the neutral CTEM code, as the ctem_*.py modules beside it
   - backend/app/services/inventory/connectors  # the inventory sources, one module per platform (#5251)
   - backend/app/services/vault
   - backend/app/static

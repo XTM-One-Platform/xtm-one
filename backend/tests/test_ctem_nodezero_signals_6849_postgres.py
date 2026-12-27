@@ -10,13 +10,13 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from app.integrations.providers.horizon3 import signals as nodezero
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.role import Role
 from app.services import capabilities as caps
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening, ctem_code_findings, ctem_signal_sources
-from app.services import ctem_nodezero_findings as nodezero
 from app.services import ctem_signals as signals
 from app.services.builtin_tools.ctem_signals import reader_scope
 from tests import test_ctem_silent_device_6632_postgres as base

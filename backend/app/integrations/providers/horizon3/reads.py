@@ -379,6 +379,10 @@ OBJECTS: tuple[ObjectRead, ...] = (
     ),
 )
 
+#: The documents above by the query they send: the CTEM reads (``signals``, ``retest``) send the same ones.
+PAGE_DOCUMENTS: dict[str, str] = {page.query: page.document() for page in PAGES}
+OBJECT_DOCUMENTS: dict[str, str] = {one.query: one.document() for one in OBJECTS}
+
 REPORT_DOCUMENT = (
     "query NodeZeroReport($input: OpInput!, $report_type: ReportType!) { "
     "op_report_of_type(input: $input, report_type: $report_type) { uuid report_type op_id presigned_url } }"

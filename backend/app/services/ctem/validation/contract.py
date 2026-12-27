@@ -2,7 +2,7 @@
 
 """What a validation platform is to the re-test of a CTEM case: its contract (#6849).
 
-``services/ctem_case_retest.py`` scopes, launches and watches the re-tests on any platform and never names one:
+``retest`` scopes, launches and watches the re-tests on any platform and never names one:
 each platform registers itself (:mod:`app.integrations.validation_platforms`) and serves a
 :class:`RetestAdapter`, the ``RETEST`` attribute of the module it names.
 """

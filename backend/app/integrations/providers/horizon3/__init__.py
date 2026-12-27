@@ -8,7 +8,9 @@ stored key and the region of ``extra_config`` reach :func:`build_tools` as ``reg
 - ``_common``: login, calls, errors, and the captured secrets that are never asked for nor shown;
 - ``reads``: the read tools, and a query-only GraphQL tool;
 - ``writes``: the write tools; the ones that start a test wait for a person (``services/launch_consent``);
-- ``webhooks``: the token header and the event of a tripwire delivery.
+- ``webhooks``: the token header and the event of a tripwire delivery;
+- ``signals``: the findings read on the CTEM schedule;
+- ``retest``: the 1-Click Verify of a weakness a CTEM case holds.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ register_validation_platform(
     ValidationPlatform(
         "horizon3",
         "Horizon3 NodeZero",
-        module="app.services.ctem_nodezero_retest",
+        module=f"{__name__}.retest",
         launch_tool="verify_nodezero_weaknesses",
     )
 )
@@ -57,6 +59,7 @@ register_signal_sources(
         "The NodeZero read finds a credential a pentest captured and used",
         default_on=False,
     ),
+    scheduled_read=f"{__name__}.signals",
 )
 
 

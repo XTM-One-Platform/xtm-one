@@ -199,7 +199,7 @@ def oldest_waiting(rows: Iterable[Any]) -> GateItem | None:
     return select_gate(waiting[-1:]).waiting
 
 
-#: #6849: the payload key of a gate filed for one launch on another validation platform (``ctem_case_retest``).
+#: #6849: the payload key of a gate filed for one launch on another validation platform (``ctem.validation.retest``).
 LAUNCH_KEY = "validation_launch"
 
 

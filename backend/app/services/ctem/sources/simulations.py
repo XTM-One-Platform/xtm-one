@@ -24,8 +24,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.ctem.sources.contract import SOURCE_KIND, Observation, SourceRead, text_of
 from app.services.ctem_code_findings import FindingSpec
-from app.services.ctem_source_reads import SOURCE_KIND, Observation, SourceRead
 from app.services.exposure_findings import fingerprint
 
 PROVEN_PATH, REGRESSION_PATH = "proven_exploitable", "mitigation_regression"
@@ -176,7 +176,7 @@ def _finding(external_id: str, event: str, what: str, machine: Machine, facts: d
 
 def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     """The signal of a simulation finding: the machine is the subject (pure)."""
-    assets = [n for v in finding.get("names") or [] if (n := " ".join(str(v or "").split()))]
+    assets = [n for v in finding.get("names") or [] if (n := text_of(v))]
     if not assets:
         return None
     what = str(finding.get("what") or "")[:_TEXT_CAP]

@@ -28,8 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate
-from app.services.ctem_validation_contract import (
+from app.services.ctem.validation.contract import (
     INCONCLUSIVE,
     RetestError,
     RetestLaunch,
@@ -39,6 +38,7 @@ from app.services.ctem_validation_contract import (
     platform_of,
     platforms,
 )
+from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession

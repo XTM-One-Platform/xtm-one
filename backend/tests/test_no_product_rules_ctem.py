@@ -5,7 +5,7 @@
 A rule written for one product - a table of its releases, a regular expression on
 its name, ``names_macos`` - fixes the incident that revealed it and sends every
 other product down another path. This guard reads every ``ctem_*.py`` and
-``exposure_*.py`` module of ``app/`` and refuses the name of a product, an operating
+``exposure_*.py`` module of ``app/``, and the ``services/ctem/`` package, and refuses the name of a product, an operating
 system, a framework or a vendor in a module table, a regular expression, a
 comparison, a text test, or the name of a function, a class or a constant.
 
@@ -31,8 +31,6 @@ import pytest
 
 from tests import app_sources, product_rules
 
-GUARDED_PREFIXES = ("ctem_", "exposure_")
-
 #: Filigran's own platforms are parts of this product, not products it reads about.
 OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
 
@@ -47,14 +45,10 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_control_source_members.py": "reads Defender's members",
     "services/ctem_crypto_inventory.py": "maps each source's cryptography fields",
     "services/ctem_crypto_sync.py": "reads each source's cryptography",
-    "services/ctem_attackiq_findings.py": "reads AttackIQ's assessment results",
     "services/ctem_dependabot_close_guard.py": "reads the manifests GitHub and GitLab hold",
     "services/ctem_dependabot_gone.py": "reads GitHub's Dependabot alerts",
     "services/ctem_identity_risk.py": "reads Entra's risky users",
-    "services/ctem_nodezero_findings.py": "reads Horizon3 NodeZero's weaknesses and credentials",
     "services/ctem_okta_risk_events.py": "reads Okta's risk events",
-    "services/ctem_picus_findings.py": "reads Picus Security's simulation results",
-    "services/ctem_picus_retest.py": "runs a Picus Security simulation again",
     "services/ctem_prisma_alerts.py": "reads Prisma Cloud's alerts",
     "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
     "services/ctem_runzero_unknown_assets.py": "reads runZero's assets",
@@ -136,7 +130,7 @@ def guarded() -> dict[str, list[product_rules.Finding]]:
     return {
         app_sources.relative(path): product_rules.findings(app_sources.tree(path))
         for path in app_sources.python_files()
-        if path.name.startswith(GUARDED_PREFIXES)
+        if product_rules.is_guarded(app_sources.relative(path))
     }
 
 

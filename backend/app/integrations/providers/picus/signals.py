@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Picus Security simulation results as CTEM signals (#6849), by the rule of ``ctem_simulation_findings``.
+"""Picus Security simulation results as CTEM signals (#6849), by the rule of ``services.ctem.sources.simulations``.
 
 Read every 6 hours from the documented customer API: the simulations, their run history, and the threats of
 the last two COMPLETED runs. Per the vendor's reference a run is RUNNING, STOPPED, NOT STARTED, SCHEDULED,
@@ -14,8 +14,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.services import ctem_simulation_findings as simulations
-from app.services.ctem_source_reads import SourceRead, SourceReading
+from app.integrations.providers import picus
+from app.services.ctem.sources import simulations
+from app.services.ctem.sources.contract import CutReadError, SourceRead, SourceReading, text_of
 
 PROVIDER = "picus"
 LABEL = "Picus Security"
@@ -25,21 +26,13 @@ MAX_PAGES = 40
 COMPLETED = "COMPLETED"
 
 
-class CutReadError(Exception):
-    """A list that failed or went past its bound."""
-
-
-def _text(value: Any) -> str:
-    return " ".join(str(value if value is not None else "").split())
-
-
 def outcome(threat: Mapping[str, Any]) -> str:
     """Whether a threat reached its objective or was stopped; empty when the run does not say (pure)."""
-    prevention = _text(threat.get("prevention")).lower()
+    prevention = text_of(threat.get("prevention")).lower()
     if prevention == "blocked":
         return simulations.HELD
     objectives = [o for o in threat.get("objectives") or [] if isinstance(o, Mapping)]
-    if prevention == "unblocked" and any(_text(o.get("prevention")).lower() == "achieved" for o in objectives):
+    if prevention == "unblocked" and any(text_of(o.get("prevention")).lower() == "achieved" for o in objectives):
         return simulations.REACHED
     return ""
 
@@ -47,11 +40,11 @@ def outcome(threat: Mapping[str, Any]) -> str:
 def steps(threat: Mapping[str, Any], prevention: str) -> tuple[str, ...]:
     """The actions of a threat whose result is *prevention*, ``blocked`` or ``unblocked`` (pure)."""
     names = [
-        _text(a.get("action_name"))
+        text_of(a.get("action_name"))
         for o in threat.get("objectives") or []
         if isinstance(o, Mapping)
         for a in o.get("actions") or []
-        if isinstance(a, Mapping) and _text(a.get("prevention")).lower() == prevention
+        if isinstance(a, Mapping) and text_of(a.get("prevention")).lower() == prevention
     ]
     return tuple(dict.fromkeys(n for n in names if n))
 
@@ -59,7 +52,7 @@ def steps(threat: Mapping[str, Any], prevention: str) -> tuple[str, ...]:
 def completed_runs(detail: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """The completed runs of a simulation, newest first (pure)."""
     runs = [r for r in detail.get("simulation_run") or [] if isinstance(r, Mapping)]
-    done = [r for r in runs if _text(r.get("status")).upper() == COMPLETED and r.get("id")]
+    done = [r for r in runs if text_of(r.get("status")).upper() == COMPLETED and r.get("id")]
     return sorted(done, key=lambda r: r.get("completed_at") or r.get("started_at") or 0, reverse=True)
 
 
@@ -71,14 +64,14 @@ def tested_run(
     score = prevention.get("security_score") if isinstance(prevention, Mapping) else None
     found = {
         key: simulations.Threat(
-            key, _text(t.get("threat_name")) or f"Threat {key}", said, steps(t, "unblocked"), steps(t, "blocked")
+            key, text_of(t.get("threat_name")) or f"Threat {key}", said, steps(t, "unblocked"), steps(t, "blocked")
         )
         for t in threats
-        if (key := _text(t.get("threat_id"))) and (said := outcome(t))
+        if (key := text_of(t.get("threat_id"))) and (said := outcome(t))
     }
     return simulations.TestedRun(
         ref=run_id,
-        finished_at=_text(result.get("completed_at")),
+        finished_at=text_of(result.get("completed_at")),
         score=float(score) if isinstance(score, int | float) and not isinstance(score, bool) else None,
         threats={machine.key: found},
         machines={machine.key: machine},
@@ -127,25 +120,23 @@ class Account:
 
     async def machine(self, agent: Mapping[str, Any], known: dict[str, simulations.Machine]) -> simulations.Machine:
         """The machine of a simulation agent, with the addresses the inventory may know it by."""
-        key = _text(agent.get("id")) or _text(agent.get("name"))
+        key = text_of(agent.get("id")) or text_of(agent.get("name"))
         if key not in known:
             body = await self.get(f"/v1/agents/{key}", "read a simulation agent") if agent.get("id") else {}
             detail = body.get("agent") if isinstance(body, Mapping) and isinstance(body.get("agent"), Mapping) else body
             detail = detail if isinstance(detail, Mapping) else {}
-            names = (_text(agent.get("name")) or _text(detail.get("name")), _text(detail.get("ip")))
+            names = (text_of(agent.get("name")) or text_of(detail.get("name")), text_of(detail.get("ip")))
             known[key] = simulations.Machine(key, tuple(n for n in names if n))
         return known[key]
 
 
 async def read_account(token: str, _paths: tuple[str, ...], integration_id: str) -> SourceRead:
     """Every simulation of the account read against its previous completed run, or the error that cut the read."""
-    from app.integrations.providers.picus import api_client
-
-    account, read = Account(api_client(token)), SourceRead()
+    account, read = Account(picus.api_client(token)), SourceRead()
     machines: dict[str, simulations.Machine] = {}
     try:
         for row in await account.rows("/v1/simulations", "simulations", "list simulations"):
-            ref = _text(row.get("simulation_id"))
+            ref = text_of(row.get("simulation_id"))
             if not ref:
                 continue
             detail = await account.simulation(ref)
@@ -153,8 +144,8 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
             if not runs or not isinstance(agent, Mapping):
                 continue
             machine = await account.machine(agent, machines)
-            tested = [await account.run(ref, _text(run.get("id")), machine) for run in runs[:2]]
-            simulation = simulations.Simulation(ref, _text(detail.get("simulation_name")) or f"Simulation {ref}")
+            tested = [await account.run(ref, text_of(run.get("id")), machine) for run in runs[:2]]
+            simulation = simulations.Simulation(ref, text_of(detail.get("simulation_name")) or f"Simulation {ref}")
             before = tested[1] if len(tested) > 1 else None
             simulations.merge(read, simulations.compare(LABEL, integration_id, simulation, tested[0], before))
     except CutReadError as exc:

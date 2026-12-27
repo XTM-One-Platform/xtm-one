@@ -17,10 +17,10 @@ from sqlalchemy import select
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire, ctem_copy_simulation
-from app.services import ctem_case_retest as retest
 from app.services import ctem_openaev_events as case_events
 from app.services.builtin_tools.ctem_retest import RETEST_TOOL, build_retest_tools
-from app.services.ctem_validation_contract import PASSED, RetestLaunch, RetestResult, RetestScope
+from app.services.ctem.validation import retest
+from app.services.ctem.validation.contract import PASSED, RetestLaunch, RetestResult, RetestScope
 from tests import test_ctem_accepted_risk_tools_6744_postgres as risk_tools
 from tests import test_ctem_settled_devices_6685_postgres as base
 
@@ -115,7 +115,7 @@ async def case(desk: Any, monkeypatch: pytest.MonkeyPatch) -> _Case:
     monkeypatch.setattr(ctem_copy_simulation, "CASE_GUARD_ACTIVE", True)
     monkeypatch.setattr(retest, "acting_token", _token)
     monkeypatch.setattr(ctem_case_asset_retire, "autonomy_waits", _waits)
-    for module in ("app.services.ctem_validation_contract", "app.services.ctem_case_retest"):
+    for module in ("app.services.ctem.validation.contract", "app.services.ctem.validation.retest"):
         monkeypatch.setattr(f"{module}.adapter_of", lambda _platform: platform)
     return built
 

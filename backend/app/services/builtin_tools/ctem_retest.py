@@ -11,7 +11,7 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""The case tool that re-tests a finding on the platform that raised it (#6849, ``services/ctem_case_retest``)."""
+"""The case tool that re-tests a finding on the platform that raised it (#6849, ``services/ctem/validation/retest``)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     from app.integrations.validation_platforms import ValidationPlatform
     from app.models.ctem_case import CtemCase
-    from app.services.ctem_case_retest import Wanted
+    from app.services.ctem.validation.retest import Wanted
 
 RETEST_TOOL = "retest_ctem_case"
 _SOURCE = "builtin:ctem_cases"
@@ -84,9 +84,9 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
     async def retest_ctem_case(case_id: str = "", finding: str = "") -> str:
         """List what a case can re-test on the platforms that raised it, or re-test one finding."""
         from app.core.database import async_session
-        from app.services import ctem_case_retest as retest
         from app.services import ctem_cases as rules
-        from app.services.ctem_validation_contract import RetestError, adapter_of, platform_of
+        from app.services.ctem.validation import retest
+        from app.services.ctem.validation.contract import RetestError, adapter_of, platform_of
 
         async with async_session() as db:
             case = await _case(db, case_id)
@@ -184,8 +184,8 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
         platform: ValidationPlatform, wanted: Wanted, case_id: str, title: str, name: str, beyond: list[str]
     ) -> str:
         """File the decision of this launch, its card and its payload written from the scope read."""
-        from app.services import ctem_case_retest as retest
         from app.services.company_managed_writes import agent_writer
+        from app.services.ctem.validation import retest
         from app.services.ctem_copy_simulation import LAUNCH_KEY
         from app.services.work_item import create_work_item
 

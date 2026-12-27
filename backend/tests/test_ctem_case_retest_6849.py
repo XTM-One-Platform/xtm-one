@@ -10,14 +10,16 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.attackiq import retest as attackiq_retest
+from app.integrations.providers.attackiq import signals as attackiq
 from app.integrations.providers.horizon3 import _common as nodezero_client
+from app.integrations.providers.horizon3 import retest as nodezero_retest
 from app.integrations.providers.horizon3._common import GqlResult
-from app.services import ctem_attackiq_findings as attackiq
-from app.services import ctem_attackiq_retest, ctem_nodezero_retest, ctem_picus_retest
-from app.services import ctem_case_retest as retest
-from app.services import ctem_simulation_findings as simulations
+from app.integrations.providers.picus import retest as picus_retest
+from app.services.ctem.sources import simulations
+from app.services.ctem.validation import retest
+from app.services.ctem.validation.contract import RetestError, RetestScope, failed_launch, platforms
 from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate, GateItem, oldest_waiting, own_gates
-from app.services.ctem_validation_contract import RetestError, RetestScope, failed_launch, platforms
 
 SCOPE = RetestScope("every threat of the simulation Ransomware", ("srv-1", "srv-2"), {"simulation_id": "7"})
 WANTED = retest.Wanted("picus", "i-1", "sim-1:1", SCOPE)
@@ -152,7 +154,7 @@ async def test_a_verification_proves_the_fix_only_when_nodezero_says_so(
         return GqlResult(data={"op": op})
 
     monkeypatch.setattr(nodezero_client.NodeZeroClient, "call", _call)
-    found = await ctem_nodezero_retest.RETEST.result("us||k", "op-1", CHECK, finding="f", integration_id="i-1")
+    found = await nodezero_retest.RETEST.result("us||k", "op-1", CHECK, finding="f", integration_id="i-1")
     assert (found.result if found else None) == expected
 
 
@@ -162,7 +164,7 @@ async def test_a_verification_with_no_answer_is_unknown(monkeypatch: pytest.Monk
         return GqlResult(error="Error: timed out", unknown=True)
 
     monkeypatch.setattr(nodezero_client.NodeZeroClient, "call", _call)
-    assert (await ctem_nodezero_retest.RETEST.launch("us||k", CHECK)).unknown
+    assert (await nodezero_retest.RETEST.launch("us||k", CHECK)).unknown
 
 
 # ── the simulation platforms ────────────────────────────────────────────
@@ -193,12 +195,12 @@ def test_a_simulation_verdict_is_read_for_the_finding_alone() -> None:
 )
 def test_an_attackiq_scope_that_names_fewer_machines_than_it_counts_is_refused(test: dict[str, Any]) -> None:
     with pytest.raises(RetestError):
-        ctem_attackiq_retest.assets_of(test)
+        attackiq_retest.assets_of(test)
 
 
 def test_an_attackiq_scope_names_every_machine() -> None:
     test = {"assets": [{"id": "a", "hostname": "srv-1"}, {"id": "b", "hostname": "srv-2"}], "total_asset_count": 2}
-    assert ctem_attackiq_retest.assets_of(test) == ["srv-1", "srv-2"]
+    assert attackiq_retest.assets_of(test) == ["srv-1", "srv-2"]
 
 
 async def test_an_attackiq_run_still_going_has_no_result(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,7 +208,7 @@ async def test_an_attackiq_run_still_going_has_no_result(monkeypatch: pytest.Mon
         return True
 
     monkeypatch.setattr(attackiq.Tenant, "running", _running)
-    found = await ctem_attackiq_retest.RETEST.result(
+    found = await attackiq_retest.RETEST.result(
         "https://x||k", "9", {"assessment_id": "7"}, finding="f", integration_id="i-1"
     )
     assert found is None
@@ -219,8 +221,8 @@ async def test_a_picus_run_that_is_not_complete_proves_nothing(
     async def _simulation(*_a: Any) -> dict[str, Any]:
         return {"agent": {"id": 1, "name": "srv-1"}, "simulation_run": [{"id": 9, "status": status}]}
 
-    monkeypatch.setattr("app.services.ctem_picus_findings.Account.simulation", _simulation)
-    found = await ctem_picus_retest.RETEST.result(
+    monkeypatch.setattr("app.integrations.providers.picus.signals.Account.simulation", _simulation)
+    found = await picus_retest.RETEST.result(
         "https://x||k", "9", {"simulation_id": "7"}, finding="f", integration_id="i-1"
     )
     assert (found.result if found else None) == expected
