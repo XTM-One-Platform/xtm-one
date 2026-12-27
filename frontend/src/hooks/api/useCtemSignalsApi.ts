@@ -1344,6 +1344,24 @@ export function useChangeCtemRoutes() {
   });
 }
 
+/**
+ * Use a source on one trigger path, or take it off (#6987). The answer's `used` is the state the server read back, not
+ * the one asked for. Settles once the paths are read again, so the switch and the message agree.
+ */
+export function useSetCtemSourceUse() {
+  const qc = useQueryClient();
+  return useMutation<{ used: boolean }, Error, { trigger_path: string; source_key: string; used: boolean }>({
+    mutationFn: (body) => api.post("/ctem-signals/routes/use", body),
+    onSettled: async () => {
+      // The profile too: its lists may have changed, and a later save must not send the older ones back.
+      void qc.invalidateQueries({ queryKey: ["organization"], exact: true });
+      invalidateSources(qc);
+      await qc.refetchQueries({ queryKey: ["ctem-signals", "paths"], type: "active" });
+    },
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
 /** One step of a purge job (#2528): pause, purge, resync, resume. */
 export type CtemSignalPurgeStepState = "pending" | "running" | "done" | "failed" | "skipped";
 
