@@ -27,6 +27,7 @@ import { CaseOwner, CaseStateChip } from "./cases-shared";
 import { caseWaitWho } from "./case-wait";
 import { CaseNextCheckLine } from "./case-next-check";
 import { CaseEvidenceReadLine } from "./case-evidence-read";
+import { caseDueFlags } from "./cases-due";
 
 interface CasesKanbanProps {
   cases: CtemCaseSummary[];
@@ -59,7 +60,8 @@ function KanbanCard({
   teamName: (id: string | null | undefined) => string | null;
 }) {
   const { t_i18n, intl } = useFormatter();
-  const overdue = c.due_at && Date.parse(c.due_at) < now;
+  // Red only when the date drawn has passed; a chosen date after a passed SLA stays neutral, the SLA line says it.
+  const overdue = caseDueFlags(c, now).includes("overdue") && Boolean(c.due_at) && Date.parse(c.due_at ?? "") <= now;
   const wait = c.state === "waiting_decision" ? c.waiting_on : null;
   // Never the raw `by` (UX r1 B3 on #1515): a person by name, else "a person" or "a decision".
   const who = wait ? caseWaitWho(wait.by, ownerName) : null;

@@ -1174,7 +1174,8 @@ explained. A single-platform answer draws the card as before.
   it only on a changed issue (a new member, a member that closed and came
   back, a moved fixed version), with the history line "reopened: issues
   changed since the closure decision (<the closure evidence>)".
-- State, owner, due date, notes and history are never written by recompute.
+- State, owner, a chosen due date and notes are never written by recompute. A
+  due date nobody chose follows the SLA (section 6, "Due date").
 - Every case a recompute writes is worked by the loop (#1206): a new case
   raises `ctem_case.opened`, a reopen `ctem_case.reopened`, a resolve
   `ctem_case.resolved`, collected in `ctem_case_loop.PendingEvents` and
@@ -1357,8 +1358,34 @@ EPSS thresholds, internet exposure, primary asset criticality). Without a policy
 the priority is computed from KEV, max CVSS and max EPSS with the platform
 defaults, labelled "default policy" in the case.
 
-Due date: set by the user, or suggested from the priority SLA of the policy
-(critical 7 d, high 30 d, medium 90 d, low none when no policy says otherwise).
+Due date (#6869, `ctem_case_due`): the date a person or an agent chose, else the
+SLA (`DEFAULT_SLA_HOURS`: P1 24 h, P2 72 h, P3 30 days, or the hours of the
+decision record). `due_set_by` holds who chose it, null while it follows the
+SLA: the history cannot say it, since a merge brings in the `due` events of
+another case and a split takes the date without its event. Confirming the date
+shown chooses it too.
+
+- `move_sla` is the only writer of an SLA that moves (a more urgent read, a
+  re-rank after issues leave, a split, a merge, a fold, a joining signal, more
+  ports read open, the boot repairs). The due date goes with it unless it was
+  chosen, a `sla_breached_at` older than the new SLA is cleared so the new SLA
+  can breach, and one `sla` history line holds the old and new dates (a merge
+  says it in its priority note). That line is not activity: a stalled case
+  stays stalled.
+- Every reader shows `due_at` as served (`due_of`), with `due_source` `chosen`
+  or `sla`. An open case is overdue once the earlier of its SLA and a chosen
+  date has passed (`deadline_of`, `caseDeadline` in the frontend): a later
+  chosen date is shown and never hides an SLA breach. A provisional SLA (#4312)
+  never counts.
+- A split never takes an SLA already past at its creation (#6024): it gets its
+  own, also when its emptied source folds into it.
+- One sweep raises at most `SLA_BREACHES_PER_SWEEP` (25) breaches, the most
+  urgent first, each with an event id of its SLA date.
+- `ctem_case_due_repair` runs once at upgrade: it records who chose the dates
+  held today, puts every other date back on the SLA, gives a case split past its
+  SLA the later date it was given as its SLA, and clears the marks of earlier
+  SLAs. It keeps `updated_at` and writes no ticket.
+
 "Overdue" and "Accepted risk expiring in 14 days" are computed, never stored.
 
 ## 7. Screens
@@ -2377,7 +2404,7 @@ layouts load unchanged (test).
 
 Shipped in S5a (#11545): `frontend/src/pages/xtm-one/ctem/CasesCountsCard.tsx`
 (the row; counts from `GET /ctem-cases`), `ctem/cases-due.ts` (overdue: an
-open case past its due date; expiring: an accepted risk ending within 14
+open case past its deadline, section 6; expiring: an accepted risk ending within 14
 days; one definition for the row and the list's "Due" filter). The Cases list
 reads its tab from `?state=` and its Due filter from `c_f_due`. Not configured
 = no case, no organization context and no OpenAEV. The setup row closes for
@@ -2896,6 +2923,7 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 - **A slow row is cut between two statements, never inside one (#6831).** One row's decision ends at `LOOKUP_RETRY_ROW_SECONDS`. It runs under `core/db_limit.limited`, not `asyncio.wait_for`: a cancellation inside a statement makes SQLAlchemy discard the connection, so the batch's commit raised `PendingRollbackError`, its other decisions were lost and the slow row, not marked as tried, came first again. A statement already sent is waited for, then the decision stops, its savepoint rolls back and the batch goes on; a statement that never ends is still stopped by the pass's own limit.
 - **A cancelled case sweep keeps no slot (#4049).** The case sweep takes its cadence slot `ctem:cases:sweep` (`SET NX EX sweep_seconds()`, hourly) before any work; it runs `catch_up()` first, in its own session, so a recheck and sweep that spend the budget on a large backlog never starve it. A sweep cancelled past its budget or failing gives the slot back (`ctem_case_loop.release_sweep_slot`, a `DEL`), so the next cycle (60 s later) runs it again; only a completed sweep holds the slot for the cadence (`SLOT_RELEASING_PASSES`). Every other pass keeps its slot on a cancellation and resumes at its next due run.
 - **The case sweep stops at its deadline, step by step (#4063).** With a deadline, `ctem_case_loop.sweep` runs its steps (`SWEEP_STEPS`: opening, owners, retired, declared, SLA, merge, labels, announce, evidence waits, stall, deadline risks) one at a time, reads the deadline before each, commits each step and raises its events as it ends, so a stop never rolls back the steps done. Past the deadline it stops, keeps the next step in the Redis cursor `ctem:cases:sweep-step:<vertical>` (`<index>:next`, 6 h) and answers `stopped_at_step`; `_case_sweep` then skips the orphan cleanups and decision groups and gives the slot back, and the next sweep resumes from the cursor round to the steps before it. A step still marked `<index>:running` (its sweep was cancelled inside it) runs last at the next sweep, so one slow step never starves the others. The opening and merge steps take the writer lock again for their own transaction.
+- **A cut step is never recorded as complete, and goes on where it stopped (#6596, #6914).** Every step bounded by the deadline says itself whether it was cut (`ctem_sweep_round.PassRun.cut`): it stopped with work left, whatever the clock reads afterwards. The opening is left out, since the paced opening pass opens what it left. A sweep that ran every step with one cut keeps the cursor on that step and answers `stopped_at_step`, so the pass is recorded `partial` and the next cycle goes on. The steps made of passes (retired: archived assets, unaffected patch cases, accepted risks with nothing open; declared; merge; data context; titles) run as a round: cut, the pass and the last case it read are kept in `ctem:cases:sweep-place:<vertical>:<step>` (`<pass>:<case id>`, 24 h), and the next sweep starts there, so a long pass never starves the ones after it. A round never wraps: it ends with the last case of the last pass, and a case created behind the place, or whose close failed or was locked, is read at the next round. A round that took several sweeps is marked ended (at most one cadence) and starts again only once the sweep completed. The place is written after the step's commit, so a cancelled step reads again the cases whose close was rolled back. Without Redis or with an unreadable place the step starts from its first case; a call without a deadline reads everything and does not use the place. Each cut logs how many cases are left.
 - **The sweep always moves on (#4084, #6628).** In `_case_sweep` the catch-up reads the pass deadline (`catch_up(deadline=...)`: past it, nothing is read or asked), and the sweep is called with `min_steps=1`: its first step runs even past the deadline, so the cursor moves on every call and over `len(SWEEP_STEPS)` calls every step runs. The parked-signal recheck no longer runs here: it is the pass `parked_recheck` (ctem-scope-gate.md), so the steps have the whole budget. A sweep cancelled past its budget keeps the `step` it was in and its `steps_done` in the outcome of its `interrupted` run (`catch-up`, `control fold` and `after the steps` are named too and are no step). Every sweep is logged (`CTEM case sweep: {...}`), a stopped one (`stopped_at_step` 0 included) and a complete one with nothing to do (`steps_done` = `len(SWEEP_STEPS)`).
 - **A forced step stays inside the pass grace (#4084, reopened after #4086).** A step forced past the deadline by `min_steps` reads a floor of its own, `FORCED_STEP_SECONDS` (5 s, under `PASS_GRACE_SECONDS`), instead of a deadline already past; a step within the budget reads the sweep's deadline. The `declared` step (`close_declared_drift_cases`, #4026) takes that deadline: it stops before the next inventory read or case past it, and it locks each case with `SELECT ... FOR UPDATE SKIP LOCKED`, so a case row another writer holds (or a cancelled sweep whose transaction the server has not ended yet) is left to the next sweep instead of blocking the step until the pass is cancelled. Without it the `declared` step left `running` ran last, forced, on every cycle and the pass was cancelled at its 30 s budget each time.
 - **No step is cancelled into the same overrun twice (#4094).** The `retired` step (`close_retired_asset_cases`) and both merges of the `merge` step (`merge_open_duplicates`, `merge_first_measurement_cases`) read the step's deadline too, and stop before the next organization, case or group past it. A step left `running` runs again last, its cursor marked `running-again` (`STEP_RUNNING_AGAIN`); cancelled inside it once more, the next sweep skips it (logged as a warning, `skipped_step` in the counts), completes the other steps and clears its cursor, and the sweep after runs it again from the start. A slow step therefore costs at most two cancelled passes in three cycles (the first overrun and its `running-again` rerun, then one skip), never one per cycle.

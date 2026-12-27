@@ -47,6 +47,7 @@ from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent, CtemCas
 from app.models.ctem_signal import CtemSignal
 from app.models.user import User
 from app.services import ctem_case_audit as audit
+from app.services import ctem_case_due as case_due
 from app.services import ctem_cases as rules
 from app.services import ctem_version_match as version_match
 from app.services import ctem_version_missing as version_missing
@@ -1702,7 +1703,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
         # The platform group owning the case as a team (#2577); ``owner_user_id`` is then None (#5271).
         "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
-        "due_at": case.due_at.isoformat() if case.due_at else None,
+        # One date for every reader (#6869): the one a person or an agent chose (``due_source`` ``chosen``),
+        # else the SLA (``sla``, the same date as ``sla_due_at``).
+        "due_at": due.isoformat() if (due := case_due.due_of(case)) else None,
+        "due_source": case_due.due_source_of(case),
         "accepted_reason": case.accepted_reason,
         "accepted_until": case.accepted_until.isoformat() if case.accepted_until else None,
         # One case, one urgency (UX round 1 on #897, B3): a loop severity sets the

@@ -9,6 +9,8 @@ __pycache__/
 .venv/
 venv/
 .coverage
+# Stall reports of a pytest run by hand with PYTEST_STALL_SECONDS set (backend/tests/stall_guard.py).
+backend/stall-*.log
 
 # Node
 node_modules/

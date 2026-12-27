@@ -34,7 +34,7 @@ import json
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +42,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
 from app.services import ctem_cases as rules
 from app.services import ctem_data_context as dc
+
+if TYPE_CHECKING:
+    from app.services.ctem_sweep_round import PassRun
 
 #: The event kind of the data context of a case.
 EVENT_KIND = "data_context"
@@ -468,14 +471,16 @@ async def sweep(
     now: datetime | None = None,
     batch: int = SWEEP_BATCH,
     deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Suggest the data context of the open cryptography migration cases nobody confirmed; the caller commits.
 
     A case is read as its owner (a person: a team-owned case waits for a person), when it was never
     read or its newest read is older than :data:`REFRESH_SECONDS`. Each owner's sources are listed
     and read once per sweep. An owner with no source records nothing, so the page shows nothing.
-    Stops before the next case past *deadline* (a ``time.monotonic()`` value). Answers the reads
-    recorded.
+    Stops before the next case past *deadline* (a ``time.monotonic()`` value) and says so to *run*
+    (#6914), unless a case it tried recorded nothing: that case is read first again, so going on at
+    once would try it in a loop. Answers the reads recorded.
     """
     import logging
     import time
@@ -511,15 +516,20 @@ async def sweep(
         .all()
     )
     sources: dict[str, list[dc.DataContextProvider]] = {}
-    recorded = 0
+    recorded = tried = 0
     for case in rows:
-        if recorded >= batch or (deadline is not None and time.monotonic() >= deadline):
+        if recorded >= batch:
+            break
+        if deadline is not None and time.monotonic() >= deadline:
+            if run is not None:
+                run.cut = recorded == tried
             break
         owner = str(case.owner_user_id)
         if owner not in sources:
             sources[owner] = [_OnceProvider(p) for p in await providers_for(db, owner)]
         if not sources[owner]:
             continue
+        tried += 1
         try:
             out = await suggest(db, case, user_id=owner, actor=rules.SYSTEM_ACTOR, providers=sources[owner], now=now)
         except Exception:

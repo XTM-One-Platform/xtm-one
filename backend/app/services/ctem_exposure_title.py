@@ -40,6 +40,7 @@ from app.services import ctem_exposure_read as read
 
 if TYPE_CHECKING:
     from app.services.ctem_case_loop import PendingEvents
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -358,11 +359,13 @@ async def retitle_open_drift_cases(
     events: PendingEvents | None = None,
     now: datetime | None = None,
     deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """The sweep's pass: bring the open cases still carrying a platform title to what was read; how many changed.
 
     A few reads whatever the number of cases, then one lock per title to change. With *deadline* it stops before the
-    next one, each committed: what is left is changed by the next pass. A case another writer holds is skipped.
+    next one, each committed, and says so to *run* (#6914): what is left is changed by the next pass. A case another
+    writer holds is skipped.
     """
     now = now or datetime.now(UTC)
     rows = await db.execute(
@@ -398,6 +401,8 @@ async def retitle_open_drift_cases(
     changed = 0
     for case_id in waiting:
         if deadline is not None and time.monotonic() >= deadline:
+            if run is not None:
+                run.cut = True
             break
         locked = select(CtemCase).where(CtemCase.id == case_id, CtemCase.state.in_(OPEN_STATES))
         locked = locked.with_for_update(skip_locked=True).execution_options(populate_existing=True)

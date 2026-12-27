@@ -73,6 +73,7 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   state: "flag",
   owner: "user",
   due: "calendar",
+  sla: "calendar",
   note: "sticky-note",
   split: "copy",
   merged: "layers-2",

@@ -18,6 +18,8 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   state: "Changed the state to",
   owner: "Changed the owner",
   due: "Changed the due date",
+  // The SLA followed the severity (#6869, `ctem_case_due.SLA_KIND`).
+  sla: "Moved the SLA date",
   note: "Added a note",
   split: "Split an issue out",
   merged: "Merged cases",

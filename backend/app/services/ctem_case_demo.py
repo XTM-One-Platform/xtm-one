@@ -74,6 +74,7 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "owner_group_id",
     "owner_routed",
     "due_at",
+    "due_set_by",
     "accepted_reason",
     "accepted_until",
     "trigger_path",
