@@ -215,7 +215,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         return {
             **{**detail, "covers": summary},
             **_named(items),
-            "signals": await views.held_by(db, entry, limit=SIGNALS_SHOWN),
+            "signals": (await views.held_page(db, entry, limit=SIGNALS_SHOWN))[0],
             "change_refusal": refused,
         }
 
@@ -428,7 +428,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
                 "signals_held": read.held,
                 "signals_judged_again": read.judged_again,
                 "current_signals_covered": read.reaches,
-                "counts_are_minimums": read.more,
+                "counts_are_minimums": read.more or read.reaches_more,
                 "case_reopened": str(read.reopens) if read.reopens else None,
                 "accepts_more": read.widens,
             }

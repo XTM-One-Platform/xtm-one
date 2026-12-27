@@ -1786,6 +1786,8 @@ export function useUpdateCtemCase(id: string) {
     onSuccess: (data) => {
       qc.setQueryData(["ctem-cases", "case", id], data);
       void qc.invalidateQueries({ queryKey: ["ctem-cases", "list"] });
+      // A case accepted, corrected or reopened changes its accepted risk (#6744).
+      void qc.invalidateQueries({ queryKey: ["ctem-accepted-risks"] });
     },
   });
 }

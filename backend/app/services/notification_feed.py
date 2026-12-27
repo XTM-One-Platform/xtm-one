@@ -127,6 +127,7 @@ NOTICE_SOURCES: dict[str, NoticeSource] = {
     "embedding_default_cleared": NoticeSource("/settings/ai/models", "AI and models", phone=True),
     "work_item_decision_unreachable": NoticeSource("/tasks/work-items", "Work items", phone=True),
     "fleet_run_budget": NoticeSource("/fleets", "Fleet run budget", phone=False),
+    "ctem_accepted_risks": NoticeSource("/ctem/cases/accepted-risks", "Accepted risks", phone=False),
     "ctem_scanner_egress": NoticeSource("/ctem/cases", "CTEM validation", phone=False),
     "unpriced_models": NoticeSource("/settings/usage/pricing", "Model pricing", phone=False),
     "user_deactivation": NoticeSource("/users-and-groups", "Users", phone=False),

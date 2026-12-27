@@ -287,8 +287,8 @@ interface Props {
 }
 
 /**
- * The cards of this component, by their profile field. The accepted risks are no profile field (#6744): they are read
- * from their ledger by AcceptedRisksCard.
+ * The cards of this component, by their profile field. The accepted risks are no profile field (#6744): they have
+ * their own page, CTEM > Cases > Accepted risks.
  */
 export const EXPOSURE_SECTIONS = ["assets_exposure", "asset_groups", "prioritization_policy", "enterprise_knowledge"] as const;
 type ExposureSection = (typeof EXPOSURE_SECTIONS)[number];

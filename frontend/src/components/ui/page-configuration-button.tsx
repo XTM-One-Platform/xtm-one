@@ -11,16 +11,21 @@
 
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Icon } from "@filigran/design-system";
+import { Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { useFormatter } from "@/i18n";
 
 export function PageConfigurationButton({ to, testId, status }: { to: string; testId: string; status?: ReactNode }) {
   const { t_i18n } = useFormatter();
+  return <PageHeaderLinkButton to={to} testId={testId} icon="settings" label={t_i18n("Configuration")} status={status} />;
+}
+
+/** A sub page of a list page, opened from its header beside Configuration (the accepted risks of Cases, #6744); `label` is translated. */
+export function PageHeaderLinkButton({ to, testId, icon, label, status }: { to: string; testId: string; icon: IconName; label: string; status?: ReactNode }) {
   return (
     <Button variant="secondary" className="gap-1.5" asChild>
       <Link to={to} data-testid={testId}>
-        <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
+        <Icon name={icon} size={16} aria-hidden /> {label}
         {status}
       </Link>
     </Button>
