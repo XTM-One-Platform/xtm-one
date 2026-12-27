@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.services.work_item_notify as notify_mod
+from app.core.failures import FailureKind, failure, kind_of
 from app.services.work_item_notify import (
     MAX_ATTEMPTS,
     NotifyError,
@@ -20,6 +21,7 @@ from app.services.work_item_notify import (
     notify_payload_for,
     record_attempt,
 )
+from app.tools.base import ToolResult
 
 SPEC = {"channel": "teams_dm", "user": "someone@example.com", "integration": "Service account"}
 
@@ -419,7 +421,7 @@ class _Toolset:
                 if toolset.answers:
                     return toolset.answers.pop(0)
                 base = toolset._by_name[call.name].base_name or call.name
-                return SimpleNamespace(is_error=False, content=_ANSWERS[base])
+                return ToolResult(tool_call_id=call.id, content=_ANSWERS[base])
 
         self.composite = _Composite()
 
@@ -663,8 +665,10 @@ def test_a_channel_target_is_sent_in_that_channel(agent_send):
     }
 
 
-_DUPLICATE = SimpleNamespace(
+_DUPLICATE = ToolResult(
+    tool_call_id="c",
     is_error=True,
+    failure_kind=FailureKind.REFUSED,
     content=(
         "Error: Microsoft Teams rejected the request to create chat \u2014 bad request. "
         "Duplicate chat members is specified in the request body"
@@ -685,21 +689,40 @@ def test_a_self_recipient_without_the_chat_tool_ends_naming_the_alternative(agen
 
 
 @pytest.mark.parametrize(
-    "content, permanent",
-    [
-        ("Error: Microsoft Teams rejected the request to send chat message \u2014 bad request. x", True),
-        ("Error: Microsoft Teams resource not found while trying to send chat message.", True),
-        ("Error: chat_id is missing or invalid ('x').", True),
-        ("Error: Microsoft Teams server error (503) while trying to send chat message.", False),
-        ("Error: Microsoft Teams rate limit exceeded while trying to create chat.", False),
-    ],
+    "status, permanent",
+    [(400, True), (404, True), (422, True), (401, False), (403, False), (429, False), (500, False), (503, False)],
 )
-def test_a_refusal_no_retry_fixes_is_permanent(agent_send, content, permanent):
-    answer = SimpleNamespace(is_error=True, content=content)
+def test_a_refusal_no_retry_fixes_is_permanent(agent_send, status, permanent):
+    """Through the tool executor, as a failed request answers; the words never decide."""
+    import asyncio
+
+    from app.tools.base import CallableToolExecutor, ToolCall
+
+    async def refused() -> str:
+        return failure("Error: bad request, resource not found, server error (503)", status)
+
+    executor = CallableToolExecutor()
+    executor.register("send", refused)
+    answer = asyncio.run(executor.execute_tool(ToolCall(id="c", name="send", arguments={})))
+    assert answer.is_error and answer.failure_kind is kind_of(status)
     tool = agent_send.tool("send_microsoft_chat_message")
     with pytest.raises(NotifyError) as raised:
         agent_send.run([tool], spec=CHAT_SPEC, answers=[answer])
     assert isinstance(raised.value, notify_mod.PermanentNotifyError) is permanent
+
+
+def test_an_id_the_tool_refuses_before_any_call_is_permanent():
+    from app.integrations.providers.microsoft import _teams
+
+    for refusal in (
+        _teams._validate_teams_chat_id("", "t"),
+        _teams._validate_teams_team_id("", "t"),
+        _teams._validate_teams_channel_ids("0f1e2d3c-0000-4000-8000-000000000001", "", "t"),
+        _teams._validate_teams_message_id("", "t"),
+    ):
+        assert notify_mod.is_permanent_refusal(refusal), refusal
+    assert not notify_mod.is_permanent_refusal("Error: chat_id is missing or invalid ('x').")
+    assert not notify_mod.is_permanent_refusal("")
 
 
 def test_a_permanent_refusal_gives_up_on_the_first_attempt(tick, monkeypatch):

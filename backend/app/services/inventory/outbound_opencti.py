@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import FailureKind, kind_of
 from app.services.inventory.outbound import OutboundPlan, outbound_row_matches
 from app.services.organization.profile import OrganizationProfile
 
@@ -774,15 +775,15 @@ async def run_opencti_outbound(
 
     gql = await opencti_gql(db, str(user_id))
     if isinstance(gql, str):
-        return OutboundPlan(platform="opencti", error=f"OpenCTI: {gql}"), ids
+        return failed_plan(gql), ids
     taxonomy, err = await _taxonomy(gql)
     if err:
-        return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
+        return failed_plan(err), ids
     current: dict[str, dict[str, Any]] = {}
     if ids:
         current, err = await _read_current(gql, sorted(set(ids.values())), taxonomy)
     if err:
-        return OutboundPlan(platform="opencti", error=f"OpenCTI: {err}"[:500]), ids
+        return failed_plan(err), ids
     row = await org_context.current_version(db)
     profile = await org_context.hydrated_profile(db, row, whole=True)
     filters = getattr(sync, "filters", None) or {}
@@ -804,7 +805,7 @@ async def run_opencti_outbound(
     settings_row = await get_platform_settings(db)
     connector, err = await _register(gql, connector_id(str(settings_row.id)))
     if err:
-        plan.error = f"OpenCTI: {err}"[:500]
+        plan.error, plan.error_kind = f"OpenCTI: {err}"[:500], error_kind(err)
         return plan, ids
     return plan, await _apply(gql, plan, ids, connector=connector, current=current)
 
@@ -1173,20 +1174,28 @@ def bundles(
 ERROR_KINDS = ("timeout", "overload", "auth", "connection", "other")
 
 
+_CARD_KINDS: dict[FailureKind, str] = {
+    FailureKind.TIMEOUT: "timeout",
+    FailureKind.THROTTLED: "overload",
+    FailureKind.UNAVAILABLE: "overload",
+    FailureKind.SERVER_ERROR: "overload",
+    FailureKind.NO_CREDENTIAL: "auth",
+    FailureKind.CREDENTIAL_REFUSED: "auth",
+    FailureKind.UNREACHABLE: "connection",
+}
+
+
 def error_kind(error: str) -> str:
-    """The kind of an OpenCTI error string, as :data:`ERROR_KINDS` names them (#5270)."""
-    text = (error or "").lower()
-    if not text:
+    """The kind of an OpenCTI failure, as :data:`ERROR_KINDS` names them (#5270): what it carries, never its words."""
+    if not error:
         return ""
-    if "timed out" in text or "timeout" in text:
-        return "timeout"
-    if any(s in text for s in ("server error (5", "temporarily unavailable", "overloaded", "too many requests")):
-        return "overload"
-    if any(s in text for s in ("authentication failed", "auth_required", "must be logged in", "no opencti token")):
-        return "auth"
-    if any(s in text for s in ("could not connect", "unreachable", "name or service not known", "connection refused")):
-        return "connection"
-    return "other"
+    kind = kind_of(error)
+    return _CARD_KINDS.get(kind, "other") if kind is not None else "other"
+
+
+def failed_plan(error: str) -> OutboundPlan:
+    """The plan of a run stopped by *error* before it wrote anything."""
+    return OutboundPlan(platform="opencti", error=f"OpenCTI: {error}"[:500], error_kind=error_kind(error))
 
 
 def _retryable(error: str) -> bool:
@@ -1245,6 +1254,7 @@ async def _apply(
     accepted: set[str] = set()
     failed: set[str] = set()
     errors: list[dict[str, str]] = []
+    kinds: list[str] = []
     for bundle in sent:
         body = json.dumps(bundle)
         plan.push_bytes += len(body.encode())
@@ -1252,6 +1262,7 @@ async def _apply(
         objects = {str(o["id"]) for o in bundle["objects"]}
         if err:
             failed |= objects
+            kinds.append(error_kind(err))
             message = NOT_SUPPORTED if _unsupported(err) else err
             errors.append({"bundle": bundle["id"], "error": message[:500], "at": datetime.now(UTC).isoformat()})
         else:
@@ -1265,7 +1276,6 @@ async def _apply(
     plan.bundle_errors = errors[:BUNDLE_ERRORS_KEPT]
     plan.findings_delete_failed = len([k for k, _o in plan.findings_delete if k in ids])
     if errors:
-        kinds = [error_kind(e["error"]) for e in errors]
         plan.error_kind = max(set(kinds), key=kinds.count)
         first = errors[0]
         message = f"OpenCTI: {len(errors)} of {len(sent)} bundles failed. {first['bundle']}: {first['error']}"

@@ -25,12 +25,18 @@ class FailureKind(StrEnum):
 
     #: No integration to read with, or one that holds no token: a person has to act.
     NO_CREDENTIAL = "no_credential"
+    #: The service did not accept the credential sent.
+    CREDENTIAL_REFUSED = "credential_refused"
+    #: The request itself is wrong (malformed, or its target does not exist): sent again as is, it is refused again.
+    REFUSED = "refused"
     #: The service asked for fewer calls.
     THROTTLED = "throttled"
     #: The service did not answer in time.
     TIMEOUT = "timeout"
     #: The service, or the proxy in front of it, says it is down for now.
     UNAVAILABLE = "unavailable"
+    #: The service failed on the request: it may answer the next one, or fail on it each time.
+    SERVER_ERROR = "server_error"
     #: No answer: the connection was never made, or dropped.
     UNREACHABLE = "unreachable"
     #: The platform's own database or Redis: a statement stopped by a timeout or a lock, a cut connection.
@@ -38,10 +44,22 @@ class FailureKind(StrEnum):
 
 
 #: The kinds that pass by themselves: the same call may well succeed later.
-PASSING = frozenset(FailureKind) - {FailureKind.NO_CREDENTIAL}
+PASSING = frozenset(
+    {
+        FailureKind.THROTTLED,
+        FailureKind.TIMEOUT,
+        FailureKind.UNAVAILABLE,
+        FailureKind.UNREACHABLE,
+        FailureKind.STORE,
+    }
+)
 
 _STATUS_KINDS: dict[int, FailureKind] = {
+    400: FailureKind.REFUSED,
+    401: FailureKind.CREDENTIAL_REFUSED,
+    404: FailureKind.REFUSED,
     408: FailureKind.TIMEOUT,
+    422: FailureKind.REFUSED,
     429: FailureKind.THROTTLED,
     502: FailureKind.UNAVAILABLE,
     503: FailureKind.UNAVAILABLE,
@@ -66,7 +84,7 @@ def kind_of(cause: object) -> FailureKind | None:
     if isinstance(cause, FailureText):
         return cause.kind
     if isinstance(cause, int):
-        return _STATUS_KINDS.get(cause)
+        return _STATUS_KINDS.get(cause, FailureKind.SERVER_ERROR if 500 <= cause <= 599 else None)
     if isinstance(cause, BaseException):
         carried = next((arg for arg in cause.args if isinstance(arg, FailureText)), None)
         return carried.kind if carried is not None else _exception_kind(cause)

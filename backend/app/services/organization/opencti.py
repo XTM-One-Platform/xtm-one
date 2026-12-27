@@ -382,6 +382,7 @@ async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
     from sqlalchemy import select
 
     from app.api.v1.helpers import integration_visible_filter
+    from app.core.failures import FailureKind, failure
     from app.integrations.providers.opencti._common import _client, _graphql
     from app.models.integration import Integration
     from app.services.integration_tools import _get_token, run_as_headers
@@ -412,7 +413,7 @@ async def opencti_gql(db: AsyncSession, user_id: str) -> Gql | str:
         return refusal
     token = await _get_token(db, str(integration.id), "opencti", user_id=user_id, integ=integration)
     if not token or "||" not in token:
-        return "no OpenCTI token could be minted for this administrator"
+        return failure("no OpenCTI token could be minted for this administrator", FailureKind.NO_CREDENTIAL)
     base_url, _, api_token = token.partition("||")
     base_url = base_url.strip().rstrip("/")
     # One headers object for the whole run, re-minted before the JWT expires and once on an

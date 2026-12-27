@@ -62,6 +62,7 @@ from typing import Any
 from sqlalchemy import func, select
 
 from app.core.config import settings
+from app.core.failures import FailureKind, failure, kind_of
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.work_item import WorkItem
 
@@ -115,9 +116,6 @@ _SENT: dict[str, str] = {
 _GOOGLE_CHAT_TOOL = "send_google_chat_message"
 #: Graph's answer to a 1:1 chat whose recipient is the sending account itself.
 _SELF_RECIPIENT = "duplicate chat members"
-#: Refusals a retry cannot fix: the integration layer's wording of an HTTP
-#: 400, 404 or 422, and a target id the tool refuses before any call.
-_PERMANENT = ("bad request", "resource not found", "validation error", "is missing or invalid")
 
 
 class NotifyError(ValueError):
@@ -128,10 +126,13 @@ class PermanentNotifyError(NotifyError):
     """A send refused for a reason no retry fixes: the delivery ends at once."""
 
 
-def is_permanent_refusal(text: str) -> bool:
-    """Whether a tool's error is one no retry can fix (HTTP 400, 404, 422, a bad id)."""
-    low = (text or "").lower()
-    return any(marker in low for marker in _PERMANENT)
+def is_permanent_refusal(answer: str) -> bool:
+    """Whether a tool's *answer*, as a :data:`GraphCall` gives it, is a refusal no retry can fix.
+
+    An HTTP 400, 404 or 422, or a target id the tool refuses before any call: read from the kind the
+    answer carries, never from its words.
+    """
+    return kind_of(answer) is FailureKind.REFUSED
 
 
 def _is_teams_id(value: str) -> bool:
@@ -553,7 +554,8 @@ def _failure(content: str) -> NotifyError:
     return PermanentNotifyError(message) if is_permanent_refusal(content) else NotifyError(message)
 
 
-#: ``(tool, arguments) -> (sent, answer)``: one Microsoft tool call of an agent.
+#: ``(tool, arguments) -> (sent, answer)``: one Microsoft tool call of an agent; the answer of a failed one
+#: carries what stopped it (``core/failures.py``).
 GraphCall = Callable[[str, dict[str, Any]], Awaitable[tuple[bool, str]]]
 
 
@@ -617,7 +619,7 @@ async def agent_graph_caller(item: Any, integration_ref: str, provider: str = "m
             content = result.content if isinstance(result.content, str) else str(result.content or "")
             # A tool may report a failed message inside a successful answer;
             # only its own success sentence counts as sent.
-            return (not result.is_error and _SENT.get(tool, "\0") in content), content
+            return (not result.is_error and _SENT.get(tool, "\0") in content), failure(content, result.failure_kind)
 
         yield _call
 
