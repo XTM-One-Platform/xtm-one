@@ -165,7 +165,7 @@ async def test_the_legacy_default_keeps_the_case_correlation_so_migration_opens_
     db, case = FakeSession(), _case()
     legacy = FakeAdapter("SEC")
     # A ticket opened before a team behaviour existed, found by the case's own correlation.
-    await legacy.create(tk.draft_of(case, _profile().default_behavior.sync))  # type: ignore[union-attr]
+    await legacy.create(tk.draft_of(case, _profile().default_behavior.sync, provider="jira"))  # type: ignore[union-attr]
     wired["adapters"]["default"] = legacy
     out = await tk.sync_case_routed(db, case, _profile(), create=True, by_person=True, now=NOW)  # type: ignore[arg-type]
     assert not out.created and len(legacy.drafts) == 1
@@ -247,7 +247,7 @@ def test_routing_applies_only_once_a_team_behaviour_exists() -> None:
 
 def test_targeted_draft_lists_the_routed_assets_and_its_own_correlation() -> None:
     case = _case()
-    draft = tk.draft_of(case, _profile().default_behavior.sync)  # type: ignore[union-attr]
+    draft = tk.draft_of(case, _profile().default_behavior.sync, provider="jira")  # type: ignore[union-attr]
     lines, _ = tt.assets_block([tt.AssetFacts("a", owner_label="Ops"), tt.AssetFacts("b")])
     out = tk.targeted_draft(case, draft, target="infra", asset_lines=lines)
     assert out.correlation == f"{tk.correlation_of(case)}-infra"

@@ -84,21 +84,23 @@ def builtin_group_functions(group_id: str) -> tuple[str, ...]:
 
 
 def builtin_group_known_functions(group_id: str) -> tuple[str, ...]:
-    """Every function name group *group_id* has in the product, whatever this deployment's mode (#6120).
+    """Every function name group *group_id* has in the product, whatever this deployment or turn builds (#6120).
 
-    :func:`builtin_group_functions` lists what this deployment builds; a mode
-    switch hides some functions (the inventory reads build nothing in Copilot
-    mode). Such a name is known, never a typo: it is accepted in an allow list
-    and simply grants nothing while the mode hides it.
+    :func:`builtin_group_functions` lists what the catalog builds; some
+    functions exist only in some conditions: the inventory reads build nothing
+    in Copilot mode, the workspace tools of the code interpreter need a turn or
+    a run with a workspace (#6784). The group declares them
+    (``BuiltinToolGroup.conditional_functions``). Such a name is known, never a
+    typo: it is accepted in an allow list and grants nothing while the function
+    is not built.
     """
-    names = list(builtin_group_functions(group_id))
+    from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
+
+    names = builtin_group_functions(group_id)
     if not names:
         return ()
-    from app.services.builtin_tools.inventory_tile import INVENTORY_GROUP, inventory_tool_names
-
-    if group_id == INVENTORY_GROUP:
-        names += [name for name in inventory_tool_names() if name not in names]
-    return tuple(names)
+    conditional = next((group.conditional_functions for group in BUILTIN_TOOL_GROUPS if group.id == group_id), None)
+    return tuple(dict.fromkeys((*names, *conditional()))) if conditional is not None else names
 
 
 def builtin_functions_outside_allowlist(value: Any) -> dict[str, list[str]]:

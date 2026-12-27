@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from app.core import database
+from app.integrations.providers.jira import ticketing as jira_tk
 from app.services import (
     ctem_attack_surface,
     ctem_case_loop,
@@ -168,7 +169,7 @@ async def test_the_reraise_is_refused_in_a_purge_and_for_a_member(
 # ── The ticket priority map ─────────────────────────────────────────────────
 
 
-class _Jira(ctem_ticketing.JiraAdapter):
+class _Jira(jira_tk.JiraAdapter):
     def __init__(self, allowed: list[str] | None) -> None:
         self.project = "SEC"
         self._allowed = allowed
@@ -236,7 +237,7 @@ async def test_the_priority_read_names_the_map_the_defaults_and_the_project_prio
     saved = _priority_world(monkeypatch, STORED, _Jira(["Blocker", "Major", "Minor"]))
     answer = json.loads(await _handler(admin, TICKET_PRIORITIES_TOOL)())
     assert answer["allowed"] == ["Blocker", "Major", "Minor"]
-    assert answer["defaults"] == ctem_ticketing.DEFAULT_JIRA_PRIORITY
+    assert answer["defaults"] == jira_tk.DEFAULT_PRIORITY
     assert answer["record_type"] == "Bug" and answer["provider"] == "jira"
     assert saved == []
 
@@ -356,7 +357,7 @@ async def test_each_search_read_names_the_provider_total_and_what_stopped_it(
 
 
 def test_a_jira_issue_read_carries_its_priority() -> None:
-    adapter = ctem_ticketing.JiraAdapter("https://jira.example", {}, "SEC")
+    adapter = jira_tk.JiraAdapter("https://jira.example", {}, "SEC")
     remote = adapter._remote({"key": "SEC-1", "fields": {"status": {"name": "To Do"}, "priority": {"name": "Highest"}}})
     assert remote.priority == "Highest"
     assert adapter._remote({"key": "SEC-2", "fields": {"status": {"name": "To Do"}}}).priority == ""

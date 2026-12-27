@@ -17,7 +17,7 @@ from app.services import ctem_case_loop as loop
 from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_case_versions as versions
 from app.services import ctem_cve_software as cve_software
-from app.services import ctem_fixed_version as fixed_versions
+from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_settled_devices import _at_or_above_fix
 
 NOW = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
@@ -138,14 +138,14 @@ def _row(result: dict[str, Any]) -> dict[str, Any]:
         ("22H2", None),
         ("10.0.4", None),
         ("6.0.36", None),
-        ("110.0.26300.1", None),
-        ("3.10.0.26300", None),
-        ("10.0.263001.1", None),
+        # #6750: a build is a number from 1000 on, of any product; no shape of one product is known.
+        ("110.0.26300.1", (110, 0, 26300)),
+        ("26.7.2", None),
         (None, None),
     ],
 )
-def test_a_windows_build_is_read_by_its_shape(value: str | None, line: tuple[int, ...] | None) -> None:
-    assert fixed_versions.windows_build_line(value) == line
+def test_a_build_is_read_from_the_numbers(value: str | None, line: tuple[int, ...] | None) -> None:
+    assert verdicts.build_line(value) == line
 
 
 def test_one_fix_never_applies_to_another_build_line() -> None:
@@ -188,9 +188,11 @@ def test_servers_and_windows_10_follow_the_same_rule(product: str, fix: str, bel
 
 
 def test_other_products_keep_their_rule() -> None:
-    assert fixed_versions.release_lines(["22.23.4", "24.22.1"]) == {"22.23.4": (0, 22), "24.22.1": (0, 24)}
-    assert fixed_versions.release_lines(["3.0.15", "3.1.7"]) == {"3.0.15": (0, 3, 0), "3.1.7": (0, 3, 1)}
-    assert fixed_versions.fix_for_line("9.9", ["1.2"]) == "1.2"
+    assert verdicts.release_lines(["22.23.4", "24.22.1"]) == {"22.23.4": (22,), "24.22.1": (24,)}
+    assert verdicts.release_lines(["3.0.15", "3.1.7"]) == {"3.0.15": (3, 0), "3.1.7": (3, 1)}
+    # #6750: one fix says nothing of a version on another first number above it.
+    assert verdicts.fix_for_line("9.9", ["1.2"]) is None
+    assert verdicts.fix_for_line("1.1", ["1.2"]) == "1.2"
 
 
 def test_a_version_stated_beside_the_fix_of_another_line_proves_nothing() -> None:

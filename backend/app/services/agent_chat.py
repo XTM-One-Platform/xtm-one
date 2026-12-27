@@ -598,6 +598,7 @@ def strip_file_content_from_history(
                 thinking=msg.thinking,
                 _provider_extra=msg._provider_extra,
                 tool_reveal=msg.tool_reveal,
+                attachment_sentence=msg.attachment_sentence,
             )
         )
     return cleaned

@@ -1485,14 +1485,12 @@ MAX_FIX_LINES = 32
 
 
 def _run_first[T](entries: list[T], fixes: Callable[[T], Iterable[str]], running: set[Any], most: int) -> list[T]:
-    """At most *most* of *entries*, those with a fix on a Windows line of *running* first, their order kept (#6721)."""
-    from app.services.ctem_fixed_version import windows_build_line
+    """At most *most* of *entries*, those with a fix on a build line of *running* first, their order kept (#6721)."""
+    from app.services.ctem_version_verdict import build_line
 
     if len(entries) <= most:
         return entries
-    order = sorted(
-        range(len(entries)), key=lambda i: not any(windows_build_line(f) in running for f in fixes(entries[i]))
-    )
+    order = sorted(range(len(entries)), key=lambda i: not any(build_line(f) in running for f in fixes(entries[i])))
     return [entries[i] for i in sorted(order[:most])]
 
 
@@ -1502,7 +1500,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     Each entry is ``{product, fixed_version, running_versions}``: the version that fixes the
     CVE on that product and the versions the organization runs. A product fixed on several
     release lines (Node.js ``22.23.4``, ``24.22.1``, ``26.12.1``) keeps one entry per line
-    (#3954, :func:`ctem_fixed_version.release_lines`); two entries on one line keep the higher
+    (#3954, :func:`ctem_version_verdict.release_lines`); two entries on one line keep the higher
     fixed version and every running version. An entry without a product or a fixed version is
     dropped; nothing is read from free text.
 
@@ -1512,12 +1510,10 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     """
     from app.services.ctem_fixed_version import (
         compare_versions,
-        macos_release_line,
         names_macos_alone,
         parse_version,
-        release_lines,
-        windows_build_line,
     )
+    from app.services.ctem_version_verdict import build_line, release_lines, system_line
 
     raw = evidence.get("fixes") if isinstance(evidence, dict) else None
     if isinstance(raw, dict):
@@ -1554,7 +1550,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
     running_lines = {
         line
         for v in (*runs, *(v for entries in by_product.values() for e in entries for v in e["running_versions"]))
-        if (line := windows_build_line(v)) is not None
+        if (line := build_line(v)) is not None
     }
     kept_products = _run_first(
         list(by_product.items()), lambda item: (e["fixed_version"] for e in item[1]), running_lines, MAX_FIXED_PLATFORMS
@@ -1569,14 +1565,14 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
         versions = [e["fixed_version"] for e in entries]
         lines = release_lines(versions)
         if product_key == "macos":
-            # #6694: a macOS release line is its major number, as every comparison reads it (``macos_line_fix``).
-            lines.update({v: line for v in versions if (line := macos_release_line(v)) is not None})
-        per_line: dict[tuple[Any, ...], dict[str, Any]] = {}
+            # #6694: the release line of an operating system is its first number.
+            lines.update({v: line for v in versions if (line := system_line(v)) is not None})
+        per_line: dict[Any, dict[str, Any]] = {}
         for entry in entries:
-            line = lines[entry["fixed_version"]]
-            kept = per_line.get(line)
+            fix_line = lines[entry["fixed_version"]]
+            kept = per_line.get(fix_line)
             if kept is None:
-                per_line[line] = dict(entry)
+                per_line[fix_line] = dict(entry)
                 continue
             if (compare_versions(entry["fixed_version"], kept["fixed_version"]) or 0) > 0:
                 kept["fixed_version"] = entry["fixed_version"]
@@ -8644,7 +8640,8 @@ def refused_fixes(case: Any, mappings: list[dict[str, str]]) -> list[dict[str, s
 
     ``[{product, fixed_version, reason}]``: never a fix dropped without a word. A fix the case holds is not listed.
     """
-    from app.services.ctem_fixed_version import fix_for_line, product_fixes, same_version
+    from app.services.ctem_fixed_version import product_fixes, same_version
+    from app.services.ctem_version_verdict import fix_for_line
 
     held = product_fixes(getattr(case, "fixed_versions", None))
     out: list[dict[str, str]] = []

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import ticketing as gh_tk
 from app.services import ctem_ticket_behaviors as tb
 from app.services import ctem_ticketing_targets as tt
 from app.services.ctem_ticket_behaviors import TicketBehaviorFields
@@ -82,7 +83,7 @@ def test_each_behaviour_carries_its_own_sync_settings() -> None:
 def test_github_issue_status_mapping(
     issue: dict[str, Any], status_map: dict[str, str], expected: tuple[str, str]
 ) -> None:
-    assert tt.github_status(issue, status_map) == expected
+    assert gh_tk.github_status(issue, status_map) == expected
 
 
 class _Resp:
@@ -149,7 +150,7 @@ async def test_github_issues_adapter_creates_finds_closes_and_reopens(monkeypatc
 
     fake = _FakeGitHub()
     monkeypatch.setattr(gh, "safe_request", fake.request)
-    adapter = tt.GitHubIssuesAdapter("token", "acme/app", client_factory=_Ctx)
+    adapter = gh_tk.GitHubIssuesAdapter("token", "acme/app", client_factory=_Ctx)
     assert (await adapter.check_target()).ok is True
     draft = tk.TicketDraft(title="[P1] Patch x", description="d", correlation="xtm-ctem-abc-apps", labels=("xtm-ctem",))
     assert await adapter.find(draft.correlation) is None
@@ -174,10 +175,10 @@ async def test_github_issues_adapter_types_a_missing_repository(monkeypatch: pyt
 
     fake = _FakeGitHub()
     monkeypatch.setattr(gh, "safe_request", fake.request)
-    adapter = tt.GitHubIssuesAdapter("token", "acme/gone", client_factory=_Ctx)
+    adapter = gh_tk.GitHubIssuesAdapter("token", "acme/gone", client_factory=_Ctx)
     check = await adapter.check_target()
     assert check.ok is False and check.fix_code == "fix_ticketing_project"
-    bad = tt.GitHubIssuesAdapter("token", "not a repo", client_factory=_Ctx)
+    bad = gh_tk.GitHubIssuesAdapter("token", "not a repo", client_factory=_Ctx)
     assert (await bad.check_target()).ok is False
 
 
@@ -202,9 +203,9 @@ async def test_adapter_for_a_github_target_files_in_its_repository_or_the_findin
     finding = TicketBehaviorFields(integration=integration, repository_mode="finding")
     db: Any = _GitHubIntegrationSession()
     made = await tk.adapter_for(db, target=fixed)
-    assert isinstance(made, tt.GitHubIssuesAdapter) and made.repository == "acme/app"
+    assert isinstance(made, gh_tk.GitHubIssuesAdapter) and made.repository == "acme/app"
     on_finding = await tk.adapter_for(db, target=finding, repository="acme/api")
-    assert isinstance(on_finding, tt.GitHubIssuesAdapter) and on_finding.repository == "acme/api"
+    assert isinstance(on_finding, gh_tk.GitHubIssuesAdapter) and on_finding.repository == "acme/api"
     assert "names no repository" in str(await tk.adapter_for(db, target=finding))
 
 
@@ -219,7 +220,7 @@ async def test_the_save_refuses_a_behaviour_whose_repository_is_missing(monkeypa
 
     monkeypatch.setattr(integration_tools, "_get_token", _token)
     monkeypatch.setattr(gh, "safe_request", _FakeGitHub().request)
-    monkeypatch.setattr(tt.GitHubIssuesAdapter, "_client", lambda self: _Ctx())
+    monkeypatch.setattr(gh_tk.GitHubIssuesAdapter, "_client", lambda self: _Ctx())
     integration = "22222222-2222-2222-2222-222222222222"
     good = TicketBehaviorFields(integration=integration, repository="acme/app")
     gone = TicketBehaviorFields(integration=integration, repository="acme/gone")
@@ -231,5 +232,5 @@ async def test_the_save_refuses_a_behaviour_whose_repository_is_missing(monkeypa
 
 
 def test_github_issue_keys_parse() -> None:
-    assert tt.parse_key("acme/app#12") == ("acme/app", 12)
-    assert tt.parse_key("ITS-1") == ("", 0)
+    assert gh_tk.parse_key("acme/app#12") == ("acme/app", 12)
+    assert gh_tk.parse_key("ITS-1") == ("", 0)

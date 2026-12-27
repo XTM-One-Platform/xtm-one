@@ -1765,21 +1765,20 @@ def build_generate_file_tool(
                 is_error=True,
             )
         notes_line = _notes_line(ref)
-        # ONE sentence claims the attachment and asks for the notes: the
-        # loop's claim strip (``_strip_attachment_claims``) removes a whole
-        # sentence, so when the pixels are dropped "look at it now" goes with
-        # "is attached" instead of surviving next to a note that says the
-        # pixels are not re-sent - the two-statements shape.
+        # ONE sentence claims the attachment and asks for the notes: the loop
+        # cuts the declared sentence when the pixels are dropped, so "look at it
+        # now" goes with "is attached" instead of surviving next to a note that
+        # says the pixels are not re-sent - the two-statements shape.
         if notes_line:
-            body = ") - the image is attached to this result." + notes_line
+            attached = header + ") - the image is attached to this result."
         else:
-            body = (
+            attached = header + (
                 ") - the image is attached to this result; look at it now and save 1-3 lines "
                 "of what it shows with annotate_file(file_id=..., notes=...), because the "
                 "pixels are pruned from your context after a few steps and are not re-sent "
                 "this turn, so your notes are what you will work from."
             )
-        return ToolResult(tool_call_id="", content=header + body, files=[ref])
+        return ToolResult(tool_call_id="", content=f"{attached}{notes_line}", files=[ref], attachment_sentence=attached)
 
     async def _read_file_content(
         file_id: str,
