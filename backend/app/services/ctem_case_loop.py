@@ -2302,9 +2302,9 @@ async def open_from_signal(
         if case is not None and fix.key not in (case.keys or []):
             case.keys = [*(case.keys or []), fix.key]
     if case is None:
-        # #6400: a blind spot or control decay whose primary asset or asset group an open restore_control or
-        # restore_coverage case already works joins that case (no case opens, no Loop run). A key match came
-        # first (a per-cause roll-up already open included); a new cause roll-up opens only past this join.
+        # #6400: a blind spot or control decay keyed on its device alone, whose primary asset or asset group an open
+        # restore_control or restore_coverage case already works, joins that case (no case opens, no Loop run). A key
+        # match came first; a signal whose key names its cause, control or fix goes to that fix's case (#6828).
         from app.services.ctem_scoped_join import scoped_case, scoped_path
 
         if scoped_path(signal):
@@ -7774,8 +7774,8 @@ async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues:
 def control_read_measures(signal: Any, case: Any, key: str) -> bool:
     """Whether a read of the control *key* says anything about *signal*, a member of *case* (#6544, pure).
 
-    The scoped join (#6400) puts coverage gaps and signals of other controls on a control case: the read
-    never measured those. It speaks for a ``control_decay`` signal whose evidence names its control
+    The scoped join (#6400) puts coverage gaps, and before #6828 signals of other controls, on a control case: the
+    read never measured those. It speaks for a ``control_decay`` signal whose evidence names its control
     (:func:`control_fix_of`), and for one naming no control that the case was keyed on before it was
     re-keyed on its control (its per-device key is kept in the case's keys).
     """
