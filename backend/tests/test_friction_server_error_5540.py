@@ -14,11 +14,16 @@ import pytest
 
 from app.agents.builtin_agents import (
     BUILTIN_AGENTS,
+    BUILTIN_ASSIGNMENTS,
     CTEM_FRICTION_CLASSIFICATION_RULE,
+    CTEM_GAPS_REGISTER_RULE,
+    CTEM_LOOP_FRICTIONS,
     CTEM_LOOP_GAPS_KEY,
     CTEM_SEED_GUARDRAILS,
 )
+from app.agents.seed import SEED_DATA_DIR
 from app.services import frictions
+from app.services.shared_state import apply_list_ops
 from tests.test_frictions import AGENT, RUN, USER, published, store  # noqa: F401 - fixtures
 
 SERVER_500 = (
@@ -109,3 +114,55 @@ def test_the_rule_names_harness_the_gaps_key_and_the_exceptions() -> None:
     assert "HTTP 5xx" in rule and "harness" in rule and CTEM_LOOP_GAPS_KEY in rule
     assert "never platform_acceptable" in rule
     assert "rollout or restart resume" in rule and "not-found" in rule
+
+
+def test_the_register_rule_names_one_identity_and_never_appends_a_listed_gap() -> None:
+    """#6837: runs picked id, slug or key and listed the same gap twice, its count split."""
+    rule = CTEM_GAPS_REGISTER_RULE
+    assert CTEM_LOOP_GAPS_KEY in rule, "the rule names its register: another desk's list has its own identity"
+    assert "identifies a gap by `id`" in rule
+    assert "fields id, slug, tool, what" in rule, "an entry written under another field is seen by the first read"
+    assert "only updated, never appended again" in rule
+    assert "update_json matched on `id`" in rule and "count +1" in rule
+    assert "append_json with unique_by_json on `id`" in rule
+    assert "sets its `id`" in rule, "an entry with no id gets one in the same update"
+
+
+def test_the_guardrails_the_sweep_and_the_persona_share_one_register_rule() -> None:
+    assert CTEM_GAPS_REGISTER_RULE in CTEM_FRICTION_CLASSIFICATION_RULE
+    sweep = next(a for a in BUILTIN_ASSIGNMENTS if a["name"] == CTEM_LOOP_FRICTIONS)["prompt"]
+    assert CTEM_GAPS_REGISTER_RULE in sweep
+    # Two faults of one tool are two gaps: never matched on the tool alone.
+    assert "compare the tool and what went wrong" in sweep
+    assert "for the same tool" not in sweep and "where_json on the tool" not in sweep
+    persona = (SEED_DATA_DIR / "agent_persona" / "ctem-threat-response-orchestrator.md").read_text(encoding="utf-8")
+    line = next(row for row in persona.splitlines() if CTEM_LOOP_GAPS_KEY in row)
+    assert "as the friction rule of your guardrails says" in line
+
+
+def test_a_gap_listed_under_slug_gets_its_id_and_its_count_in_one_write() -> None:
+    """The repair the rule asks for: one update, no second item, the history kept."""
+    listed = {"slug": "expectation-500", "tool": "manage_openaev_expectation", "count": 5, "first_seen": "2026-12-20"}
+    other = {"id": "other", "tool": "manage_openaev_expectation", "count": 1}
+    out, changes = apply_list_ops(
+        {"gaps": [listed, other]},
+        update={
+            "gaps": {
+                "match": {"slug": "expectation-500"},
+                "set": {"id": "expectation-500", "last_seen": "2026-12-27"},
+                "unset": ["slug"],
+                "increment": {"count": 1},
+            }
+        },
+    )
+    assert changes["gaps"]["updated"] == 1
+    assert out["gaps"] == [
+        {
+            "id": "expectation-500",
+            "tool": "manage_openaev_expectation",
+            "count": 6,
+            "first_seen": "2026-12-20",
+            "last_seen": "2026-12-27",
+        },
+        other,
+    ]
