@@ -111,6 +111,18 @@ class ProviderNotUsableError(ValueError):
     """
 
 
+class NoProviderToCallError(ValueError):
+    """No provider at all could be called: none is configured, or none this caller may use.
+
+    No model was reached, so the action it was metered for is given back free
+    (``router.is_provider_unavailable_error``).
+    """
+
+
+class NoUsableProviderError(ProviderNotUsableError, NoProviderToCallError):
+    """Providers are configured, and the caller may use none of them."""
+
+
 def canonical_id(value: object) -> str | None:
     """*value* as a canonical UUID string, or ``None`` when it is not one."""
     if value is None:
@@ -414,6 +426,11 @@ class ProviderRouting:
     def no_usable_message(self) -> str:
         """Why this caller has no provider at all."""
         return ai_disabled_message() if self.audience.ai_disabled else NO_USABLE_PROVIDER_MESSAGE
+
+    def no_usable_error(self) -> ProviderNotUsableError:
+        """The refusal of a caller who has no provider at all; AI switched off for them is a decision, not an outage."""
+        refusal = ProviderNotUsableError if self.audience.ai_disabled else NoUsableProviderError
+        return refusal(self.no_usable_message())
 
     def reserved_model_message(self, model: str) -> str:
         """Why *model*, which :meth:`is_reserved`, is refused to this caller."""

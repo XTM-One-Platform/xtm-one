@@ -25,7 +25,7 @@ The full rules for each sub-area live in the corresponding `dev-docs/reference/b
 - After changing a request shape (`thinking`, `output_config`, a replayed block, a new parameter), run the live smoke suite `backend/tests/live/` (`LIVE_LLM_SMOKE=1`): mocks never prove the API accepts it.
 - SVG is rasterized only through `services/svg_raster.py`; an `async def` awaits the async image functions, never the sync ones.
 - Every builder resolves attachments through `resolve_payload_files()` (one budget per request); the current user turn's files are never stubbed.
-- A model decline raises `ModelDeclinedError`, never an answer (an OpenAI-format `content_filter` finish too, only via `declined_by_filter`); failover targets must be chat-capable (`is_chat_capable_model()`); a size error is a 413 `request_too_large` or a `REQUEST_TOO_LARGE_KEYWORDS` match (`is_request_too_large_error()`) and stops failover, except a provider's own body cap (`body_cap_error_code`: the AI Gateway's).
+- A model decline raises `ModelDeclinedError`, never an answer (an OpenAI-format `content_filter` finish too, only via `declined_by_filter`); failover targets must be chat-capable (`is_chat_capable_model()`); a size error is a 413, the code `request_too_large`, or a 400 in a provider's declared `size_refusal_wordings` (`is_request_too_large_error()`) and stops failover, except a provider's own body cap (`body_cap_error_code`: the AI Gateway's).
 - Every chat resolution goes through `provider_routing()`; a vendor key comes from `usable_provider_configs()`, never a bare `select(LLMProviderConfig)` or a hand filter on `access_restricted`.
 - Services resolve a model through the router (`resolve_provider_for_model()`), never by their own matching.
 - A provider that serves no chat declares `only_capability` (`"embedding"`, `"speech"`, `"video"`); `CHATLESS_PROVIDERS` / `EMBEDDING_ONLY_PROVIDERS` derive from it, never list one by name. Speech, video and music resolve through `get_speech_provider()` / `get_video_provider()` / `get_music_provider()`.
@@ -37,7 +37,7 @@ The full rules for each sub-area live in the corresponding `dev-docs/reference/b
 ## Adding a new LLM provider
 
 1. `{name}_provider.py` implementing `BaseLLMProvider`; an OpenAI-compatible API subclasses `OpenAICompatibleProvider`.
-2. Register it in `PROVIDER_MAP` (`router.py`; `api/v1/settings.py` copies it); its model names and defaults are class attributes (`model_id_prefixes`, `default_embedding_model`, `default_image_model`); a decision endpoint sets `decisions_api`.
+2. Register it in `PROVIDER_MAP` (`router.py`; `api/v1/settings.py` copies it); its model names and defaults are class attributes (`model_id_prefixes`, `default_embedding_model`, `default_image_model`), as is what its errors say its own way (`transport_errors`, `outage_error_codes`, `size_refusal_wordings`); a decision endpoint sets `decisions_api`.
 3. Frontend: `PROVIDER_DISPLAY_NAMES` (+ `SINGLE_CAPABILITY_PROVIDERS` for a chatless one, `frontend/src/lib/constants.ts`), `allowedProvidersByMode` (`Settings.tsx`).
 4. `cd backend && uv add <sdk>==<version>`, then run the live smoke suite.
 

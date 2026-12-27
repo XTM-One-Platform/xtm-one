@@ -313,6 +313,8 @@ class GeminiProvider(BaseLLMProvider):
     # the FailoverLLMProvider can resolve per-model max_output_tokens
     # overrides for fallback calls that arrive with model=None.
     default_model = "gemini-3.8-flash"
+    # A 400 INVALID_ARGUMENT: "Request payload size exceeds the limit: NNN bytes."
+    size_refusal_wordings = ("payload size exceeds the limit",)
     context_window = 1_000_000
     max_output_tokens = 65_536
     # Gemini has no documented hard tool-count limit and supports large

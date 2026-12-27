@@ -45,6 +45,14 @@ def _field(obj: object, name: str) -> Any:
     return getattr(obj, name, None)
 
 
+class ResponsesStreamError(RuntimeError):
+    """The API ended a stream on a failure; ``code`` is its machine code (``server_error``, ``rate_limit_exceeded``)."""
+
+    def __init__(self, model: str, code: object, message: object) -> None:
+        super().__init__(f"Responses API stream failed for {model}: {code or ''} {message or ''}".strip())
+        self.code = code if isinstance(code, str) else None
+
+
 def responses_effort(effort: str | None, model: str | None) -> str | None:
     """The ``reasoning.effort`` a Responses API call of *model* sends for *effort*.
 
@@ -344,10 +352,7 @@ async def responses_chat(
                 final = _field(event, "response")
             elif kind in ("response.failed", "error"):
                 error = _field(_field(event, "response"), "error") or event
-                raise RuntimeError(
-                    f"Responses API stream failed for {model}: "
-                    f"{_field(error, 'code') or ''} {_field(error, 'message') or ''}".strip()
-                )
+                raise ResponsesStreamError(model, _field(error, "code"), _field(error, "message"))
         if final is None:
             return ChatResponse(content="".join(text), model=model)
         answer = parse_responses_output(final, model)

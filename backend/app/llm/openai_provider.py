@@ -150,6 +150,8 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     default_model = "gpt-4o"
     max_output_tokens = 16_384
     model_id_prefixes = ("gpt-", "o1-", "o3-", "o4-", "chatgpt-")
+    transport_errors = (openai.APIConnectionError,)
+    outage_error_codes = ("server_is_overloaded",)
     default_embedding_model = "text-embedding-3-large"
     default_image_model = "gpt-image-1"
     default_video_model = "sora-2"
