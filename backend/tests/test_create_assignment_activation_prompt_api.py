@@ -57,6 +57,7 @@ def assignments_client(monkeypatch):
         is_company_managed=False,
         is_builtin=False,
         name="Agent",
+        integration_bindings=None,
     )
 
     async def _groups(_db, _uid):

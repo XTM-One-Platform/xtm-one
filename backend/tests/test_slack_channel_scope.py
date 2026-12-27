@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -27,6 +26,7 @@ from app.integrations.providers.slack_scope import (
 from app.services.element_scope import agent_run_scope, assignment_element_scope
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
+from tests.tool_build_loop import built_kwargs
 
 SUPPORT = {"id": "C0SUPPORT", "name": "support"}
 ALERTS = {"id": "C0ALERTS", "name": "alerts"}
@@ -326,9 +326,11 @@ async def test_an_empty_selection_allows_nothing():
     assert sent == []
 
 
-def test_every_run_builds_the_slack_tools_under_its_scope():
-    """Pinned at the source level: the builder reads the run's effective
-    scope for Slack exactly as it does for GitHub."""
-    source = (Path(__file__).resolve().parents[1] / "app/services/integration_tools.py").read_text(encoding="utf-8")
-    assert 'if provider == "slack":' in source
-    assert '_builder_kwargs["channel_scope"] = _channel_scope' in source
+async def test_every_run_builds_the_slack_tools_under_its_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real build loop hands the run's enforced scope over; an empty one allows nothing."""
+    scoped, _ = await built_kwargs(monkeypatch, "slack", element_scope={SLACK_CHANNEL_SCOPE_KEY: [SUPPORT]})
+    empty, _ = await built_kwargs(monkeypatch, "slack", element_scope={SLACK_CHANNEL_SCOPE_KEY: []})
+    free, _ = await built_kwargs(monkeypatch, "slack")
+    assert scoped["channel_scope"] == SCOPE
+    assert empty["channel_scope"] == {}
+    assert "channel_scope" not in free

@@ -835,10 +835,15 @@ def test_every_key_a_sign_in_learns_is_declared_as_an_account_key():
     in a provider's ``account_config_keys``, or a member would read the owner's."""
     import inspect
     import re
+    from pathlib import Path
 
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.integrations import connection_adapters
 
-    written = set(re.findall(r'extra\["(\w+)"\] =', inspect.getsource(oauth_callbacks)))
+    # What a sign-in reads about the account is written by the provider's connection adapter.
+    adapters = Path(connection_adapters.__file__).parent.glob("*.py")
+    sources = [inspect.getsource(oauth_callbacks), *(path.read_text(encoding="utf-8") for path in adapters)]
+    written = {key for source in sources for key in re.findall(r'extra\["(\w+)"\] =', source)}
     declared = {key for entry in PROVIDER_CATALOG.values() for key in entry.get("account_config_keys", ())}
 
     assert written
