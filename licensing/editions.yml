@@ -101,6 +101,7 @@ ee:
   - backend/app/services/relays.py
   - backend/app/services/report_*.py
   - backend/app/services/reports.py
+  - backend/app/services/repository_host*.py
   - backend/app/services/resource_exposure.py
   - backend/app/services/routing_evaluator.py
   - backend/app/services/runner_*.py
@@ -152,6 +153,7 @@ ee:
   - backend/app/api/v1/custom_tool_versions.py
   - backend/app/api/v1/custom_tools.py
   - backend/app/api/v1/datasets.py
+  - backend/app/api/v1/datasets_github.py
   - backend/app/api/v1/decision_model.py
   - backend/app/api/v1/decisions.py
   - backend/app/api/v1/desktop_login.py
@@ -160,6 +162,7 @@ ee:
   - backend/app/api/v1/flows.py
   - backend/app/api/v1/hitl_whitelist.py
   - backend/app/api/v1/investigation*.py
+  - backend/app/api/v1/kb_import*.py
   - backend/app/api/v1/knowledge_bases.py
   - backend/app/api/v1/learning.py
   - backend/app/api/v1/mcp_endpoint.py

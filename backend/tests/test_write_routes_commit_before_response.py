@@ -104,18 +104,6 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "unresolved_owners executes the facet and page queries as with_only_columns() of the SELECT "
         "_unresolved_query builds (the analysis does not track that value); the table writes nothing",
     ),
-    # The import filter picker (#11886) lists the platform's values with the same read.
-    "GET /api/v1/inventory/import/options": (
-        frozenset(
-            {
-                "app.integrations.providers.opencti._common._drop_dead_draft",
-                "app.integrations.providers.opencti.draft_scope.count_draft_write",
-            }
-        ),
-        "the import filter options' OpenCTI read: _drop_dead_draft and "
-        "count_draft_write (#5450) mark the plain headers dict _user_creds "
-        "builds, never a row of the request session",
-    ),
     # The Disable dialog's cascade preview (#122) counts what a deactivation would touch.
     "GET /api/v1/users/{user_id}/deactivation-preview": (
         frozenset({"app.services.user_deactivation.preview_deactivation.<count>"}),
@@ -152,6 +140,12 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
 # pattern of an escape site -> why the session cannot hold a write past the
 # response there.
 REVIEWED_ESCAPES: dict[str, str] = {
+    r"passes the session to reader_of\(source\)\.(status|read|options)\(\) in "
+    r"app\.services\.inventory\.platform_import\.(source_statuses|read_source|filter_options)": (
+        "#6761: the reader of one inventory source (connectors/*.py). It hands the session to SELECTs and to the "
+        "credential helpers (integration_tools._get_token, _user_creds) this analysis followed when each source was "
+        "called by name: the only writers it reported there mark a plain headers dict (#5450), never a row"
+    ),
     r"depth limit at member_of_disabled_group in "
     r"app\.services\.group_ai_access\.member_of_disabled_group_isolated": (
         "member_of_disabled_group only reads (the AI-disabled groups and one membership "
