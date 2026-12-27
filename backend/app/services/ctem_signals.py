@@ -2311,13 +2311,18 @@ async def activity_by_source(
     Same visibility as :func:`activity_by_path`. A signal recorded before its
     source stamped :data:`SOURCE_KEY_EVIDENCE` counts under its ``source_provider``;
     a signal several sources saw (``xtm_sources``, #2543) counts under each of them.
+
+    The sources are read from ``source_keys`` (#6303, ``ctem_signal_filter_keys``); the evidence record is read only
+    for a row whose keys are not filled yet.
     """
     own = func.coalesce(CtemSignal.evidence[SOURCE_KEY_EVIDENCE].as_string(), CtemSignal.source_provider)
     every = func.coalesce(CtemSignal.evidence[SOURCES_EVIDENCE], func.json_build_array(own))
+    recorded = func.array(select(func.json_array_elements_text(every)).correlate(CtemSignal).scalar_subquery())
+    sources = case((CtemSignal.source_keys.is_not(None), CtemSignal.source_keys), else_=recorded)
     seen = _visible(
         select(
             CtemSignal.trigger_path.label("trigger_path"),
-            func.json_array_elements_text(every).label("source"),
+            func.unnest(sources).label("source"),
             CtemSignal.last_seen_at.label("last_seen_at"),
         ),
         organization_id=organization_id,
@@ -2430,9 +2435,8 @@ async def cached_activity_by_source(
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """:func:`activity_by_source`, kept :data:`SOURCE_ACTIVITY_TTL_SECONDS` per organization and reader (#3158).
 
-    That read parses the evidence JSON of every signal (``json_array_elements_text``); the
-    Signals page reads ``/ctem-signals/paths`` on every signal update, so with a listener
-    recording every few seconds it scanned the whole table about every 5 s. The source
+    That read counts every signal; the Signals page reads ``/ctem-signals/paths`` on every signal update, so with a
+    listener recording every few seconds it scanned the whole table about every 5 s. The source
     activity it serves is a 30-day count: a minute late is never a wrong answer.
     """
     import time

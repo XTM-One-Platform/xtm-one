@@ -1386,6 +1386,13 @@ while the worker fills them at its start (`ctem_upgrade_repairs`,
 `ctem-signal-filter-keys`; `updated_at` does not move). A new filter or count on
 the reason code uses these helpers, not `decision ->> 'reason_code'`.
 
+The same trigger keeps `source_keys` (#6303), the sources that saw the signal:
+`xtm_sources` of the evidence, else `xtm_source_key`, else `source_provider`.
+`activity_by_source`, behind `GET /ctem-signals/paths` on every CTEM screen,
+counts by it: on the evidence, one read of 260,000 signals went through about
+16 GB of pages and slowed every read beside it. A read over all the signals
+never names `evidence` or `decision`: derive the key it needs here.
+
 Past the statement timeout, both functions say so and name the filters that
 narrow the call; any other error keeps the generic message.
 

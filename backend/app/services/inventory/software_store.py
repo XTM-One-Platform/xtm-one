@@ -58,6 +58,7 @@ from app.services import ctem_product_identity as identity_match
 from app.services import software_names
 from app.services.ctem_case_versions import PUBLISHER_SUFFIXES, publisher_key
 from app.services.inventory import asset_identity as identity
+from app.services.inventory.asset_platforms import asset_platforms
 
 logger = logging.getLogger(__name__)
 
@@ -1549,11 +1550,12 @@ async def _read_matcher_software(
     inst = OrganizationAssetSoftware
     families: dict[uuid.UUID, list[Any]] = {}
     if os_families:
+        known = asset_platforms(organization_id)
         for software_id, family in (
             await db.execute(
-                select(ver.software_id, OrganizationAsset.fields["os_family"]["value"].astext)
+                select(ver.software_id, known.c.platform)
                 .join(inst, inst.software_version_id == ver.id)
-                .join(OrganizationAsset, OrganizationAsset.id == inst.asset_id)
+                .join(known, known.c.id == inst.asset_id)
                 .where(ver.organization_id == organization_id, inst.organization_id == organization_id)
                 .distinct()
             )

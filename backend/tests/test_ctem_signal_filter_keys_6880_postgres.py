@@ -12,7 +12,7 @@ import importlib.util
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -160,9 +160,41 @@ async def test_a_record_postgresql_cannot_parse_never_stops_a_write() -> None:
         assert await _listed(session, org, cve="CVE-2021-" + "9" * 19) == set()
 
 
-def _revision() -> Any:
-    path = Path(migrations.__file__).parents[2] / "alembic" / "versions" / "r6880sigkeys1_ctem_signal_filter_keys.py"
-    spec = importlib.util.spec_from_file_location("r6880sigkeys1", path)
+#: What the evidence of each signal says of its sources (#6303).
+SOURCES: dict[str, dict[str, Any]] = {
+    "several": {"xtm_sources": ["opencti:listener", "opencti:pir"], "xtm_source_key": "other"},
+    "one": {"xtm_source_key": "opencti:listener"},
+    "none": {"note": "nothing"},
+}
+#: The signals each source counts.
+BY_SOURCE = {"opencti:listener": 2, "opencti:pir": 1, "opencti": 1}
+
+
+async def _by_source(session: AsyncSession, org: uuid.UUID) -> dict[str, int]:
+    since = datetime.now(UTC) - timedelta(days=30)
+    found = await signals.activity_by_source(session, organization_id=org, recorded_by=None, since=since)
+    return {source: row["count_30d"] for source, row in found["new_vulnerability"].items()}
+
+
+@pytest.mark.parametrize("trigger", [False, True], ids=["not filled", "filled"])
+async def test_the_activity_per_source_is_the_same_for_a_filled_row_and_one_not_filled_yet(trigger: bool) -> None:
+    async with _database(trigger=trigger) as db, db.sessions() as session:
+        org = await _organization(session)
+        session.add_all(_signal(org, ref, evidence=evidence) for ref, evidence in SOURCES.items())
+        await session.commit()
+        unfilled = select(CtemSignal.id).where(CtemSignal.source_keys.is_(None))
+        assert (len((await session.execute(unfilled)).all()) == 0) is trigger
+        assert await _by_source(session, org) == BY_SOURCE
+        if trigger:
+            # The provider of a signal whose evidence names no source, changed by a writer of its own.
+            await session.execute(text("UPDATE ctem_signals SET source_provider = 'wiz' WHERE subject_ref = 'none'"))
+            await session.commit()
+            assert await _by_source(session, org) == {"opencti:listener": 2, "opencti:pir": 1, "wiz": 1}
+
+
+def _revision(name: str = "r6880sigkeys1_ctem_signal_filter_keys") -> Any:
+    path = Path(migrations.__file__).parents[2] / "alembic" / "versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -228,6 +260,47 @@ async def test_the_revision_adds_the_keys_then_the_fill_reaches_every_row() -> N
             assert not await conn.run_sync(keys.trigger_present)
 
 
+async def test_the_source_keys_reach_a_table_whose_other_keys_are_filled() -> None:
+    revision = _revision("s6303sigsrc01_ctem_signal_source_keys")
+    column = text(
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'ctem_signals'"
+        " AND column_name = 'source_keys' AND table_schema = ANY(current_schemas(false))"
+    )
+    async with _database(trigger=False) as db:
+        async with db.sessions() as session:
+            org = await _organization(session)
+            session.add_all(_signal(org, ref, evidence=evidence) for ref, evidence in SOURCES.items())
+            await session.commit()
+            # As #6880 left them: filled, by a trigger that knew nothing of the sources.
+            await session.execute(text("UPDATE ctem_signals SET named_cves = '{}'"))
+            await session.commit()
+        await _run(db, revision.downgrade)
+        async with db.engine.connect() as conn:
+            assert (await conn.execute(column)).scalar() == 0
+            assert not await conn.run_sync(keys.trigger_present)
+        for _ in range(2):  # A second run changes nothing.
+            await _run(db, revision.upgrade)
+        async with db.sessions() as session:
+            assert await _by_source(session, org) == BY_SOURCE
+            assert await keys.fill(session, batch=2) == len(SOURCES)
+            assert await keys.fill(session) == 0
+            assert await _by_source(session, org) == BY_SOURCE
+            assert set((await session.execute(select(CtemSignal.updated_at))).scalars()) == {T0}
+
+
+async def test_an_older_revision_installs_the_trigger_before_the_newer_column_exists() -> None:
+    """An install older than #6880 runs both revisions: a signal written between the two is not refused."""
+    async with _database(trigger=False) as db:
+        await _run(db, _revision("s6303sigsrc01_ctem_signal_source_keys").downgrade)
+        await _run(db, _revision().downgrade)
+        await _run(db, _revision().upgrade)
+        async with db.sessions() as session:
+            org = await _organization(session)
+            session.add(_signal(org, "between", evidence={"cve": CVE}))
+            await session.commit()
+            assert await _listed(session, org, cve=CVE) == {"between"}
+
+
 async def test_without_the_trigger_the_fill_writes_nothing() -> None:
     async with _database(trigger=False) as db, db.sessions() as session:
         org = await _organization(session)
@@ -280,6 +353,8 @@ async def _blocks(db: ScratchDatabase, session: AsyncSession, call: Any) -> tupl
     raw: Any = (await (await session.connection()).get_raw_connection()).driver_connection
     worst = 0
     for statement, parameters in ran:
+        if not statement.lstrip().upper().startswith(("SELECT", "WITH")):
+            continue  # A savepoint has no plan.
         plan = await raw.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {statement}", *parameters)
         root = plan[0]["Plan"]
         worst = max(worst, root["Shared Hit Blocks"] + root["Shared Read Blocks"])
@@ -324,3 +399,9 @@ async def test_no_filter_reads_the_records_of_a_large_table() -> None:
             None: 5_000,
         }
         assert blocks < MAX_BLOCKS, f"by reason code: {blocks} blocks"
+
+        # #6303: the activity per source, read by every CTEM screen.
+        since = datetime.now(UTC) - timedelta(days=30)
+        by_source, blocks = await _blocks(db, session, lambda s: signals.activity_by_source(s, since=since, **scope))
+        assert by_source["new_vulnerability"]["opencti"]["count_30d"] == ROWS
+        assert blocks < MAX_BLOCKS, f"by source: {blocks} blocks"
