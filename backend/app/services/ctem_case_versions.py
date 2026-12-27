@@ -3606,9 +3606,9 @@ def signal_versions_of(signals: Iterable[Any], named: SignalNames | None = None)
         version = signal_running_version(getattr(signal, "evidence", None))
         if not version:
             continue
-        if named is not None and (asset_id := named.asset_of(signal)):
-            out.setdefault(f"id:{asset_id}", version)
         for name in named.of(signal) if named is not None else case_signal_asset_names(signal):
+            if named is not None and (asset_id := named.asset_ids.get(name)):
+                out.setdefault(f"id:{asset_id}", version)
             out.setdefault(asset_key(name), version)
     return out
 
@@ -3631,7 +3631,7 @@ async def set_apart_with_signals(db: AsyncSession, case: Any, answer: dict[str, 
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals)
+            named = await signal_names(db, getattr(case, "organization_id", None), signals, former=True)
     except Exception:  # the signals never break a case read
         logger.info("CTEM case signal versions unavailable for case %s", case_id, exc_info=True)
         return set_apart_unaffected(answer)
@@ -3660,7 +3660,8 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     *matched* (#6705) adds the assets its gate decision matched, the list the case page reads
     (``ctem_case_owner.case_signal_asset_names``); each row then carries ``assets_cut`` when a signal of
     the case reaches more assets than it lists (``ctem_case_owner.case_signal_assets_cut``), and
-    ``unknown_devices``, its names of devices whose source id the inventory does not hold (#6688).
+    ``unknown_devices``, its names of devices whose source id the inventory does not hold (#6688). Without it, a
+    computer renamed since is named as the case page names it (#6773); the totals look the names up themselves.
     """
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_case_owner import asset_names, case_signal_asset_names, case_signal_assets_cut
@@ -3673,7 +3674,9 @@ async def signal_member_issues(db: AsyncSession, case: Any, *, matched: bool = F
     try:
         async with db.begin_nested():
             signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
-            named = await signal_names(db, getattr(case, "organization_id", None), signals, names_of=names_of)
+            named = await signal_names(
+                db, getattr(case, "organization_id", None), signals, names_of=names_of, former=not matched
+            )
     except Exception:  # the store never breaks a ticket
         logger.info("CTEM case signal members unavailable for case %s", case_id, exc_info=True)
         return []

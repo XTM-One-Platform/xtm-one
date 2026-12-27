@@ -330,6 +330,10 @@ class TestAnAnswerForARunThatHasEnded:
             def scalar_one_or_none(self) -> Any:
                 return self._value
 
+            def one_or_none(self) -> Any:
+                """The turn's end and the ask on the row: neither."""
+                return None
+
         class _Db:
             def __init__(self) -> None:
                 self.calls = 0
@@ -391,7 +395,7 @@ class TestAnAnswerForARunThatHasEnded:
 
         monkeypatch.setattr(assignment_engine, "resume_assignment_run", _resume)
         monkeypatch.setattr(platform_events, "publish", _publish)
-        run = SimpleNamespace(id=uuid.uuid4(), status="awaiting_human", assignment_id=None)
+        run = SimpleNamespace(id=uuid.uuid4(), status="awaiting_human", assignment_id=uuid.uuid4())
         row: Any = _row(run_ref=run.id)
 
         await callbacks._resume_caller(self._db(run), row, self._result(), partner_name="Partner")
@@ -781,6 +785,9 @@ class TestAStampedCallbackTakesOverIfTheClaimFreesUp:
             async def execute(self, _stmt):
                 class _R:
                     def scalar_one_or_none(self):
+                        return None
+
+                    def one_or_none(self):
                         return None
 
                 return _R()
