@@ -25600,5 +25600,11 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "El contexto de la organización no tiene: {fields}. La fuente no se aprovisiona sin ello.",
   "Fill the missing fields of the organization context.": "Complete los campos que faltan en el contexto de la organización.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Las mismas métricas leídas según el contexto de su organización: activos primarios, software, sector, regiones y PIR. Cuanto más completo esté, más se sostiene la puntuación.",
-  "{sentence}.": "{sentence}."
+  "{sentence}.": "{sentence}.",
+  "NodeZero tripwire alert": "Alerta de tripwire de NodeZero",
+  "NodeZero tripwire event, test or not unknown": "Evento de tripwire de NodeZero, sin saber si es una prueba",
+  "NodeZero tripwire test": "Prueba de tripwire de NodeZero",
+  "Triggered by a tripwire event that does not say whether it is a test": "Se activa con un evento de tripwire que no indica si es una prueba",
+  "Triggered when a tripwire NodeZero placed is tripped, tests left out": "Se activa cuando salta un tripwire colocado por NodeZero, sin contar las pruebas",
+  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "Se activa cuando alguien prueba un tripwire de NodeZero, nunca por una intrusión real"
 }
