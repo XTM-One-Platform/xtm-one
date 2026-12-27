@@ -562,6 +562,9 @@ def test_the_close_pass_keeps_a_case_with_a_device_on_a_line_without_a_fix() -> 
         ("10.0.26300.9974", "open", False),
         (F26, "fixed", False),
         (F25, "fixed", False),
+        # #6858: a finding its source ignored or deleted was closed on no build.
+        ("10.0.26300.9974", "ignored", False),
+        ("10.0.26300.9974", "deleted", False),
     ],
 )
 async def test_the_close_pass_reads_the_build_each_finding_was_closed_on(
@@ -579,3 +582,28 @@ async def test_the_close_pass_reads_the_build_each_finding_was_closed_on(
     rows = [{"name": "host-1", "status": "not_comparable", "versions": [f"Windows {F26}"]}]
     signal = SimpleNamespace(source_provider="defender", source_external_id="x1")
     assert bool(await close._moved_past(db, _case(), [signal], rows)) is moved
+
+
+@pytest.mark.parametrize(("state", "dated"), [("fixed", True), ("ignored", False), ("deleted", False)])
+async def test_the_close_pass_takes_no_fix_date_from_a_finding_its_source_dropped(
+    monkeypatch: pytest.MonkeyPatch, state: str, dated: bool
+) -> None:
+    """#6858: only a source that says fixed gives the date a retest below the fix is weighed against (#6749)."""
+    from app.services import ctem_case_owner, exposure_replaced_records
+
+    row = SimpleNamespace(
+        source_provider="defender", external_id="x1", state=state, last_seen_at=datetime.fromisoformat(READ)
+    )
+
+    async def execute(_query: Any) -> Any:
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [row]))
+
+    async def current(*_args: Any) -> Any:
+        return [SimpleNamespace(row=row, judgement=None, open=False)]
+
+    monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda _signal: ["host-1"])
+    monkeypatch.setattr(exposure_replaced_records, "current_findings", current)
+    signal = SimpleNamespace(source_provider="defender", source_external_id="x1")
+    db: Any = SimpleNamespace(execute=execute)
+    open_at, _settled, fixed = await close._open_at_source(db, _case().organization_id, [signal])
+    assert not open_at and bool(fixed) is dated
