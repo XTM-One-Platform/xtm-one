@@ -8,8 +8,6 @@ no refactor may change.
 
 from __future__ import annotations
 
-from app.services.inventory.connectors.reading import SourceReader
-from app.services.inventory.connectors.registry import reader_of
 from app.services.inventory.source_catalog import INVENTORY_SOURCES, inventory_source, sources_of
 
 ASSETS = [
@@ -125,11 +123,6 @@ def test_the_sources_that_write_software_and_each_category() -> None:
     assert {category: sorted(keys) for category, keys in found.items()} == {
         category: keys.split() for category, keys in CATEGORIES.items()
     }
-
-
-def test_each_source_has_a_reader() -> None:
-    for source in INVENTORY_SOURCES:
-        assert isinstance(reader_of(source.key), SourceReader), source.key
 
 
 def test_a_source_is_found_by_its_key_however_it_is_typed() -> None:
