@@ -259,6 +259,35 @@ async def test_store_knowledge_refuses_a_built_in_kb(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_store_knowledge_keeps_the_stored_document_when_a_chunk_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = _FakeSession(doc_results=[[_doc()]], kb=_kb())  # type: ignore[no-untyped-call]
+    _patch_session(monkeypatch, session)  # type: ignore[no-untyped-call]
+    monkeypatch.setattr(
+        "app.llm.router.get_embedding_provider",
+        AsyncMock(
+            return_value=(
+                SimpleNamespace(provider_name="test", embed=AsyncMock(side_effect=RuntimeError("down"))),
+                "test-model",
+                "pid-1",
+            )
+        ),
+    )
+    monkeypatch.setattr(kb_tools, "_has_titled_document", AsyncMock(return_value=True))
+    delete = AsyncMock()
+    monkeypatch.setattr(kb_tools, "_delete_titled_documents", delete)
+    result = build_kb_store_tool(AsyncMock(), USER_ID, [(KB_ID, "Policies")])
+    assert result is not None
+    _, executor = result
+
+    arguments = {"title": "new.md", "content": "a new policy text"}
+    out = await _call(executor, "store_knowledge", arguments)  # type: ignore[no-untyped-call]
+
+    assert "was not replaced" in out
+    delete.assert_not_awaited()
+    assert session.commits == 0
+
+
+@pytest.mark.asyncio
 async def test_read_only_refusal_tells_the_agent_not_to_retry():
     """A model that reads the refusal as transient will loop on it."""
     message = kb_tools._read_only_kb_error("Policies")

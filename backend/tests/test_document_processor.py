@@ -251,7 +251,7 @@ async def test_empty_or_zero_embedding_vectors_handled_gracefully(monkeypatch, e
     # Same commit accounting as the "no chunks" path — see the
     # commit-count comment in
     # ``test_no_chunks_produced_during_preprocessing_marks_document_as_error``.
-    assert session.commits == 2
+    assert session.commits == 3
     log_mock.assert_awaited_once()
     assert log_mock.await_args.args[2] == "embedding_failed"
 
@@ -297,7 +297,7 @@ async def test_dimension_mismatch_marks_non_retryable_error(monkeypatch):
     # The mismatched vectors must NOT be persisted, and the previous ones are
     # kept: no delete was issued (the session would refuse a third execute).
     assert len(session.added) == 0
-    assert session.commits == 2
+    assert session.commits == 3
     log_mock.assert_awaited_once()
     assert log_mock.await_args.args[2] == "embedding_failed"
 
@@ -339,7 +339,7 @@ async def test_a_dimension_mismatch_on_a_config_switched_meanwhile_is_due_now(mo
     assert "dimension" in doc.error_message
     assert moved.await_args.args[0] == used_config
     # Asked once the error is committed: the job holds no connection meanwhile.
-    assert commits_when_asked == [2]
+    assert commits_when_asked == [3]
     # A guarded write on the row, never the in-memory document the commit left stale.
     assert retried.await_args.args == (session, doc.id)
     assert doc.embedding_next_retry_at is None
@@ -1089,8 +1089,8 @@ async def test_process_document_impl_relock_skip_locked_exits_cleanly(monkeypatc
         "returns no row — without it the pending embedding records would leak "
         "into the next commit and produce duplicates"
     )
-    # Only the status=processing commit fires before the re-lock.
-    assert session.commits == 1, "exactly one commit expected before the re-lock: status=processing"
+    # status=processing, then the release before the provider calls.
+    assert session.commits == 2, "exactly two commits expected before the re-lock"
     # The losing worker stages nothing: the embeddings are swapped in only
     # once the re-lock holds, so the previous ones stay untouched.
     assert len(session.added) == 0

@@ -40,15 +40,20 @@ import logging
 import secrets
 import time
 import uuid
+from collections.abc import AsyncIterator
 
+import httpx
+import openai
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.database import async_session
 from app.core.hot_imports import ensure_hot_path_imports
 from app.core.utils import format_exception_message, is_zero_norm_vector
+from app.llm.base import BaseLLMProvider, gateway_error_envelope, is_rate_limit_error, told_not_to_retry
 from app.llm.identity import bind_llm_caller, llm_caller_scope
 from app.llm.provider_access import ProviderNotUsableError, canonical_id
+from app.llm.provider_errors import error_status, retry_delay
 from app.models.embedding import Embedding
 from app.models.knowledge_base import KnowledgeBase, KnowledgeDocument
 from app.services import kb_figure_pass, kb_figures
@@ -156,6 +161,89 @@ def _is_retryable_db_error(exc: Exception) -> bool:
             "could not obtain lock on row",
         )
     )
+
+
+# A refused embedding request is asked again after the wait the provider names,
+# else 2, 4, 8 ... seconds. One document waits at most the budget in all; past
+# it the call fails and the automatic retry of the document takes over.
+_EMBED_WAIT_BUDGET_SECONDS: float = 300.0
+_EMBED_MAX_ATTEMPTS = 6
+_EMBED_BASE_DELAY_SECONDS: float = 2.0
+_EMBED_MAX_BACKOFF_SECONDS: float = 60.0
+# Answers that may be about one text of a batch rather than the provider: the
+# texts are then sent one by one (the AI Gateway reports an upstream refusal as 502).
+_REFUSED_BATCH_STATUSES = frozenset({400, 413, 422, 502})
+
+
+def _embedding_retry_wait(exc: Exception, attempt: int) -> float | None:
+    """Seconds to wait before asking again after *exc*, ``None`` when it is not worth it."""
+    if told_not_to_retry(exc):
+        return None
+    if not (
+        is_rate_limit_error(exc)
+        or error_status(exc) in {500, 503, 504}
+        or isinstance(exc, openai.APIConnectionError | httpx.TransportError)
+    ):
+        return None
+    stated = retry_delay(exc)
+    if stated is None:
+        stated = gateway_error_envelope(getattr(exc, "body", None)).get("retry_after_seconds")
+    if isinstance(stated, int | float) and stated > 0:
+        return stated + _RETRY_RANDOM.uniform(0, 1)
+    ceiling = min(_EMBED_BASE_DELAY_SECONDS * (2**attempt), _EMBED_MAX_BACKOFF_SECONDS)
+    return _RETRY_RANDOM.uniform(ceiling / 2, ceiling)
+
+
+async def embed_in_batches(
+    provider: BaseLLMProvider,
+    chunks: list[str],
+    model: str,
+    *,
+    wait_budget: float = _EMBED_WAIT_BUDGET_SECONDS,
+) -> AsyncIterator[tuple[list[str], list[list[float] | Exception]]]:
+    """Embed *chunks* batch by batch, yielding each batch with one vector or
+    exception per chunk. The caller stops iterating at the first failure."""
+    native = isinstance(provider, BaseLLMProvider)
+    size = provider.embed_batch_size if native else BaseLLMProvider.embed_batch_size
+    waited = 0.0
+    for start in range(0, len(chunks), size):
+        batch = chunks[start : start + size]
+        attempt = 0
+        results: list[list[float] | Exception]
+        while True:
+            try:
+                if native:
+                    results = list(await provider.embed_batch(batch, model=model))
+                else:
+                    results = list(await asyncio.gather(*(provider.embed(c, model=model) for c in batch)))
+                if len(results) != len(batch):
+                    raise RuntimeError(f"{len(results)} vectors returned for {len(batch)} texts")
+                break
+            except Exception as exc:
+                wait = _embedding_retry_wait(exc, attempt)
+                attempt += 1
+                if wait is not None and attempt < _EMBED_MAX_ATTEMPTS and waited + wait <= wait_budget:
+                    logger.info("Embedding request refused, retrying in %.1fs: %s", wait, format_exception_message(exc))
+                    waited += wait
+                    await asyncio.sleep(wait)
+                    continue
+                if len(batch) > 1 and wait is None and error_status(exc) in _REFUSED_BATCH_STATUSES:
+                    results = []
+                    step = BaseLLMProvider.embed_batch_size
+                    for i in range(0, len(batch), step):
+                        answers = await asyncio.gather(
+                            *(provider.embed(c, model=model) for c in batch[i : i + step]),
+                            return_exceptions=True,
+                        )
+                        for answer in answers:
+                            # A cancellation is not a chunk failure.
+                            if isinstance(answer, BaseException) and not isinstance(answer, Exception):
+                                raise answer from None
+                            results.append(answer)
+                else:
+                    results = [exc] * len(batch)
+                break
+        yield batch, results
 
 
 def _compute_retry_delay(attempt: int) -> float:
@@ -628,11 +716,6 @@ async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behal
             if not chunks:
                 return await _mark_document_unprocessable(NO_CHUNKS_MESSAGE)
 
-            # Embed chunks in batches for performance.
-            # Sequential embedding is the #1 bottleneck for document processing;
-            # batching with bounded concurrency speeds this up dramatically.
-            embed_batch_size = 8  # Concurrent embedding requests per batch
-
             valid_chunks = [c for c in chunks if len(c.strip()) >= 10]
             if not valid_chunks:
                 return await _mark_document_unprocessable(NO_VALID_CHUNKS_MESSAGE)
@@ -671,10 +754,11 @@ async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behal
             # not merely the absence of vectors.
             embed_failures: list[Exception] = []
 
-            async def _embed_one(chunk: str) -> Embedding | None:
+            def _record(chunk: str, result: list[float] | Exception) -> Embedding | None:
                 try:
-                    vec = await embedding_provider.embed(chunk, model=platform_embed_model)
-                    if not vec:
+                    if isinstance(result, Exception):
+                        raise result
+                    if not result:
                         # Provider returned an empty list/None — semantically
                         # different from a zero-norm vector below (which is a
                         # well-shaped vector that just happens to be useless).
@@ -686,7 +770,7 @@ async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behal
                             doc_filename,
                         )
                         return None
-                    vec_values = [float(v) for v in vec]
+                    vec_values = [float(v) for v in result]
                     if is_zero_norm_vector(vec_values):
                         logger.warning(
                             "Embedding provider returned zero-norm vector (all components ≈ 0, %d dims) for %s",
@@ -716,11 +800,14 @@ async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behal
                     )
                     return None
 
+            # No transaction is held while the provider is called and waited on.
+            await db.commit()
+
             records: list[Embedding] = []
-            for i in range(0, len(valid_chunks), embed_batch_size):
-                batch = valid_chunks[i : i + embed_batch_size]
-                results = await asyncio.gather(*[_embed_one(c) for c in batch])
-                records.extend(r for r in results if r is not None)
+            attempted = 0
+            async for batch, results in embed_in_batches(embedding_provider, valid_chunks, platform_embed_model):
+                attempted += len(batch)
+                records.extend(r for r in map(_record, batch, results) if r is not None)
 
                 # Dimension-convergence guard.  When the platform has an explicit
                 # embedding dimension configured and the provider produced a
@@ -746,13 +833,23 @@ async def _process_document_impl(document_id: str, *, attempt: int = 1, on_behal
                             retryable=False,
                         )
 
-            if not records:
-                # Provider-side failure (misconfigured / down / timing out /
-                # returned empty vectors) — retryable so the doc self-heals
-                # once fixed. Every chunk either raised or came back empty.
+                # A chunk is missing, so this run cannot be swapped in.
+                if len(records) < attempted:
+                    break
+
+            if len(records) < len(valid_chunks):
+                # Never swap in a partial set: it would replace complete vectors
+                # and read "ready" with passages no search can find. Retryable so
+                # the doc self-heals once the provider answers again.
+                logger.warning(
+                    "Document %s left as it was: %d of %d chunk(s) embedded before the first failure",
+                    doc_id_str,
+                    len(records),
+                    len(valid_chunks),
+                )
                 _code, sentence = classify_embedding_failures(
                     embed_failures,
-                    returned_empty=len(embed_failures) < len(valid_chunks),
+                    returned_empty=len(embed_failures) < attempted - len(records),
                 )
                 return await _mark_document_unprocessable(sentence, retryable=True)
 

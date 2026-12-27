@@ -44,6 +44,7 @@ from urllib.parse import quote
 
 import httpx
 import openai
+from openai.types import CreateEmbeddingResponse
 
 from app.core.utils import format_exception_message
 from app.core.xtm_auth import _normalize_url, issue_xtm_jwt
@@ -854,27 +855,42 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         owner = await self._owner_of(model)
         return {"X-Target-Provider": owner} if owner and owner != "gateway" else {}
 
+    #: ``/v1/embeddings`` takes a list; Gemini behind it caps one at 100.
+    embed_batch_size = 32
+
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Embed via the gateway's /v1/embeddings (routed to the model's upstream
         provider, authenticated with the per-request XTM JWT)."""
-        m = model or self.default_model
+        response = await self._create_embeddings(self.client, text, model or self.default_model)
+        return list(response.data[0].embedding)
+
+    async def embed_batch(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        """:meth:`embed` for several texts in one request. The caller paces and
+        retries it, so the SDK's own retries are off."""
+        client = self.client.with_options(max_retries=0)
+        response = await self._create_embeddings(client, texts, model or self.default_model)
+        return [list(item.embedding) for item in sorted(response.data, key=lambda item: item.index or 0)]
+
+    async def _create_embeddings(
+        self, client: openai.AsyncOpenAI, value: str | list[str], m: str
+    ) -> CreateEmbeddingResponse:
         headers = await self._target_headers(m)
         # Only the text-embedding-3 family takes ``dimensions`` (as in ``OpenAIProvider``);
         # another model answers its native size, which the processor checks.
         dims = self.embedding_dimensions if m.startswith("text-embedding-3") else None
-        shorten = {"dimensions": dims} if dims and (m, dims) not in self._refused_dimensions else {}
+        shorten: dict[str, Any] = {"dimensions": dims} if dims and (m, dims) not in self._refused_dimensions else {}
         try:
-            response = await self.client.embeddings.create(input=text, model=m, extra_headers=headers, **shorten)
+            return await client.embeddings.create(input=value, model=m, extra_headers=headers, **shorten)
         except openai.APIStatusError as exc:
             # A size above the model's native one is refused: ask again at the native size.
             if not shorten or not _may_refuse_dimensions(exc):
                 raise
-            response = await self.client.embeddings.create(input=text, model=m, extra_headers=headers)
+            response = await client.embeddings.create(input=value, model=m, extra_headers=headers)
             # Only a native vector smaller than ``dims`` proves the size was refused
             # (text-embedding-3 refuses only above native): the message may not say why.
             if len(response.data[0].embedding) < dims:
                 self._refused_dimensions.add((m, dims))
-        return list(response.data[0].embedding)
+            return response
 
     async def generate_image(self, prompt: str, model: str | None = None, size: str = "1024x1024") -> bytes:
         """Generate an image via the gateway's /v1/images/generations."""

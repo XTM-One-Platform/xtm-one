@@ -479,56 +479,37 @@ def build_kb_store_tool(
             # What the failed calls raised: a document with no embedded chunk
             # records their cause, as the document processor does.
             embed_failures: list[Exception] = []
-            for chunk_index, chunk in enumerate(chunks, start=1):
-                if len(chunk.strip()) < MIN_EMBEDDABLE_CHUNK_CHARS:
-                    continue
-                try:
-                    embedding_vector = await embedding_provider.embed(chunk, model=embed_model)
-                    # Mirror document_processor._embed_one: a provider
-                    # that returns None/[] or an all-zeros vector did NOT
-                    # produce a usable embedding — persisting it would
-                    # mark the doc "ready" while the chunk is invisible
-                    # (or broken) for similarity search. Count it as a
-                    # failed chunk instead.
-                    if not embedding_vector:
-                        failed_count += 1
-                        logger.warning(
-                            "Embedding provider returned empty vector for chunk %d of '%s' in KB %s",
-                            chunk_index,
+            embeddable = [c for c in chunks if len(c.strip()) >= MIN_EMBEDDABLE_CHUNK_CHARS]
+            from app.services.document_processor import embed_in_batches
+
+            # A short wait budget: an agent run is waiting on this tool.
+            async for batch, results in embed_in_batches(embedding_provider, embeddable, embed_model, wait_budget=30):
+                for chunk, result in zip(batch, results, strict=True):
+                    # Mirror document_processor: a provider that returns None/[]
+                    # or an all-zeros vector did NOT produce a usable embedding.
+                    if isinstance(result, Exception):
+                        embed_failures.append(result)
+                        logger.error(
+                            "Failed to embed chunk of '%s' in KB %s (chunk_len=%d): %s",
                             title,
                             target_kb_id,
+                            len(chunk),
+                            format_exception_message(result),
+                            exc_info=result,
                         )
-                        continue
-                    if is_zero_norm_vector(embedding_vector):
-                        failed_count += 1
+                    elif not result or is_zero_norm_vector(result):
                         logger.warning(
-                            "Embedding provider returned zero-norm vector (%d dims) for chunk %d of '%s' in KB %s",
-                            len(embedding_vector),
-                            chunk_index,
-                            title,
-                            target_kb_id,
+                            "Embedding provider returned an unusable vector for '%s' in KB %s", title, target_kb_id
                         )
+                    else:
+                        embedded_chunks.append((chunk, result))
                         continue
-                    embedded_chunks.append((chunk, embedding_vector))
-                except Exception as e:
                     failed_count += 1
-                    embed_failures.append(e)
-                    # No outcome prediction here: the final document
-                    # state (error vs partial index) is only known after
-                    # the loop and is reported by the dedicated
-                    # zero-chunk / partial-indexing warnings below.
-                    logger.error(
-                        "Failed to embed chunk %d of '%s' in KB %s (chunk_len=%d): %s",
-                        chunk_index,
-                        title,
-                        target_kb_id,
-                        len(chunk or ""),
-                        format_exception_message(e),
-                        exc_info=True,
-                    )
+                if failed_count:
+                    break
 
             chunk_count = len(embedded_chunks)
-            attempted = chunk_count + failed_count
+            attempted = len(embeddable)
 
             # ── Phase C (short session): apply all writes atomically ──────
             async with async_session() as kb_db:
@@ -538,6 +519,12 @@ def build_kb_store_tool(
                     return "Error: Knowledge base not found."
 
                 if replace:
+                    # An incomplete write never takes the place of a stored document.
+                    if failed_count and await _has_titled_document(kb_db, kb, title):
+                        return (
+                            f"Error: '{title}' was not replaced in knowledge base '{kb.name}' - not every "
+                            "chunk could be embedded. The stored version is unchanged; try again later."
+                        )
                     await _delete_titled_documents(kb_db, kb, title)
 
                 content_hash = hashlib.sha256(content.encode()).hexdigest()
@@ -553,9 +540,9 @@ def build_kb_store_tool(
                 await kb_db.flush()
                 await bump_kb_revision(kb_db, kb.id)
 
-                if chunk_count == 0:
-                    # Nothing embedded — mirror document_processor semantics:
-                    # a "ready" doc with 0 chunks would be invisible to RAG
+                if failed_count or chunk_count == 0:
+                    # Incomplete — mirror document_processor semantics: a "ready"
+                    # doc with missing chunks would be partly invisible to RAG
                     # while looking healthy. Mark it as an error instead so
                     # operators (and reprocessing) can pick it up.  An
                     # embedding-provider failure is transient/retryable (the
@@ -582,7 +569,7 @@ def build_kb_store_tool(
                     # ambiguous during ops triage — the error message names
                     # the actual failure (provider vs no text).
                     logger.warning(
-                        "store_knowledge: zero of %d chunk(s) embedded for "
+                        "store_knowledge: not all of %d chunk(s) embedded for "
                         "'%s' in KB %s — document marked as error: %s",
                         attempted,
                         title,
@@ -600,7 +587,7 @@ def build_kb_store_tool(
                         )
                         return (
                             f"Error: failed to store '{title}' in knowledge "
-                            f"base '{kb.name}' — none of the {attempted} "
+                            f"base '{kb.name}' — not all of the {attempted} "
                             "chunk(s) could be embedded. The document was "
                             "saved with status 'error' and is NOT searchable. "
                             "The embedding provider may be misconfigured or "
@@ -643,24 +630,6 @@ def build_kb_store_tool(
                 stored_doc_id = str(doc.id)
                 await kb_db.commit()
 
-            if failed_count:
-                logger.warning(
-                    "store_knowledge: partial indexing for '%s' in KB %s — %d of %d chunk(s) embedded, %d failed",
-                    title,
-                    kb.id,
-                    chunk_count,
-                    attempted,
-                    failed_count,
-                )
-                return (
-                    f"Stored '{title}' in knowledge base '{kb.name}' "
-                    f"(document id: {stored_doc_id}) with a "
-                    f"PARTIAL index: {chunk_count} of {attempted} chunks "
-                    f"embedded, {failed_count} chunk(s) failed to embed and "
-                    "are NOT searchable. The searchable portion is available "
-                    "via search_knowledge; the full text is always readable "
-                    "verbatim via get_knowledge_document."
-                )
             return (
                 f"Stored '{title}' in knowledge base '{kb.name}' "
                 f"(document id: {stored_doc_id}, {chunk_count} chunks "
@@ -948,6 +917,18 @@ def _document_write_failure(exc: BaseException, stage: str, new_length: int | No
         "likely to fail the same way. Report it with the document id; the "
         "cause is in the platform's server log."
     )
+
+
+async def _has_titled_document(db: AsyncSession, kb: KnowledgeBase, title: str) -> bool:
+    """Whether *kb* holds a document titled *title*."""
+    from app.models.knowledge_base import KnowledgeDocument
+
+    found = await db.execute(
+        sa_select(KnowledgeDocument.id)
+        .where(KnowledgeDocument.knowledge_base_id == kb.id, KnowledgeDocument.filename == title)
+        .limit(1)
+    )
+    return found.scalar_one_or_none() is not None
 
 
 async def _delete_titled_documents(db: AsyncSession, kb: KnowledgeBase, title: str) -> None:
