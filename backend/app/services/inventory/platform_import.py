@@ -50,7 +50,9 @@ from app.services.inventory.connectors.opencrq import primary_asset_level as pri
 from app.services.inventory.connectors.opencrq import pushed_primary_asset_ids as pushed_primary_asset_ids
 from app.services.inventory.connectors.opencti import _OCTI_SYSTEM_PROBE as _OCTI_SYSTEM_PROBE
 from app.services.inventory.connectors.opencti import opencti_lacks_system_taxonomy as opencti_lacks_system_taxonomy
-from app.services.inventory.connectors.reading import FilterOptions, ReadResult, SourceStatus
+from app.services.inventory.connectors.reading import FilterOptions as FilterOptions
+from app.services.inventory.connectors.reading import ReadResult as ReadResult
+from app.services.inventory.connectors.reading import SourceStatus as SourceStatus
 from app.services.inventory.connectors.registry import reader_of
 from app.services.inventory.source_catalog import INVENTORY_SOURCES, sources_of
 from app.services.organization.profile import OrganizationProfile

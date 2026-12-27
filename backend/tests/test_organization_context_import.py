@@ -552,6 +552,21 @@ async def test_a_source_that_cannot_feed_the_section_is_refused_without_io():
 
 
 @pytest.mark.asyncio
+async def test_a_source_whose_status_fails_never_hides_the_others(monkeypatch):
+    async def status(_db, _user_id, source):
+        if source == "opencti":
+            raise RuntimeError("down")
+        return imp.SourceStatus(source=source, available=True)
+
+    monkeypatch.setattr(imp, "reader_of", lambda _source: SimpleNamespace(status=status))
+    found = await imp.source_statuses(None, user_id=uuid.uuid4())
+    # The assets section lists every source, in the order of the dialog.
+    assert tuple(found) == imp.SECTION_SOURCES["assets"]
+    assert [key for key, value in found.items() if not value.available] == ["opencti"]
+    assert found["opencti"].reason == "unreadable" and found["opencti"].reason_code == ""
+
+
+@pytest.mark.asyncio
 async def test_an_unreadable_platform_is_reported_never_raised(monkeypatch):
     async def boom(*_a, **_k):
         raise RuntimeError("down")

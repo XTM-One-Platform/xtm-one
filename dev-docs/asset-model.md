@@ -236,7 +236,7 @@ OpenAEV taxonomy: `x_opencti_system_category` (vocabulary `system_category_ov`),
 `x_opencti_internet_facing` (yes, no, unknown), `x_opencti_environment`, `x_opencti_owner` and
 `x_opencti_platform`. It still has no group, no network or cloud facts and no endpoint facts.
 
-The import of Settings > Organization (`backend/app/services/inventory/platform_import.py`,
+The import of Settings > Organization (`backend/app/services/inventory/connectors/opencti.py`,
 `opencti_system`) maps a System as follows:
 
 | Profile field | OpenCTI attribute | Fallback |
