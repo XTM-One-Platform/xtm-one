@@ -289,7 +289,7 @@ async def run_ai_targets(
     from app.integrations.providers.openaev._common import _api
     from app.services import exposure_distribution_openaev as aev_findings
     from app.services.ctem_metrics_collector import _user_creds
-    from app.services.inventory.platform_import import _openaev_search
+    from app.services.inventory.connectors.openaev import _openaev_search
     from app.services.organization import profile as org_context
 
     creds = await _user_creds(db, str(user_id), OPENAEV)

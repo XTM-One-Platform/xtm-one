@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import openaev, opencti, reading
+from app.services.inventory.connectors import openaev, opencrq, opencti, reading
 from app.services.organization import profile as oc
 
 
@@ -340,9 +340,12 @@ def test_opencrq_threshold_keeps_that_level_and_above():
         {"id": "4", "name": "D"},
     ]
     # A primary asset with no need rated is always kept, as high.
-    assert [j.name for j in (imp.opencrq_primary_asset(a, "medium") for a in assets) if j] == ["B", "C", "D"]
-    assert [j.criticality for j in (imp.opencrq_primary_asset(a, "high") for a in assets) if j] == ["critical", "high"]
-    assert [j.name for j in (imp.opencrq_primary_asset(a) for a in assets) if j] == ["A", "B", "C", "D"]
+    assert [j.name for j in (opencrq.opencrq_primary_asset(a, "medium") for a in assets) if j] == ["B", "C", "D"]
+    assert [j.criticality for j in (opencrq.opencrq_primary_asset(a, "high") for a in assets) if j] == [
+        "critical",
+        "high",
+    ]
+    assert [j.name for j in (opencrq.opencrq_primary_asset(a) for a in assets) if j] == ["A", "B", "C", "D"]
 
 
 def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_row_kept() -> None:
@@ -353,7 +356,7 @@ def test_a_row_of_the_superseded_supporting_asset_layer_is_removed_and_a_typed_r
             oc.PrimaryAsset(name="Mail", source="manual"),
         ]
     )
-    rows = [imp.opencrq_primary_asset({"id": "p1", "name": "Messaging", "availability": "high"})]
+    rows = [opencrq.opencrq_primary_asset({"id": "p1", "name": "Messaging", "availability": "high"})]
     read = imp.ReadResult(rows=[r for r in rows if r], total=1, superseded={"s1"})
     plan = imp.plan_import(profile, "primary_assets", "opencrq", read)
     assert plan.superseded == ["Mail server"]

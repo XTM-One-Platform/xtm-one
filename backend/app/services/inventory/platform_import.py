@@ -42,14 +42,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
-from app.services.inventory.connectors.openaev import _openaev_search as _openaev_search
-from app.services.inventory.connectors.opencrq import OPENCRQ_LEVELS as OPENCRQ_LEVELS
-from app.services.inventory.connectors.opencrq import OPENCRQ_SECURITY_NEEDS as OPENCRQ_SECURITY_NEEDS
-from app.services.inventory.connectors.opencrq import opencrq_primary_asset as opencrq_primary_asset
-from app.services.inventory.connectors.opencrq import primary_asset_level as primary_asset_level
-from app.services.inventory.connectors.opencrq import pushed_primary_asset_ids as pushed_primary_asset_ids
-from app.services.inventory.connectors.opencti import _OCTI_SYSTEM_PROBE as _OCTI_SYSTEM_PROBE
-from app.services.inventory.connectors.opencti import opencti_lacks_system_taxonomy as opencti_lacks_system_taxonomy
 from app.services.inventory.connectors.reading import FilterOptions as FilterOptions
 from app.services.inventory.connectors.reading import ReadResult as ReadResult
 from app.services.inventory.connectors.reading import SourceStatus as SourceStatus

@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from app.api.v1 import organization_profile as api
 from app.services.inventory import platform_import as imp
+from app.services.inventory.connectors import opencrq
 from app.services.inventory.opencrq_primary_assets import plan_sync
 from app.services.organization import profile as oc
 
@@ -33,7 +34,7 @@ def _assets(levels: dict[str, str]) -> list[dict[str, Any]]:
 
 
 def _sync_read(assets: list[dict[str, Any]], min_level: str = "high") -> imp.ReadResult:
-    rows = [j for j in (imp.opencrq_primary_asset(a, min_level) for a in assets) if j]
+    rows = [j for j in (opencrq.opencrq_primary_asset(a, min_level) for a in assets) if j]
     return imp.ReadResult(rows=rows, total=len(rows))
 
 

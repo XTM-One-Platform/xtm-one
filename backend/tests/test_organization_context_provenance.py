@@ -15,13 +15,13 @@ from typing import Any
 
 from app.services.inventory import platform_import as imp
 from app.services.inventory import sync as osync
-from app.services.inventory.connectors import openaev
+from app.services.inventory.connectors import openaev, opencrq
 from app.services.organization import profile as oc
 
 
 def _pa_row(asset_id: str, name: str, level: str = "high") -> oc.PrimaryAsset:
     # An OpenCRQ primary asset rated by its integrity need (#1591).
-    pa_row = imp.opencrq_primary_asset({"id": asset_id, "name": name, "integrity": level}, "low")
+    pa_row = opencrq.opencrq_primary_asset({"id": asset_id, "name": name, "integrity": level}, "low")
     assert pa_row is not None
     return pa_row
 
