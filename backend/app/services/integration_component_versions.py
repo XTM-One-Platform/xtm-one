@@ -2,13 +2,15 @@
 
 """Upgrades of the components a connected platform runs, read on a schedule.
 
-A registered OpenCTI reports its own version on each registration heartbeat
-(``integration_versions``), but not the versions of its connectors: a rolling
-connector image upgraded in place changes nothing XTM One hears. This step of
-the autonomous tick reads each registered OpenCTI's ``connectors {id name slug
-version}``, keeps the last version seen per platform and connector, and raises
-``integration.version.changed`` with a ``component_*`` object when a known
-connector reports another version.
+A registered platform reports its own version on each registration heartbeat
+(``integration_versions``), but not the versions of the components it runs: a
+rolling connector image upgraded in place changes nothing XTM One hears. This
+step of the autonomous tick reads the components of each registered product
+that reports them (``core/suite_products.Can.REPORT_COMPONENT_VERSIONS``)
+through that product's own reader (``read_components`` in its provider's
+``component_versions`` module), keeps the last version seen per platform and
+component, and raises ``integration.version.changed`` with a ``component_*``
+object when a known component reports another version.
 
 Cost and identity:
 
@@ -19,21 +21,19 @@ Cost and identity:
   subscriber's run-as user (else its owner) through
   :func:`platform_access.resolve_platform_client` (the integration visible to
   that person, its credential usable by them, their own minted JWT on a
-  registered platform), and the capability probe never sends the query
-  when their role lacks the ``MODULES`` capability ``connectors`` needs;
-* a first sight of a connector records its version and raises nothing; a
-  connector that reports no version is skipped.
-
-OpenAEV injectors and collectors report no version today: only OpenCTI
-connectors are read.
+  registered platform);
+* a first sight of a component records its version and raises nothing; a
+  component that reports no version is skipped.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib
 import logging
 from typing import Any
 
+from app.core.suite_products import Can, products_with
 from app.services.integration_versions import (
     INTEGRATION_VERSION_CHANGED_EVENT,
     version_change,
@@ -44,15 +44,11 @@ logger = logging.getLogger(__name__)
 
 #: Seconds between two reads of one platform's components (all replicas).
 INTERVAL_SECONDS = 300
-#: The component kind an OpenCTI connector is reported as.
-COMPONENT_CONNECTOR = "connector"
 #: The providers whose components are read.
-COMPONENT_PROVIDERS: tuple[str, ...] = ("opencti",)
+COMPONENT_PROVIDERS: tuple[str, ...] = products_with(Can.REPORT_COMPONENT_VERSIONS)
 
 _SLOT_KEY = "integration-component-versions:slot:{platform}"
 _SEEN_KEY = "integration-component-versions:seen:{platform}"
-
-_OPENCTI_CONNECTORS = "query XtmOneConnectorVersions { connectors { id name slug version } }"
 
 
 def component_event_id(platform_identifier: str, component_id: str, previous_version: str, version: str) -> str:
@@ -113,25 +109,6 @@ def component_changes(
     return record, moved
 
 
-def opencti_components(data: dict[str, Any]) -> list[dict[str, str]]:
-    """The connectors of an OpenCTI ``connectors`` answer, as components."""
-    rows = data.get("connectors") if isinstance(data, dict) else None
-    out: list[dict[str, str]] = []
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or not row.get("id"):
-            continue
-        out.append(
-            {
-                "kind": COMPONENT_CONNECTOR,
-                "id": str(row["id"]),
-                "name": str(row.get("name") or ""),
-                "slug": str(row.get("slug") or ""),
-                "version": str(row.get("version") or ""),
-            }
-        )
-    return out
-
-
 async def _take_slot(platform_identifier: str) -> bool:
     """Whether this replica reads *platform_identifier* now (one read per interval)."""
     from app.core.redis import redis_client
@@ -140,33 +117,31 @@ async def _take_slot(platform_identifier: str) -> bool:
     return bool(await client.set(_SLOT_KEY.format(platform=platform_identifier), "1", nx=True, ex=INTERVAL_SECONDS))
 
 
-async def _read_opencti(db: Any, integration: Any, user_ids: list[Any]) -> list[dict[str, str]] | None:
-    """The connectors of the OpenCTI behind *integration*, read as the first of *user_ids* that can."""
-    from app.integrations.providers.opencti._common import _client, _graphql
-    from app.integrations.providers.opencti.capabilities import attach_probe
+async def _read_components(db: Any, provider: str, integration: Any, user_ids: list[Any]) -> list[dict[str, str]] | None:
+    """The components of the platform behind *integration*, read as the first of *user_ids* that can."""
     from app.services.platform_access import PlatformAccessError, resolve_platform_client
 
+    # The product's own reader: ``read_components`` of its provider's ``component_versions`` module.
+    reader = importlib.import_module(f"app.integrations.providers.{provider}.component_versions")
     for user_id in user_ids:
         # The person-scoped resolver: the integration visible to *user_id* as a
         # non-admin, its credential usable by them, a JWT minted for them on a
         # registered platform. Never the tool funnel's private token resolver.
         try:
-            platform = await resolve_platform_client(db, user_id, integration.id, "opencti")
+            platform = await resolve_platform_client(db, user_id, integration.id, provider)
         except PlatformAccessError as exc:
             logger.info(
                 "Component versions of integration %s not readable as %s: %s", integration.id, user_id, exc.code
             )
             continue
-        api_base = platform.base_url
-        headers: Any = {**platform.headers, "Content-Type": "application/json"}
-        if getattr(integration, "auth_type", None) == "platform_managed":
-            headers = attach_probe(headers, api_base)
-        async with _client(headers, timeout=30) as client:
-            data, error = await _graphql(client, api_base, headers, _OPENCTI_CONNECTORS)
+        components: list[dict[str, str]] | None
+        components, error = await reader.read_components(
+            platform, platform_managed=getattr(integration, "auth_type", None) == "platform_managed"
+        )
         if error:
             logger.info("Component versions of integration %s not read as %s: %s", integration.id, user_id, error)
             continue
-        return opencti_components(data)
+        return components
     return None
 
 
@@ -218,7 +193,7 @@ async def component_versions_tick() -> int:
 async def _platform_tick(db: Any, reg: Any, integration: Any, user_ids: list[Any]) -> int:
     if not await _take_slot(reg.platform_identifier):
         return 0
-    components = await _read_opencti(db, integration, user_ids)
+    components = await _read_components(db, reg.platform_identifier, integration, user_ids)
     if components is None:
         return 0
     from app.core.redis import redis_client

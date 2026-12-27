@@ -25,6 +25,7 @@ class LiteLLMProvider(OpenAICompatibleProvider):
     """LiteLLM — unified proxy for 100+ LLM providers."""
 
     provider_name = "litellm"
+    base_url_from_env_default = True
     error_packages = ("litellm",)
     default_model = "gpt-4o"
     embedding_validated_by_probe = True

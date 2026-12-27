@@ -81,6 +81,7 @@ from app.api.v1.mcp_transport import (
 from app.api.v1.mcp_transport import jsonrpc_error as _jsonrpc_error
 from app.api.v1.mcp_transport import jsonrpc_response as _jsonrpc_response
 from app.core.database import get_db
+from app.core.suite_products import PRODUCT_NAMES
 from app.core.utils import format_exception_message
 from app.models.integration import Integration
 from app.models.platform_registration import PlatformRegistration
@@ -96,11 +97,7 @@ router = APIRouter()
 # ── Platform catalog ─────────────────────────────────────────────────────────
 
 #: Provider key → human display name for supported platform MCP servers.
-PLATFORM_MCP_PROVIDERS: dict[str, str] = {
-    "opencti": "OpenCTI",
-    "openaev": "OpenAEV",
-    "opencrq": "OpenCRQ",
-}
+PLATFORM_MCP_PROVIDERS: dict[str, str] = dict(PRODUCT_NAMES)
 
 #: Provider key → short user-facing description of the exposed tool surface.
 #: Single source of truth for every UI surface (Profile, Settings) via
@@ -704,7 +701,7 @@ async def _platform_mcp_endpoint(
     request: Request,
     db: AsyncSession,
 ):
-    """Common implementation behind ``/mcp/opencti`` and ``/mcp/openaev``."""
+    """The implementation behind every ``/mcp/<provider>``."""
     resource_path = f"mcp/{provider}"
 
     # 0) A web page of another origin (DNS rebinding) never gets this far.
@@ -768,52 +765,38 @@ async def _platform_mcp_endpoint(
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 
-@router.post("/opencti")
-async def mcp_opencti_endpoint(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    """OpenCTI MCP server – MCP Streamable HTTP endpoint.
+#: Provider key → what the endpoint's API description says the server exposes.
+PLATFORM_MCP_SURFACES: dict[str, str] = {
+    "opencti": "STIX entities, observables,\nrelationships, indicators, containers, labels, markings",
+    "openaev": "scenarios, simulations, payloads,\ninjects, atomic tests, findings, assets",
+    "opencrq": "frameworks, controls, assessments,\nrisk scenarios, assets, CVEs",
+}
 
-    Available as soon as an OpenCTI platform is registered with XTM One.
-    Authenticated with the user's personal API key (``fcp-...``) or an
-    OAuth 2.1 access token.  Exposes the business / knowledge tool surface
-    of the native OpenCTI integration (STIX entities, observables,
-    relationships, indicators, containers, labels, markings).
-    """
-    return await _platform_mcp_endpoint("opencti", request, db)
+_ENDPOINT_DESCRIPTION = """\
+{name} MCP server – MCP Streamable HTTP endpoint.
 
-
-@router.post("/openaev")
-async def mcp_openaev_endpoint(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    """OpenAEV MCP server – MCP Streamable HTTP endpoint.
-
-    Available as soon as an OpenAEV platform is registered with XTM One.
-    Authenticated with the user's personal API key (``fcp-...``) or an
-    OAuth 2.1 access token.  Exposes the business / knowledge tool surface
-    of the native OpenAEV integration (scenarios, simulations, payloads,
-    injects, atomic tests, findings, assets).
-    """
-    return await _platform_mcp_endpoint("openaev", request, db)
+Available as soon as an {name} platform is registered with XTM One.
+Authenticated with the user's personal API key (``fcp-...``) or an
+OAuth 2.1 access token.  Exposes the business / knowledge tool surface
+of the native {name} integration ({surface})."""
 
 
-@router.post("/opencrq")
-async def mcp_opencrq_endpoint(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    """OpenCRQ MCP server – MCP Streamable HTTP endpoint.
+def _add_platform_endpoint(provider: str, name: str) -> None:
+    """Serve the MCP server of one platform at ``/mcp/<provider>``."""
 
-    Available as soon as an OpenCRQ platform is registered with XTM One.
-    Authenticated with the user's personal API key (``fcp-...``) or an
-    OAuth 2.1 access token.  Exposes the business / knowledge tool surface
-    of the native OpenCRQ integration (frameworks, controls, assessments,
-    risk scenarios, assets, CVEs).
-    """
-    return await _platform_mcp_endpoint("opencrq", request, db)
+    async def endpoint(request: Request, db: AsyncSession = Depends(get_db)):
+        return await _platform_mcp_endpoint(provider, request, db)
+
+    router.add_api_route(
+        f"/{provider}",
+        endpoint,
+        methods=["POST"],
+        name=f"mcp_{provider}_endpoint",
+        description=_ENDPOINT_DESCRIPTION.format(name=name, surface=PLATFORM_MCP_SURFACES[provider]),
+    )
 
 
-add_unsupported_method_routes(router, "/opencti", "/openaev", "/opencrq")
+for _provider, _name in PLATFORM_MCP_PROVIDERS.items():
+    _add_platform_endpoint(_provider, _name)
+
+add_unsupported_method_routes(router, *(f"/{provider}" for provider in PLATFORM_MCP_PROVIDERS))

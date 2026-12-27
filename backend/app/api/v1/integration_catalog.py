@@ -7044,6 +7044,8 @@ PROVIDER_CATALOG = {
         # switch to "none") without a new key forgets it
         # (integration_state.forget_key_bound_elsewhere). Empty is the default Hub.
         "api_key_bound_to": {"field": "base_url", "default": settings.xtm_hub_default_url},
+        #: Dashboards are shared on it: ``platform_access`` reaches it as a person, as it does the platforms.
+        "shares_dashboards": True,
         "extra_fields_optional": True,
         "fields": ["api_key"],
         "extra_fields": {
@@ -7168,6 +7170,9 @@ PROVIDER_CATALOG = {
         "integration_types": ["threat_intel"],
         #: The route that opens any entity by its id, appended to the integration URL.
         "entity_link_route": "/dashboard/id/{id}",
+        #: What a request made outside its tools carries to read the live graph: without a draft
+        #: header OpenCTI works in the account's own UI draft (``opencti/_common._request_headers``).
+        "live_request_headers": {"opencti-draft-id": ""},
         "supports_assignment_webhooks": True,
         "supported_auth_types": ["api_key", "platform_managed"],
         "available_events": [

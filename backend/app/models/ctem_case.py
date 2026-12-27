@@ -90,8 +90,6 @@ REMEDIATION_KINDS: tuple[str, ...] = (
     "migrate_cryptography",
 )
 CASE_PRIORITIES: tuple[str, ...] = ("critical", "high", "medium", "low")
-#: ``signal``: a CTEM signal attached to the case (``external_id`` is its id).
-ISSUE_SOURCES: tuple[str, ...] = ("opencti", "openaev", "signal")
 #: How a resolved case was closed. ``dismissed``: a person answered a gate "reject and close" (#2252).
 #: ``not_relevant``: an agent closed it as out of scope (#2675). ``closed_by_decision``: resolved with
 #: no kind given and no passing validation, the default (#2675): a resolved case never has none.
@@ -245,6 +243,7 @@ class CtemCaseIssue(Base):
     case_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ctem_cases.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    #: The product the issue was read in (its id), or ``signal``: a CTEM signal attached to the case (``external_id`` is its id).
     source: Mapped[str] = mapped_column(String(10), nullable=False)
     external_id: Mapped[str] = mapped_column(String(200), nullable=False)
     open: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

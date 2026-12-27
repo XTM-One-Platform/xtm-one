@@ -32,14 +32,19 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.core.egress import EgressRoute
+from app.core.suite_products import PRODUCT_IDS
 from app.models.integration import Integration
 
 logger = logging.getLogger(__name__)
 
-PLATFORM_PROVIDERS: tuple[str, ...] = ("opencti", "openaev", "opencrq")
-#: What the resolver reaches: the platforms, and the XTM Hub a dashboard is shared on.
-RESOLVABLE_PROVIDERS: tuple[str, ...] = (*PLATFORM_PROVIDERS, "xtm_hub")
+PLATFORM_PROVIDERS: tuple[str, ...] = PRODUCT_IDS
+#: What the resolver reaches: the platforms, and what the catalog declares a dashboard is shared on.
+RESOLVABLE_PROVIDERS: tuple[str, ...] = (
+    *PLATFORM_PROVIDERS,
+    *(provider for provider, entry in PROVIDER_CATALOG.items() if entry.get("shares_dashboards")),
+)
 
 
 class PlatformAccessError(Exception):
@@ -139,12 +144,8 @@ async def resolve_platform_client(
     except Exception:
         tenant_id = ""
     headers = {"Authorization": f"Bearer {api_token}"}
-    if provider == "opencti":
-        # Without a draft header OpenCTI works in the account's own UI draft:
-        # name the live graph, as every request of the OpenCTI provider does.
-        from app.integrations.providers.opencti._common import _request_headers
-
-        headers = _request_headers(headers, None)
+    # What the platform needs on every request to answer from its live data, as its catalog entry declares.
+    headers.update((PROVIDER_CATALOG.get(provider) or {}).get("live_request_headers") or {})
     return PlatformClient(
         integration_id=iid,
         provider=provider,

@@ -56,7 +56,7 @@ from app.api.v1.helpers import (
 from app.models.user import User
 from app.services import scheduled_work_items as scheduled_service
 from app.services import work_item as work_item_service
-from app.services import work_item_context, work_item_ctem_case
+from app.services import opencti_pir_desk_cards, work_item_context, work_item_ctem_case
 from app.services.company_managed_writes import (
     CompanyManagedWriteRefusedError,
     person_writer,
@@ -691,8 +691,8 @@ async def get_work_item(
     )
     # A PIR desk draft card always carries "Open the draft" and, with no case, says so (#5627).
     opencti_url = (
-        await work_item_ctem_case.opencti_public_url(str(user.id))
-        if work_item_ctem_case.draft_id_of(described.get("correlation_key"))
+        await opencti_pir_desk_cards.opencti_public_url(str(user.id))
+        if opencti_pir_desk_cards.draft_id_of(described.get("correlation_key"))
         else None
     )
     if opencti_url and isinstance(described.get("ask"), dict):
