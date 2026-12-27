@@ -123,7 +123,7 @@ class _Db:
 
     async def execute(self, stmt: Any) -> Any:
         self.statements.append(stmt)
-        return SimpleNamespace(rowcount=0)
+        return SimpleNamespace(rowcount=0, all=list)
 
     async def commit(self) -> None:
         return None
@@ -164,12 +164,12 @@ async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -
         integration_id="I-1",
         rows=_rows(),
     )
-    # one upsert, one close of the asset's gone findings, one drop of the rows an older build wrote with no
-    # integration id on the same assets (#5062); then the inventory asset link of the asset (#5204), reads only
-    # here (the fake answers no inventory, the link is left to the hourly pass)
-    assert done.written == 1 and len(db.statements) >= 3
-    upsert, close, legacy = (str(s) for s in db.statements[:3])
-    assert all(str(s).startswith("SELECT") for s in db.statements[3:])
+    # one read of the asset's stored issues (#6859), one upsert, one close of the asset's gone findings, one drop of
+    # the rows an older build wrote with no integration id on the same assets (#5062); then the inventory asset link
+    # of the asset (#5204), reads only here (the fake answers no inventory, the link is left to the hourly pass)
+    assert done.written == 1 and len(db.statements) >= 4
+    issues, upsert, close, legacy = (str(s) for s in db.statements[:4])
+    assert issues.startswith("SELECT") and all(str(s).startswith("SELECT") for s in db.statements[4:])
     assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding" in upsert
     assert close.startswith("UPDATE exposure_findings") and "finding_key NOT IN" in close
     assert legacy.startswith("DELETE FROM exposure_findings") and "asset_key IN" in legacy
@@ -186,9 +186,10 @@ async def test_a_delivery_closes_nothing() -> None:
         rows=_rows(),
         close_gone=False,
     )
-    assert str(db.statements[0]).startswith("INSERT INTO exposure_findings")
-    # nothing closed: what follows is the inventory asset link's read (#5204), never an UPDATE of the state
-    assert all(str(s).startswith("SELECT") for s in db.statements[1:])
+    # nothing closed: the finding is written once, after the lock and the read of its other issues (#6859), and no
+    # UPDATE touches a state
+    written = [s for s in map(str, db.statements) if not s.startswith("SELECT")]
+    assert len(written) == 1 and written[0].startswith("INSERT INTO exposure_findings")
 
 
 async def test_retention_zero_keeps_every_finding(monkeypatch: pytest.MonkeyPatch) -> None:

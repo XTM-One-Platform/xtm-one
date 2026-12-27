@@ -557,6 +557,7 @@ async def _open_at_source(
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_asset_table import is_case_product
     from app.services.ctem_case_assets import asset_key
+    from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
 
@@ -569,7 +570,7 @@ async def _open_at_source(
     if not by_pair or organization_id is None:
         return {}, {}, {}
     found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
-    rows = list(found.scalars().all())
+    rows = views(found.scalars().all(), by_pair)
     out: dict[str, str] = {}
     settled: dict[str, tuple[str, datetime | None]] = {}
     unsettled: set[str] = set()
@@ -614,6 +615,7 @@ async def _moved_past(
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_versions import system_reading
     from app.services.ctem_version_verdict import moved_past
+    from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
 
     builds = {
@@ -631,17 +633,13 @@ async def _moved_past(
             by_pair.setdefault((provider, external), set()).update(map(asset_key, _given(signal, named)))
     if not by_pair:
         return set()
-    found = await db.execute(
-        select(F.source_provider, F.external_id, F.installed_version, F.state).where(
-            F.organization_id == organization_id, *of_signals(by_pair)
-        )
-    )
+    found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
     closed: dict[str, list[str | None]] = {}
     still_open: set[str] = set()
-    for provider, external, version, state in found.all():
-        for name in by_pair.get((str(provider or "").lower(), str(external)), ()):
-            closed.setdefault(name, []).append(version)
-            if state == "open":
+    for row in views(found.scalars().all(), by_pair):
+        for name in by_pair.get((str(row.source_provider or "").lower(), str(row.external_id)), ()):
+            closed.setdefault(name, []).append(row.installed_version)
+            if row.state == "open":
                 still_open.add(name)
     return {
         name

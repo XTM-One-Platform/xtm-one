@@ -40,6 +40,7 @@ from typing import Any
 from sqlalchemy import String, Text, and_, cast, delete, false, func, literal, or_, select, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import exposure_finding_issues as finding_issues
 from app.services.exposure_finding_holds import DeviceActivity, settle_device
 from app.services.software_names import display_software
 
@@ -189,8 +190,22 @@ def normalize_severity(value: Any) -> str:
     return "low" if number > 0 else "info"
 
 
-def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
-    """CVE, else the scanner's check id, else the source's finding id, else the code rule and location, else the subject.
+def advisory_id(evidence: Mapping[str, Any]) -> str:
+    """#6859: the advisory a finding without a CVE names (pure): its reader's ``advisory_id``, the id other than a CVE
+    its source gives in ``cve_id``, or the GitHub advisory of ``ghsa_id``."""
+    named = _text(evidence.get("advisory_id") or evidence.get("cve_id"), 60)
+    return ("" if _CVE.match(named) else named) or ghsa_id(evidence.get("ghsa_id"))
+
+
+def finding_key(evidence: Mapping[str, Any], *, ref: str = "", external_id: str = "") -> str:
+    """The one key rule: two flaws of one asset never share a key, one flaw read twice always does (pure).
+
+    CVE, else the scanner's check id, else the source's finding id, else the advisory with its package and location,
+    else the source's own issue id (*external_id*), else the code rule and location, else the subject.
+
+    #6859: a package or a file holds several flaws, so neither is a key by itself, and a line moves with its file: a
+    flaw with no advisory (a rule in a file, a secret) is known by the issue its source tracks it under. A check on a
+    file (a code scanning rule) is such a flaw; a check on a host is the check.
 
     #5242: ``source_finding_id`` is the id a source gives one finding of its own (an OpenAEV port, service or host
     it found), so two exposures of one asset are two findings, never one keyed on the asset (pure).
@@ -200,7 +215,7 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
         if _CVE.match(cve):
             return cve
     check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
-    if check:
+    if check and not (evidence.get("affected_file") and external_id):
         return f"check:{check}"
     # #5228: a cloud posture finding is its policy on its resource (Prisma Cloud ``policy_id``, the signal's ref):
     # two policies on one resource and one policy on two resources of one account are separate rows.
@@ -211,6 +226,13 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
     own = _text(evidence.get("source_finding_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
     if own:
         return f"{SOURCE_ID_PREFIX}{own}"
+    if advisory := advisory_id(evidence):
+        package = _text(evidence.get("affected_package"), 100)
+        place = evidence.get("manifest_path") or evidence.get("affected_file") or evidence.get("project")
+        named = f"{advisory}/{package}" if package else advisory
+        return f"code:{named}@{_text(place, 130)}" if place else f"code:{named}" if package else advisory
+    if issue := _text(external_id, _MAX["key"] - len(SOURCE_ID_PREFIX)):
+        return f"{SOURCE_ID_PREFIX}{issue}"
     rule = _text(evidence.get("rule") or evidence.get("affected_package") or evidence.get("policy"), 150)
     where = _text(evidence.get("manifest_path") or evidence.get("location") or evidence.get("path"), 140)
     if rule:
@@ -348,6 +370,8 @@ class FindingRow:
     secret_fingerprint: str = ""
     identity_keys: tuple[str, ...] = ()
     trigger_path: str = ""
+    #: #6859: the other open issues of the source behind the finding, by id (``exposure_finding_issues``).
+    other_issues: Mapping[str, Mapping[str, Any]] | None = None
 
     def values(self) -> dict[str, Any]:
         return {
@@ -355,6 +379,7 @@ class FindingRow:
             "finding_key": self.finding_key,
             "kind": self.kind,
             "external_id": self.external_id or None,
+            "other_issues": dict(self.other_issues) if self.other_issues else None,
             "severity": self.severity or None,
             "cvss": self.cvss,
             "epss": self.epss,
@@ -402,7 +427,7 @@ def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_pat
     if trigger_path not in PATH_KINDS:
         return None  # a threat, a rating, a stale asset: not an exposure finding of an asset
     evidence: Mapping[str, Any] = fields.get("evidence") or {}
-    key = finding_key(evidence, ref=str(fields.get("ref") or ""))
+    key = finding_key(evidence, ref=str(fields.get("ref") or ""), external_id=str(fields.get("external_id") or ""))
     asset = _text(asset_key, _MAX["key"])
     external = _text(fields.get("external_id"), _MAX["key"] - len(SOURCE_ID_PREFIX))
     if key and key.strip().lower() == asset.lower() and external:
@@ -911,14 +936,6 @@ class RecordResult:
         return {"written": self.written, "fixed": self.fixed, "skipped": self.skipped, "errors": self.errors}
 
 
-def _unique_rows(items: list[FindingRow]) -> list[FindingRow]:
-    """One row per finding key of one asset, the last read winning (pure): an upsert never meets a key twice."""
-    by_key: dict[str, FindingRow] = {}
-    for row in items:
-        by_key[row.finding_key] = row
-    return list(by_key.values())
-
-
 async def record(
     db: AsyncSession,
     *,
@@ -950,6 +967,9 @@ async def record(
 
     #6688: *settled* names, per asset key, the findings of a replaced EDR record its current record settles
     (``exposure_replaced_records.settled_of_read``), left out of *rows* by the caller: fixed, whatever the activity.
+
+    #6859: an issue read under a new key takes its row with it before anything is closed, a delivery adds its issue
+    to its row and a whole read replaces the row's issues (``exposure_finding_issues``).
     """
     result = RecordResult()
     if not complete or not rows:
@@ -981,13 +1001,24 @@ async def record(
     }
     written_assets: list[str] = []
     for asset, items in rows.items():
-        unique = _unique_rows(items)
+        unique = finding_issues.unique_rows(items)
         room = max(0, MAX_FINDINGS_PER_READ - written_before - result.written)
         if len(unique) > room:
             result.skipped += len(unique) - room
             unique = unique[:room]
         try:
             async with db.begin_nested():
+                placed = await finding_issues.place(
+                    db,
+                    unique,
+                    organization_id=organization_id,
+                    provider=provider,
+                    integration_id=iid,
+                    asset_key=asset,
+                    whole=close_gone,
+                    now=at,
+                )
+                unique = placed.rows
                 for start in range(0, len(unique), UPSERT_BATCH):
                     batch = [
                         {"id": uuid.uuid4(), **row.values(), **common} for row in unique[start : start + UPSERT_BATCH]
@@ -997,9 +1028,23 @@ async def record(
                         constraint="uq_exposure_findings_source_asset_finding",
                         set_={
                             k: stmt.excluded[k] for k in batch[0] if k not in keep | {"id", "asset_key", "finding_key"}
-                        },
+                        }
+                        # #6859: a finding rebuilt from an older sighting never ages the row it joins.
+                        | {"last_seen_at": func.greatest(ExposureFinding.last_seen_at, stmt.excluded.last_seen_at)},
                     )
                     await db.execute(stmt)
+                for key, first_seen_at in placed.first_seen.items():
+                    await db.execute(
+                        update(ExposureFinding)
+                        .where(
+                            ExposureFinding.organization_id == organization_id,
+                            ExposureFinding.source_provider == provider,
+                            ExposureFinding.integration_id == iid,
+                            ExposureFinding.asset_key == asset,
+                            ExposureFinding.finding_key == key,
+                        )
+                        .values(first_seen_at=func.least(ExposureFinding.first_seen_at, first_seen_at))
+                    )
                 if close_gone and result.skipped == 0:
                     seen = [row.finding_key for row in unique]
                     unlisted: tuple[Any, ...] = (
@@ -1186,7 +1231,8 @@ async def mark_fixed_at_source(
     """#5229: mark fixed the open findings of *provider* its source closed (by their ``external_id``); never raises.
 
     A closing delivery or a sync's resolved ids name the source's own finding ids: the findings written for them
-    leave the open state with a ``fixed_at``, so the next push of a destination withdraws them. The caller commits.
+    leave the open state with a ``fixed_at``, so the next push of a destination withdraws them. #6859: a finding
+    several issues stand behind is fixed with the last of them only. The caller commits.
     """
     from app.models.exposure_finding import ExposureFinding
 
@@ -1202,11 +1248,15 @@ async def mark_fixed_at_source(
                     ExposureFinding.organization_id == organization_id,
                     ExposureFinding.source_provider.in_(provider_keys([provider])),
                     ExposureFinding.external_id.in_(ids),
+                    ExposureFinding.other_issues.is_(None),
                     ExposureFinding.state == "open",
                 )
                 .values(state="fixed", fixed_at=at, held_at=None, silent_since=None, returned_at=None, updated_at=at)
             )
-        return int(getattr(done, "rowcount", 0) or 0)
+            shared = await finding_issues.close_issues(
+                db, organization_id=organization_id, providers=provider_keys([provider]), ids=ids, now=at
+            )
+        return int(getattr(done, "rowcount", 0) or 0) + shared
     except Exception:
         logger.warning("exposure findings of %s not marked fixed at source", provider, exc_info=True)
         return 0
@@ -1248,38 +1298,38 @@ def of_signals(pairs: Iterable[tuple[str, str]]) -> list[Any]:
 
     #6303: the source ids are bound by themselves too, so ``ix_exposure_findings_org_external`` answers. On the
     pair alone (``lower(source_provider)`` leads it) no index served, and every open of a case with signals read
-    each finding of the organization: 3.5 to 14 s on ctem.one.
+    each finding of the organization: 3.5 to 14 s on ctem.one. #6859: every issue behind a finding matches it, not
+    its lead alone; ``exposure_finding_issues.views`` reads the finding as the issue asked.
     """
-    from sqlalchemy import tuple_
+    return finding_issues.of_pairs(pairs)
 
-    from app.models.exposure_finding import ExposureFinding as F
 
-    wanted = list(dict.fromkeys(pairs))
-    return [
-        F.external_id.in_(list(dict.fromkeys(external_id for _provider, external_id in wanted))),
-        tuple_(func.lower(F.source_provider), F.external_id).in_(wanted),
-    ]
+def _findings_by_issue(findings: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], list[str]]:
+    """``(lower-case provider, source issue id)`` -> the ids of the *findings* (:func:`to_dict` rows) it stands behind."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for finding in findings:
+        if not finding.get("id"):
+            continue
+        provider = str(finding.get("source_provider") or "").strip().lower()
+        for issue in dict.fromkeys([finding.get("external_id"), *(finding.get("other_issue_ids") or [])]):
+            if issue_id := str(issue or "").strip():
+                out.setdefault((provider, issue_id), []).append(str(finding["id"]))
+    return out
 
 
 async def case_backed(db: AsyncSession, organization_id: uuid.UUID, findings: Iterable[Mapping[str, Any]]) -> set[str]:
     """The ids of *findings* whose signal passed the scope gate and joined a case (#5062 gate filter).
 
     A finding is the same observation as the signal its reader recorded: same source provider, and the
-    finding's ``external_id`` is the signal's ``source_external_id``. A finding with no external id matches
-    no signal, so it is never case-backed. *findings* are :func:`to_dict` rows (``id``, ``source_provider``,
-    ``external_id``).
+    signal's ``source_external_id`` is one of the source issues behind the finding (#6859). A finding with no issue id
+    matches no signal, so it is never case-backed. *findings* are :func:`to_dict` rows (``id``, ``source_provider``,
+    ``external_id``, ``other_issue_ids``).
     """
     from sqlalchemy import tuple_
 
     from app.models.ctem_signal import CtemSignal as S
 
-    by_pair: dict[tuple[str, str], list[str]] = {}
-    for finding in findings:
-        external_id = str(finding.get("external_id") or "").strip()
-        if not external_id or not finding.get("id"):
-            continue
-        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
-        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    by_pair = _findings_by_issue(findings)
     pairs = list(by_pair)
     out: set[str] = set()
     for start in range(0, len(pairs), CASE_MATCH_BATCH):
@@ -1450,6 +1500,8 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "description": getattr(row, "description", None),
         "source_link": row.source_link,
         "external_id": row.external_id,
+        # #6859: the other open issues of the source behind it (a test double has none).
+        "other_issue_ids": list(getattr(row, "other_issues", None) or {}),
         "secret_fingerprint": row.secret_fingerprint,
         "identity_keys": list(row.identity_keys or []),
         "asset_quality": row.asset_quality,
@@ -1728,13 +1780,7 @@ async def all_cases_of_findings(
     from app.models.ctem_case import CtemCase as C
     from app.models.ctem_signal import CtemSignal as S
 
-    by_pair: dict[tuple[str, str], list[str]] = {}
-    for finding in findings:
-        external_id = str(finding.get("external_id") or "").strip()
-        if not external_id or not finding.get("id"):
-            continue
-        pair = (str(finding.get("source_provider") or "").strip().lower(), external_id)
-        by_pair.setdefault(pair, []).append(str(finding["id"]))
+    by_pair = _findings_by_issue(findings)
     pairs = list(by_pair)
     out: dict[str, list[dict[str, Any]]] = {}
     for start in range(0, len(pairs), CASE_MATCH_BATCH):
