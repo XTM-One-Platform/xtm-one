@@ -155,6 +155,7 @@ from app.services.failure_causes import (
     FailureContext,
     FailureDetermination,
     classify_run_failure,
+    is_passing_provider_failure,
 )
 from app.services.frictions import binding_friction_scope
 from app.services.frictions import make_scope as make_friction_scope
@@ -4003,75 +4004,6 @@ def _schedule_spread_delay_seconds(assignment_id: _uuid.UUID, trigger_context: d
     return offset
 
 
-# ── Transient model-failure retry ────────────────────────────────────
-# When a run fails because the LLM PROVIDER was unhealthy (rate limit / quota,
-# overload, outage, connection failure) — i.e. after ``retry_llm_call`` and the
-# failover chain are both exhausted — the failure is about the provider's
-# minute-scale weather, not about the assignment. Those runs are retried
-# automatically (no ``retry_on_failure`` opt-in needed), a bounded number of
-# times, with an exponential + jittered delay so the retry doesn't land on the
-# same rate-limit window that killed the original run.
-#
-# Status codes as standalone numbers (429/5xx/529). The lookarounds reject
-# digit-grouped numbers so token counts in non-transient errors can't
-# false-positive (e.g. "~12,429 tokens" in a context-overflow message, or
-# "429,000"). Keywords mirror the provider retryable predicates
-# (``is_retryable_openai``, ``_is_retryable_anthropic``,
-# ``_is_retryable_gemini``, ``_is_retryable_bedrock``).
-_TRANSIENT_LLM_STATUS_RE = re.compile(r"(?<![\d,])\b(429|500|502|503|529)\b(?!,?\d)")
-_TRANSIENT_LLM_KEYWORDS = (
-    "rate limit",
-    "rate_limit",
-    "rate-limit",
-    "too many requests",
-    "overloaded",
-    "quota",
-    "resource exhausted",
-    "resource_exhausted",
-    "throttl",  # AWS Bedrock "throttling" / "throttled"
-    "service unavailable",
-    "temporarily unavailable",
-    "internal server error",
-    "connection error",
-    "api connection",
-)
-
-
-def _is_transient_llm_failure(error: str | None) -> bool:
-    """True when a run's error string looks like a transient LLM provider
-    failure (rate limit, quota, overload, outage, connection loss).
-
-    Deliberately keyword-based: by the time the failure reaches the run
-    record it is a plain string (``run.error``), the original exception is
-    gone. Platform-side quota exhaustion (``QuotaExceededError``) never
-    reaches the retry path — it commits and returns before the agentic loop.
-
-    ``run.failure_cause`` now records the same judgement structurally,
-    and is where this predicate should eventually move. It is deliberately NOT
-    consulted yet: the two do not agree exactly (a failover chain that
-    exhausted every provider is ``all_providers_failed`` structurally but
-    matches no keyword here), and phase 1 changes nothing about how a failure
-    is *acted on* — it only measures. Switching the retry trigger over is a
-    behaviour change that belongs in its own commit, once the recorded
-    distribution says what it would actually do.
-
-    Tool/integration HTTP failures (a 429/5xx from GitHub, Slack, OpenCTI,
-    an MCP server, ...) can NOT false-positive here: the agent loop catches
-    every tool exception and feeds it back to the LLM as an error
-    tool-result message (``tools/agent_loop.py``), and integration tools
-    additionally wrap failures in ``ToolResult(is_error=True)``
-    (``services/integration_tools.py``) — so a tool error never propagates
-    into ``run.error``. An exception that fails the RUN with an HTTP status
-    can only come from the LLM provider call itself.
-    """
-    if not error:
-        return False
-    lowered = error.lower()
-    if _TRANSIENT_LLM_STATUS_RE.search(lowered):
-        return True
-    return any(kw in lowered for kw in _TRANSIENT_LLM_KEYWORDS)
-
-
 def _record_failure_cause(
     run: AssignmentRun,
     cause: FailureCause,
@@ -4238,6 +4170,16 @@ async def _run_completed(db: AsyncSession, run: AssignmentRun) -> bool:
     return status == "completed"
 
 
+# ── Transient model-failure retry ────────────────────────────────────
+# When a run fails because the LLM PROVIDER was unhealthy (rate limit / quota,
+# overload, outage, connection failure) — i.e. after ``retry_llm_call`` and the
+# failover chain are both exhausted — the failure is about the provider's
+# minute-scale weather, not about the assignment. Those runs are retried
+# automatically (no ``retry_on_failure`` opt-in needed), a bounded number of
+# times, with an exponential + jittered delay so the retry doesn't land on the
+# same rate-limit window that killed the original run. Which failures those are
+# is read from the exception, never from its text
+# (``failure_causes.is_passing_provider_failure``).
 def _transient_retry_delay_seconds(retry_count: int) -> int:
     """Backoff for automatic transient-failure retries: exponential on the
     retry ordinal, capped, with jitter (uniform in [0.5, 1.0] of the slot) so
@@ -5952,6 +5894,8 @@ async def execute_assignment_run(
         # its usage is still the run's, and the streak is read once
         # the failure is committed.
         _stale_failure: StaleIntegrationReferenceError | None = None
+        # Set where the exception is held: the retry block below runs after it.
+        transient_llm_failure = False
         _finished_loop = None
 
         try:
@@ -10062,6 +10006,7 @@ async def execute_assignment_run(
                     ),
                 )
             )
+            transient_llm_failure = is_passing_provider_failure(e)
             is_overflow = _failure.cause is FailureCause.CONTEXT_OVERFLOW and isinstance(e, ContextOverflowError)
             is_too_large = _failure.cause is FailureCause.REQUEST_TOO_LARGE
             if is_overflow:
@@ -10447,7 +10392,6 @@ async def execute_assignment_run(
         # delay so the retry doesn't land in the same rate-limit window (and
         # a burst of failed fan-out runs doesn't re-fire as a herd).
         if run.status == "failed":
-            transient_llm_failure = _is_transient_llm_failure(run.error)
             if _stale_failure is not None:
                 # A retry would run the same configuration against the same
                 # missing resource.

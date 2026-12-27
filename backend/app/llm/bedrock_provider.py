@@ -23,6 +23,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from types import MappingProxyType
 from typing import Any
 
 from app.core.log_once import fingerprint, log_once_soon
@@ -79,11 +80,16 @@ _BEDROCK_DOC_FORMATS: dict[str, str] = {
 
 try:
     from botocore.exceptions import ConnectionError as _BotoConnectionError  # type: ignore[import-untyped]
+    from botocore.exceptions import ConnectTimeoutError as _BotoConnectTimeoutError
+    from botocore.exceptions import EventStreamError as _BotoEventStreamError
     from botocore.exceptions import HTTPClientError as _BotoHTTPClientError
+    from botocore.exceptions import ReadTimeoutError as _BotoReadTimeoutError
 
     _TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (_BotoConnectionError, _BotoHTTPClientError)
+    _TIMEOUT_ERRORS: tuple[type[BaseException], ...] = (_BotoConnectTimeoutError, _BotoReadTimeoutError)
+    _STREAM_ERRORS: tuple[type[BaseException], ...] = (_BotoEventStreamError,)
 except ImportError:  # boto3 is needed to use the provider only (``BedrockProvider.__init__``).
-    _TRANSPORT_ERRORS = ()
+    _TRANSPORT_ERRORS = _TIMEOUT_ERRORS = _STREAM_ERRORS = ()
 
 _DOCUMENT_NAME_ID_RE = re.compile(r"[^A-Za-z0-9-]+")
 
@@ -275,8 +281,18 @@ class BedrockProvider(BaseLLMProvider):
     model_id_prefixes = ("anthropic.", "meta.", "mistral.", "amazon.", "cohere.")
     default_embedding_model = "amazon.titan-embed-text-v2:0"
     transport_errors = _TRANSPORT_ERRORS
-    # An error event of a Converse stream has these and no true status.
-    outage_error_codes = ("ServiceUnavailableException", "ModelTimeoutException")
+    timeout_errors = _TIMEOUT_ERRORS
+    stream_errors = _STREAM_ERRORS
+    error_code_statuses = MappingProxyType(
+        {
+            "ValidationException": 400,
+            "ModelTimeoutException": 408,
+            "ModelStreamErrorException": 424,
+            "ThrottlingException": 429,
+            "InternalServerException": 500,
+            "ServiceUnavailableException": 503,
+        }
+    )
     context_window = 1_000_000
     max_output_tokens = 8_192
     # Bedrock hosts models from multiple vendors (Anthropic Claude, Amazon

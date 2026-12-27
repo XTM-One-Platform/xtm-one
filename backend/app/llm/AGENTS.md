@@ -37,7 +37,7 @@ The full rules for each sub-area live in the corresponding `dev-docs/reference/b
 ## Adding a new LLM provider
 
 1. `{name}_provider.py` implementing `BaseLLMProvider`; an OpenAI-compatible API subclasses `OpenAICompatibleProvider`.
-2. Register it in `PROVIDER_MAP` (`router.py`; `api/v1/settings.py` copies it); its model names and defaults are class attributes (`model_id_prefixes`, `default_embedding_model`, `default_image_model`), as is what its errors say its own way (`transport_errors`, `outage_error_codes`, `size_refusal_wordings`); a decision endpoint sets `decisions_api`.
+2. Register it in `PROVIDER_MAP` (`router.py`; `api/v1/settings.py` copies it); its model names and defaults are class attributes (`model_id_prefixes`, `default_embedding_model`, `default_image_model`), as is what its errors say its own way (`transport_errors`, `timeout_errors`, `stream_errors`, `error_code_statuses`, `size_refusal_wordings`); a decision endpoint sets `decisions_api`.
 3. Frontend: `PROVIDER_DISPLAY_NAMES` (+ `SINGLE_CAPABILITY_PROVIDERS` for a chatless one, `frontend/src/lib/constants.ts`), `allowedProvidersByMode` (`Settings.tsx`).
 4. `cd backend && uv add <sdk>==<version>`, then run the live smoke suite.
 
