@@ -154,6 +154,8 @@ def test_every_event_of_the_catalog_entry_is_one_the_catalog_can_serve() -> None
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
     served = [ProviderEvent(**event) for event in catalog["horizon3"]["available_events"]]
     assert {e.event for e in served} == {tripwires.ALERT, tripwires.TEST, tripwires.UNLABELLED}
+    regions = [option["value"] for option in catalog["horizon3"]["extra_field_options"]["region"]]
+    assert regions == list(_common.GATEWAYS) and regions[0] == _common.DEFAULT_REGION
 
 
 # ── the tripwire webhook ────────────────────────────────────────────────
