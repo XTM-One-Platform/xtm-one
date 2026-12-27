@@ -149,7 +149,6 @@ The webhook receiver will:
 """
 
 import asyncio
-import base64
 import hashlib
 import hmac
 import json
@@ -168,6 +167,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.feature_flags import is_feature_enabled
@@ -181,9 +181,6 @@ from app.core.security import (
     decrypt_value,
     timing_safe_header_eq,
     timing_safe_str_eq,
-    verify_github_signature,
-    verify_linkedin_signature,
-    verify_slack_signature,
 )
 from app.core.utils import (
     format_exception_message,
@@ -192,35 +189,14 @@ from app.core.utils import (
     request_client_ip,
     safe_uuid,
 )
-from app.integrations.providers.aikido.webhooks import SIGNATURE_HEADER as AIKIDO_SIGNATURE_HEADER
-from app.integrations.providers.aikido.webhooks import trigger_event as aikido_trigger_event
-from app.integrations.providers.aikido.webhooks import verify_signature as verify_aikido_signature
-from app.integrations.providers.airwallex.webhooks import TIMESTAMP_HEADER as AIRWALLEX_TIMESTAMP_HEADER
-from app.integrations.providers.airwallex.webhooks import is_delivery as is_airwallex_delivery
-from app.integrations.providers.airwallex.webhooks import trigger_event as airwallex_trigger_event
-from app.integrations.providers.airwallex.webhooks import verify_signature as verify_airwallex_signature
-from app.integrations.providers.learnworlds.webhooks import SIGNATURE_FIELD as LEARNWORLDS_SIGNATURE_FIELD
-from app.integrations.providers.learnworlds.webhooks import SIGNATURE_HEADER as LEARNWORLDS_SIGNATURE_HEADER
-from app.integrations.providers.learnworlds.webhooks import is_delivery as is_learnworlds_delivery
-from app.integrations.providers.learnworlds.webhooks import refused_deliveries as learnworlds_refused_deliveries
-from app.integrations.providers.learnworlds.webhooks import signature_matches as learnworlds_signature_matches
-from app.integrations.providers.learnworlds.webhooks import trigger_event as learnworlds_trigger_event
-from app.integrations.providers.rydoo.webhooks import TOKEN_FIELD as RYDOO_TOKEN_FIELD
-from app.integrations.providers.rydoo.webhooks import TOKEN_PARAM as RYDOO_TOKEN_PARAM
-from app.integrations.providers.rydoo.webhooks import is_delivery as is_rydoo_delivery
-from app.integrations.providers.rydoo.webhooks import token_matches as rydoo_token_matches
-from app.integrations.providers.rydoo.webhooks import trigger_event as rydoo_trigger_event
-from app.integrations.providers.spendesk.webhooks import SIGNATURE_HEADER as SPENDESK_SIGNATURE_HEADER
-from app.integrations.providers.spendesk.webhooks import event_key as spendesk_event_key
-from app.integrations.providers.spendesk.webhooks import verify_signature as verify_spendesk_signature
-from app.integrations.providers.wiz_webhooks import TOKEN_HEADER as WIZ_TOKEN_HEADER
-from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
-from app.integrations.providers.wiz_webhooks import is_wiz_delivery
-from app.integrations.providers.workramp.webhooks import TOKEN_FIELD as WORKRAMP_TOKEN_FIELD
-from app.integrations.providers.workramp.webhooks import TOKEN_PARAM as WORKRAMP_TOKEN_PARAM
-from app.integrations.providers.workramp.webhooks import is_delivery as is_workramp_delivery
-from app.integrations.providers.workramp.webhooks import token_matches as workramp_token_matches
-from app.integrations.providers.workramp.webhooks import trigger_event as workramp_trigger_event
+from app.integrations.webhook_adapter import (
+    SHARED_TOKEN_HEADER,
+    AssignmentDelivery,
+    EventBatch,
+    WebhookDelivery,
+    webhook_adapter,
+    webhook_adapters,
+)
 from app.models.agent import Agent
 from app.models.assignment import (
     Assignment,
@@ -229,12 +205,9 @@ from app.models.assignment import (
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
 from app.services import (
-    ctem_analyst_mark,
-    ctem_openaev_events,
     ctem_signal_inbox,
     ctem_signal_listeners,
     ctem_signal_sources,
-    github_token_installations,
 )
 from app.services import event_enrichment_retry as enrichment_retry
 from app.services.assignment_engine import (
@@ -718,41 +691,30 @@ def _assignment_candidate_ids(trigger_config: object, bindings: object, provider
 
 
 def _recorded_installations(provider: str, extra_config_enc: str | None) -> frozenset[str] | None:
-    """GitHub App installations an integration records.
+    """The app installations an integration records.
 
-    ``None`` = it provably records none (no config, or a readable one without
-    installations). An unreadable config is NOT that: it may hold
-    installations this delivery is not one of, so it reads as an empty set -
-    no named installation matches it (fail closed), while a delivery naming
-    none still passes.
+    ``None`` = it provably records none (no config, a readable one without
+    installations, or a provider whose app has none). An unreadable config is
+    NOT that: it may hold installations this delivery is not one of, so it
+    reads as an empty set - no named installation matches it (fail closed),
+    while a delivery naming none still passes.
     """
-    if provider != "github" or not extra_config_enc:
+    rules = webhook_adapter(provider).installations
+    if rules is None or not extra_config_enc:
         return None
     try:
-        extra = json.loads(decrypt_value(extra_config_enc))
+        config = json.loads(decrypt_value(extra_config_enc))
     except Exception:
         return frozenset()
-    if extra is None:
-        return None
-    if not isinstance(extra, dict):
-        return frozenset()
-    entries = extra.get("installations")
-    if entries is not None and not isinstance(entries, list):
-        return frozenset()
-    ids = {str(entry.get("id")) for entry in entries or [] if isinstance(entry, dict) and entry.get("id")}
-    if extra.get("installation_id"):
-        ids.add(str(extra["installation_id"]))
-    return frozenset(ids) or None
+    return rules.recorded(config)
 
 
 def _event_installation_id(provider: str, payload: object) -> str | None:
-    """The GitHub App installation a delivery belongs to, when it names one."""
-    if provider != "github" or not isinstance(payload, dict):
+    """The app installation a delivery belongs to, when it names one."""
+    rules = webhook_adapter(provider).installations
+    if rules is None or not isinstance(payload, dict):
         return None
-    installation = payload.get("installation")
-    if isinstance(installation, dict) and installation.get("id") is not None:
-        return str(installation["id"])
-    return None
+    return rules.named(payload)
 
 
 # Owners per visibility statement: each adds a select with a few bound
@@ -896,16 +858,17 @@ def _token_row_columns() -> tuple:
 
 async def _token_installation_reach(
     db,
+    provider: str,
     integrations_by_assignment: dict[str, tuple[tuple[str, frozenset[str] | None], ...]],
     installation_id: str,
 ) -> dict[str, bool]:
     """Whether each admin-app integration recording no installation may hear *installation_id*.
 
-    Their credentials in one query, then the answers cached for them: GitHub is
-    never asked here (``github_token_installations`` learns what is missing in
-    the background, and an integration it knows nothing of yet is reached as
-    before).
+    Their credentials in one query, then the answers cached for them
+    (``InstallationRules.reach``): the provider is never asked on the request,
+    and an integration nothing is known of yet is reached as before.
     """
+    rules = webhook_adapter(provider).installations
     needed = {
         integration_id
         for integrations in integrations_by_assignment.values()
@@ -913,11 +876,10 @@ async def _token_installation_reach(
         if recorded is None
     }
     uuids = [u for u in (safe_uuid(i) for i in needed) if u]
-    if not uuids:
+    if rules is None or not uuids:
         return {}
     rows = await db.execute(select(*_token_row_columns()).where(Integration.id.in_(uuids)))
-    candidates = [github_token_installations.token_candidate(*row) for row in rows.all()]
-    return await github_token_installations.installation_reach(candidates, installation_id)
+    return await rules.reach(rows.all(), installation_id)
 
 
 async def _admin_app_integrations_by_assignment(
@@ -1294,24 +1256,26 @@ async def _verify_provider_signatures(
     Shared by the pre-claim gate (cached snapshot + rotation retry) and the
     match-path defense-in-depth re-check (fresh DB row) so the two layers
     can never drift apart: the generic ``webhook_secret`` HMAC gate plus the
-    fail-closed LinkedIn ``X-LI-Signature`` gate.
+    fail-closed client secret gate (LinkedIn's ``X-LI-Signature``).
     """
     _try_verify_webhook_signature(body, extra_config_enc, request, context=f"provider={provider}")
-    await _verify_linkedin_provider_signature(body, provider, client_secret_enc, request, oauth_default_id)
+    await _verify_client_secret_signature(body, provider, client_secret_enc, request, oauth_default_id)
 
 
 def provider_webhook_unverified_reason(provider: str, oauth_default: object | None) -> str | None:
     """Why ``/api/hooks/providers/<provider>`` accepts deliveries it cannot verify, ``None`` when it accepts none.
 
     The reading of ``_verify_provider_signatures``: the ``webhook_secret`` of the
-    provider's OAuth default, and for LinkedIn its client secret, with which that
-    gate requires a signature. A configuration or a secret that cannot be used
-    refuses every delivery (``_read_webhook_config``, ``_usable_secret``): no
-    delivery is accepted unverified then.
+    provider's OAuth default, and for a provider that signs with its client
+    secret, that secret, with which the gate requires a signature. A
+    configuration or a secret that cannot be used refuses every delivery
+    (``_read_webhook_config``, ``_usable_secret``): no delivery is accepted
+    unverified then.
     """
     if oauth_default is None:
         return NO_OAUTH_DEFAULT
-    if provider == "linkedin" and getattr(oauth_default, "client_secret_enc", None):
+    signs_with_client_secret = webhook_adapter(provider).client_secret_signature is not None
+    if signs_with_client_secret and getattr(oauth_default, "client_secret_enc", None):
         return None
     try:
         config = decrypt_webhook_config(getattr(oauth_default, "extra_config_enc", None))
@@ -1320,7 +1284,7 @@ def provider_webhook_unverified_reason(provider: str, oauth_default: object | No
         return None
     if secret:
         return None
-    return NO_CLIENT_SECRET if provider == "linkedin" else NO_WEBHOOK_SECRET
+    return NO_CLIENT_SECRET if signs_with_client_secret else NO_WEBHOOK_SECRET
 
 
 def _event_name(selected: object) -> str:
@@ -1590,12 +1554,10 @@ async def _assignment_filter_reason(
     received on (*receiver_integration_id*), else of the assignment's own;
     the delivery handed to the run is left as it came.
     """
-    if provider == "opencti":
-        # CTEM-08: "a vulnerability on software we run" and the policy's PIR score
-        # thresholds (read live), before any filter, gate or run.
-        from app.services import ctem_trigger_rules
-
-        rule = await ctem_trigger_rules.filter_reason(
+    trigger_rule = webhook_adapter(provider).trigger_rule
+    if trigger_rule is not None:
+        # Before any filter, gate or run.
+        rule = await trigger_rule(
             db, trigger_config, payload, agent=agent, receiver_integration_id=receiver_integration_id
         )
         if rule is not None:
@@ -1816,72 +1778,6 @@ def _match_provider_assignments(
     return matched
 
 
-# ---------------------------------------------------------------------------
-# HubSpot helpers
-# ---------------------------------------------------------------------------
-
-# Map HubSpot subscriptionType suffixes → normalised event keys
-_HUBSPOT_EVENT_MAP: dict[str, str] = {
-    "creation": "entity_created",
-    "propertyChange": "entity_updated",
-    "deletion": "entity_deleted",
-}
-
-
-def _normalize_hubspot_event(subscription_type: str) -> str:
-    """Map a HubSpot ``subscriptionType`` (e.g. ``contact.creation``) to a
-    normalized event key (e.g. ``entity_created``)."""
-    parts = subscription_type.rsplit(".", 1)
-    if len(parts) == 2:
-        return _HUBSPOT_EVENT_MAP.get(parts[1], subscription_type)
-    return subscription_type
-
-
-#: ``objectTypeId`` of the objects HubSpot reports through the generic
-#: ``object.*`` subscriptions (leads, and every standard type a generic
-#: subscription can name), as the crm_object_type scope names them.
-_HUBSPOT_OBJECT_TYPE_IDS: dict[str, str] = {
-    "0-1": "contact",
-    "0-2": "company",
-    "0-3": "deal",
-    "0-5": "ticket",
-    "0-7": "product",
-    "0-8": "line_item",
-    "0-14": "quote",
-    "0-136": "lead",
-}
-
-
-def _hubspot_object_type(subscription_type: str, object_type_id: object = None) -> str:
-    """Extract the object type from a subscriptionType (e.g. ``contact``).
-
-    A generic subscription (``object.creation``, ``object.propertyChange``...)
-    names the object by its ``objectTypeId``: ``0-136`` is ``lead``, a standard
-    id its type, and a custom object keeps its ``2-...`` id, as the Scope(s)
-    picker keys it.
-    """
-    parts = subscription_type.rsplit(".", 1)
-    if len(parts) != 2:
-        return "unknown"
-    type_id = str(object_type_id or "").strip()
-    if parts[0] == "object" and type_id:
-        return _HUBSPOT_OBJECT_TYPE_IDS.get(type_id, type_id)
-    return parts[0]
-
-
-def _signed_url(request: Request) -> str | None:
-    """``str(request.url)`` for a signature, or ``None`` when it cannot be spelled.
-
-    Starlette decodes the query string there as strict UTF-8. uvicorn's parsers
-    refuse raw non-ASCII bytes in a URL before the app runs, another ASGI server
-    might not - and a URL that cannot be spelled is not one HubSpot signed.
-    """
-    try:
-        return str(request.url)
-    except UnicodeDecodeError:
-        return None
-
-
 #: Answer to a delivery whose secret is configured but cannot be read. 503, not
 #: 401: the sender did nothing wrong and cannot fix it, the operator must (a
 #: changed SECRET_KEY), and providers retry a 5xx once the key is restored.
@@ -1938,7 +1834,7 @@ def oauth_default_secret_owner(oauth_default_id: object | None) -> SecretOwner |
 
 
 async def reveal_webhook_client_secret(client_secret_enc: str, owner: SecretOwner | None = None) -> str:
-    """An OAuth default's client secret, which LinkedIn signs its deliveries with, a vault reference resolved.
+    """An OAuth default's client secret, which a provider may sign its deliveries with, a vault reference resolved.
 
     Raises :class:`UnreadableWebhookConfigError` when it cannot be decrypted or
     its vault cannot be read (the failure is recorded against *owner*): the
@@ -1964,104 +1860,16 @@ def _read_webhook_config(extra_config_enc: str | None, *, context: str) -> dict:
         _refuse_unverifiable_delivery(context, exc.__cause__)
 
 
-def hubspot_webhook_secret(extra: dict) -> str | None:
-    """The secret a HubSpot delivery is verified with, read out of its config.
+def stored_webhook_secret(provider: str | None, config: dict) -> str | None:
+    """The secret a delivery to an integration of *provider* is verified with, read out of its *config*.
 
-    HubSpot signs with the app's ``client_secret``; ``webhook_secret`` is the
-    fallback. A configured value no sender can prove gives way to the other
-    one. ``None`` when neither is configured; :class:`UnusableSecretError`
-    when one is and neither can be used, which refuses every delivery.
+    ``webhook_secret``, or what the provider signs with
+    (``WebhookAdapter.webhook_secret``). ``None`` when none is configured;
+    :class:`UnusableSecretError` when one is and cannot be used, which refuses
+    every delivery.
     """
-    unusable: UnusableSecretError | None = None
-    for candidate in (extra.get("client_secret"), extra.get("webhook_secret")):
-        try:
-            secret = configured_secret(candidate)
-        except UnusableSecretError as exc:
-            unusable = unusable or exc
-            continue
-        if secret:
-            return secret
-    if unusable is not None:
-        raise unusable
-    return None
-
-
-def _hubspot_secret(extra_config_enc: str | None, *, context: str) -> str | None:
-    """The secret a HubSpot delivery is verified with, or ``None`` for no check.
-
-    :func:`hubspot_webhook_secret` of the integration's config: a delivery is
-    refused when no configured secret can be used. An unreadable
-    config is refused by ``_read_webhook_config``.
-    """
-    if not extra_config_enc:
-        return None
-    extra = _read_webhook_config(extra_config_enc, context=context or "hubspot")
-    try:
-        return hubspot_webhook_secret(extra)
-    except UnusableSecretError as exc:
-        logger.warning("HubSpot delivery refused%s: %s", f" ({context})" if context else "", exc)
-        raise HTTPException(status_code=401, detail="Invalid HubSpot signature") from None
-
-
-def _verify_hubspot_signature(
-    body: bytes,
-    client_secret: str,
-    request: Request,
-) -> None:
-    """Verify a HubSpot webhook signature (v3 preferred, v2/v1 fallback).
-
-    Callers only invoke this once a ``client_secret`` is configured, so the
-    request *must* carry a usable HubSpot signature header.  A missing
-    signature (no ``X-HubSpot-Signature*`` header at all, or a v3 header
-    without the required timestamp) is rejected with ``HTTPException(401)``
-    rather than silently passing — otherwise an unsigned replay could
-    authenticate against a configured secret.
-    """
-    # --- v3 (HMAC-SHA256, base64) ---
-    sig_v3 = request.headers.get("X-HubSpot-Signature-v3", "")
-    timestamp = request.headers.get("X-HubSpot-Request-Timestamp", "")
-    if sig_v3:
-        if not timestamp:
-            raise HTTPException(status_code=401, detail="Missing HubSpot v3 timestamp")
-        try:
-            ts_ms = int(timestamp)
-            if abs(time.time() * 1000 - ts_ms) > 300_000:  # 5 min
-                raise HTTPException(status_code=401, detail="HubSpot webhook timestamp expired")
-        # OverflowError: a digit string too long for a float (``1`` + 400 zeros)
-        # parses as an int and then cannot be subtracted from one.
-        except (ValueError, OverflowError) as exc:
-            raise HTTPException(status_code=401, detail="Invalid HubSpot timestamp") from exc
-        url = _signed_url(request)
-        message = f"{request.method}{url}{body.decode('utf-8', errors='replace')}{timestamp}"
-        expected = base64.b64encode(
-            hmac.new(client_secret.encode(), message.encode(), hashlib.sha256).digest(),
-        ).decode()
-        if url is None or not timing_safe_str_eq(sig_v3, expected):
-            raise HTTPException(status_code=401, detail="Invalid HubSpot v3 signature")
-        return
-
-    # --- v2 (SHA-256 hex) ---
-    sig_v2 = request.headers.get("X-HubSpot-Signature-v2", "")
-    if sig_v2:
-        url = _signed_url(request)
-        message = f"{client_secret}{request.method}{url}{body.decode('utf-8', errors='replace')}"
-        expected = hashlib.sha256(message.encode()).hexdigest()
-        if url is None or not timing_safe_str_eq(sig_v2, expected):
-            raise HTTPException(status_code=401, detail="Invalid HubSpot v2 signature")
-        return
-
-    # --- v1 (SHA-256 of secret + body, hex) ---
-    sig_v1 = request.headers.get("X-HubSpot-Signature", "")
-    if sig_v1:
-        expected = hashlib.sha256(
-            (client_secret + body.decode("utf-8", errors="replace")).encode(),
-        ).hexdigest()
-        if not timing_safe_str_eq(sig_v1, expected):
-            raise HTTPException(status_code=401, detail="Invalid HubSpot v1 signature")
-        return
-
-    # No usable HubSpot signature header present, but a secret is configured.
-    raise HTTPException(status_code=401, detail="Missing HubSpot signature")
+    read = webhook_adapter(provider).webhook_secret
+    return read(config) if read is not None else configured_secret(config.get("webhook_secret"))
 
 
 # ---------------------------------------------------------------------------
@@ -2072,118 +1880,39 @@ def _verify_hubspot_signature(
 def _extract_event_key(request: Request, payload: dict) -> str:
     """Derive a normalised event key from the inbound webhook.
 
-    Returns a string like ``issues.closed`` (GitHub), ``message``
-    (Slack), or falls back to the JSON ``type`` / ``action`` fields.
+    Returns a string like ``issues.closed`` or ``message``, read by the first
+    provider the delivery carries the marks of (``WebhookAdapter.event_key``,
+    by precedence), or falls back to the JSON ``type`` / ``action`` fields.
     """
-    # GitHub: X-GitHub-Event header + optional action
-    gh_event = request.headers.get("X-GitHub-Event", "")
-    if gh_event:
-        action = payload.get("action", "")
-        return f"{gh_event}.{action}" if action else gh_event
-
-    # Slack: event_callback → event.type
-    if payload.get("type") == "event_callback":
-        return payload.get("event", {}).get("type", "message")
-
-    # LinkedIn: ORGANIZATION_SOCIAL_ACTION_NOTIFICATIONS → individual action types
-    if payload.get("type") == "ORGANIZATION_SOCIAL_ACTION_NOTIFICATIONS":
-        notifications = payload.get("notifications", [])
-        if notifications:
-            action = notifications[0].get("action", "").lower()
-            return f"linkedin.{action}" if action else "linkedin.social_action"
-        return "linkedin.social_action"
-
-    # Aikido Security: the event type is ``event_type``, signed per delivery;
-    # the trigger key is its flat form (issue.open.created -> issue_open_created),
-    # so a selection never runs on a nested sibling such as issue.open.created.sast.
-    aikido_event = payload.get("event_type")
-    if request.headers.get(AIKIDO_SIGNATURE_HEADER) and isinstance(aikido_event, str):
-        return aikido_trigger_event(aikido_event)
-
-    # Airwallex: an Event object (``name``, ``account_id``, ``data``) stamped
-    # with x-timestamp; the trigger key is airwallex_ and its flat name.
-    if is_airwallex_delivery(request.headers.get, payload):
-        return airwallex_trigger_event(payload["name"])
-
-    # Rydoo: a flat expense event (eventType, expenseId, companyId); the
-    # trigger key is rydoo_ and its snake form (ExpenseApproved ->
-    # rydoo_expense_approved).
-    if is_rydoo_delivery(payload):
-        return rydoo_trigger_event(payload["eventType"])
-
-    # WorkRamp: ``eventType`` (assignmentCompleted.guide), ``timestamp`` and
-    # ``user``; the trigger key is workramp_ and its snake form
-    # (workramp_assignment_completed_guide).
-    if is_workramp_delivery(payload):
-        return workramp_trigger_event(payload["eventType"])
-
-    # LearnWorlds: ``type`` (enrolledFreeCourse), ``school_id`` and ``data``,
-    # signed with the school's pre-shared header; the trigger key is
-    # learnworlds_ and its snake form (learnworlds_enrolled_free_course).
-    if request.headers.get(LEARNWORLDS_SIGNATURE_HEADER) and is_learnworlds_delivery(payload):
-        return learnworlds_trigger_event(payload["type"])
-
-    # Spendesk: ``event.entity`` and ``event.eventType`` name the event
-    # (payables + created -> payables_created), signed per delivery.
-    if request.headers.get(SPENDESK_SIGNATURE_HEADER):
-        spendesk_key = spendesk_event_key(payload)
-        if spendesk_key:
-            return spendesk_key
-
-    # Wiz Automation Rule (#3925): the token header and a Wiz object; the key is
-    # wiz_<object>_<trigger> (wiz_issue_created, wiz_vulnerability_finding_resolved).
-    if is_wiz_delivery(request.headers, payload):
-        return wiz_event_key(payload)
-
-    # Generic / OpenCTI
+    for _, adapter in webhook_adapters():
+        reader = adapter.event_key
+        if reader is not None and reader.claims(request.headers, payload):
+            return reader.read(request.headers, payload)
     return payload.get("type", payload.get("action", "unknown"))
 
 
-def _opencti_event_type(payload: object) -> object:
-    """The ``_opencti_event.event_type`` of a delivery, ``None`` when it carries none.
-
-    ``_normalize_opencti_payload`` writes a mapping, but a sender may post the
-    key itself with any JSON value: that names no OpenCTI event. Read on every
-    delivery (the ``events`` check always runs), so it must never
-    fail one that runs.
-    """
-    meta = payload.get("_opencti_event") if isinstance(payload, dict) else None
-    if not isinstance(meta, dict) or not meta:
-        return None
-    return meta.get("event_type", "")
+def _normalized_event_type(payload: object) -> object:
+    """The event type the facts of a normalized delivery carry, ``None`` when it carries none."""
+    for _, adapter in webhook_adapters():
+        event_type = adapter.normalized_event_type(payload) if adapter.normalized_event_type is not None else None
+        if event_type is not None:
+            return event_type
+    return None
 
 
 def _generic_webhook_event_key(payload: object, request: Request) -> object:
     """The key the direct and agent-level URLs match an ``events`` allow-list against."""
-    opencti_event_type = _opencti_event_type(payload)
-    if opencti_event_type is not None:
-        return opencti_event_type
-    if (
-        isinstance(payload, dict)
-        and request.headers.get(AIKIDO_SIGNATURE_HEADER)
-        and isinstance(payload.get("event_type"), str)
+    normalized = _normalized_event_type(payload)
+    if normalized is not None:
+        return normalized
+    adapters = [adapter for _, adapter in webhook_adapters()]
+    for reader in (
+        *(a.event_key for a in adapters if a.event_key is not None and a.event_key.on_direct_url),
+        *(a.direct_event_key for a in adapters if a.direct_event_key is not None),
     ):
-        return aikido_trigger_event(payload["event_type"])
-    if isinstance(payload, dict) and is_airwallex_delivery(request.headers.get, payload):
-        return airwallex_trigger_event(payload["name"])
-    if is_rydoo_delivery(payload):
-        return rydoo_trigger_event(payload["eventType"])
-    if is_workramp_delivery(payload):
-        return workramp_trigger_event(payload["eventType"])
-    if request.headers.get(LEARNWORLDS_SIGNATURE_HEADER) and is_learnworlds_delivery(payload):
-        return learnworlds_trigger_event(payload["type"])
-    if request.headers.get(SPENDESK_SIGNATURE_HEADER) and spendesk_event_key(payload):
-        return spendesk_event_key(payload)
-    if is_wiz_delivery(request.headers, payload):
-        return wiz_event_key(payload)  # type: ignore[arg-type]
-    gh_action = payload.get("action", "") if isinstance(payload, dict) else ""
-    gh_event = request.headers.get("X-GitHub-Event", "")
-    return f"{gh_event}.{gh_action}" if gh_event else gh_action
-
-
-#: #6119: the providers whose CTEM recording stays on the request: their routes run recorders of their own
-#: after it (the analyst mark, the OpenAEV facts and results, the tracked organizations) on the same delivery.
-_CTEM_INLINE_PROVIDERS = frozenset({"opencti", "openaev"})
+        if reader.claims(request.headers, payload):
+            return reader.read(request.headers, payload)
+    return payload.get("action", "") if isinstance(payload, dict) else ""
 
 
 async def _note_ctem_delivery(
@@ -2191,8 +1920,9 @@ async def _note_ctem_delivery(
 ) -> None:
     """Hand a delivery to the CTEM listeners (#826) without holding the request on its recording (#6119).
 
-    A verified delivery a listener records (``ctem_signal_listeners.records_event``) of any provider but
-    OpenCTI and OpenAEV is written to the durable signal inbox
+    A verified delivery a listener records (``ctem_signal_listeners.records_event``) of any provider but one
+    recorded on the request (``WebhookAdapter.signals_on_request``: its route runs recorders of its own after it,
+    on the same delivery) is written to the durable signal inbox
     (``ctem_signal_inbox.accept``, #2570) and recorded by its drain on the worker, off the web loop and on the
     intake engine: an Aikido issue delivery read its issue detail, its repository, upserted its finding and
     recorded its signal inline, 31 to 47 s a request, and a burst of them took the web pods to the OOM kill.
@@ -2202,7 +1932,7 @@ async def _note_ctem_delivery(
     """
     from app.core.config import settings
 
-    if provider in _CTEM_INLINE_PROVIDERS or not ctem_signal_listeners.records_event(provider, event_key):
+    if webhook_adapter(provider).signals_on_request or not ctem_signal_listeners.records_event(provider, event_key):
         await ctem_signal_listeners.note_event(
             provider, event_key, payload, verified=verified, integration_id=integration_id
         )
@@ -2283,15 +2013,15 @@ def _webhook_dedup_ttl_seconds() -> int:
 
 # Headers that callers may set to opt into explicit idempotency.  Order
 # is significant — earlier entries win on conflict.  Vendor-specific
-# delivery IDs (``X-GitHub-Delivery``, ``Svix-Id``) are documented as
-# globally unique by the provider, so they are strictly better than the
-# body-hash fallback even when the body bytes happen to match a previous
-# delivery (e.g. GitHub redelivers from the UI use the same payload but
-# a fresh delivery UUID — we *do* want the redelivery to fire).
+# delivery IDs (``WebhookAdapter.delivery_header``, ``Svix-Id``) are
+# documented as globally unique by the provider, so they are strictly better
+# than the body-hash fallback even when the body bytes happen to match a
+# previous delivery (a redelivery asked for by hand carries the same payload
+# under a fresh id — we *do* want it to fire).
 _DEDUP_HEADER_NAMES: tuple[str, ...] = (
     "X-Idempotency-Key",
     "Idempotency-Key",
-    "X-GitHub-Delivery",
+    *(adapter.delivery_header for _, adapter in webhook_adapters() if adapter.delivery_header),
     "Webhook-Id",
     "Svix-Id",
     "X-Hook-Signature-Id",
@@ -2301,9 +2031,8 @@ _DEDUP_HEADER_NAMES: tuple[str, ...] = (
 def _extract_payload_dedup_id(payload: object) -> str | None:
     """Return a stable provider-specific identifier from a JSON payload.
 
-    Handles the common shapes the receivers in this module deal with —
-    OpenCTI notifier ``notification_id``, HubSpot ``eventId``, Slack
-    ``event_id`` (top-level on ``event_callback``), and the generic
+    The id each provider gives a delivery in its body
+    (``WebhookAdapter.delivery_id``, by precedence), and the generic
     ``type`` + ``id`` pair found in many JSON-API payloads.  Returns
     ``None`` when no stable identifier can be derived; callers then
     fall back to the body hash.
@@ -2311,20 +2040,10 @@ def _extract_payload_dedup_id(payload: object) -> str | None:
     if not isinstance(payload, dict):
         return None
 
-    # OpenCTI notifier — emits a unique ``notification_id`` per delivery.
-    nid = payload.get("notification_id") or payload.get("notificationId")
-    if isinstance(nid, str) and nid:
-        return f"opencti:{nid}"
-
-    # Slack Events API — top-level ``event_id`` is globally unique per delivery.
-    eid = payload.get("event_id")
-    if isinstance(eid, str) and eid:
-        return f"slack:{eid}"
-
-    # HubSpot single-event payloads — ``eventId`` is unique per CRM event.
-    hs_eid = payload.get("eventId")
-    if isinstance(hs_eid, (str, int)) and hs_eid:
-        return f"hubspot:{hs_eid}"
+    for provider, adapter in webhook_adapters():
+        delivery_id = adapter.delivery_id(payload) if adapter.delivery_id is not None else None
+        if delivery_id:
+            return f"{provider}:{delivery_id}"
 
     # Generic JSON-API ``type`` + ``id`` pair.  Restricting to (type, id)
     # together avoids accidentally matching JSON whose top-level ``id`` is
@@ -2522,8 +2241,10 @@ def _verify_signature(
 ) -> None:
     """Verify a webhook signature or raise 401.
 
-    Supports GitHub, Slack, LinkedIn, HubSpot, Perk, the static
-    ``X-Webhook-Token``, and a
+    Reads, in this order, the signature of each provider that declares one
+    (``WebhookAdapter.signature``, by precedence), the static
+    ``X-Webhook-Token``, a provider's own token header
+    (``WebhookAdapter.token``), and a
     generic ``X-Signature`` HMAC.  Callers only invoke this once a secret is
     configured (see ``_try_verify_webhook_signature``), so the request *must*
     carry a recognised signature/token header: when none is present the
@@ -2537,73 +2258,23 @@ def _verify_signature(
     if not secret:
         return
 
-    gh_sig = request.headers.get("X-Hub-Signature-256", "")
-    slack_sig = request.headers.get("X-Slack-Signature", "")
-    slack_ts = request.headers.get("X-Slack-Request-Timestamp", "")
-    linkedin_sig = request.headers.get("X-LI-Signature", "")
-    perk_sig = request.headers.get("Tk-Signature", "")
-    aikido_sig = request.headers.get(AIKIDO_SIGNATURE_HEADER, "")
-    airwallex_ts = request.headers.get(AIRWALLEX_TIMESTAMP_HEADER, "")
-    spendesk_sig = request.headers.get(SPENDESK_SIGNATURE_HEADER, "")
-    webhook_token = next((value for header in _STATIC_TOKEN_HEADERS if (value := request.headers.get(header, ""))), "")
-    openaev_token = request.headers.get(_OPENAEV_HEADER, "")
-    wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
-
-    # HubSpot signatures (any version present → use the dedicated verifier)
-    hs_sig = (
-        request.headers.get("X-HubSpot-Signature-v3", "")
-        or request.headers.get("X-HubSpot-Signature-v2", "")
-        or request.headers.get("X-HubSpot-Signature", "")
+    headers = request.headers
+    signature = next(
+        (a.signature for _, a in webhook_adapters() if a.signature is not None and a.signature.claims(headers)), None
     )
+    webhook_token = next((value for header in _STATIC_TOKEN_HEADERS if (value := headers.get(header, ""))), "")
+    provider_token = next((a.token for _, a in webhook_adapters() if a.token and headers.get(a.token.name, "")), None)
 
-    if gh_sig:
-        if not verify_github_signature(body, secret, gh_sig):
-            raise HTTPException(status_code=401, detail="Invalid GitHub signature")
-    elif slack_sig:
-        if not verify_slack_signature(body, secret, slack_sig, slack_ts):
-            raise HTTPException(status_code=401, detail="Invalid Slack signature")
-    elif linkedin_sig:
-        if not verify_linkedin_signature(body, secret, linkedin_sig):
-            raise HTTPException(status_code=401, detail="Invalid LinkedIn signature")
-    elif hs_sig:
-        _verify_hubspot_signature(body, secret, request)
-    elif perk_sig:
-        # Perk sends HMAC-SHA256 signatures in the Tk-Signature header
-        expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-        if not timing_safe_str_eq(perk_sig, expected):
-            raise HTTPException(status_code=401, detail="Invalid Perk webhook signature")
-    elif aikido_sig:
-        # Aikido signs the JSON payload (hex HMAC-SHA256) and stamps it with
-        # dispatched_at, refused past its 30-second replay window.
-        ok, reason = verify_aikido_signature(body, secret, aikido_sig)
-        if not ok:
-            raise HTTPException(status_code=401, detail=f"Invalid Aikido webhook signature: {reason}")
-    elif airwallex_ts and request.headers.get("X-Signature", ""):
-        # Airwallex signs x-timestamp + the raw body (hex HMAC-SHA256) in
-        # x-signature; checked before the generic X-Signature (body only).
-        ok, reason = verify_airwallex_signature(body, secret, request.headers.get("X-Signature", ""), airwallex_ts)
-        if not ok:
-            raise HTTPException(status_code=401, detail=f"Invalid Airwallex webhook signature: {reason}")
-    elif spendesk_sig:
-        # Spendesk signs the payload (hex HMAC-SHA256) with the webhook secret.
-        ok, reason = verify_spendesk_signature(body, secret, spendesk_sig)
-        if not ok:
-            raise HTTPException(status_code=401, detail=f"Invalid Spendesk webhook signature: {reason}")
+    if signature is not None:
+        signature.verify(body, secret, request)
     elif webhook_token:
-        # A provisioned OpenCTI notifier (and any static-token sender) sends
+        # Any static-token sender (a provisioned notifier among them) sends
         # the integration's webhook_secret in X-Webhook-Token.
         if not timing_safe_header_eq(webhook_token, secret):
             raise HTTPException(status_code=401, detail="Invalid webhook token")
-    elif openaev_token:
-        # A provisioned OpenAEV webhook notifier sends the integration's
-        # webhook_secret as a static header (services/openaev_trigger_provisioning.py).
-        if not timing_safe_header_eq(openaev_token, secret):
-            raise HTTPException(status_code=401, detail="Invalid OpenAEV webhook token")
-    elif wiz_token:
-        # A Wiz Automation Rule webhook sends the integration's webhook_secret
-        # as a custom header the administrator adds (#3925).
-        if not timing_safe_header_eq(wiz_token, secret):
-            raise HTTPException(status_code=401, detail="Invalid Wiz webhook token")
+    elif provider_token is not None:
+        if not timing_safe_header_eq(headers.get(provider_token.name, ""), secret):
+            raise HTTPException(status_code=401, detail=provider_token.refusal)
     else:
         generic_sig = request.headers.get("X-Signature", "")
         if generic_sig:
@@ -2616,26 +2287,25 @@ def _verify_signature(
             raise HTTPException(status_code=401, detail="Missing webhook signature")
 
 
-async def _verify_linkedin_provider_signature(
+async def _verify_client_secret_signature(
     body: bytes,
     provider: str,
     client_secret_enc: str | None,
     request: Request,
     oauth_default_id: object | None = None,
 ) -> None:
-    """Fail-closed LinkedIn ``X-LI-Signature`` gate for the LinkedIn provider.
+    """Fail-closed gate for a provider that signs with the OAuth app's client secret.
 
-    LinkedIn signs deliveries with the OAuth ``clientSecret`` (NOT the generic
-    ``webhook_secret`` covered by :func:`_verify_signature` /
-    :func:`_try_verify_webhook_signature`), via the ``X-LI-Signature`` header,
-    so it needs this provider-aware gate.
+    Such a provider (``WebhookAdapter.client_secret_signature``, LinkedIn) does
+    NOT sign with the generic ``webhook_secret`` covered by
+    :func:`_verify_signature` / :func:`_try_verify_webhook_signature`, so it
+    needs this provider-aware gate.
 
-    When the provider IS LinkedIn and a client secret is configured, the
-    signature header is **required**: a missing OR invalid signature is a 401.
-    The prior ``if linkedin_sig and ...`` shape only verified a *present*
-    header, so an unsigned replay (no header) fell through to the dedup cache
-    / generic fan-out unauthenticated. For any other provider that nonetheless
-    sends an ``X-LI-Signature`` while a client secret is configured, a present
+    When the provider IS one and a client secret is configured, the signature
+    header is **required**: a missing OR invalid signature is a 401, so an
+    unsigned replay (no header) never falls through to the dedup cache /
+    generic fan-out unauthenticated. For any other provider that nonetheless
+    sends such a header while a client secret is configured, a present
     signature is still verified as defense in depth, but its absence is not
     treated as authentication.
 
@@ -2645,8 +2315,16 @@ async def _verify_linkedin_provider_signature(
     """
     if not client_secret_enc:
         return
-    linkedin_sig = request.headers.get("X-LI-Signature", "")
-    if provider != "linkedin" and not linkedin_sig:
+    scheme = webhook_adapter(provider).client_secret_signature or next(
+        (
+            adapter.client_secret_signature
+            for _, adapter in webhook_adapters()
+            if adapter.client_secret_signature is not None
+            and request.headers.get(adapter.client_secret_signature.header, "")
+        ),
+        None,
+    )
+    if scheme is None:
         return
     try:
         client_secret = await reveal_webhook_client_secret(
@@ -2654,8 +2332,9 @@ async def _verify_linkedin_provider_signature(
         )
     except UnreadableWebhookConfigError as exc:
         _refuse_unverifiable_delivery(f"provider={provider} client secret", exc.__cause__)
-    if not linkedin_sig or not verify_linkedin_signature(body, client_secret, linkedin_sig):
-        raise HTTPException(status_code=401, detail="Missing or invalid LinkedIn signature")
+    signature = request.headers.get(scheme.header, "")
+    if not signature or not scheme.verify(body, client_secret, signature):
+        raise HTTPException(status_code=401, detail=scheme.refusal)
 
 
 def _try_verify_webhook_signature(
@@ -2679,6 +2358,32 @@ def _try_verify_webhook_signature(
     secret = _usable_secret(ws, refusal="Invalid webhook signature", context=context)
     if secret:
         _verify_signature(body, secret, request)
+
+
+def _verify_integration_signature(
+    body: bytes, provider: str, extra_config_enc: str | None, request: Request, *, context: str
+) -> None:
+    """The signature check of a delivery to an integration's URL.
+
+    The shared ``webhook_secret`` check, or the provider's own signature when it
+    signs with another secret of the integration's configuration
+    (``WebhookAdapter.webhook_secret``): a delivery is refused when no
+    configured secret can be used, and goes unchecked when none is configured.
+    """
+    adapter = webhook_adapter(provider)
+    if adapter.webhook_secret is None or adapter.signature is None:
+        _try_verify_webhook_signature(body, extra_config_enc, request, context=context)
+        return
+    if not extra_config_enc:
+        return
+    config = _read_webhook_config(extra_config_enc, context=context)
+    try:
+        secret = adapter.webhook_secret(config)
+    except UnusableSecretError as exc:
+        logger.warning("%s delivery refused%s: %s", _provider_label(provider), f" ({context})" if context else "", exc)
+        raise HTTPException(status_code=401, detail=adapter.signature.unusable_refusal) from None
+    if secret:
+        adapter.signature.verify(body, secret, request)
 
 
 def _signed_with_webhook_secret(extra_config_enc: str | None) -> bool:
@@ -2800,30 +2505,24 @@ def _usable_secret(value: object, *, refusal: str, context: str = "") -> str | N
 # accept path in ``_verify_assignment_webhook_secret`` and the scrubbing
 # denylist below — a future alias added to the first and forgotten in the
 # second would persist the raw secret into every run's stored trigger payload,
-# turning a usability fix into a credential disclosure.  The former
-# ``X-OpenCTI-Token`` header is not read: a delivery carrying only it is
-# unsigned.
-_STATIC_TOKEN_HEADERS: tuple[str, ...] = ("X-Webhook-Token", "X-Webhook-Secret")
-_OPENAEV_HEADER = "X-OpenAEV-Token"
+# turning a usability fix into a credential disclosure.
+_STATIC_TOKEN_HEADERS: tuple[str, ...] = (SHARED_TOKEN_HEADER, "X-Webhook-Secret")
 
 # Request headers that carry credentials or replayable authentication
 # material and therefore must never be persisted in a run's trigger payload:
-# ``X-Webhook-Token`` / ``X-Webhook-Secret`` /
-# ``X-OpenAEV-Token`` / ``X-Wiz-Webhook-Token`` are the raw webhook secret
-# itself, ``Authorization`` / ``Cookie`` / API-key headers are
+# the static-token headers are the raw webhook secret itself,
+# ``Authorization`` / ``Cookie`` / API-key headers are
 # bearer credentials (``Authorization: Bearer <secret>`` is an accepted
 # static-token scheme, so it carries the live secret too), and HMAC signature
 # headers would let anyone who can read the stored run replay the same body
-# to the live endpoint after the dedup TTL expires.  The set must cover every
-# signature scheme this module verifies (``_verify_signature`` /
-# ``_verify_hubspot_signature`` / ``_verify_linkedin_provider_signature``):
-# LinkedIn, Perk, and HubSpot v1/v2 signatures are body-bound HMACs with no
-# timestamp component, so a persisted value stays replayable indefinitely.
+# to the live endpoint after the dedup TTL expires.  Each provider names its
+# own (``WebhookAdapter.token``, ``WebhookAdapter.secret_headers``): several
+# signatures are body-bound HMACs with no timestamp component, so a persisted
+# value stays replayable indefinitely.
 _SENSITIVE_WEBHOOK_HEADERS: frozenset[str] = frozenset(
-    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENAEV_HEADER, WIZ_TOKEN_HEADER)}
-    # Not read any more, still scrubbed: a former sender may still put the
-    # secret on the wire under it.
-    | {"x-opencti-token"}
+    {header.lower() for header in _STATIC_TOKEN_HEADERS}
+    | {adapter.token.name.lower() for _, adapter in webhook_adapters() if adapter.token is not None}
+    | {header for _, adapter in webhook_adapters() for header in adapter.secret_headers}
     | {
         "authorization",
         "proxy-authorization",
@@ -2831,13 +2530,7 @@ _SENSITIVE_WEBHOOK_HEADERS: frozenset[str] = frozenset(
         "x-api-key",
         "x-hub-signature",
         "x-hub-signature-256",
-        "x-slack-signature",
         "x-signature",
-        "x-li-signature",
-        "tk-signature",
-        "x-hubspot-signature",
-        "x-hubspot-signature-v2",
-        "x-hubspot-signature-v3",
     }
 )
 
@@ -2995,9 +2688,16 @@ def _verify_assignment_webhook_secret(
         webhook_token = request.headers.get(header, "")
         if webhook_token:
             break
-    gh_sig = request.headers.get("X-Hub-Signature-256", "")
-    slack_sig = request.headers.get("X-Slack-Signature", "")
-    slack_ts = request.headers.get("X-Slack-Request-Timestamp", "")
+    signature = next(
+        (
+            adapter.signature
+            for _, adapter in webhook_adapters()
+            if adapter.signature is not None
+            and adapter.signature.on_assignment_url
+            and adapter.signature.claims(request.headers)
+        ),
+        None,
+    )
     if webhook_token:
         # timing_safe_header_eq, not hmac.compare_digest: the value comes
         # straight from a request header and Starlette decodes headers as
@@ -3006,12 +2706,8 @@ def _verify_assignment_webhook_secret(
         # instead of a 401.
         if not timing_safe_header_eq(webhook_token, secret):
             raise HTTPException(status_code=401, detail="Invalid webhook token")
-    elif gh_sig:
-        if not verify_github_signature(body, secret, gh_sig):
-            raise HTTPException(status_code=401, detail="Invalid GitHub signature")
-    elif slack_sig:
-        if not verify_slack_signature(body, secret, slack_sig, slack_ts):
-            raise HTTPException(status_code=401, detail="Invalid Slack signature")
+    elif signature is not None:
+        signature.verify(body, secret, request)
     else:
         generic_sig = request.headers.get("X-Signature", "")
         bearer = _bearer_credentials(request.headers.get("Authorization", ""))
@@ -3053,104 +2749,6 @@ async def _verify_or_record_refusal(
 
         await record_refusal(assignment_id, exc.detail, request.headers.keys())
         raise
-
-
-def _normalize_opencti_payload(payload: dict) -> None:
-    """Inject ``_opencti_event`` metadata into an OpenCTI webhook payload (in-place)."""
-    opencti_event_type = payload.get("type", payload.get("action", "unknown"))
-    opencti_data = payload.get("data", {})
-    entity_type = ""
-    entity_name = ""
-    relationship_type = ""
-    if isinstance(opencti_data, dict):
-        entity_type = opencti_data.get("type", opencti_data.get("entity_type", ""))
-        entity_name = (
-            opencti_data.get("name")
-            or opencti_data.get("value")
-            or opencti_data.get("observable_value")
-            or opencti_data.get("id", "")
-        )
-        relationship_type = opencti_data.get("relationship_type", "")
-    payload["_opencti_event"] = {
-        "event_type": opencti_event_type,
-        "entity_type": entity_type,
-        "entity_name": entity_name,
-        "relationship_type": relationship_type,
-        "message": payload.get("message", ""),
-        **_opencti_entity_facts(opencti_data),
-    }
-
-
-def _normalize_openaev_payload(payload: dict) -> str | None:
-    """Inject ``_openaev_event`` into an OpenAEV notification delivery (in-place).
-
-    OpenAEV's default webhook body (no template) is ``notification_name``,
-    ``notification_type``, ``platform_url`` and ``content``: groups of events,
-    each ``operation``, ``message``, ``resource_type`` and ``resource_id``. A
-    provisioned trigger is named ``... - <event>``; that event is returned and
-    recorded, ``None`` for a delivery from a trigger XTM One did not provision.
-    """
-    from app.services.openaev_trigger_provisioning import event_from_notification_name
-
-    event = event_from_notification_name(payload.get("notification_name"))
-    first: dict = {}
-    groups = payload.get("content")
-    if isinstance(groups, list):
-        for group in groups:
-            events = group.get("events") if isinstance(group, dict) else None
-            if isinstance(events, list) and events and isinstance(events[0], dict):
-                first = events[0]
-                break
-    platform_url = payload.get("platform_url")
-    resource_id = first.get("resource_id")
-    meta = {
-        "event_type": event or str(first.get("operation") or "unknown").lower(),
-        "operation": first.get("operation"),
-        "resource_type": first.get("resource_type"),
-        "resource_id": resource_id,
-        "message": first.get("message", ""),
-        "trigger_name": payload.get("notification_name"),
-    }
-    if isinstance(platform_url, str) and platform_url and isinstance(resource_id, str) and resource_id:
-        meta["platform_url"] = platform_url.rstrip("/")
-    payload["_openaev_event"] = {k: v for k, v in meta.items() if v not in (None, "")}
-    return event
-
-
-def _opencti_entity_facts(data: object) -> dict:
-    """The entity a delivery is about, beyond its id (STIX id, score, labels, link).
-
-    A provisioned notifier posts the whole STIX instance as ``data``
-    (``services/opencti_trigger_provisioning.py``): the run gets the entity,
-    not an id to look up. Absent fields are left out.
-    """
-    if not isinstance(data, dict):
-        return {}
-    ext = data.get("extensions")
-    octi = {}
-    if isinstance(ext, dict):
-        octi = next(
-            (v for k, v in ext.items() if isinstance(v, dict) and "opencti" in str(k)),
-            {},
-        )
-    facts: dict = {}
-    stix_id = data.get("id")
-    if isinstance(stix_id, str) and stix_id:
-        facts["stix_id"] = stix_id
-    internal_id = octi.get("id")
-    if isinstance(internal_id, str) and internal_id:
-        facts["entity_id"] = internal_id
-    score = data.get("x_opencti_score", octi.get("score"))
-    if isinstance(score, (int, float)) and not isinstance(score, bool):
-        facts["score"] = score
-    labels = data.get("labels")
-    if isinstance(labels, list):
-        facts["labels"] = [str(label) for label in labels if isinstance(label, (str, int))][:50]
-    for key in ("created", "modified", "description"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            facts[key] = value[:2000] if key == "description" else value
-    return facts
 
 
 def _extract_platform_url(extra_config_enc: str | None, *, context: str = "") -> str:
@@ -3294,10 +2892,10 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
     # the DB pool and shed deliveries with 429.
     routing = await _get_provider_routing(provider)
     if routing.oauth_default_exists:
-        # Generic webhook_secret HMAC gate + LinkedIn fail-closed gate (a
-        # configured client secret REQUIRES a valid X-LI-Signature for the
-        # LinkedIn provider, so an unsigned replay can't reach the dedup
-        # cache — see ``_verify_linkedin_provider_signature``).
+        # Generic webhook_secret gate + the fail-closed client secret gate (a
+        # provider that signs with the app's client secret REQUIRES a valid
+        # signature once one is configured, so an unsigned replay can't reach
+        # the dedup cache — see ``_verify_client_secret_signature``).
         try:
             await _verify_provider_signatures(
                 body,
@@ -3381,15 +2979,17 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
         )
 
         installation_id = _event_installation_id(provider, payload)
+        installations = webhook_adapter(provider).installations
         if (
             installation_id is not None
+            and installations is not None
             and admin_app_scoping_required()
-            and github_token_installations.changes_installation_visibility(event_key)
+            and installations.changes_visibility(event_key)
         ):
             # Whoever sees this installation may have changed, whether or not the
             # event reaches an assignment: answers read before now no longer
             # decide for it.
-            await github_token_installations.note_installation_change(installation_id)
+            await installations.note_change(installation_id)
 
         # The work items waiting on this pull request, whether or not the
         # event reaches an assignment.
@@ -3484,10 +3084,10 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                     if m.assignment_id in assignments_by_id and m.agent_id in agents_by_id
                 ],
             )
-            # A GitHub App event reaches an integration recording no installation
-            # only when its own token sees the installation.
+            # A delivery naming an installation reaches an integration recording
+            # none only when its own token sees that installation.
             token_reach = (
-                await _token_installation_reach(db, fresh_integrations, installation_id)
+                await _token_installation_reach(db, provider, fresh_integrations, installation_id)
                 if strict and installation_id is not None
                 else None
             )
@@ -3609,52 +3209,76 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _hubspot_filter_reason(event_key: str, payload: dict, config: object) -> str | None:
-    """Why a HubSpot assignment's trigger ``filter`` drops one batch event, ``None`` when it runs.
-
-    ``scope.crm_object_type`` is applied by the caller; every other key is the
-    payload filter on the event (``propertyName``, ``propertyValue``,
-    ``_hubspot_event.property_name``, operators and combinators), as the other
-    webhook providers are matched. A dropped event is counted on the assignment.
-    """
-    return _trigger_filter_reason(event_key, payload, trigger_filter(config))
+def _provider_label(provider: str) -> str:
+    """The provider's name, as a log line reads it."""
+    return str(PROVIDER_CATALOG.get(provider, {}).get("name") or provider)
 
 
-async def _handle_hubspot_webhook(
+def _event_batch(provider: str) -> EventBatch:
+    """How the events of a batch are read; only called for a provider that delivers batches."""
+    batch = webhook_adapter(provider).batch
+    if batch is None:
+        raise ValueError(f"{provider} delivers no batch of events")
+    return batch
+
+
+def _webhook_delivery(
+    integration_id: str,
+    extra_config_enc: str | None,
+    request: Request,
+    body: bytes,
+    payload: object,
+    context: str,
+) -> WebhookDelivery:
+    """A delivery to an integration's URL, for its provider's own check or receiver."""
+    return WebhookDelivery(
+        integration_id=integration_id,
+        request=request,
+        body=body,
+        payload=payload,
+        context=context,
+        config=lambda: _read_webhook_config(extra_config_enc, context=context),
+        decrypt_webhook_config=decrypt_webhook_config,
+    )
+
+
+async def _handle_webhook_batch(
     integration_id: str,
     integration: Integration,
     body: bytes,
     events: list[dict],
     request: Request,
 ) -> dict:
-    """Handle a HubSpot webhook batch.
-
-    HubSpot sends an **array** of event objects.  Each has a
-    ``subscriptionType`` like ``contact.creation``, ``deal.propertyChange``,
-    or ``company.deletion``.
+    """Handle a delivery that is an **array** of events (``WebhookAdapter.batch``).
 
     We:
-      1. Verify the HubSpot signature using the integration's ``client_secret``.
+      1. Verify the provider's signature.
       2. Find all agents bound to the integration.
-      3. For each event in the batch, normalise the event key and trigger all
-         matching ``integration_event`` assignments.
+      3. For each event in the batch, read its event key and its facts and
+         trigger all matching ``integration_event`` assignments.
+
+    ``filter.scope`` narrows the object types; every other key of a trigger's
+    ``filter`` is matched on the event and its facts, as the other webhook
+    providers are. A dropped event is counted on the assignment.
     """
     provider = integration.provider
+    label = _provider_label(provider)
+    batch = _event_batch(provider)
 
-    # ── 1. Signature validation (uses client_secret, not webhook_secret) ──
+    # ── 1. Signature validation ──────────────────────────────────────
     # An unreadable config refuses the delivery; an error raised while
     # verifying propagates instead of skipping the check.
-    secret = _hubspot_secret(integration.extra_config_enc, context=f"integration={integration.id}")
-    if secret:
-        _verify_hubspot_signature(body, secret, request)
+    _verify_integration_signature(
+        body, provider, integration.extra_config_enc, request, context=f"integration={integration.id}"
+    )
 
     async with async_session() as db:
         # ── 2. Find agents bound to this integration ─────────────────────
         agents = await _agents_bound_to_integration(
-            db, provider, str(integration.id), route=f"HubSpot webhook {integration_id}"
+            db, provider, str(integration.id), route=f"{label} webhook {integration_id}"
         )
         if not agents:
-            logger.info("HubSpot webhook %s: no agents bound", integration_id)
+            logger.info("%s webhook %s: no agents bound", label, integration_id)
             return {"status": "ok", "triggered": [], "count": 0}
 
         # Collect all assignments once per agent
@@ -3674,7 +3298,7 @@ async def _handle_hubspot_webhook(
                     agent_assignments.append((agent, wf, config))
 
         if not agent_assignments:
-            logger.info("HubSpot webhook %s: no matching assignments", integration_id)
+            logger.info("%s webhook %s: no matching assignments", label, integration_id)
             return {"status": "ok", "triggered": [], "count": 0}
 
         # ── 3. Process each event in the batch ───────────────────────────
@@ -3684,29 +3308,15 @@ async def _handle_hubspot_webhook(
         now_iso = datetime.now(UTC).isoformat()
 
         for evt in events:
-            subscription_type = evt.get("subscriptionType", "")
-            event_key = _normalize_hubspot_event(subscription_type)
-            object_type = _hubspot_object_type(subscription_type, evt.get("objectTypeId"))
-            object_id = str(evt.get("objectId", ""))
+            event = batch.read(evt)
 
             # Build normalised payload for this event
             payload: dict = {
-                "_hubspot_event": {
-                    "event_type": event_key,
-                    "subscription_type": subscription_type,
-                    "object_type": object_type,
-                    "object_type_id": str(evt.get("objectTypeId") or ""),
-                    "object_id": object_id,
-                    "property_name": evt.get("propertyName", ""),
-                    "property_value": evt.get("propertyValue", ""),
-                    "change_source": evt.get("changeSource", ""),
-                    "portal_id": str(evt.get("portalId", "")),
-                    "occurred_at": evt.get("occurredAt"),
-                },
+                **event.facts,
                 "_webhook_meta": {
                     "integration_id": integration_id,
                     "provider": provider,
-                    "event_key": event_key,
+                    "event_key": event.event_key,
                     "headers": _safe_webhook_headers(request),
                     "method": request.method,
                 },
@@ -3716,22 +3326,22 @@ async def _handle_hubspot_webhook(
 
             for agent, wf, config in agent_assignments:
                 if not _event_selected(
-                    event_key, config.get("event"), assignment_id=wf.id, events_filter=config.get("events")
+                    event.event_key, config.get("event"), assignment_id=wf.id, events_filter=config.get("events")
                 ):
                     continue
 
                 # Check events filter list too (if set)
-                if not _event_key_allowed(event_key, config.get("events"), assignment_id=wf.id):
+                if not _event_key_allowed(event.event_key, config.get("events"), assignment_id=wf.id):
                     continue
 
-                # Entity-type (CRM object) filter — scope the trigger to specific
-                # HubSpot object types when configured (empty = every type).
-                allowed_object_types = ((config.get("filter") or {}).get("scope") or {}).get("crm_object_type") or []
-                if allowed_object_types and object_type not in allowed_object_types:
+                # Object-type filter — scope the trigger to specific object
+                # types when configured (empty = every type).
+                allowed_object_types = ((config.get("filter") or {}).get("scope") or {}).get(batch.object_scope) or []
+                if allowed_object_types and event.object_type not in allowed_object_types:
                     continue
-                # The rest of the filter is matched on the event itself
-                # (``propertyName``, ``_hubspot_event.property_value``, operators).
-                reason = _hubspot_filter_reason(event_key, payload, config)
+                # The rest of the filter is matched on the event itself and on
+                # the facts read from it (operators and combinators included).
+                reason = _trigger_filter_reason(event.event_key, payload, trigger_filter(config))
                 if reason is not None:
                     _note_filtered(filtered, reasons, str(wf.id), reason)
                     continue
@@ -3742,7 +3352,7 @@ async def _handle_hubspot_webhook(
                     "url": str(request.url),
                     "method": request.method,
                     "provider": provider,
-                    "event_key": event_key,
+                    "event_key": event.event_key,
                     "integration_id": integration_id,
                     "headers": _safe_webhook_headers(request),
                     "triggered_at": now_iso,
@@ -3776,253 +3386,29 @@ async def _handle_hubspot_webhook(
                         "agent": agent.name,
                         "assignment": wf.name,
                         "run_id": run_id,
-                        "event_key": event_key,
-                        "object_type": object_type,
-                        "object_id": object_id,
+                        "event_key": event.event_key,
+                        "object_type": event.object_type,
+                        "object_id": event.object_id,
                     }
                 )
                 logger.info(
-                    "HubSpot webhook triggered '%s' on agent '%s' (event=%s, object=%s/%s): run %s",
+                    "%s webhook triggered '%s' on agent '%s' (event=%s, object=%s/%s): run %s",
+                    label,
                     wf.name,
                     agent.name,
-                    event_key,
-                    object_type,
-                    object_id,
+                    event.event_key,
+                    event.object_type,
+                    event.object_id,
                     run_id,
                 )
 
         if not triggered:
-            logger.info("HubSpot webhook %s: no events matched any assignment", integration_id)
+            logger.info("%s webhook %s: no events matched any assignment", label, integration_id)
 
         await db.commit()
         await _count_filtered(filtered, reasons)
 
     return {"status": "ok", "triggered": triggered, "count": len(triggered)}
-
-
-async def _handle_jira_webhook(integration_id: str, payload: object, request: Request) -> dict:
-    """A Jira dynamic webhook delivery on the integration's webhook URL.
-
-    Refused (401) unless ``Authorization: Bearer <JWT>`` is signed (HS256) with
-    the integration's OAuth client secret: no secret refuses every delivery.
-    Then ``jira_webhooks.dispatch_delivery``.
-    """
-    from app.services import jira_webhooks
-    from app.services.vault import reveal_field
-
-    async with async_session() as db:
-        integration = await db.get(Integration, _uuid_mod.UUID(str(integration_id)))
-        try:
-            secret = (await reveal_field(integration, "client_secret_enc")) if integration is not None else ""
-        except Exception:
-            secret = ""
-    if not jira_webhooks.verify_delivery(request.headers.get("authorization"), secret or ""):
-        raise HTTPException(status_code=401, detail="Missing or invalid Jira webhook token")
-    return await jira_webhooks.dispatch_delivery(integration_id, payload)
-
-
-async def _handle_docusign_connect(
-    integration_id: str,
-    extra_config_enc: str | None,
-    body: bytes,
-    payload: object,
-    request: Request,
-) -> dict:
-    """A DocuSign Connect delivery on the integration's webhook URL.
-
-    Refused (401) unless one ``X-DocuSign-Signature-<n>`` signs the raw body
-    under one of the integration's Connect HMAC keys: no key configured refuses
-    every delivery. Then ``docusign_connect.dispatch_connect_delivery``.
-    """
-    from app.services import docusign_connect
-
-    context = f"integration={integration_id}"
-    extra = _read_webhook_config(extra_config_enc, context=context)
-    keys = docusign_connect.connect_hmac_keys(extra)
-    if not keys:
-        logger.warning("DocuSign Connect delivery refused (%s): no Connect HMAC key configured", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid DocuSign Connect signature")
-    if not docusign_connect.verify_connect_signature(body, keys, request.headers):
-        raise HTTPException(status_code=401, detail="Missing or invalid DocuSign Connect signature")
-    return await docusign_connect.dispatch_connect_delivery(integration_id, extra, payload)
-
-
-def _verify_rydoo_webhook_token(extra_config_enc: str | None, request: Request, *, context: str) -> None:
-    """Refuse (401) a Rydoo delivery that does not carry the integration's webhook token.
-
-    Rydoo neither signs its expense webhook nor sets a custom header, so the
-    URL given to Rydoo carries the integration's ``webhook_token`` as
-    ``?token=`` (``X-Webhook-Token`` is accepted too). No token configured
-    refuses every delivery: the integration URL is never left open.
-    """
-    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
-    configured = _usable_secret(
-        extra.get(RYDOO_TOKEN_FIELD), refusal="Missing or invalid Rydoo webhook token", context=context
-    )
-    if not configured:
-        logger.warning("Rydoo webhook delivery refused (%s): no webhook token configured", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid Rydoo webhook token")
-    presented = str(request.query_params.get(RYDOO_TOKEN_PARAM) or "") or request.headers.get(
-        _STATIC_TOKEN_HEADERS[0], ""
-    )
-    if not rydoo_token_matches(presented, configured):
-        raise HTTPException(status_code=401, detail="Missing or invalid Rydoo webhook token")
-
-
-def _verify_workramp_webhook_token(extra_config_enc: str | None, request: Request, *, context: str) -> None:
-    """Refuse (401) a WorkRamp delivery that does not carry the integration's webhook token.
-
-    WorkRamp neither signs its webhook deliveries nor sets a custom header, so
-    the subscription URL carries the integration's ``webhook_token`` as
-    ``?token=`` (``X-Webhook-Token`` is accepted too). No token configured
-    refuses every delivery: the integration URL is never left open.
-    """
-    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
-    configured = _usable_secret(
-        extra.get(WORKRAMP_TOKEN_FIELD), refusal="Missing or invalid WorkRamp webhook token", context=context
-    )
-    if not configured:
-        logger.warning("WorkRamp webhook delivery refused (%s): no webhook token configured", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
-    presented = str(request.query_params.get(WORKRAMP_TOKEN_PARAM) or "") or request.headers.get(
-        _STATIC_TOKEN_HEADERS[0], ""
-    )
-    if not workramp_token_matches(presented, configured):
-        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
-
-
-async def _store_notion_verification_token(integration_id: str, token: str) -> bool:
-    """Keep a Notion handshake's token on the integration when none is stored; ``True`` when kept."""
-    from app.core.security import encrypt_value
-    from app.services import notion_webhooks
-
-    async with async_session() as db:
-        integration = await db.get(Integration, _uuid_mod.UUID(integration_id), with_for_update=True)
-        if integration is None or integration.provider != notion_webhooks.PROVIDER:
-            return False
-        extra = decrypt_webhook_config(integration.extra_config_enc)
-        if notion_webhooks.stored_token(extra):
-            return False
-        extra[notion_webhooks.TOKEN_FIELD] = token
-        integration.extra_config_enc = encrypt_value(json.dumps(extra))
-        await db.commit()
-    return True
-
-
-def _verify_learnworlds_signature(extra_config_enc: str | None, request: Request, *, context: str) -> None:
-    """Refuse (401) a LearnWorlds delivery that does not carry the school's webhook signature.
-
-    LearnWorlds sends ``Learnworlds-Webhook-Signature: v1=<signature>``, the
-    pre-shared value of Settings > Developers > Webhooks, which the admin pastes
-    in the integration's ``webhook_signature_secret``. No signature configured
-    refuses every delivery: the integration URL is never left open. Every
-    refusal is counted (``learnworlds_webhook_refused_total``) by reason.
-    """
-    refusal = "Missing or invalid LearnWorlds webhook signature"
-    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
-    try:
-        configured = _usable_secret(extra.get(LEARNWORLDS_SIGNATURE_FIELD), refusal=refusal, context=context)
-    except HTTPException:
-        learnworlds_refused_deliveries.labels(reason="unusable_secret").inc()
-        raise
-    if not configured:
-        learnworlds_refused_deliveries.labels(reason="not_configured").inc()
-        logger.warning("LearnWorlds webhook delivery refused (%s): no webhook signature configured", context)
-        raise HTTPException(status_code=401, detail=refusal)
-    presented = request.headers.get(LEARNWORLDS_SIGNATURE_HEADER, "")
-    if not learnworlds_signature_matches(presented, configured):
-        learnworlds_refused_deliveries.labels(reason="missing" if not presented else "mismatch").inc()
-        logger.warning("LearnWorlds webhook delivery refused (%s): missing or invalid signature", context)
-        raise HTTPException(status_code=401, detail=refusal)
-
-
-async def _handle_notion_webhook(
-    integration_id: str,
-    extra_config_enc: str | None,
-    body: bytes,
-    payload: object,
-    request: Request,
-) -> dict[str, object]:
-    """A Notion webhook delivery on the integration's webhook URL.
-
-    The subscription handshake (``{"verification_token": ...}``) is kept when
-    the integration holds no token yet, so the admin reads it on the
-    integration page and pastes it in Notion's Verify form; a handshake while
-    one is stored is refused (401). An event is refused (401) unless
-    ``X-Notion-Signature`` is the HMAC-SHA256 of the raw body with the stored
-    token. Then ``notion_webhooks.dispatch_delivery``.
-    """
-    from app.services import notion_webhooks
-
-    context = f"integration={integration_id}"
-    extra = _read_webhook_config(extra_config_enc, context=context)
-    handshake = notion_webhooks.handshake_token(payload)
-    if handshake is not None:
-        if not await _store_notion_verification_token(integration_id, handshake):
-            logger.warning("Notion handshake refused (%s): a verification token is already stored", context)
-            raise HTTPException(status_code=401, detail="A Notion verification token is already stored")
-        logger.info("Notion subscription handshake stored (%s)", context)
-        return {"status": "ok", "reason": "verification token stored: paste it in Notion's Verify form"}
-    token = notion_webhooks.stored_token(extra)
-    if not notion_webhooks.verify_signature(body, request.headers.get(notion_webhooks.SIGNATURE_HEADER), token):
-        logger.warning("Notion webhook delivery refused (%s): missing or invalid signature", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid Notion signature")
-    return await notion_webhooks.dispatch_delivery(integration_id, payload)
-
-
-async def _handle_dealhub_webhook(
-    integration_id: str,
-    extra_config_enc: str | None,
-    payload: object,
-    request: Request,
-) -> dict[str, object]:
-    """A DealHub quote webhook delivery on the integration's webhook URL.
-
-    Refused (401) unless ``Authorization: Bearer <token>`` names one of the
-    integration's webhook tokens (DealHub's Token authentication type): no
-    token configured refuses every delivery. Then
-    ``dealhub_events.dispatch_delivery``.
-    """
-    from app.services import dealhub_events
-
-    context = f"integration={integration_id}"
-    extra = _read_webhook_config(extra_config_enc, context=context)
-    tokens = dealhub_events.webhook_tokens(extra)
-    if not tokens:
-        logger.warning("DealHub webhook delivery refused (%s): no webhook token configured", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid DealHub webhook token")
-    if not dealhub_events.verify_bearer(request.headers.get("authorization"), tokens):
-        raise HTTPException(status_code=401, detail="Missing or invalid DealHub webhook token")
-    return await dealhub_events.dispatch_delivery(integration_id, payload)
-
-
-async def _handle_drata_webhook(
-    integration_id: str,
-    extra_config_enc: str | None,
-    payload: object,
-    request: Request,
-) -> dict[str, object]:
-    """A Drata workflow webhook delivery on the integration's webhook URL.
-
-    Refused (401) unless ``Authorization: Bearer <token>`` (the custom header of
-    the workflow's Send webhook step) names one of the integration's webhook
-    tokens: no token configured refuses every delivery. Then
-    ``drata_webhooks.dispatch_delivery``, deduplicated on Svix's ``svix-id``.
-    """
-    from app.services import drata_webhooks
-
-    context = f"integration={integration_id}"
-    extra = _read_webhook_config(extra_config_enc, context=context)
-    tokens = drata_webhooks.webhook_tokens(extra)
-    if not tokens:
-        logger.warning("Drata webhook delivery refused (%s): no webhook token configured", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid Drata webhook token")
-    if not drata_webhooks.verify_bearer(request.headers.get("authorization"), tokens):
-        logger.warning("Drata webhook delivery refused (%s): missing or invalid bearer token", context)
-        raise HTTPException(status_code=401, detail="Missing or invalid Drata webhook token")
-    return await drata_webhooks.dispatch_delivery(
-        integration_id, payload, request.headers.get(drata_webhooks.MESSAGE_ID_HEADER)
-    )
 
 
 @router.post("/integrations/{integration_id}")
@@ -4041,9 +3427,8 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
          ``trigger_config.event`` matches the event key.
       6. Trigger every matching assignment.
 
-    **HubSpot special handling**: HubSpot sends event batches (JSON arrays).
-    When detected, the batch is split into individual events and each is
-    dispatched separately with normalised ``_hubspot_event`` metadata.
+    **Batches**: a provider that sends arrays of events (HubSpot) has each
+    event dispatched on its own, with the facts its adapter reads.
     """
     body = await request.body()
     try:
@@ -4073,71 +3458,23 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
-    if integ_pre and integ_pre.provider == "docusign":
-        # DocuSign Connect: verified with the Connect HMAC keys, then
-        # deduplicated per envelope event in the seen set the poll shares.
-        return await _handle_docusign_connect(integration_id, integ_pre.extra_config_enc, body, payload_raw, request)
-    if integ_pre and integ_pre.provider == "dealhub":
-        # DealHub quote webhook: its Token authentication (a bearer token stored
-        # on the integration), then deduplicated per quote change in the seen set
-        # the poll shares.
-        return await _handle_dealhub_webhook(integration_id, integ_pre.extra_config_enc, payload_raw, request)
-    if integ_pre and integ_pre.provider == "drata":
-        # Drata workflow webhook (Send webhook step, delivered by Svix): the
-        # bearer token of its custom header, then deduplicated per svix-id.
-        return await _handle_drata_webhook(integration_id, integ_pre.extra_config_enc, payload_raw, request)
-    if integ_pre and integ_pre.provider == "jira":
-        # Jira dynamic webhook: a bearer JWT signed with the OAuth app's client
-        # secret, then deduplicated per change in the seen set the poll shares.
-        return await _handle_jira_webhook(integration_id, payload_raw, request)
-    if integ_pre and integ_pre.provider == "wordsmith":
-        # Wordsmith webhook endpoint: Wordsmith-Signature with the secret of the
-        # endpoint Wordsmith-Webhook-Id names, then deduplicated per event id;
-        # a routed question's callback: the secret kept under its token.
-        from app.services import wordsmith_webhooks
-
-        return await wordsmith_webhooks.dispatch_delivery(
-            integration_id,
-            request.headers,
-            body,
-            payload_raw,
-            callback_token=str(request.query_params.get(wordsmith_webhooks.CALLBACK_PARAM) or ""),
+    if integ_pre:
+        adapter = webhook_adapter(integ_pre.provider)
+        context = f"integration={integration_id}"
+        delivery = _webhook_delivery(
+            integration_id, integ_pre.extra_config_enc, request, body, payload_raw, context=context
         )
-    if integ_pre and integ_pre.provider == "notion":
-        # Notion native webhook: the subscription handshake stores its
-        # verification token; every event is signed with it (X-Notion-Signature),
-        # then deduplicated per event id.
-        return await _handle_notion_webhook(integration_id, integ_pre.extra_config_enc, body, payload_raw, request)
-    if integ_pre and integ_pre.provider == "rydoo":
-        # Rydoo expense webhook: unsigned, so the integration's webhook token
-        # in the URL gates it before the dedup cache; refused without one.
-        _verify_rydoo_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
-    if integ_pre and integ_pre.provider == "workramp":
-        # WorkRamp webhook: unsigned, so the integration's webhook token in the
-        # URL gates it before the dedup cache; refused without one.
-        _verify_workramp_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
-    if integ_pre and integ_pre.provider == "learnworlds":
-        # LearnWorlds webhook: the school's pre-shared signature header gates it
-        # before the dedup cache; refused (and counted) without one.
-        _verify_learnworlds_signature(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
-    if integ_pre and integ_pre.extra_config_enc:
-        # HubSpot signs every delivery with the app client secret, so the
-        # signature must be verified for the configured provider regardless of
-        # payload shape. Gating on ``isinstance(payload, list)`` let a non-list
-        # (malformed / crafted) HubSpot body skip the HubSpot check and fall
-        # through to the ``webhook_secret``-only path, reaching the dedup cache
-        # unauthenticated even with a signing secret configured.
-        if integ_pre.provider == "hubspot":
-            hs_secret = _hubspot_secret(integ_pre.extra_config_enc, context=f"integration={integration_id}")
-            if hs_secret:
-                _verify_hubspot_signature(body, hs_secret, request)
-        else:
-            _try_verify_webhook_signature(
-                body,
-                integ_pre.extra_config_enc,
-                request,
-                context=f"integration={integration_id}",
-            )
+        if adapter.receive is not None:
+            # The provider's own receiver: verified, then deduplicated per event
+            # in the seen set its poll shares.
+            return await adapter.receive(delivery)
+        if adapter.gate is not None:
+            adapter.gate(delivery)
+        # The check is the configured provider's whatever the payload's shape:
+        # gating it on the shape let a crafted body skip the provider's own
+        # signature and reach the dedup cache on the ``webhook_secret``-only
+        # path.
+        _verify_integration_signature(body, integ_pre.provider, integ_pre.extra_config_enc, request, context=context)
 
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request, body, scope=f"integrations:{integration_id}"
@@ -4184,18 +3521,18 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 )
 
             provider = integration.provider
+            adapter = webhook_adapter(provider)
 
-        # ── HubSpot batch handling ───────────────────────────────────────
-        # HubSpot sends an array of events.  Delegate to the dedicated handler.
-        if provider == "hubspot" and isinstance(payload_raw, list):
-            hs_response = await _handle_hubspot_webhook(
+        # ── A batch of events: each is matched and run on its own ─────────
+        if adapter.batch is not None and isinstance(payload_raw, list):
+            batch_response = await _handle_webhook_batch(
                 integration_id,
                 integration,
                 body,
                 payload_raw,
                 request,
             )
-            return await _finalize_dedup(dedup_key, hs_response)
+            return await _finalize_dedup(dedup_key, batch_response)
 
         # ── Generic single-payload flow ──────────────────────────────────
         payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
@@ -4251,27 +3588,21 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
             # ── 6. Fan out to matching assignments ────────────────────────────
             triggered: list[dict] = []
 
-            # Loop-invariant GitHub self-echo lookup (loop protection): the event
+            # Loop-invariant self-echo lookup (loop protection): the event
             # target comes from this single payload and the integration id is
             # fixed for the request, so resolve the target once and memoize the
             # Redis check. A fan-out across many assignments bound to the same
-            # integration then issues at most one ``was_self_action`` query
-            # instead of one per assignment. See services/github_echo.py.
-            _gh_target: tuple[str, int] | None = None
-            _gh_self_echo_memo: list[bool] = []
-            if provider == "github":
-                from app.services.github_echo import extract_github_target
+            # integration then issues at most one lookup instead of one per
+            # assignment.
+            echo_target = adapter.self_echo.target(payload) if adapter.self_echo is not None else None
+            _self_echo_memo: list[bool] = []
 
-                _gh_target = extract_github_target(payload)
-
-            async def _github_event_is_self_echo() -> bool:
-                if not _gh_target:
+            async def _event_is_self_echo() -> bool:
+                if adapter.self_echo is None or echo_target is None:
                     return False
-                if not _gh_self_echo_memo:
-                    from app.services.github_echo import was_self_action
-
-                    _gh_self_echo_memo.append(await was_self_action(integration_id, _gh_target[0], _gh_target[1]))
-                return _gh_self_echo_memo[0]
+                if not _self_echo_memo:
+                    _self_echo_memo.append(await adapter.self_echo.written_by_us(integration_id, echo_target))
+                return _self_echo_memo[0]
 
             # Deliveries each assignment's trigger filter dropped, counted at the end.
             filtered: dict[str, int] = {}
@@ -4365,22 +3696,22 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                             continue
 
                     # Self-triggered event suppression (loop protection): drop
-                    # GitHub events the agent itself caused when the assignment
-                    # opted in. See the per-assignment handler for rationale.
+                    # events the agent itself caused when the assignment opted
+                    # in. See the per-assignment handler for rationale.
                     # The target + Redis lookup are memoized above, so this is at
-                    # most one ``was_self_action`` query for the whole fan-out.
+                    # most one lookup for the whole fan-out.
                     if (
-                        provider == "github"
+                        echo_target is not None
                         and getattr(wf, "ignore_self_triggered_events", False)
-                        and await _github_event_is_self_echo()
+                        and await _event_is_self_echo()
                     ):
                         logger.info(
                             "Integration webhook: event %s on %s#%s is the "
                             "agent's own echo — skipped for assignment '%s' "
                             "(ignore_self_triggered_events)",
                             event_key,
-                            _gh_target[0],
-                            _gh_target[1],
+                            echo_target[0],
+                            echo_target[1],
                             wf.name,
                         )
                         continue
@@ -4465,7 +3796,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
 # URL pattern: POST /api/hooks/integrations/{integration_id}/assignments/{assignment_id}
 
 
-async def _handle_hubspot_assignment_webhook(
+async def _handle_assignment_webhook_batch(
     integration_id: str,
     integration: Integration,
     body: bytes,
@@ -4473,20 +3804,24 @@ async def _handle_hubspot_assignment_webhook(
     assignment_id: str,
     request: Request,
 ) -> dict:
-    """Handle a HubSpot webhook batch targeting a *specific* assignment.
+    """Handle a batch of events targeting a *specific* assignment.
 
-    Same normalisation as ``_handle_hubspot_webhook`` but triggers only the
+    Same reading as ``_handle_webhook_batch`` but triggers only the
     specified assignment instead of fanning out to all matching assignments.
     """
     provider = integration.provider
+    label = _provider_label(provider)
+    batch = _event_batch(provider)
 
     # ── 1. Signature validation ──────────────────────────────────────
-    # Same gate as ``_handle_hubspot_webhook``.
-    secret = _hubspot_secret(
-        integration.extra_config_enc, context=f"integration={integration.id} assignment={assignment_id}"
+    # Same gate as ``_handle_webhook_batch``.
+    _verify_integration_signature(
+        body,
+        provider,
+        integration.extra_config_enc,
+        request,
+        context=f"integration={integration.id} assignment={assignment_id}",
     )
-    if secret:
-        _verify_hubspot_signature(body, secret, request)
 
     async with async_session() as db:
         # ── 2. Resolve the specific assignment ─────────────────────────────
@@ -4499,13 +3834,15 @@ async def _handle_hubspot_assignment_webhook(
         wf = wf_result.scalar_one_or_none()
         if not wf:
             logger.warning(
-                "HubSpot per-assignment webhook: assignment %s not found or disabled",
+                "%s per-assignment webhook: assignment %s not found or disabled",
+                label,
                 assignment_id,
             )
             return {"status": "ignored", "reason": "assignment not found or disabled"}
         if await is_paused_by_deactivated_owner(db, wf):
             logger.info(
-                "HubSpot per-assignment webhook: assignment %s ignored, its owner is deactivated",
+                "%s per-assignment webhook: assignment %s ignored, its owner is deactivated",
+                label,
                 assignment_id,
             )
             return {"status": "ignored", "reason": _OWNER_DEACTIVATED_REASON}
@@ -4528,51 +3865,37 @@ async def _handle_hubspot_assignment_webhook(
         now_iso = datetime.now(UTC).isoformat()
         wf_event = config.get("event")
         events_filter = config.get("events")
-        # Entity-type (CRM object) filter — scope the trigger to specific HubSpot
-        # object types when configured (empty = every type).
-        allowed_object_types = ((config.get("filter") or {}).get("scope") or {}).get("crm_object_type") or []
+        # Object-type filter — scope the trigger to specific object types when
+        # configured (empty = every type).
+        allowed_object_types = ((config.get("filter") or {}).get("scope") or {}).get(batch.object_scope) or []
         filtered: dict[str, int] = {}
         reasons: dict[str, dict[str, int]] = {}
 
         for evt in events:
-            subscription_type = evt.get("subscriptionType", "")
-            event_key = _normalize_hubspot_event(subscription_type)
-            object_type = _hubspot_object_type(subscription_type, evt.get("objectTypeId"))
-            object_id = str(evt.get("objectId", ""))
+            event = batch.read(evt)
 
             # Event filter
-            if not _event_selected(event_key, wf_event, assignment_id=wf.id):
+            if not _event_selected(event.event_key, wf_event, assignment_id=wf.id):
                 continue
-            if not _event_key_allowed(event_key, events_filter, assignment_id=wf.id):
+            if not _event_key_allowed(event.event_key, events_filter, assignment_id=wf.id):
                 continue
-            if allowed_object_types and object_type not in allowed_object_types:
+            if allowed_object_types and event.object_type not in allowed_object_types:
                 continue
 
             payload: dict = {
-                "_hubspot_event": {
-                    "event_type": event_key,
-                    "subscription_type": subscription_type,
-                    "object_type": object_type,
-                    "object_type_id": str(evt.get("objectTypeId") or ""),
-                    "object_id": object_id,
-                    "property_name": evt.get("propertyName", ""),
-                    "property_value": evt.get("propertyValue", ""),
-                    "change_source": evt.get("changeSource", ""),
-                    "portal_id": str(evt.get("portalId", "")),
-                    "occurred_at": evt.get("occurredAt"),
-                },
+                **event.facts,
                 "_webhook_meta": {
                     "integration_id": integration_id,
                     "assignment_id": assignment_id,
                     "provider": provider,
-                    "event_key": event_key,
+                    "event_key": event.event_key,
                     "scope": "assignment",
                     "headers": _safe_webhook_headers(request),
                     "method": request.method,
                 },
                 **evt,
             }
-            reason = _hubspot_filter_reason(event_key, payload, config)
+            reason = _trigger_filter_reason(event.event_key, payload, trigger_filter(config))
             if reason is not None:
                 _note_filtered(filtered, reasons, str(wf.id), reason)
                 continue
@@ -4583,7 +3906,7 @@ async def _handle_hubspot_assignment_webhook(
                 "url": str(request.url),
                 "method": request.method,
                 "provider": provider,
-                "event_key": event_key,
+                "event_key": event.event_key,
                 "integration_id": integration_id,
                 "assignment_id": assignment_id,
                 "headers": _safe_webhook_headers(request),
@@ -4621,24 +3944,26 @@ async def _handle_hubspot_assignment_webhook(
                     "agent": agent.name,
                     "assignment": wf.name,
                     "run_id": run_id,
-                    "event_key": event_key,
-                    "object_type": object_type,
-                    "object_id": object_id,
+                    "event_key": event.event_key,
+                    "object_type": event.object_type,
+                    "object_id": event.object_id,
                 }
             )
             logger.info(
-                "HubSpot per-assignment webhook triggered '%s' on agent '%s' (event=%s, object=%s/%s): run %s",
+                "%s per-assignment webhook triggered '%s' on agent '%s' (event=%s, object=%s/%s): run %s",
+                label,
                 wf.name,
                 agent.name,
-                event_key,
-                object_type,
-                object_id,
+                event.event_key,
+                event.object_type,
+                event.object_id,
                 run_id,
             )
 
         if not triggered:
             logger.info(
-                "HubSpot per-assignment webhook %s/%s: no events matched",
+                "%s per-assignment webhook %s/%s: no events matched",
+                label,
                 integration_id,
                 assignment_id,
             )
@@ -4827,17 +4152,11 @@ async def _receive_signal_source_delivery(
         payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
         provider = facts.provider
         event_key = _extract_event_key(request, payload)
-        if provider == "opencti":
-            _normalize_opencti_payload(payload)
-            # #2583 point 5: the tracked organizations a report or incident names, from the ids the
-            # source's third-party trigger resolved at provisioning; recorded as path 11 by the drain.
-            from app.services.ctem_signal_inbox import TRACKED_KEY, tracked_named
-
-            named = tracked_named(facts.tracking_state(), payload)
-            if named:
-                payload[TRACKED_KEY] = named
-        elif provider == "openaev":
-            event_key = _normalize_openaev_payload(payload) or event_key
+        adapter = webhook_adapter(provider)
+        if adapter.normalize is not None:
+            event_key = adapter.normalize(payload) or event_key
+        if adapter.stamp_signal is not None:
+            adapter.stamp_signal(facts, payload)
         # #2570: written to the durable inbox and answered at once, never held while it is
         # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
         # on the intake engine's own connections (#2584). A burst waits at the admission before
@@ -4870,9 +4189,8 @@ async def receive_assignment_webhook(
     If the generic integration-level URL also receives the same event it
     will trigger matching assignments too — both paths are valid.
 
-    **HubSpot special handling**: HubSpot sends event batches (JSON arrays).
-    When detected, the batch is split into individual events and each is
-    dispatched separately with normalised ``_hubspot_event`` metadata.
+    **Batches**: a provider that sends arrays of events (HubSpot) has each
+    event dispatched on its own, with the facts its adapter reads.
     """
     assignment_uuid = safe_uuid(assignment_id)
     if not is_valid_uuid(integration_id) or assignment_uuid is None:
@@ -4904,30 +4222,14 @@ async def receive_assignment_webhook(
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
-    if integ_pre and integ_pre.provider == "learnworlds":
-        # LearnWorlds: the school's pre-shared signature header gates the
-        # per-assignment URL too, refused (and counted) without one.
-        _verify_learnworlds_signature(
-            integ_pre.extra_config_enc, request, context=f"integration={integration_id} assignment={assignment_id}"
-        )
-    if integ_pre and integ_pre.extra_config_enc:
-        # HubSpot signs every delivery with the app client secret, so verify
-        # for the configured provider regardless of payload shape (a non-list
-        # crafted body must not skip the HubSpot check and fall through to the
-        # ``webhook_secret``-only path). See the integration-level handler.
-        if integ_pre.provider == "hubspot":
-            hs_secret = _hubspot_secret(
-                integ_pre.extra_config_enc, context=f"integration={integration_id} assignment={assignment_id}"
+    adapter = webhook_adapter(integ_pre.provider if integ_pre else None)
+    if integ_pre:
+        context = f"integration={integration_id} assignment={assignment_id}"
+        if adapter.assignment_gate is not None:
+            adapter.assignment_gate(
+                _webhook_delivery(integration_id, integ_pre.extra_config_enc, request, body, None, context)
             )
-            if hs_secret:
-                _verify_hubspot_signature(body, hs_secret, request)
-        else:
-            _try_verify_webhook_signature(
-                body,
-                integ_pre.extra_config_enc,
-                request,
-                context=f"integration={integration_id} assignment={assignment_id}",
-            )
+        _verify_integration_signature(body, integ_pre.provider, integ_pre.extra_config_enc, request, context=context)
 
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request,
@@ -4953,7 +4255,7 @@ async def receive_assignment_webhook(
     # transient first-attempt failure (signature mismatch, DB blip,
     # crash) would silently swallow legitimate retries within the TTL
     # with a generic "duplicate" reply.
-    # An OpenAEV occurrence claimed below is kept only once a run started or was
+    # An occurrence claimed below is kept only once a run started or was
     # queued; every other path gives it back (finally), so the next delivery of
     # the same occurrence still runs (#2247).
     occurrence_claim: str | None = None
@@ -4990,10 +4292,11 @@ async def receive_assignment_webhook(
                 )
 
             provider = integration.provider
+            adapter = webhook_adapter(provider)
 
-        # ── HubSpot batch handling ───────────────────────────────────────
-        if provider == "hubspot" and isinstance(payload_raw, list):
-            hs_response = await _handle_hubspot_assignment_webhook(
+        # ── A batch of events: each is matched and run on its own ─────────
+        if adapter.batch is not None and isinstance(payload_raw, list):
+            batch_response = await _handle_assignment_webhook_batch(
                 integration_id,
                 integration,
                 body,
@@ -5001,9 +4304,9 @@ async def receive_assignment_webhook(
                 assignment_id,
                 request,
             )
-            if hs_response.get("reason") == _OWNER_DEACTIVATED_REASON:
+            if batch_response.get("reason") == _OWNER_DEACTIVATED_REASON:
                 return await _owner_paused_answer(dedup_key)
-            return await _finalize_dedup(dedup_key, hs_response)
+            return await _finalize_dedup(dedup_key, batch_response)
 
         # For non-batch payloads, continue with the single-event flow
         payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
@@ -5020,12 +4323,9 @@ async def receive_assignment_webhook(
                 context=f"integration={integration_id} assignment={assignment_id}",
             )
 
-            # ── 4. Normalize OpenCTI event metadata ─────────────────────────
-            if provider == "opencti":
-                _normalize_opencti_payload(payload)
-            elif provider == "openaev":
-                # A provisioned trigger names its event; key the delivery on it.
-                event_key = _normalize_openaev_payload(payload) or event_key
+            # ── 4. The provider's own facts, and the event it names ─────────
+            if adapter.normalize is not None:
+                event_key = adapter.normalize(payload) or event_key
 
             # ── 5. Inject metadata ──────────────────────────────────────────
             payload["_webhook_meta"] = {
@@ -5037,80 +4337,33 @@ async def receive_assignment_webhook(
                 "headers": _safe_webhook_headers(request),
                 "method": request.method,
             }
-            repeat = False
-            if provider == "openaev":
-                repeat, occurrence_claim = await ctem_openaev_events.claim_occurrence(
-                    event_key,
-                    payload,
-                    integration_id=str(integration_id),
-                    assignment_id=str(assignment_id),
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
-            if repeat:
-                # A later update of a simulation this assignment already heard
-                # finish: no case moves and no run starts again (c87c8335).
-                return await _finalize_dedup(
-                    dedup_key,
-                    {"status": "ok", "triggered": [], "count": 0, "reason": "occurrence already delivered"},
-                )
-            if provider == "openaev":
-                # CTEM-26: a failed reachability assertion is an outside-lens exposure (#1164).
-                await ctem_openaev_events.stamp_reachability_assertion(
-                    event_key,
-                    payload,
-                    integration_id=str(integration_id),
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
-                # #5318: a degraded scenario's inject targets, so its regression resolves on them.
-                await ctem_openaev_events.stamp_scenario_targets(
-                    event_key,
-                    payload,
-                    integration_id=str(integration_id),
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
-                # #3208: a finding's host, IP and assets, so the scope gate resolves it on them.
-                await ctem_openaev_events.stamp_finding_facts(
-                    event_key,
-                    payload,
-                    integration_id=str(integration_id),
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
-                # #3509: a created asset's hostname, MACs and external reference, so it matches
-                # the inventory row another source holds before the next OpenAEV asset sync.
-                await ctem_openaev_events.stamp_asset_facts(
-                    event_key,
-                    payload,
-                    integration_id=str(integration_id),
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
+            delivery = AssignmentDelivery(
+                event_key=event_key,
+                payload=payload,
+                integration_id=str(integration_id),
+                assignment_id=str(assignment_id),
+                verified=_signed_with_webhook_secret(integration.extra_config_enc),
+            )
+            if adapter.occurrences is not None:
+                repeat, occurrence_claim = await adapter.occurrences.claim(delivery)
+                if repeat:
+                    # The assignment already heard this occurrence: no case
+                    # moves and no run starts again (c87c8335).
+                    return await _finalize_dedup(
+                        dedup_key,
+                        {"status": "ok", "triggered": [], "count": 0, "reason": "occurrence already delivered"},
+                    )
+            if adapter.before_signal is not None:
+                await adapter.before_signal(delivery)
             # A change in exposure the CTEM loop listens to (#826): a provisioned
-            # OpenCTI trigger delivers here; the signal is recorded once per object,
+            # trigger delivers here; the signal is recorded once per object,
             # from a delivery verified against a configured webhook secret only;
             # queued, never recorded on the request (#6119).
             await _note_ctem_delivery(
-                provider,
-                event_key,
-                payload,
-                verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                integration_id=str(integration.id),
+                provider, event_key, payload, verified=delivery.verified, integration_id=str(integration.id)
             )
-            if provider == "opencti":
-                # The analyst's mark on a drafted Grouping answers the CTEM review
-                # gate waiting on its coverage request (CTEM-16, #1089).
-                await ctem_analyst_mark.note_event(
-                    provider,
-                    payload,
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
-            if provider == "openaev":
-                # An OpenAEV result a CTEM case waits on moves it (CTEM-15, #918).
-                await ctem_openaev_events.note_event(
-                    event_key,
-                    payload,
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                    # #4301: read for the scenario of a finished simulation.
-                    integration_id=str(integration_id),
-                )
+            if adapter.after_signal is not None:
+                await adapter.after_signal(delivery)
 
             # ── 6. Resolve the specific assignment ────────────────────────────
             wf_result = await db.execute(
@@ -5141,19 +4394,8 @@ async def receive_assignment_webhook(
 
             # Verify the assignment's trigger references this integration/provider
             config = wf.trigger_config or {}
-            if provider == "opencti":
-                # A trigger serving tracked organizations (#9157 M4): the run
-                # learns which ones this event concerns.
-                from app.services.organization.events import annotate_payload, named_in_payload
-
-                annotate_payload(payload, config)
-                # CTEM-29: a report or incident naming a tracked organization is a
-                # third-party event (path 11), recorded once per organization.
-                await ctem_signal_listeners.note_tracked_organizations(
-                    payload,
-                    named_in_payload(payload, config),
-                    verified=_signed_with_webhook_secret(integration.extra_config_enc),
-                )
+            if adapter.on_assignment is not None:
+                await adapter.on_assignment(delivery, config)
             if wf.trigger_type == "integration_event":
                 if config.get("provider") != provider:
                     logger.warning(
@@ -5166,24 +4408,23 @@ async def receive_assignment_webhook(
                         dedup_key,
                         {"status": "ignored", "reason": "provider mismatch"},
                     )
-                # The event the assignment was configured for. A
-                # GitHub webhook pointed at this URL delivers every event its
-                # subscription lists, and ``X-GitHub-Event`` makes the key
-                # reliable, so the selection is enforced on such a delivery
-                # like on the integration-level URL. A POST without the
-                # header (a manual test, a relay that drops headers) is keyed
-                # on the generic ``type`` / ``action`` fallback, which never
-                # names a GitHub event, and keeps running as before. Other
-                # providers keep relying on the sender's own event filter
-                # plus ``events`` below: an OpenCTI notifier's ``type`` is not
-                # always the catalog id.
+                # The event the assignment was configured for. A webhook of a
+                # provider whose headers name the event (GitHub) delivers here
+                # every event its subscription lists, and the key is reliable,
+                # so the selection is enforced on such a delivery like on the
+                # integration-level URL. A POST without the header (a manual
+                # test, a relay that drops headers) is keyed on the generic
+                # ``type`` / ``action`` fallback, which never names such an
+                # event, and keeps running as before. Other providers keep
+                # relying on the sender's own event filter plus ``events``
+                # below: a notifier's ``type`` is not always the catalog id.
                 wf_event = config.get("event")
-                github_delivery = provider == "github" and bool(request.headers.get("X-GitHub-Event"))
-                if github_delivery and not _event_selected(
+                names_event = adapter.names_event is not None and adapter.names_event(request.headers)
+                if names_event and not _event_selected(
                     event_key, wf_event, assignment_id=assignment_id, events_filter=config.get("events")
                 ):
                     logger.info(
-                        "Per-assignment webhook: GitHub event %s is not the event %s selected for assignment %s",
+                        "Per-assignment webhook: event %s is not the event %s selected for assignment %s",
                         event_key,
                         wf_event,
                         assignment_id,
@@ -5209,7 +4450,7 @@ async def receive_assignment_webhook(
                 )
 
             # ── 7. Event filter (optional) ──────────────────────────────────
-            ek = _opencti_event_type(payload)
+            ek = _normalized_event_type(payload)
             if ek is None:
                 ek = event_key
             if not _event_key_allowed(
@@ -5283,19 +4524,14 @@ async def receive_assignment_webhook(
                     )
 
             # ── 7b. Self-triggered event suppression (loop protection) ──────
-            # Drop GitHub events caused by the agent's OWN writes when the
+            # Drop events caused by the agent's OWN writes when the
             # assignment opted into it. Without this, an assignment that edits
             # an issue (title/labels/comment) re-triggers on its own webhook
             # echo and loops forever. Target-based (not actor-based) because the
             # agent usually acts through the owner's own credentials.
-            if provider == "github" and getattr(wf, "ignore_self_triggered_events", False):
-                from app.services.github_echo import (
-                    extract_github_target,
-                    was_self_action,
-                )
-
-                target = extract_github_target(payload)
-                if target and await was_self_action(integration_id, target[0], target[1]):
+            if adapter.self_echo is not None and getattr(wf, "ignore_self_triggered_events", False):
+                target = adapter.self_echo.target(payload)
+                if target and await adapter.self_echo.written_by_us(integration_id, target):
                     logger.info(
                         "Per-assignment webhook: event %s on %s#%s is the "
                         "agent's own echo — skipped for assignment %s "
@@ -5315,22 +4551,14 @@ async def receive_assignment_webhook(
                         },
                     )
 
-            # ── 7c. The tracked organizations' daily run cap (#9157 M6) ─────
-            # An event concerning tracked organizations that all used their
-            # cap today is held and run tomorrow as one digest run.
-            if provider == "opencti":
-                from app.services.organization.run_cap import admit_delivery
-
-                if not await admit_delivery(db, str(wf.id), payload):
-                    return await _finalize_dedup(
-                        dedup_key,
-                        {
-                            "status": "ok",
-                            "triggered": [],
-                            "count": 0,
-                            "reason": "held for the organization's daily digest",
-                        },
-                    )
+            # ── 7c. A delivery its provider holds (the tracked organizations'
+            # daily run cap, #9157 M6) ──────────────────────────────────
+            held = await adapter.held(db, str(wf.id), payload) if adapter.held is not None else None
+            if held is not None:
+                return await _finalize_dedup(
+                    dedup_key,
+                    {"status": "ok", "triggered": [], "count": 0, "reason": held},
+                )
 
             # ── 8. Resolve agent and trigger ────────────────────────────────
             agent_result = await db.execute(select(Agent).where(Agent.id == wf.agent_id))
@@ -5413,7 +4641,8 @@ async def receive_assignment_webhook(
         await _release_webhook_dedup_slot(dedup_key)
         raise
     finally:
-        await ctem_openaev_events.release_occurrence(occurrence_claim)
+        if occurrence_claim is not None and adapter.occurrences is not None:
+            await adapter.occurrences.release(occurrence_claim)
 
 
 # ---------------------------------------------------------------------------
