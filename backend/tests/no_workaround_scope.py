@@ -169,9 +169,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/organization/opencti.py",
         "services/organization/opencti_pirs.py",
     ),
-    "adapter: the autonomous runs of one suite product, reached through the orchestration engine's adapters": (
-        "services/autonomous_pentest.py",
-    ),
+    "adapter: the autonomous runs of one suite product, its cycle and its rules": ("services/autonomous_pentest.py",),
     "adapter: a published file format or standard": (
         "integrations/word_comments.py",
         "services/flow_import_n8n.py",
