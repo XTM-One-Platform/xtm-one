@@ -255,3 +255,10 @@ async def test_a_company_run_is_broadcast_once_when_no_channel_sends_it(
     agent: Any = SimpleNamespace(name="Scout")
     await notify.deliver_notification(db, run, assignment, agent)
     web.assert_awaited_once_with("u1", "Scout", "Digest", "Done.", is_company=True)
+
+
+def test_a_result_is_shown_under_its_agents_name() -> None:
+    agent: Any = SimpleNamespace(name="Scout")
+    assert notify.run_text(agent, "Done.", "en") == "**Scout**\n\nDone."
+    assert notify.run_text(agent, "Done.", "en", bold="*") == "*Scout*\n\nDone."
+    assert notify.run_text(agent, "Assignment 'Digest' failed.", "fr") != "**Scout**\n\nAssignment 'Digest' failed."

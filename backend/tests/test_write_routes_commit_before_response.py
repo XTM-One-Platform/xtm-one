@@ -232,6 +232,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "through it; its only route caller, GET /roi/declarations/backfill-preview, runs "
         "the pass with dry_run=True and rolls back before answering"
     ),
+    r"passes the session to profile\.notify_run\(\) in app\.services\.notify\.deliver_notification": (
+        "each channel's run notice reads the owner and the open decision through it; the one "
+        "write, the notified event of a Google Chat decision card, is committed where it is "
+        "added (google_chat_decision_cards.send_decision_card)"
+    ),
     r"passes the session to llm_factory\(\) in app\.services\.health\.analysis\.analyse_module": (
         "Platform Health analysis (#101 S9): the factory only resolves the routing model "
         "and its provider (reads); analyse_module commits every write it makes (the "

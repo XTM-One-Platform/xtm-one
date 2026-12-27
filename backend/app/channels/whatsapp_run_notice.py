@@ -21,8 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
-from app.services.channel_notices import localized_reply, notice_language
-from app.services.notify import load_run_user, tell_on_web
+from app.services.channel_notices import notice_language
+from app.services.notify import load_run_user, run_text, tell_on_web
 from app.services.vault import reveal_field, reveal_json_field
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ async def notify_run(db: AsyncSession, agent: Agent, message: str, run: Assignme
     channel = WhatsAppChannel(phone_number_id, access_token)
     result = await channel.send_message(
         OutboundMessage(
-            text=f"*{agent.name}*\n\n{localized_reply(message, notice_language(user))}",
+            text=run_text(agent, message, notice_language(user), bold="*"),
             channel_user_id=phone,
         )
     )

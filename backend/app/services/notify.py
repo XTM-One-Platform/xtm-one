@@ -38,6 +38,7 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.user import User
 from app.services.assignment_helpers import is_interactive_run
+from app.services.channel_notices import localized_reply
 
 # ``Activity.title`` is String(500). Both halves of the title are unbounded on
 # their own — a user-named assignment and a gated batch of any size — so both
@@ -328,6 +329,11 @@ async def load_run_user(db: AsyncSession, run: AssignmentRun) -> User | None:
         return None
     user: User | None = (await db.execute(select(User).where(User.id == run.user_id))).scalar_one_or_none()
     return user
+
+
+def run_text(agent: Agent, message: str, language: str, *, bold: str = "**") -> str:
+    """A run's result as a channel shows it: who it is from, then the message in the reader's *language*."""
+    return f"{bold}{agent.name}{bold}\n\n{localized_reply(message, language)}"
 
 
 async def tell_on_web(run: AssignmentRun, agent: Agent, title: str, message: str) -> None:
