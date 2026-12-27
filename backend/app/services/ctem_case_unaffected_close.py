@@ -117,6 +117,9 @@ class Verdict:
     #: was removed (#6862, asked of an accepted case alone).
     not_seen: bool = False
     removed: str = ""
+    #: Exposed only by the version its own signal reports, and when a signal last reported it (#6862).
+    by_signal: bool = False
+    reported_at: datetime | None = None
 
 
 def _aware(value: Any) -> datetime | None:
@@ -210,7 +213,9 @@ def member_verdict(
     read = status or (f"version {signal_version} read by its signal" if signal_version else unknown)
     if old:  # judged exposed here, so the case waits for it whatever the reading alone says
         read = old_reading.reason({**old, "holds_close": True})
-    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}", asset_id, never_read=never_read)
+    by_signal = bool(signal_version) and not status and not row.get("affected_no_fix")
+    line = f"{name}: exposed ({read}){tail}"
+    return Verdict(name, EXPOSED, line, asset_id, never_read=never_read, by_signal=by_signal)
 
 
 def build_gap(row: Mapping[str, Any]) -> bool:
@@ -330,7 +335,8 @@ async def close_hold(
             checked.setdefault(asset_key(row["asset"]), row)
 
     def fixed_since(bound: datetime) -> bool:
-        return all(v.on_fix and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
+        # #6862: a product proven removed is as gone as a fixed one.
+        return all((v.on_fix or v.removed) and _newer(read.get(asset_key(v.name)), bound) for v in verdicts)
 
     def answered(v: Verdict, bound: datetime) -> bool:
         """Whether *v* is on the fix and read, or reported fixed by its source, since the check of *bound*."""
@@ -562,6 +568,7 @@ async def _open_at_source(
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_asset_table import is_case_product
     from app.services.ctem_case_assets import asset_key
+    from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
     from app.services.exposure_replaced_records import current_findings
 
@@ -574,7 +581,7 @@ async def _open_at_source(
     if not by_pair or organization_id is None:
         return {}, {}, {}
     found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
-    rows = list(found.scalars().all())
+    rows = views(found.scalars().all(), by_pair)
     out: dict[str, str] = {}
     settled: dict[str, tuple[str, datetime | None]] = {}
     unsettled: set[str] = set()
@@ -619,6 +626,7 @@ async def _moved_past(
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_versions import system_reading
     from app.services.ctem_version_verdict import moved_past
+    from app.services.exposure_finding_issues import views
     from app.services.exposure_findings import of_signals
 
     builds = {
@@ -636,17 +644,13 @@ async def _moved_past(
             by_pair.setdefault((provider, external), set()).update(map(asset_key, _given(signal, named)))
     if not by_pair:
         return set()
-    found = await db.execute(
-        select(F.source_provider, F.external_id, F.installed_version, F.state).where(
-            F.organization_id == organization_id, *of_signals(by_pair)
-        )
-    )
+    found = await db.execute(select(F).where(F.organization_id == organization_id, *of_signals(by_pair)))
     closed: dict[str, list[str | None]] = {}
     still_open: set[str] = set()
-    for provider, external, version, state in found.all():
-        for name in by_pair.get((str(provider or "").lower(), str(external)), ()):
-            closed.setdefault(name, []).append(version)
-            if state == "open":
+    for row in views(found.scalars().all(), by_pair):
+        for name in by_pair.get((str(row.source_provider or "").lower(), str(row.external_id)), ()):
+            closed.setdefault(name, []).append(row.installed_version)
+            if row.state == "open":
                 still_open.add(name)
     return {
         name
@@ -832,7 +836,8 @@ async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdic
     seen = await _last_seen(db, [v.asset_id for v in verdicts])
     for v in verdicts:
         contact = seen.get(v.asset_id)
-        if not _newer(read.get(asset_key(v.name)), since) or contact is None or not _newer(contact[1], since):
+        bound = max(since, v.reported_at or since)
+        if not _newer(read.get(asset_key(v.name)), bound) or contact is None or not _newer(contact[1], bound):
             return f"{v.name} was not read since the risk was accepted"
     return await fixed.left_open(db, case, now=now, checked=True) or await fixed.unproven_closes(db, case)
 
@@ -867,7 +872,9 @@ async def _settle_case(
     verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
     accepted = case.state == "accepted_risk"
     if accepted:
-        verdicts = await presence.weigh(db, case, verdicts, now=now)
+        verdicts = await presence.weigh(db, case, verdicts, signals, now=now)
+        if settles(verdicts) and any(v.by_signal for v in verdicts):
+            verdicts += await _open_beside(db, case, await read_case_rows(db, case, signals))
     if not settles(verdicts):
         return False
     if accepted and (why := await _accepted_hold(db, case, verdicts, now=now)):

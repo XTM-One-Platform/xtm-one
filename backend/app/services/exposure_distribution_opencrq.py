@@ -188,9 +188,9 @@ def weakness_of(finding: Mapping[str, Any]) -> str:
     #5173: a GitHub advisory with no CVE (a Dependabot alert keyed on its package) names its GHSA id first,
     read from its key or its title, so OpenCRQ books the advisory rather than a manifest path.
     """
-    from app.services.exposure_findings import SOURCE_ID_PREFIX, ghsa_id, main_value
+    from app.services.exposure_findings import SOURCE_ID_PREFIX, ghsa_id, key_words, main_value
 
-    key = str(finding.get("finding_key") or "").strip()
+    key = key_words(finding)
     if key.startswith(SOURCE_ID_PREFIX) or key.lower() == str(finding.get("asset_key") or "").strip().lower():
         # #5242: a key built from the source's id (or an older row's asset) names nothing; its value does.
         key = main_value(finding)

@@ -198,6 +198,7 @@ async def held_ids(
     """
     from app.models.ctem_signal import CtemSignal as S
     from app.models.exposure_finding import ExposureFinding as F
+    from app.services.exposure_finding_issues import names_issue
     from app.services.exposure_findings import provider_keys
 
     keys = sorted(set(gone))
@@ -209,8 +210,9 @@ async def held_ids(
     held: set[str] = set()
     for start in range(0, len(keys), KEYS_PER_STATEMENT):
         batch = keys[start : start + KEYS_PER_STATEMENT]
-        found = await db.execute(select(F.external_id, F.state).where(*layer, F.external_id.in_(batch)))
-        states = {str(key): state for key, state in found.all()}
+        found = await db.execute(select(F.external_id, F.state, F.other_issues).where(*layer, names_issue(batch)))
+        asked = set(batch)
+        states = {str(k): state for lead, state, others in found.all() for k in (lead, *(others or ())) if k in asked}
         held |= {key for key, state in states.items() if state == "open"}
         alone = {key: key.split(":", 1)[0] for key in batch if key not in states}
         if not alone:

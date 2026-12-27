@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase, CtemCaseEvent
+from app.models.ctem_signal import CtemSignal
 from app.models.organization_asset import OrganizationAssetSbom
 from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.user import User
@@ -97,7 +98,8 @@ class _World:
         await asset_records.rebuild_from_records(self.session, self.org)
         await self.session.commit()
 
-    async def accept(self, **over: Any) -> None:
+    async def accept(self, *, evidence: dict[str, Any] | None = None, seen: float = -5, **over: Any) -> None:
+        """Accept the risk; the signal carries *evidence*, last reported *seen* days from now."""
         owner = User(email=f"{uuid.uuid4().hex}@example.com", full_name="Owner")
         self.session.add(owner)
         await self.session.flush()
@@ -106,6 +108,9 @@ class _World:
             "state_since": ACCEPTED, "accepted_until": _at(60), "accepted_reason": "later", "owner_user_id": owner.id,
         }  # fmt: skip
         self.case = await base._case(self.session, self.org, HOST, **{**values, **over})
+        signal = (await self.session.execute(select(CtemSignal))).scalar_one()
+        signal.evidence = {**signal.evidence, **(evidence or {})}
+        signal.observed_at = signal.last_seen_at = _at(seen)
         await fill_cases(self.session, now=NOW)
         await self.session.commit()
 
