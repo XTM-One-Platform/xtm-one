@@ -17,9 +17,11 @@ import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { PINNED_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { RankedBars } from "@/components/ui/charts/ranked-bars";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   useCtemSignalCounts,
   useCtemSignalPaths,
@@ -32,7 +34,7 @@ import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { EVALUATION_CHART_COLORS } from "@/lib/constants";
-import { formatCount } from "@/lib/number-format";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { Tile } from "../NumberTilesCard";
@@ -145,10 +147,12 @@ function TopList({
           </Link>
         </div>
       </CardHeader>
-      <CardContent>
+      {/* A grid item of the card: without min-w-0 a long path name (fr, es at 1080) pushed the bars out of it. */}
+      <CardContent className="min-w-0">
         <RankedBars
           items={entries.map((e) => ({ key: e.key, label: e.label, title: e.label, value: e.count, href: e.href }))}
           format={(v) => formatCount(intl.locale, v)}
+          exact={(v) => exactCount(intl.locale, v)}
           total={total}
           emptyLabel={empty}
         />
@@ -179,11 +183,11 @@ function FindingsChart({ loading, days, total }: { loading: boolean; days: Findi
               stroke="var(--border-elevation-subtle)"
               minTickGap={12}
             />
-            <YAxis allowDecimals={false} tickFormatter={(v) => n(Number(v))} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
+            <YAxis allowDecimals={false} tickFormatter={(v) => n(Number(v))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_AXIS_WIDTH} />
             <Tooltip
               {...CHART_TOOLTIP_PROPS}
               labelFormatter={(v) => intl.formatDate(`${String(v)}T00:00:00Z`, { day: "numeric", month: "long", timeZone: "UTC" })}
-              formatter={(value, key) => [n(Number(value)), t_i18n(FINDING_KIND_LABEL[key as keyof typeof FINDING_KIND_LABEL] ?? String(key))]}
+              formatter={(value, key) => [exactCount(intl.locale, Number(value)), t_i18n(FINDING_KIND_LABEL[key as keyof typeof FINDING_KIND_LABEL] ?? String(key))]}
               cursor={{ fill: "color-mix(in srgb, var(--text-default-primary) calc(0.06 * 100%), transparent)" }}
             />
             {shown.map((kind) => (
@@ -234,6 +238,7 @@ export function SignalsOverviewTab() {
   const bySource = useCtemSignalCounts(["source"], windowStart);
   const findingDays = useExposureFindingsByDay(since);
   const n = (v: number) => formatCount(intl.locale, v);
+  const whole = (v: number) => exactCount(intl.locale, v);
 
   const day = useMemo(() => signalsByDay(byDay.data?.rows ?? [], now, WINDOW_DAYS), [byDay.data, now]);
   const findingDay = useMemo(() => findingsByDay(findingDays.data?.rows ?? [], now, WINDOW_DAYS), [findingDays.data, now]);
@@ -288,6 +293,16 @@ export function SignalsOverviewTab() {
     TOP,
   );
   const pathsTotal = pathList.reduce((sum, p) => sum + (p.count_30d ?? 0), 0);
+  const firstSeenText = (write: (v: number) => string) =>
+    t_i18n("{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}", {
+      count: findingDay.current,
+      first: write(findingDay.current),
+      closed: write(findingDay.closed),
+    });
+  const chartTotalText = (write: (v: number) => string) =>
+    chartMeasure === "signals"
+      ? t_i18n("{count, plural, =0 {No signal recorded} one {{shown} signal recorded} other {{shown} signals recorded}}", { count: day.current, shown: write(day.current) })
+      : t_i18n("{count, plural, =0 {No new finding} one {{shown} new finding} other {{shown} new findings}}", { count: findingDay.current, shown: write(findingDay.current) });
 
   return (
     <div className="space-y-4" data-testid="ctem-signals-overview">
@@ -367,6 +382,7 @@ export function SignalsOverviewTab() {
             id="overview-signals"
             title={t_i18n("Signals, 30 days")}
             value={n(day.current)}
+            exact={whole(day.current)}
             context={t_i18n("events your trigger paths recorded")}
             hint={t_i18n("A signal is an event a trigger path recorded from a source. A finding seen again can record a new signal, so signals and findings do not add up. The delta compares with the 30 days before.")}
             delta={day.current - day.previous}
@@ -377,13 +393,11 @@ export function SignalsOverviewTab() {
             id="overview-findings"
             title={t_i18n("Findings, 30 days")}
             value={n(kept)}
+            exact={whole(kept)}
             // One tile, one measure (#5698): the value is the open findings, the first seen of the window include findings
             // closed since, so they are a context line that names its closed ones, never a delta of the value.
-            context={t_i18n("{count, plural, =0 {open now, none first seen} other {open now, {first} first seen, {closed} of them closed}}", {
-              count: findingDay.current,
-              first: n(findingDay.current),
-              closed: n(findingDay.closed),
-            })}
+            context={firstSeenText(n)}
+            contextExact={firstSeenText(whole)}
             // The closed count ends the line: it wraps to a second line rather than being cut in fr, es or ja (#5698 UX B1).
             contextWraps
             hint={t_i18n("A finding is an item a source read, a vulnerability or a leaked secret, counted once however often it is read again. The value counts the open findings seen in 30 days, as the Sources table. The bars count the findings first seen each day, open or closed since, and the line below the value says how many of them are closed.")}
@@ -411,19 +425,12 @@ export function SignalsOverviewTab() {
           <span className="min-w-0 space-y-1.5">
             <CardTitle>{chartMeasure === "signals" ? t_i18n("Signals per day by lens") : t_i18n("New findings per day by kind")}</CardTitle>
             <p className="content-base text-default-secondary">
-              {chartMeasure === "signals" ? (
-                <>
-                  {t_i18n("{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}", { count: day.current })}
-                  {" · "}
-                  {t_i18n("The signals recorded each day of the last 30 days (UTC), stacked by lens.")}
-                </>
-              ) : (
-                <>
-                  {t_i18n("{count, plural, =0 {No new finding} one {# new finding} other {# new findings}}", { count: findingDay.current })}
-                  {" · "}
-                  {t_i18n("The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.")}
-                </>
-              )}
+              {/* Bottom-aligned: an inline box that hides its overflow otherwise sits above the line it is in. */}
+              <TruncatedText text={chartTotalText(n)} full={chartTotalText(whole)} className="inline-block max-w-full align-bottom" />
+              {" · "}
+              {chartMeasure === "signals"
+                ? t_i18n("The signals recorded each day of the last 30 days (UTC), stacked by lens.")
+                : t_i18n("The findings your sources read for the first time each day of the last 30 days (UTC), stacked by kind.")}
             </p>
           </span>
           {/* shrink-0: beside a two-line subtitle at 1080 the switch must keep one row (#5598 self-check). */}
@@ -451,11 +458,11 @@ export function SignalsOverviewTab() {
                     stroke="var(--border-elevation-subtle)"
                     minTickGap={12}
                   />
-                  <YAxis allowDecimals={false} tickFormatter={(v) => n(Number(v))} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
+                  <YAxis allowDecimals={false} tickFormatter={(v) => n(Number(v))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_AXIS_WIDTH} />
                   <Tooltip
                     {...CHART_TOOLTIP_PROPS}
                     labelFormatter={(v) => intl.formatDate(`${String(v)}T00:00:00Z`, { day: "numeric", month: "long", timeZone: "UTC" })}
-                    formatter={(value, key) => [n(Number(value)), t_i18n(LENS_LABEL[key as keyof typeof LENS_LABEL] ?? String(key))]}
+                    formatter={(value, key) => [exactCount(intl.locale, Number(value)), t_i18n(LENS_LABEL[key as keyof typeof LENS_LABEL] ?? String(key))]}
                     cursor={{ fill: "color-mix(in srgb, var(--text-default-primary) calc(0.06 * 100%), transparent)" }}
                   />
                   {OVERVIEW_LENSES.map((lens) => (

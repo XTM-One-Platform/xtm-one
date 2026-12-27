@@ -31,6 +31,24 @@ describe("ErrorsCard", () => {
     expect(message.closest("td")).not.toBeNull();
   });
 
+  it("names the exact count behind a rounded one (#6876)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <ErrorsCard
+          items={[{ error_message: "boom", count: 1086, last_seen: null, agent_name: "Lab agent", model: null }]}
+          isLoading={false}
+          isError={false}
+          isFetching={false}
+          errorRate={0.1}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTitle("1,086").textContent).toBe("1.1K");
+    // The summary above the table writes its total on the same scale (UX r3 B1).
+    const summary = screen.getByText("1.1K failures in 1 group - 10.0% of the traces");
+    expect(summary.dataset.fullText).toBe("1,086 failures in 1 group - 10.0% of the traces");
+  });
+
   // "Last seen" reads in the app language, not the browser's: no English month or AM/PM in ja or fr.
   it.each([
     ["ja", "11月"],

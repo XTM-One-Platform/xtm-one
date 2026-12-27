@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { exactCompactCost, formatCompactCost } from "@/lib/utils";
-import { formatCount, formatUsd } from "@/pages/analytics/format";
+import { exactCount, exactLatency, exactUsd, formatCount, formatLatency, formatUsd } from "@/pages/analytics/format";
 
 describe("formatUsd", () => {
   it("keeps cents under $100 and whole dollars up to $999", () => {
@@ -49,6 +49,18 @@ describe("formatUsd", () => {
     expect(exactCompactCost(0)).toBeUndefined();
     expect(exactCompactCost(null)).toBeUndefined();
     expect(exactCompactCost(Number.NaN)).toBeUndefined();
+  });
+});
+
+describe("the exact form of a ranked figure (#6876)", () => {
+  it("differs from the drawn text only when that text is rounded", () => {
+    expect(exactUsd(61_234.5)).toBe("$61,234.50");
+    expect(exactUsd(752.3)).toBe("$752.30");
+    expect(exactCount(110_612)).toBe("110,612");
+    expect(exactLatency(1_234)).toBe("1,234ms");
+    for (const value of [0, 0.004, 12.5, 921]) expect(exactUsd(value)).toBe(formatUsd(value));
+    expect(exactCount(999)).toBe(formatCount(999));
+    expect(exactLatency(850.4)).toBe(formatLatency(850.4));
   });
 });
 

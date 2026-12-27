@@ -52,13 +52,18 @@ export function rangeToDays(range: ActivityRange): number {
   return 7;
 }
 
+/** What a card's trend compares with, read through `t_i18n` by KpiCard. @i18n-keys */
+const RANGE_DIFF_LABELS = {
+  all: "vs last month",
+  "1y": "vs prev. year",
+  "6m": "vs prev. 6 months",
+  "3m": "vs prev. quarter",
+  "1m": "vs prev. month",
+  "1w": "vs prev. week",
+} as const;
+
 export function rangeDiffLabel(range: ActivityRange): string {
-  if (range === "all") return "vs last month";
-  if (range === "1y") return "vs prev. year";
-  if (range === "6m") return "vs prev. 6 months";
-  if (range === "3m") return "vs prev. quarter";
-  if (range === "1m") return "vs prev. month";
-  return "vs prev. week";
+  return RANGE_DIFF_LABELS[range];
 }
 
 export function filterByDays<T extends { date: string }>(data: T[], days: number): T[] {
