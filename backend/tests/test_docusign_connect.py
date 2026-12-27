@@ -14,6 +14,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -21,7 +22,7 @@ from fastapi import HTTPException
 from app.api.v1 import webhooks
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.providers import docusign
-from app.integrations.webhook_adapter import webhook_adapter
+from app.integrations.webhook_adapter import WebhookDelivery, webhook_adapter
 from app.services import docusign_connect
 from app.services.slack_events import claim_seen
 
@@ -150,7 +151,7 @@ async def test_the_webhook_refuses_a_docusign_delivery_without_a_key_or_a_valid_
     receive = webhook_adapter("docusign").receive
     assert receive is not None
 
-    def _delivery(request):
+    def _delivery(request: Any) -> WebhookDelivery:
         return webhooks._webhook_delivery(_INTEGRATION, "enc", request, body, _COMPLETED, "integration=x")
 
     with pytest.raises(HTTPException) as no_key:

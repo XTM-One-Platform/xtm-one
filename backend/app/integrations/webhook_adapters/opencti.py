@@ -42,7 +42,9 @@ def _pushed_entity(payload: Mapping[str, Any]) -> tuple[str, str] | None:
 def normalize(payload: dict[str, Any]) -> None:
     """Inject ``_opencti_event`` into a notifier delivery (in-place)."""
     data = payload.get("data", {})
-    entity_type = entity_name = relationship_type = ""
+    entity_type: Any = ""
+    entity_name: Any = ""
+    relationship_type: Any = ""
     if isinstance(data, dict):
         entity_type = data.get("type", data.get("entity_type", ""))
         entity_name = data.get("name") or data.get("value") or data.get("observable_value") or data.get("id", "")

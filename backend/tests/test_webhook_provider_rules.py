@@ -12,7 +12,9 @@ import itertools
 import json
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -59,7 +61,7 @@ def _request(headers: dict[str, str] | None = None) -> Request:
     return Request({"type": "http", "method": "POST", "path": "/", "query_string": b"", "headers": raw})
 
 
-def _refusal(check, headers: dict[str, str]) -> str:
+def _refusal(check: Callable[[Request], None], headers: dict[str, str]) -> str:
     with pytest.raises(HTTPException) as refused:
         check(_request(headers))
     assert refused.value.status_code == 401
@@ -75,34 +77,36 @@ def _assignment(request: Request) -> None:
 
 
 @pytest.mark.parametrize(("name", "headers", "detail"), SCHEMES, ids=[s[0] for s in SCHEMES])
-def test_a_wrong_credential_is_refused_with_its_providers_words(name: str, headers: dict[str, str], detail: str):
+def test_a_wrong_credential_is_refused_with_its_providers_words(
+    name: str, headers: dict[str, str], detail: str
+) -> None:
     assert _refusal(_integration, headers).startswith(detail)
 
 
-def test_the_first_scheme_of_the_table_answers_a_delivery_carrying_two():
+def test_the_first_scheme_of_the_table_answers_a_delivery_carrying_two() -> None:
     for (_, first, detail), (other, second, _) in itertools.combinations(SCHEMES, 2):
         assert _refusal(_integration, {**second, **first}).startswith(detail), (detail, other)
 
 
-def test_the_first_scheme_answers_on_the_url_of_an_assignment_too():
+def test_the_first_scheme_answers_on_the_url_of_an_assignment_too() -> None:
     for (_, first, detail), (other, second, _) in itertools.combinations(ASSIGNMENT_SCHEMES, 2):
         assert _refusal(_assignment, {**second, **first}) == detail, (detail, other)
 
 
 @pytest.mark.parametrize("scheme", ["linkedin", "hubspot", "perk", "aikido", "spendesk", "openaev", "wiz"])
-def test_the_url_of_an_assignment_reads_no_other_providers_credential(scheme: str):
+def test_the_url_of_an_assignment_reads_no_other_providers_credential(scheme: str) -> None:
     headers = next(h for name, h, _ in SCHEMES if name == scheme)
     assert _refusal(_assignment, headers).startswith("Missing webhook signature: send the assignment's secret")
 
 
-def test_an_unsigned_delivery_is_refused():
+def test_an_unsigned_delivery_is_refused() -> None:
     assert _refusal(_integration, {}) == "Missing webhook signature"
     assert _refusal(_integration, {"X-OpenCTI-Token": SECRET}) == "Missing webhook signature"
     assert _refusal(_integration, {"Learnworlds-Webhook-Signature": SECRET}) == "Missing webhook signature"
 
 
 @pytest.mark.parametrize("header", ["X-Webhook-Token", "X-Webhook-Secret", "X-OpenAEV-Token", "X-Wiz-Webhook-Token"])
-def test_the_secret_itself_authenticates_in_each_token_header(header: str):
+def test_the_secret_itself_authenticates_in_each_token_header(header: str) -> None:
     _integration(_request({header: SECRET}))
 
 
@@ -118,7 +122,7 @@ _SPENDESK_BODY = {"event": {"entity": "payables", "eventType": "created"}}
 _WIZ_BODY = {"issue": {"id": "1"}, "trigger": {"type": "Created"}}
 
 #: ``(headers, body, key on an integration's URL, key on an assignment's own URL)``.
-EVENT_KEYS = (
+EVENT_KEYS: tuple[tuple[dict[str, str], dict[str, Any], str | None, str], ...] = (
     ({"X-GitHub-Event": "issues"}, {"action": "closed"}, "issues.closed", "issues.closed"),
     ({"X-GitHub-Event": "push"}, {}, "push", "push."),
     ({"X-GitHub-Event": "push"}, {"type": "event_callback"}, "push", "push."),
@@ -170,7 +174,7 @@ EVENT_KEYS = (
 @pytest.mark.parametrize(("headers", "body", "integration_key", "assignment_key"), EVENT_KEYS)
 def test_the_event_key_of_a_delivery(
     headers: dict[str, str], body: dict[str, object], integration_key: str | None, assignment_key: str
-):
+) -> None:
     assert webhooks._extract_event_key(_request(headers), dict(body)) == integration_key
     assert webhooks._generic_webhook_event_key(dict(body), _request(headers)) == assignment_key
 
@@ -188,11 +192,11 @@ def test_the_event_key_of_a_delivery(
         ({"id": "i", "type": "t"}, "pl:json:t:i"),
     ],
 )
-def test_the_id_a_delivery_is_deduplicated_on(body: dict[str, object], key: str):
+def test_the_id_a_delivery_is_deduplicated_on(body: dict[str, object], key: str) -> None:
     assert webhooks._compute_webhook_dedup_key(_request(), json.dumps(body).encode(), "scope") == key
 
 
-def test_the_delivery_headers_are_read_in_their_order():
+def test_the_delivery_headers_are_read_in_their_order() -> None:
     names = [
         "X-Idempotency-Key",
         "Idempotency-Key",
@@ -206,7 +210,7 @@ def test_the_delivery_headers_are_read_in_their_order():
         assert key == f"hdr:{first.lower()}:a"
 
 
-def test_the_headers_a_stored_run_never_carries():
+def test_the_headers_a_stored_run_never_carries() -> None:
     assert {
         "authorization",
         "cookie",
@@ -257,6 +261,7 @@ REFUSED_WITHOUT_A_SECRET = {
     "learnworlds": "Missing or invalid LearnWorlds webhook signature",
     "notion": "Missing or invalid Notion signature",
     "rydoo": "Missing or invalid Rydoo webhook token",
+    "wordsmith": "Missing Wordsmith webhook signature",
     "workramp": "Missing or invalid WorkRamp webhook token",
 }
 
@@ -269,7 +274,7 @@ class _ClaimedError(Exception):
 
 
 @pytest.fixture
-def deliver(monkeypatch: pytest.MonkeyPatch):
+def deliver(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Awaitable[None]]:
     """Post ``{}`` to a URL of an integration of *provider*, configured with nothing."""
 
     async def _claim(*_args: object, **_kwargs: object) -> None:
@@ -299,20 +304,24 @@ def deliver(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize(("provider", "detail"), REFUSED_WITHOUT_A_SECRET.items())
-async def test_an_unproven_delivery_is_refused_before_the_dedup_cache_is_read(deliver, provider: str, detail: str):
+async def test_an_unproven_delivery_is_refused_before_the_dedup_cache_is_read(
+    deliver: Callable[..., Awaitable[None]], provider: str, detail: str
+) -> None:
     with pytest.raises(HTTPException) as refused:
         await deliver(provider)
     assert (refused.value.status_code, refused.value.detail) == (401, detail)
 
 
 @pytest.mark.parametrize("provider", ["github", "hubspot", "slack", "opencti", "openaev", "perk", "not_a_provider"])
-async def test_a_provider_without_a_gate_of_its_own_is_accepted_while_no_secret_is_set(deliver, provider: str):
+async def test_a_provider_without_a_gate_of_its_own_is_accepted_while_no_secret_is_set(
+    deliver: Callable[..., Awaitable[None]], provider: str
+) -> None:
     with pytest.raises(_ClaimedError):
         await deliver(provider)
 
 
 @pytest.mark.parametrize("provider", [*REFUSED_WITHOUT_A_SECRET, "github", "hubspot", "not_a_provider"])
-async def test_the_gate_of_the_url_of_an_assignment(deliver, provider: str):
+async def test_the_gate_of_the_url_of_an_assignment(deliver: Callable[..., Awaitable[None]], provider: str) -> None:
     detail = REFUSED_ON_AN_ASSIGNMENT_URL.get(provider)
     if detail is None:
         with pytest.raises(_ClaimedError):
@@ -324,7 +333,7 @@ async def test_the_gate_of_the_url_of_an_assignment(deliver, provider: str):
 
 
 @pytest.mark.parametrize("provider", ["github", "slack", "not_a_provider"])
-def test_only_a_provider_with_installations_reads_them(monkeypatch: pytest.MonkeyPatch, provider: str):
+def test_only_a_provider_with_installations_reads_them(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     monkeypatch.setattr(webhooks, "decrypt_value", lambda enc: enc)
     ours = provider == "github"
     config = json.dumps({"installations": [{"id": 1}, {"x": 2}], "installation_id": 3})

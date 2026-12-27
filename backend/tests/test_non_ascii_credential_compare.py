@@ -622,7 +622,7 @@ class TestTheHubSpotSecret:
     and handler, integration and per-assignment routes)."""
 
     @staticmethod
-    def _checked_with(monkeypatch, extra_config_enc: str | None) -> str | None:
+    def _checked_with(monkeypatch: pytest.MonkeyPatch, extra_config_enc: str | None) -> str | None:
         """The secret the signature is checked with, ``None`` when it is not checked."""
         seen: list[str] = []
         adapter = webhook_adapter("hubspot")
@@ -634,7 +634,7 @@ class TestTheHubSpotSecret:
         )
         return seen[0] if seen else None
 
-    def _read(self, monkeypatch, config: object) -> str | None:
+    def _read(self, monkeypatch: pytest.MonkeyPatch, config: object) -> str | None:
         monkeypatch.setattr(webhooks, "decrypt_value", lambda _enc: json.dumps(config))
         return self._checked_with(monkeypatch, "enc")
 
