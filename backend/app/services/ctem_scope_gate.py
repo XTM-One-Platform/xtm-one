@@ -675,9 +675,9 @@ def repository_not_imported(facts: SignalFacts) -> str:
     carries, only a kind the store read as left out by every assets sync of the source (``include_forks`` /
     ``include_archived`` off); ``""`` otherwise.
     """
-    from app.services.inventory.connectors import code
+    from app.services.inventory.connectors import code as code_hosts
 
-    if facts.source_provider not in code.LEFT_OUT_DISCARDS_SIGNALS:
+    if facts.source_provider not in code_hosts.LEFT_OUT_DISCARDS_SIGNALS:
         return ""
     for flag, kind in REPOSITORY_LEFT_OUT.items():
         if facts.evidence.get(flag) is True and kind in facts.repositories_left_out:
@@ -2588,9 +2588,11 @@ def decide(
         )
 
     if not resolution.resolved:
-        from app.services.inventory.connectors import code
+        from app.services.inventory.connectors import code as code_hosts
 
-        if facts.source_provider in code.ADVISORY_FORK_HOSTS and is_advisory_fork(facts.evidence.get("repository")):
+        if facts.source_provider in code_hosts.ADVISORY_FORK_HOSTS and is_advisory_fork(
+            facts.evidence.get("repository")
+        ):
             # #5173: a code host's temporary private fork of a security advisory is never an asset of the organization.
             return done(
                 "discarded",
@@ -2600,7 +2602,7 @@ def decide(
         left_out = repository_not_imported(facts)
         if left_out:
             # #4205: a fork or archived repository its source's sync never imports is never in the inventory.
-            host = code.LABELS.get(facts.source_provider, facts.source_provider)
+            host = code_hosts.LABELS.get(facts.source_provider, facts.source_provider)
             return done(
                 "discarded",
                 f"the repository ({left_out}) is left out by the {host} asset sync, never imported",
