@@ -20,6 +20,10 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="Microsoft Teams",
     bot_provider="teams_bot",
+    decision_card_surface="teams_card",
+    decision_link_surfaces=("teams_chat", "teams_channel"),
+    flow_position=2,
+    flow_delivery=True,
     # The Bot Framework cap is ~28 KB of serialized payload BYTES, not
     # characters: non-ASCII text (accents, emoji, CJK) encodes to multiple
     # bytes each, so the character budget stays well below 28 000 to leave

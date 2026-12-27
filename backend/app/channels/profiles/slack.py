@@ -20,5 +20,8 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="Slack",
     bot_provider="slack_bot",
+    decision_card_surface="slack_card",
+    flow_position=1,
+    flow_delivery=True,
     max_chars=39000,
 )

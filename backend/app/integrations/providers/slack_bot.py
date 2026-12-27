@@ -44,7 +44,7 @@ from app.integrations.providers.slack_files import (
     upload_file_bytes,
 )
 from app.services import chat_reply_guard
-from app.services.agent_posts import record_slack_file_shares, record_slack_post
+from app.services.slack_posts import record_slack_file_shares, record_slack_post
 from app.services.content_safety import single_line
 from app.services.slack_conversations import claim_reply as claim_slack_reply
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult

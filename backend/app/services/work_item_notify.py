@@ -68,6 +68,8 @@ from app.models.work_item import WorkItem
 
 logger = logging.getLogger(__name__)
 
+#: The source stored on the web notice of a message no retry could send, whichever channel it was for.
+WORK_ITEM_MESSAGE_NOT_SENT = "work_item_teams_not_sent"
 NOTIFY_KEY = "notify"
 DELIVERY_KEY = "delivery"
 #: The channels a notify ask may name. ``teams`` is accepted as an alias of
@@ -742,7 +744,7 @@ async def _give_up_on_web(db: Any, item: Any, spec: Mapping[str, Any], error: st
         summary=f"The Teams message to {target_label(spec)} could not be sent: {error}",
         source_label="Work items",
         extra_data={
-            "notification_source": "work_item_teams_not_sent",
+            "notification_source": WORK_ITEM_MESSAGE_NOT_SENT,
             "work_item_id": str(item.id),
             "path": work_item_link(item.id),
         },

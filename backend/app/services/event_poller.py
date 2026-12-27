@@ -72,11 +72,9 @@ from app.services import (
     opencrq_job_events,
     pennylane_events,
 )
-from app.services.agent_posts import (
-    is_agent_mail,
-    is_agent_slack_post,
-    is_agent_teams_post,
-)
+from app.services.microsoft_posts import is_agent_mail
+from app.services.slack_posts import is_agent_slack_post
+from app.services.teams_chat_posts import is_agent_teams_post
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.assignment_engine import (
     batched_wakes,
@@ -2352,7 +2350,7 @@ def _todo_list_selected(todo_list: dict, filter_config: dict) -> bool:
 
 async def is_own_todo_change(redis: Redis, wf: Assignment, task: dict) -> bool:
     """A change the assignment's own run made, or (``exclude_self``) any platform write."""
-    from app.services.agent_posts import is_own_todo_write
+    from app.services.microsoft_posts import is_own_todo_write
 
     exclude_self = bool(trigger_filter(getattr(wf, "trigger_config", None)).get("exclude_self"))
     return await is_own_todo_write(
