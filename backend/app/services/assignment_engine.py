@@ -172,6 +172,7 @@ from app.services.orchestration_engine import (
 )
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
 from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor
+from app.tools.effects import Effects
 from app.tools.wait_policy import WaitPolicy
 
 if TYPE_CHECKING:
@@ -6853,6 +6854,7 @@ async def execute_assignment_run(
                 hitl_executor.register("request_human_input", _request_human_input)
                 hitl_def = ToolDefinition(
                     name="request_human_input",
+                    effects=Effects.ADDS,
                     description=(
                         "Pause the assignment and ask a person a decision, approval or clarification. "
                         "Give a one-sentence question in plain words (no ids, keys or timestamps), "
@@ -7945,6 +7947,7 @@ async def execute_assignment_run(
                                 _ho_defs.append(
                                     ToolDefinition(
                                         name="consult_agent",
+                                        effects=Effects.ASKS,
                                         description=(
                                             "Ask another specialized agent a question and receive its response. "
                                             "You stay in control — use the answer to inform your own work. "
@@ -8078,6 +8081,7 @@ async def execute_assignment_run(
                                 _ho_defs.append(
                                     ToolDefinition(
                                         name="transfer_to_agent",
+                                        effects=Effects.CHANGES,
                                         description=(
                                             "Transfer the remaining work to another specialized agent. "
                                             "The target agent will process the message and its response "
@@ -8887,21 +8891,6 @@ async def execute_assignment_run(
                                 composite.approval_gate, _fleet_rules, approved_call_ids=_approved_ids
                             )
                         )
-
-                # A tool that starts an attack simulation runs only on a person's approval of the
-                # call or a lifted validation gate (#6849); a run that asks nobody refuses it.
-                from app.services.launch_consent import hold_launches
-
-                async def _launch_fleet_id() -> Any:
-                    return getattr(_run_fleet, "fleet_id", None)
-
-                await hold_launches(
-                    db,
-                    composite,
-                    _launch_fleet_id,
-                    can_ask=bool(_gate_on) and _suppressed_outcome != OUTCOME_APPROVALS_DISABLED,
-                    approved_call_ids=_approved_ids,
-                )
 
                 # Apply approval decisions now that tools can actually run.
                 # Deferred from the resume block above, which executes

@@ -6608,7 +6608,9 @@ async def answer_work_item(
         from app.services.fleet_health_cards import past_due_answer_fields
 
         # A fleet health past_due card's answer carries the due date its option or text names (#4304).
-        resolved = past_due_answer_fields(item.correlation_key, label, words, answered_at=now)
+        resolved = past_due_answer_fields(
+            item.correlation_key, label, words, option=answer.get("option"), answered_at=now
+        )
         if resolved:
             answer["past_due"] = resolved
         from app.services import ctem_decision_groups
@@ -9419,12 +9421,9 @@ async def _complete_case_ask(
     in OpenCRQ and its recurrence (``ctem_control_measurement``, #2369). A
     remediation or mobilize card names the hosts its case's validations ran on
     and how each was chosen (``ctem_case_assets``, #2395). Any other item's ask
-    is returned as given, and so is the card of a launch on another validation platform (#6849): the platform
-    wrote it from the machines of that launch, which no option can change.
+    is returned as given.
     """
-    from app.services.ctem_copy_simulation import LAUNCH_KEY
-
-    if not ask or (isinstance(payload, dict) and payload.get(LAUNCH_KEY)):
+    if not ask:
         return ask
     from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options, ctem_validation_scenario
     from app.services.ctem_version_match import complete_gate_ask

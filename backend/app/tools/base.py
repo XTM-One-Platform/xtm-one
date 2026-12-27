@@ -21,7 +21,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from app.core.failures import FailureKind, kind_of
+from app.core.failures import FailureKind, kind_of, noting_failures, quoted_kind
+from app.tools.effects import ToolEffects
 
 if TYPE_CHECKING:
     from app.llm.base import FileRef
@@ -1145,31 +1146,6 @@ class WriteReadBack:
 
 
 @dataclass(frozen=True)
-class StartsTest:
-    """A tool whose call starts, resumes or arranges an attack simulation on live systems (#6849).
-
-    Read by ``services/launch_consent``, which decides per turn what lets such a call run.
-    """
-
-    #: True: outside a fleet whose validation gate waits, the tool runs as any other write. False: a
-    #: person's approval of the very call, or a lifted fleet gate, is needed on every surface.
-    unattended: bool = False
-    #: The argument that makes the call a launch; empty when every call is one.
-    when: str = ""
-    #: What a call leaving that argument out does.
-    by_default: bool = False
-
-    def launches(self, arguments: Any) -> bool:
-        """Whether a call with *arguments* starts a test (arguments that cannot be read do)."""
-        if not self.when or not isinstance(arguments, Mapping):
-            return True
-        value = arguments.get(self.when)
-        if value is None:
-            return self.by_default
-        return str(value).strip().lower() not in ("", "false", "0", "no")
-
-
-@dataclass(frozen=True)
 class ToolDefinition:
     """A tool the LLM may call during an agentic loop.
 
@@ -1295,6 +1271,12 @@ class ToolDefinition:
             of a resumed turn is the rollout's victim, never its cause: the
             in-flight poison guard lets its repeat run
             (:func:`app.services.turn_checkpoint.in_flight_poison`).
+        effects: What a call does (:mod:`app.tools.effects`), stated by the
+            module that defines the tool: whether a person is asked first, what
+            the loop does with a repeat, the MCP annotations and the approval
+            gate all read it. ``None``: nothing is stated, so the tool asks and
+            counts as one that may destroy, unless a tool server or a custom
+            tool named it as a read (``services/tool_classification.py``).
         read_only: The tool never changes anything, whatever its arguments
             (a compare of two refs, a read of a file): what the name
             classifier (``services/tool_classification.py``) cannot always
@@ -1398,6 +1380,7 @@ class ToolDefinition:
     always_ask: bool = False
     replay_safe: bool = False
     cut_safe: bool = False
+    effects: ToolEffects | None = None
     read_only: bool = False
     writes: bool = False
     read_only_call: Callable[[Mapping[str, Any]], bool] | None = field(default=None, compare=False, repr=False)
@@ -1441,8 +1424,6 @@ class ToolDefinition:
     #: (an integration's spec or credentials): the loop reloads its tool list
     #: through the caller's refresher at the end of that step (#1874).
     changes_tool_surface: bool = False
-    #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
-    starts_test: StartsTest | None = None
 
 
 def declared_cosmetic_arguments(definitions: Iterable[ToolDefinition] | None) -> dict[str, frozenset[str]]:
@@ -2783,20 +2764,19 @@ class WorksetIngestor(Protocol):
 
 
 def offers_workset_ingest(definition: ToolDefinition) -> bool:
-    """Whether *definition* is offered ``to_workset``: a tool that is not a write by its name.
+    """Whether *definition* is offered ``to_workset``: a tool not said to change anything.
 
-    The positive evidence of the shared classifier only, as the loop breaker
-    reads it (``_is_named_write``): an MCP ``cases`` or ``narratives`` is a
-    candidate although its unknown verb is a write to the fail-safe fallback,
-    while ``create_*``, ``send_*`` or ``get_or_create_*`` never is. The
+    What its effects state, as the loop breaker reads them
+    (``ToolEffects.changes``): an MCP ``cases`` or ``narratives`` is a candidate
+    although it asks like a write, since nothing says it changes state, while
+    ``create_*``, ``send_*`` or ``get_or_create_*`` never is. The
     workset's own tools are left out: their results already are the workset.
     """
-    from app.services.tool_classification import classify_tool_name
+    from app.services.tool_classification import effects_of
 
     if definition.name.lower().startswith("workset_"):
         return False
-    kind, decided_by = classify_tool_name(definition.name)
-    return kind == "read" or decided_by == "default"
+    return not effects_of(definition).changes
 
 
 def with_workset_ingest(definition: ToolDefinition) -> ToolDefinition:
@@ -3140,9 +3120,12 @@ class CallableToolExecutor:
             # Inject file_context if the handler accepts it (cached check)
             if self.file_context is not None and self._accepts_file_context.get(call.name, False):
                 kwargs["file_context"] = self.file_context
-            raw = await handler(**kwargs)
+            with noting_failures() as noted:
+                raw = await handler(**kwargs)
             if isinstance(raw, ToolResult):
                 raw.tool_call_id = call.id
+                if raw.is_error and raw.failure_kind is None:
+                    raw.failure_kind = quoted_kind(raw.content, noted)
                 return raw
             content = raw if isinstance(raw, str) else json.dumps(raw, default=str)
             # A handler that CAUGHT an upstream failure and RETURNED the error
@@ -3161,7 +3144,7 @@ class CallableToolExecutor:
                 content=content,
                 is_error=returned_error,
                 error_returned=returned_error,
-                failure_kind=kind_of(raw) if returned_error else None,
+                failure_kind=(kind_of(raw) or quoted_kind(content, noted)) if returned_error else None,
                 agent_tool_scope=getattr(raw, "tool_scope_agent_id", None),
             )
         except HumanInputRequestedError:
@@ -3372,8 +3355,6 @@ class CompositeToolExecutor:
         self._consent_screens: dict[str, ConsentScreen] = {}
         self._consent_approved: set[str] = set()
         self._consent_spent: set[str] = set()
-        # Calls this turn may not make, decided on their arguments: see ``refuse_calls``.
-        self._call_refusals: dict[str, Callable[[ToolCall], str | None]] = {}
         # Functions the agent carries that this turn leaves out on purpose:
         # name -> why. See ``withhold``.
         self._withheld: dict[str, str] = {}
@@ -3666,15 +3647,6 @@ class CompositeToolExecutor:
             self._consent_screens[name] = screen
         self._consent_approved |= set(approved_call_ids or ())
 
-    def refuse_calls(self, tool_names: Iterable[str], refusal: Callable[[ToolCall], str | None]) -> None:
-        """Answer a call of *tool_names* with the text *refusal* gives for it, instead of running it.
-
-        For a call that needs a person's approval where the turn can ask nobody. Unlike ``withhold``
-        the tool stays offered: *refusal* answers ``None`` for a call that may run.
-        """
-        for name in tool_names:
-            self._call_refusals[name] = refusal
-
     async def prepare_consent(self, calls: list[ToolCall]) -> None:
         """Let the consent screens of *calls* load what they decide on.
 
@@ -3874,10 +3846,6 @@ class CompositeToolExecutor:
             # canonical name, so a recovered name cannot route around it.
             call = replace(call, name=canonical)
             executor = self._executors[canonical]
-
-        call_refusal = self._call_refusals.get(call.name)
-        if call_refusal is not None and (refused := call_refusal(call)):
-            return ToolResult(tool_call_id=call.id, content=refused, is_error=True)
 
         # Approval gate. Deliberately placed AFTER name resolution: a
         # reordered or aliased name must not be able to route around gating, so

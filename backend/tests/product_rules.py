@@ -31,29 +31,6 @@ _VERSION_WORD = re.compile(r"v?\d[\w]*")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
-#: The CTEM modules of a provider package: they may name their own source, and nothing else.
-_PROVIDER_MODULE = re.compile(r"integrations/providers/(\w+)/(?:signals|retest)\.py")
-
-
-def is_guarded(module: str) -> bool:
-    """Whether the guard reads *module*, a path relative to ``app/``."""
-    if module.startswith("services/ctem/") or _PROVIDER_MODULE.fullmatch(module):
-        return True
-    return Path(module).name.startswith(("ctem_", "exposure_"))
-
-
-def own_names(module: str) -> frozenset[str]:
-    """The names of the provider whose package holds *module*: its key and its catalog name; none elsewhere."""
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG
-
-    found = _PROVIDER_MODULE.fullmatch(module)
-    if found is None:
-        return frozenset()
-    catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
-    provider = found[1]
-    return frozenset(" ".join(words(text)) for text in (provider, str(catalog[provider]["name"])))
-
-
 def words(text: str) -> tuple[str, ...]:
     """*text* as names compare: lower case, any separator a space (``mac_os``, ``.NET Framework``)."""
     return tuple(_NOT_ALNUM.sub(" ", text.lower()).split())
@@ -87,7 +64,7 @@ def _ordinary_words() -> frozenset[str]:
     """Words the code itself uses to name its variables, arguments and attributes, outside the guarded modules."""
     found: set[str] = set()
     for path, module in app_sources.modules():
-        if is_guarded(path):
+        if Path(path).name.startswith(("ctem_", "exposure_")):
             continue
         for node in app_sources.walk(module):
             if isinstance(node, ast.Name):
@@ -111,7 +88,7 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
     from app.services.flow_import_n8n_apps import CTEM_CANDIDATES
-    from app.services.inventory import rows, systems
+    from app.services.inventory import security_products, systems
     from app.services.inventory.connectors import microsoft
 
     # ``mac`` and ``win`` name a system after ``for`` alone: elsewhere they are a MAC address or a win.
@@ -120,7 +97,7 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     named |= {words(name) for name, _family in microsoft._OS_FAMILY}
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
     providers = {words(text) for slug, entry in catalog.items() for text in (slug, str(entry.get("name")))}
-    products = {words(text) for product in rows.SECURITY_PRODUCTS for text in product}
+    products = {words(text) for product in security_products.SECURITY_PRODUCTS for text in product}
     products |= {words(name) for name, _use in CTEM_CANDIDATES.values()}
     products |= {words(name) for names in ECOSYSTEM_TARGETS.values() for name in names}
     for path in sorted(TESTS.glob("test_*.py")):

@@ -289,14 +289,6 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
         # token only logs in and reads the open policy alerts and Code Security secrets (read-only).
         "services/ctem_prisma_alerts.py",
-        # CTEM validation platform reads (#6849): each connected NodeZero, Picus or AttackIQ integration
-        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
-        # token only reads findings and run results.
-        "services/ctem/sources/reads.py",
-        # CTEM case re-test (#6849): to scope and start one test, an integration the acting agent holds
-        # with write access, for the person the turn or run acts for (acting_token, after the case's
-        # validation gate); to read that run's result, the same integration for its owner.
-        "services/ctem/validation/retest.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
@@ -318,10 +310,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/inventory/opencrq_primary_assets.py",
-        # The scanner inventory sources (#3928 S2): the scanner integration visible to the administrator
-        # who runs the sync (organization_context_microsoft._integration), a token minted for that
-        # administrator; it only reads the asset export (read_assets, read_groups).
-        "services/inventory/connectors/scanners.py",
+        # The endpoint, CMDB and scanner inventory sources (#1556, #3928 S2): the integration of the source
+        # visible to the administrator who runs the sync (connectors.microsoft._integration), a token minted
+        # for that administrator (SourceAccess.credential); its readers only read assets and groups.
+        "services/inventory/connectors/source_access.py",
         # The Kubernetes inventory source (#3928 S3): the Kubernetes integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).

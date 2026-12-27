@@ -32,7 +32,6 @@ import pathlib
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from typing import TYPE_CHECKING
 
 import structlog
@@ -58,6 +57,7 @@ from app.services.branding import get_cached_branding
 from app.services.chat_turn_stream import slim_frame
 from app.services.content_safety import wrap_memory
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT, scan_user_input
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.models.mcp_server import MCPServer
@@ -2243,6 +2243,7 @@ async def _run_public_agent_turn(
             [
                 ToolDefinition(
                     name="search_knowledge",
+                    effects=Effects.READ,
                     description="Search the knowledge bases for relevant information.",
                     input_schema={
                         "type": "object",
@@ -2410,12 +2411,6 @@ async def _run_public_agent_turn(
 
         logger.exception("Could not install the approval gate for public chat; gating every tool call instead")
         composite.set_approval_gate(make_fail_closed_gate(_public_gate_outcomes))
-
-    # Nobody can approve on the embed: a tool that starts an attack simulation is refused (#6849).
-    from app.services.fleet_autonomy import turn_fleet_id
-    from app.services.launch_consent import hold_launches
-
-    await hold_launches(db, composite, partial(turn_fleet_id, db, agent, None), can_ask=False)
 
     scoped_executor = ScopedToolExecutor(composite, effective_tools)
 
