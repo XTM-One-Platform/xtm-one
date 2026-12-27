@@ -25,8 +25,11 @@ from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import DEFAULT_TIMEOUT, PLATFORM_USER_AGENT, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Flow"
+#: What a write does when it does not simply change an entry.
+_EFFECTS = {"delete_flow_time": Effects.DELETES}
 _SOURCE = "integration:flow"
 FLOW_APP_URL = "https://flow.internal.filigran.io"
 _MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -434,6 +437,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         definitions.append(
             ToolDefinition(
                 name=function.__name__,
+                effects=_EFFECTS.get(function.__name__, Effects.READ if read_only else Effects.CHANGES),
                 description=description,
                 input_schema=schema,
                 source=_SOURCE,

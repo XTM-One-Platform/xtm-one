@@ -54,6 +54,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1312,6 +1313,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_fortisiem_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Fortinet FortiSIEM connection and report "
                 "reachability. Use first if other FortiSIEM tools fail."
@@ -1323,6 +1325,7 @@ def build_tools(
         # ── 1. Incidents ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_fortisiem_incidents",
+            effects=Effects.READ,
             description=(
                 "List FortiSIEM incidents in a recent time window (gathering "
                 "incidents). Filter by status (active/auto_cleared/"
@@ -1387,6 +1390,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_fortisiem_incident",
+            effects=Effects.READ,
             description=(
                 "Get full details of a FortiSIEM incident by id (severity, "
                 "status, resolution, source/target, MITRE ATT&CK mapping, "
@@ -1402,6 +1406,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_fortisiem_incident_events",
+            effects=Effects.READ,
             description=(
                 "Get the triggering events (raw log messages) behind a "
                 "FortiSIEM incident — the evidence for the investigation."
@@ -1419,6 +1424,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_fortisiem_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Update a FortiSIEM incident: add analyst comments, clear it "
                 "(status: active/cleared/system_cleared; manually_cleared is "
@@ -1454,6 +1460,7 @@ def build_tools(
         # ── 2. Event query (threat hunting) ────────────────────────────────
         ToolDefinition(
             name="run_fortisiem_event_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a FortiSIEM event query for threat hunting and wait for "
                 "results. `query` is a single-event constraint, e.g. "
@@ -1487,6 +1494,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_fortisiem_event_query_results",
+            effects=Effects.READ,
             description=(
                 "Fetch results for an existing FortiSIEM event query by id "
                 "(use when run_fortisiem_event_query was still running)."
@@ -1510,6 +1518,7 @@ def build_tools(
         # ── 3. CMDB ────────────────────────────────────────────────────────
         ToolDefinition(
             name="list_fortisiem_devices",
+            effects=Effects.READ,
             description=(
                 "List FortiSIEM CMDB devices (name, IP, vendor/model). "
                 "Optionally restrict to IP ranges like '10.0.0.1-10.0.0.100' "
@@ -1535,6 +1544,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_fortisiem_device",
+            effects=Effects.READ,
             description="Get full CMDB details of one FortiSIEM device by its access IP address.",
             input_schema={
                 "type": "object",
@@ -1547,6 +1557,7 @@ def build_tools(
         # ── 4. Watch lists (creating intelligence) ─────────────────────────
         ToolDefinition(
             name="list_fortisiem_watchlists",
+            effects=Effects.READ,
             description=(
                 "List FortiSIEM watch list groups (dynamic IOC/value "
                 "collections referenced by rules), with a sample of entries."
@@ -1561,6 +1572,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_fortisiem_watchlist",
+            effects=Effects.READ,
             description="Get one FortiSIEM watch list with its entries by watch list id.",
             input_schema={
                 "type": "object",
@@ -1572,6 +1584,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="find_fortisiem_watchlist_entry",
+            effects=Effects.READ,
             description=(
                 "Check whether a value (e.g. an IP/domain/hash IOC) is already "
                 "on any FortiSIEM watch list, and which one(s)."
@@ -1591,6 +1604,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_fortisiem_watchlist_entries",
+            effects=Effects.ADDS,
             description=(
                 "Add entries (e.g. malicious IP/domain/hash IOCs) to a "
                 "FortiSIEM watch list so rules acting on that list take effect "
@@ -1619,6 +1633,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_fortisiem_watchlist",
+            effects=Effects.CHANGES,
             description=(
                 "Manage FortiSIEM watch lists (long-tail operations): 'create' "
                 "a new watch list (name required), 'set_entry_state' to "
@@ -1657,6 +1672,7 @@ def build_tools(
         # ── 5. Lookup tables ───────────────────────────────────────────────
         ToolDefinition(
             name="list_fortisiem_lookup_tables",
+            effects=Effects.READ,
             description="List FortiSIEM lookup tables (enrichment data sets) with their column definitions.",
             input_schema={
                 "type": "object",
@@ -1671,6 +1687,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_fortisiem_lookup_table_data",
+            effects=Effects.READ,
             description=(
                 "Query rows of a FortiSIEM lookup table, optionally filtered "
                 "by search text. Use list_fortisiem_lookup_tables to find the "

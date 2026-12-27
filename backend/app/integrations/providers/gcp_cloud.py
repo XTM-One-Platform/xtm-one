@@ -47,6 +47,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -420,9 +421,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         required: list[str] | None = None,
         *,
         write: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required or []},
             source=_SOURCE,
@@ -441,6 +444,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "list_gcp_projects",
             "List the Google Cloud projects the service account can see.",
             {"count": count_prop, "page_token": {"type": "string", "description": "Token of the next page."}},
+            effects=Effects.READ,
         ),
         _def(
             "search_gcp_resources",
@@ -455,6 +459,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "count": count_prop,
                 "page_token": {"type": "string", "description": "Token of the next page."},
             },
+            effects=Effects.READ,
         ),
         _def(
             "search_gcp_iam_policies",
@@ -464,6 +469,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "scope": scope_prop,
                 "count": count_prop,
             },
+            effects=Effects.READ,
         ),
         _def(
             "start_gcp_instance",
@@ -471,6 +477,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {**where, **instance_prop},
             ["project", "zone", "instance"],
             write=True,
+            effects=Effects.ADDS,
         ),
         _def(
             "stop_gcp_instance",
@@ -478,6 +485,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {**where, **instance_prop},
             ["project", "zone", "instance"],
             write=True,
+            effects=Effects.CHANGES,
         ),
         _def(
             "set_gcp_instance_labels",
@@ -490,6 +498,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["project", "zone", "instance", "labels"],
             write=True,
+            effects=Effects.CHANGES,
         ),
         _def(
             "create_gcp_disk_snapshot",
@@ -501,6 +510,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["project", "zone", "disk", "snapshot_name"],
             write=True,
+            effects=Effects.ADDS,
         ),
     ]
 
