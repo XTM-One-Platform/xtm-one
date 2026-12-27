@@ -18,8 +18,10 @@ from typing import Any
 
 import pytest
 
+from app.services import ctem_accepted_risk_fixed as accepted
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_side_findings as side
+from app.services import ctem_cases as rules
 from app.services import ctem_control_source_members as source
 from app.services import ctem_inventory_staleness as staleness
 
@@ -302,6 +304,18 @@ async def test_an_inactive_device_follows_the_threshold() -> None:
     http = _Defender({"mac-0": _ago(days=8), "mac-1": _ago(days=20)})
     answer = source.within_threshold(await _read(http, "inactive"), INACTIVE_KEY, 14, now=NOW)
     assert answer.left_out == ["mac-0"] and answer.devices == ["mac-1", "mac-2"]
+
+
+# --- An accepted risk (#6841) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("lead", [loop.SENSOR_MEMBER_LEFT, loop.CONTROL_MEMBER_RECOVERED])
+def test_a_control_read_close_never_proves_an_accepted_risk_fixed(lead: str) -> None:
+    event = SimpleNamespace(
+        kind="issue_closed", actor=rules.SYSTEM_ACTOR, reason=f"{lead}: mac-0", evidence=None, at=NOW
+    )
+    signal = SimpleNamespace(evidence={"health_status": "nosensordata"}, decision={})
+    assert accepted.is_proof(event, signal) is False
 
 
 # --- What the case says ---------------------------------------------------------------
