@@ -23,6 +23,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -363,10 +364,10 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
             if software_wanted and result.rows:
                 await _read_software(http_client, rest, result, projects_of, _get)
     except _Refused as exc:
-        return EndpointRead(error=str(exc))
+        return EndpointRead(error=failure(str(exc), exc))
     except Exception as exc:  # reported, never guessed
         logger.warning("Snyk inventory read failed: %s", format_exception_message(exc))
-        return EndpointRead(error=f"{SNYK}: {type(exc).__name__}")
+        return EndpointRead(error=failure(f"{SNYK}: {type(exc).__name__}", exc))
     return result
 
 
@@ -401,7 +402,7 @@ async def _read_software(
                 )
             except _Refused as exc:
                 result.software_unread.add(target)
-                errors.append(str(exc))
+                errors.append(failure(str(exc), exc))
                 continue
             read_any = True
             software = merge_software(software, sbom_software(doc))

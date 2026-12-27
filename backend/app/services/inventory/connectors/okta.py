@@ -29,6 +29,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -327,10 +328,10 @@ async def read_directory(
         if "application" in kinds:
             read.apps = await _collection(get_page, "/apps", "list applications")
     except _CutReadError as cut:
-        read.error = str(cut)
+        read.error = failure(str(cut), cut)
     except Exception as exc:  # reported, never guessed
         logger.warning("Okta inventory read failed: %s", format_exception_message(exc))
-        read.error = f"{OKTA}: {type(exc).__name__}"
+        read.error = failure(f"{OKTA}: {type(exc).__name__}", exc)
     return read
 
 

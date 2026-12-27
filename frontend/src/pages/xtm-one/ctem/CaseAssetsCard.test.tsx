@@ -251,6 +251,18 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("The inventory reads Node.js 24.22.1, and no date says which is newer");
   });
 
+  it("says a check that read no version cleared the device when no date orders it and the inventory (#6839)", () => {
+    const validated = { provider: DEFENDER, version: null, at: "2026-12-14T00:00:00Z", status: "fixed" as const, unsettled_by: ["Node.js 24.16.0"] };
+    const undated = row("pc-01", "not_proven", { validated });
+    expect(stateReason(undated, provider, () => "14 Dec 2026")).toEqual({
+      key: "A check by {source} no longer found the exposure on {date}. The inventory reads {running}, and no date says which is newer: not proven fixed",
+      values: { source: "Microsoft Defender XDR", date: "14 Dec 2026", running: "Node.js 24.16.0" },
+    });
+    draw(table([undated]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("no longer found the exposure on");
+  });
+
   it("gives an old reading its date, what saw the device since, and whether the case waits for it (#6723)", () => {
     const at = "2026-11-10T08:00:00Z";
     const old = { at, sources: [DEFENDER], missing_since: null, seen_since: null, holds_close: true, stale_after_days: 30 };

@@ -104,6 +104,7 @@ from app.services.integration_user_credentials import connected_for_clause, read
 from app.services.relays import integration_egress_route
 from app.services.slack_conversations import conversation_key as slack_conversation_key
 from app.services.slack_events import (
+    SEEN_SET_TTL_SECONDS,
     assignment_slack_channels,
     claim_seen,
     release_seen,
@@ -2588,6 +2589,29 @@ async def seed_event_cursor(redis: Redis, assignment_id: object) -> None:
         )
     except Exception as exc:
         logger.debug("Could not seed the event cursor of assignment %s: %r", assignment_id, exc)
+
+
+async def merge_event_positions(redis: Redis, assignment_id: object, replaced_ids: list[Any]) -> None:
+    """Let *assignment_id* poll on from where the assignments it replaces stopped (#6825).
+
+    For cursors that are instants. It reads from the oldest cursor of them all, so
+    an event one of them had not polled yet is fetched, and takes their claims, so
+    one they already ran is skipped. The claims are written first: a failure in
+    between leaves the cursor where it was.
+    """
+    key = f"event_cursor:{assignment_id}"
+    cursors = []
+    for value in [await redis.get(key), *[await redis.get(f"event_cursor:{replaced}") for replaced in replaced_ids]]:
+        if value:
+            cursors.append(value.decode() if isinstance(value, bytes) else str(value))
+    claims: dict[Any, float] = {}
+    for replaced in replaced_ids:
+        claims.update(await redis.zrange(event_seen_set_key(replaced), 0, -1, withscores=True))
+    if claims:
+        await redis.zadd(event_seen_set_key(assignment_id), claims, nx=True)
+        await redis.expire(event_seen_set_key(assignment_id), SEEN_SET_TTL_SECONDS)
+    if cursors:
+        await redis.set(key, min(cursors, key=_iso_instant), ex=_CURSOR_TTL_SECONDS)
 
 
 async def _poll_slack_messages(

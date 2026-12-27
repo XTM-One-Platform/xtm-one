@@ -27,6 +27,7 @@ from urllib.parse import quote, unquote
 import httpx
 
 from app.core.egress import egress_client
+from app.core.failures import failure
 from app.core.url_identity import redact_url
 from app.integrations.http import (
     JWT_PROACTIVE_REFRESH_SKEW_SECONDS as _JWT_PROACTIVE_REFRESH_SKEW_SECONDS,
@@ -2424,10 +2425,10 @@ async def _api(
     ):
         err = _server_refusal(resp, action) or err
     if err:
-        err = _annotate_cross_tenant_404(_annotate_not_found(err), path)
+        said = _annotate_cross_tenant_404(_annotate_not_found(err), path) or err
         if retry_transient:
-            err = _degrade_after_transient_retry(err)
-        return None, _with_scope_hint(err, scope_hint)
+            said = _degrade_after_transient_retry(said)
+        return None, failure(_with_scope_hint(said, scope_hint) or said, err)
     return _require_response(resp), None
 
 

@@ -326,11 +326,6 @@ def test_what_sqlalchemy_raises_on_a_cut_connection_is_an_interruption_by_its_ty
     assert osync.is_interrupted(on_closed.value) and osync.is_interrupted(on_cut.value)
 
 
-def test_an_interruption_recorded_by_an_earlier_build_is_retried() -> None:
-    assert osync.is_transient("PendingRollbackError: This Session's transaction has been rolled back")
-    assert osync.is_transient(osync.INTERRUPTED_ERROR)
-
-
 @pytest.mark.parametrize(
     "error",
     [

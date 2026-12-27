@@ -41,6 +41,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -561,7 +562,7 @@ async def export_assets(
         return assets, ""
     except Exception as exc:  # reported, never guessed
         logger.warning("Tenable asset export failed: %s", format_exception_message(exc))
-        return [], f"{TENABLE}: {type(exc).__name__}"
+        return [], failure(f"{TENABLE}: {type(exc).__name__}", exc)
     finally:
         if own:
             await http.__aexit__(None, None, None)
@@ -619,7 +620,7 @@ async def list_qualys_hosts(token: str, *, client: Any = None) -> tuple[list[dic
         return [], f"Qualys: host list cut at {MAX_PAGES} pages"
     except Exception as exc:  # reported, never guessed
         logger.warning("Qualys host list read failed: %s", format_exception_message(exc))
-        return [], f"{LABELS[QUALYS]}: {type(exc).__name__}"
+        return [], failure(f"{LABELS[QUALYS]}: {type(exc).__name__}", exc)
     finally:
         if own:
             await http.__aexit__(None, None, None)
@@ -673,7 +674,7 @@ async def list_rapid7_assets(token: str, *, client: Any = None) -> tuple[list[Ma
         return [], f"Rapid7: asset list cut at {MAX_PAGES} pages"
     except Exception as exc:  # reported, never guessed
         logger.warning("Rapid7 asset list read failed: %s", format_exception_message(exc))
-        return [], f"{LABELS[RAPID7]}: {type(exc).__name__}"
+        return [], failure(f"{LABELS[RAPID7]}: {type(exc).__name__}", exc)
     finally:
         if own:
             await http.__aexit__(None, None, None)

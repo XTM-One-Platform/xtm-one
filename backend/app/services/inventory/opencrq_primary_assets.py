@@ -233,7 +233,7 @@ async def _list_primary_assets(base_url: str, headers: Any, tenant: str) -> tupl
         base_url, headers, "organizations.getOrganizations", "list organizations", tenant_id=tenant
     )
     if err:
-        return [], str(err)
+        return [], err
     assets: list[dict[str, Any]] = []
     for organization in organizations or []:
         organization_id = str((organization or {}).get("id") or "")
@@ -248,7 +248,7 @@ async def _list_primary_assets(base_url: str, headers: Any, tenant: str) -> tupl
             tenant_id=tenant,
         )
         if err:
-            return assets, str(err)
+            return assets, err
         assets.extend(a for a in (items or []) if isinstance(a, dict))
     return assets, None
 
@@ -268,7 +268,7 @@ async def _list_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[d
             tenant_id=tenant,
         )
         if err:
-            return assets, str(err)
+            return assets, err
         items = (result or {}).get("items") or []
         assets.extend(items)
         if len(items) < ASSET_PAGE:

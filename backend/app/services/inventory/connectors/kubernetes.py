@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -589,7 +590,7 @@ async def read_cluster(token: str, *, client: Any = None) -> ClusterRead:
         read.error = f"{LABEL}: {exc}"
     except Exception as exc:  # reported, never guessed
         logger.warning("Kubernetes inventory read failed: %s", format_exception_message(exc))
-        read.error = f"{KUBERNETES}: {type(exc).__name__}"
+        read.error = failure(f"{KUBERNETES}: {type(exc).__name__}", exc)
     return read
 
 

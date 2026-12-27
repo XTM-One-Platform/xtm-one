@@ -25,6 +25,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.aws import _environment, _tag_list, _values
 from app.services.inventory.connectors.microsoft import (
@@ -205,7 +206,7 @@ def project_group_row(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def missing_permission_message(error: str) -> str:
-    return f"{LABEL} refused the read ({error}): the service account needs {REQUIRED_PERMISSIONS}"
+    return failure(f"{LABEL} refused the read ({error}): the service account needs {REQUIRED_PERMISSIONS}", error)
 
 
 def not_connected_message() -> str:
@@ -254,13 +255,13 @@ def search_caller(token: str) -> Search | None:
         return None
 
     async def call(types: list[str], query: str, page_token: str) -> tuple[dict[str, Any] | None, str]:
-        access, failure = await gc.access_token(sa_json)
+        access, refused = await gc.access_token(sa_json)
         if not access:
-            if failure == gc.MINT_UNREACHABLE:
-                return None, "Google (oauth2.googleapis.com) could not be reached"
+            if refused == gc.MINT_UNREACHABLE:
+                return None, failure("Google (oauth2.googleapis.com) could not be reached", FailureKind.UNREACHABLE)
             return None, "the service account key was refused"
         data, err = await gc.search_resources(scope, access, types, query, PAGE_SIZE, page_token)
-        return data, err.removeprefix("Error: ")
+        return data, failure(err.removeprefix("Error: "), err)
 
     return call
 
@@ -310,7 +311,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, search
         result.software = {k: v for k, v in software.items() if k in kept}
     except Exception as exc:  # reported, never guessed
         logger.warning("Google Cloud inventory read failed: %s", format_exception_message(exc))
-        result.error = f"{GCP}: {type(exc).__name__}"
+        result.error = failure(f"{GCP}: {type(exc).__name__}", exc)
     return result
 
 

@@ -27,6 +27,7 @@ from typing import Any
 import httpx
 
 from app.core.egress import egress_client
+from app.core.failures import FailureKind, failure
 from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
     AutoRefreshClient,
@@ -1061,6 +1062,17 @@ def _json_errors(resp: Any) -> list[Any] | None:
     return errors if isinstance(errors, list) and errors else None
 
 
+#: The codes of an OpenCTI refusal that may succeed when asked again (its ``config/errors.ts``): a lock not had in
+#: time (its own workers retry it) and a failure of its search engine.
+_PASSING_CODES = frozenset({"LOCK_ERROR", "DATABASE_ERROR"})
+
+
+def _passing_kind(errors: list[Any]) -> FailureKind | None:
+    """``UNAVAILABLE`` when every error of the answer passes by itself, by OpenCTI's own code."""
+    codes = [(err.get("extensions") or {}).get("code") if isinstance(err, dict) else None for err in errors]
+    return FailureKind.UNAVAILABLE if codes and all(code in _PASSING_CODES for code in codes) else None
+
+
 def _errors_text(errors: list[Any]) -> str:
     """Lowercased messages + codes of a GraphQL ``errors`` array."""
     parts: list[str] = []
@@ -1454,7 +1466,7 @@ async def _graphql(
             logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)
             return await _graphql(client, base_url, headers, older, variables, live=configuration)
         logger.warning("OpenCTI %s | query preview: %.120s", message, query.strip()[:120])
-        return {}, message
+        return {}, failure(message, _passing_kind(errors))
     # OpenCTI may answer a validation failure with an HTTP 400 rather than a 200.
     if err and (older := _drop_refused_selection(base_url, query, err)) is not None:
         logger.info("OpenCTI %s: this platform predates a selected field, sent again without it", operation)

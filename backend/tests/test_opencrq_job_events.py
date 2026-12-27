@@ -50,7 +50,7 @@ def _run(run_id: str, finished: str, kind: str = "crq-simulation") -> dict:
     }
 
 
-def test_catalog_declares_the_three_events_as_polling():
+def test_catalog_declares_the_events_as_polling() -> None:
     events = {e["event"]: e for e in PROVIDER_CATALOG["opencrq"]["available_events"]}
     assert set(events) == set(opencrq_job_events.EVENTS)
     assert {e["mechanism"] for e in events.values()} == {"polling"}
@@ -71,6 +71,36 @@ def test_runs_query_asks_succeeded_runs_of_the_event_kinds_oldest_first():
         "sortDesc": False,
         "limit": 51,
     }
+
+
+def test_the_register_event_asks_the_kinds_of_every_other_event() -> None:
+    """#6825: one event over the three, which keep their own kinds."""
+    query = opencrq_job_events.runs_query("risk_register_changed", "2026-11-06T07:00:00Z", 51)
+    assert query["kinds"] == [
+        "crq-simulation",
+        "crq-price-recompute",
+        "finding-score-recompute",
+        "openaev-findings-sync",
+        "proven-posture-record",
+    ]
+    assert opencrq_job_events.EVENT_KINDS["finding_score_changed"] == ("finding-score-recompute",)
+
+
+def test_one_update_of_several_job_kinds_is_one_event_without_the_runs_that_changed_nothing() -> None:
+    runs = [
+        _run("sync", "2026-12-25T08:40:00Z", kind="openaev-findings-sync"),
+        {**_run("posture", "2026-12-25T08:41:00Z", kind="proven-posture-record"), "processedTotal": 0},
+        _score_run("score", 4),
+        _score_run("still", 0),
+        _priced("price", "2026-12-25T08:43:00Z", {"moved": ["s1"], "movedCount": 1}),
+        _priced("flat", "2026-12-25T08:44:00Z", {"moved": [], "movedCount": 0}),
+    ]
+    (event,) = opencrq_job_events.coalesce_events(runs, "risk_register_changed", base_url="", tenant_id="t1")
+    assert [c["id"] for c in event["covers"]] == ["sync", "score", "price"]
+    assert event["kind"] == ["crq-price-recompute", "finding-score-recompute", "openaev-findings-sync"]
+    assert event["coalesce_key"] == "opencrq:t1:risk_register_changed"
+    (other,) = opencrq_job_events.coalesce_events(runs, "risk_register_changed", base_url="", tenant_id="t2")
+    assert other["coalesce_key"] != event["coalesce_key"], "two tenants never fold into one run"
 
 
 def test_run_event_carries_the_run_and_a_stable_id():

@@ -205,7 +205,7 @@ async def read_assets(base_url: str, headers: Any, tenant: str, filters: Mapping
             tenant_id=tenant,
         )
         if err:
-            read.error = str(err)
+            read.error = err
             return read
         data = result if isinstance(result, Mapping) else {}
         batch = [i for i in (data.get("items") or []) if isinstance(i, dict)]

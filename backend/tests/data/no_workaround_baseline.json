@@ -1729,12 +1729,6 @@
         "app.integrations.providers.tenable"
       ]
     },
-    "services/inventory/import_jobs.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_UNREACHABLE_HINTS"
-      ]
-    },
     "services/inventory/outbound.py": {
       "family": "inventory_sources",
       "literals": {
@@ -1894,14 +1888,10 @@
       }
     },
     "services/inventory/sync.py": {
-      "family": "error_wording",
+      "family": "inventory_sources",
       "literals": {
         "opencrq": 1
-      },
-      "phrase_lists": [
-        "_PAUSING_ERRORS",
-        "_TRANSIENT_ERRORS"
-      ]
+      }
     },
     "services/investigation_pack_builder.py": {
       "family": "suite_products",

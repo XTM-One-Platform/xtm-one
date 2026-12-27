@@ -888,7 +888,8 @@ export interface CtemCaseAssetOtherProduct {
 /** #6338: the newest conclusive reading a retest made on the device, when one did. */
 interface CtemCaseAssetValidated {
   provider?: string | null;
-  version: string;
+  /** Null when a check cleared the device with no version to give: the software was removed (#6839). */
+  version: string | null;
   at?: string | null;
   status: "fixed" | "below_fixed" | null;
   /** #6749: what the inventory reads instead, when no date says which of the two is newer: the retest settles nothing. */
@@ -986,7 +987,7 @@ export interface CtemCaseAssetRow {
   reading_at?: string | null;
   other_products?: CtemCaseAssetOtherProduct[];
   validated?: CtemCaseAssetValidated | null;
-  /** #6581: the check that speaks for the asset, and whether the row's state rests on it. */
+  /** #6581, #6839: the check that speaks for the asset, and whether the row's state rests on it, on a case its versions close too. */
   check?: CtemCaseAssetCheck | null;
   by_check?: boolean;
   /** #6723: what an Old reading row rests on; null on a current reading, absent on an older API. */

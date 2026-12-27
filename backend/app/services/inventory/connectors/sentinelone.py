@@ -23,6 +23,7 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -388,10 +389,10 @@ async def read_assets(token: str, filters: Mapping[str, Any], *, limit: int, cli
                 result.software = software_by_agent(apps)
                 result.software_rows = sum(len(v) for v in result.software.values())
     except _CutReadError as cut:
-        return EndpointRead(error=str(cut))
+        return EndpointRead(error=failure(str(cut), cut))
     except Exception as exc:  # reported, never guessed
         logger.warning("SentinelOne inventory read failed: %s", format_exception_message(exc))
-        return EndpointRead(error=f"{SENTINELONE}: {type(exc).__name__}")
+        return EndpointRead(error=failure(f"{SENTINELONE}: {type(exc).__name__}", exc))
     return result
 
 
@@ -411,8 +412,8 @@ async def read_groups(token: str, filters: Mapping[str, Any], *, limit: int, cli
                 "/agents", "list agents", {"isDecommissioned": "false"}, limit=MAX_PAGES * PAGE_SIZE
             )
     except _CutReadError as cut:
-        return GroupRead(error=str(cut))
+        return GroupRead(error=failure(str(cut), cut))
     except Exception as exc:  # reported, never guessed
         logger.warning("SentinelOne group read failed: %s", format_exception_message(exc))
-        return GroupRead(error=f"{SENTINELONE}: {type(exc).__name__}")
+        return GroupRead(error=failure(f"{SENTINELONE}: {type(exc).__name__}", exc))
     return map_groups(sites, groups, agents, filters, limit=limit)

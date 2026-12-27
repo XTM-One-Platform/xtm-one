@@ -90,13 +90,18 @@ export const RISK_VALUE_LABEL = {
   covers: { everywhere: "Everywhere", place: "Named devices or groups", devices: "Devices of the case", no_device: "No device" },
   priority: { P1: "P1", P2: "P2", P3: "P3", unknown: "Not known" },
   reported: { yes: "Still reported", no: "No longer reported", unknown: "Not known" },
-  known_exploited: { yes: "Yes", no: "No" },
+  known_exploited: { yes: "Yes", no: "No", unknown: "Not known" },
   held: { yes: "Holds signals", no: "Holds no signal" },
   primary_asset: { yes: "Touches a primary asset", no: "No primary asset", unknown: "Not known" },
   changed_by: { person: "A person", agent: "An agent", platform: "The platform" },
   ends: { "14": "Within 14 days", "30": "Within 30 days", "90": "Within 90 days", later: "Later than 90 days", none: "No end date" },
   accepted: { "7": "In the last 7 days", "30": "In the last 30 days", "90": "In the last 90 days", older: "More than 90 days ago", unknown: "Not known" },
 } as const satisfies Record<string, Record<string, string>>;
+
+/** The filter value of a flag that may not have been read: null is "unknown", never "no". */
+export function flagValue(flag: boolean | null): "yes" | "no" | "unknown" {
+  return flag === null ? "unknown" : flag ? "yes" : "no";
+}
 
 /** The words of the value of a filter; undefined when it is a name of its own. */
 export function riskValueLabel(filter: string, value: string): string | undefined {

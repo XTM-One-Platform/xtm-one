@@ -113,9 +113,10 @@ async def _case_expiry(_deadline: float) -> None:
         settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
         moved = await ctem_accepted_risk_fill.fill_policy(db)
         filled = await ctem_accepted_risk_fill.fill_cases(db)
+        sourced = await ctem_accepted_risk_fill.correct_reason_sources(db)
         known = await ctem_accepted_risks.complete_facts(db)
         told = await ctem_accepted_risk_notice.tell_if_due(db, now=datetime.now(UTC))
-        if expired or settled or moved or filled or known or told:
+        if expired or settled or moved or filled or sourced or known or told:
             await db.commit()
         if expired:
             await publish_pending(events)

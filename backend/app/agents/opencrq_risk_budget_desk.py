@@ -56,6 +56,7 @@ from typing import Any
 
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import gate_answered_assignment, gate_reminder_assignment
+from app.agents.seed_renames import RENAMED_FROM_KEY
 from app.services import opencrq_job_events
 from app.services.builtin_tool_wiring import seed_selection
 
@@ -87,12 +88,12 @@ DECISION_PREFIXES: tuple[str, ...] = (RECOMMENDATION_PREFIX, APPROVAL_PREFIX, FO
 #: Existing agents the fleet works with; connected, never members.
 SHARED_AGENTS: tuple[str, ...] = ("opencrq-assistant", "ctem-risk-quantifier")
 
-#: The OpenCRQ events (``services/opencrq_job_events.py``) that re-read the register, by assignment.
-REGISTER_EVENTS: dict[str, str] = {
-    "Scenario re-priced": "risk_scenario_recomputed",
-    "Finding re-scored": "finding_score_changed",
-    "Control validation ingested": "control_validation_ingested",
-}
+#: The assignment that re-reads the register, on any OpenCRQ job that changes it
+#: (``opencrq_job_events.RISK_REGISTER_CHANGED``).
+REGISTER_REFRESH = "Register refresh"
+#: The assignments it replaces, one per OpenCRQ event: an update ending several kinds of
+#: job paid for the same refresh once per kind (#6825).
+REGISTER_REFRESH_WAS: tuple[str, ...] = ("Scenario re-priced", "Finding re-scored", "Control validation ingested")
 
 #: A register move below this share of the last snapshot's total is not material: no explanation,
 #: no snapshot, no investment case (#1417). It is a threshold of the desk, not simulation noise:
@@ -313,7 +314,8 @@ RECOMMENDATION_FILING = (
 )
 
 _EVENT_PROMPT = (
-    "OpenCRQ finished the jobs named in the trigger information below ({what}); `covers` lists every "
+    "OpenCRQ finished the jobs named in the trigger information below (scenarios re-priced, findings "
+    "re-scored, control validations ingested); `covers` lists every "
     "job this one run stands for, `run_count` how many.\n"
     "Run ONE register refresh of the risk budget desk for all of them. First read the register total "
     f"and compare it with the last snapshot in shared state {STATE_KEY}: when the total moved by less than "
@@ -330,41 +332,32 @@ _EVENT_PROMPT = (
 )
 
 RISK_BUDGET_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
-    *(
-        {
-            **_COMMON,
-            "name": name,
-            "description": (
-                f"OpenCRQ {what}: re-read the risk register, explain what moved and why, and price the "
-                "fix of a scenario that crossed the tolerance."
-            ),
-            "trigger_type": "integration_event",
-            "trigger_config": {
-                "provider": opencrq_job_events.PROVIDER,
-                "event": event,
-                # One refresh at a time per event: a burst of OpenCRQ jobs folds
-                # into the one queued run (event_coalescing, #1417), so two runs
-                # never read the same base and write two snapshots.
-                "max_concurrent_runs": 1,
-                # The poller already asks for these runs; the filter keeps a run
-                # from reaching the desk when another source replays the event.
-                "filter": {
-                    "entity.status": opencrq_job_events.SUCCEEDED,
-                    "entity.kind": list(opencrq_job_events.EVENT_KINDS[event]),
-                },
+    {
+        **_COMMON,
+        "name": REGISTER_REFRESH,
+        RENAMED_FROM_KEY: REGISTER_REFRESH_WAS,
+        "description": (
+            "OpenCRQ re-priced scenarios, re-scored findings or ingested control validations: re-read the "
+            "risk register, explain what moved and why, and price the fix of a scenario that crossed the "
+            "tolerance."
+        ),
+        "trigger_type": "integration_event",
+        "trigger_config": {
+            "provider": opencrq_job_events.PROVIDER,
+            "event": opencrq_job_events.RISK_REGISTER_CHANGED,
+            # One refresh at a time, whatever the job kinds of the update: a
+            # burst folds into the one run not started (event_coalescing, #1417,
+            # #6825), so two runs never read the same base and write two snapshots.
+            "max_concurrent_runs": 1,
+            # The poller already asks for these runs; the filter keeps a run
+            # from reaching the desk when another source replays the event.
+            "filter": {
+                "entity.status": opencrq_job_events.SUCCEEDED,
+                "entity.kind": list(opencrq_job_events.EVENT_KINDS[opencrq_job_events.RISK_REGISTER_CHANGED]),
             },
-            "prompt": _EVENT_PROMPT.format(what=what),
-        }
-        for name, event, what in (
-            ("Scenario re-priced", REGISTER_EVENTS["Scenario re-priced"], "re-priced a risk scenario"),
-            ("Finding re-scored", REGISTER_EVENTS["Finding re-scored"], "re-scored the findings"),
-            (
-                "Control validation ingested",
-                REGISTER_EVENTS["Control validation ingested"],
-                "ingested a control validation",
-            ),
-        )
-    ),
+        },
+        "prompt": _EVENT_PROMPT,
+    },
     {
         **_COMMON,
         "name": "Weekly investment review",
