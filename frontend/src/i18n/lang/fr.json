@@ -20154,7 +20154,7 @@
   "Apply a change on production through an integration": "Appliquer un changement en production via une intégration",
   "Accept a residual risk beyond the policy cap": "Accepter un risque résiduel au-delà du plafond de la politique",
   "Close a case without a passing re-test": "Clore un cas sans nouveau test réussi",
-  "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.": "En automatique, les scénarios et tests atomiques OpenAEV sont créés et lancés sans personne.",
+  "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.": "En automatique, les scénarios et tests atomiques OpenAEV, et les tests sur les autres plateformes de validation, sont lancés sans personne.",
   "When it runs alone, the fleet requests the coverage without an analyst's review.": "En automatique, la flotte demande la couverture sans revue d'un analyste.",
   "When it runs alone, the recommended option is applied and logged as decided by policy.": "En automatique, l'option recommandée est appliquée et notée comme décidée par la politique.",
   "When it runs alone, the fleet applies a change on production through an integration.": "En automatique, la flotte applique un changement en production via une intégration.",
@@ -25605,5 +25605,11 @@
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "Le cas a changé, mais l'outil de ticketing a refusé la nouvelle description. La prochaine synchronisation réessaiera.",
   "The case changed. The ticket's description is updated at a next sync.": "Le cas a changé. La description du ticket sera mise à jour lors d'une prochaine synchronisation.",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "Le cas ne liste plus aucun actif affecté. Les actifs du ticket ont été laissés tels quels : vérifiez-les dans l'outil de ticketing.",
-  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La description du ticket ne correspond plus au cas. Elle contient du texte que XTM One ne remplace pas : vérifiez-la et corrigez-la dans l'outil de ticketing."
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La description du ticket ne correspond plus au cas. Elle contient du texte que XTM One ne remplace pas : vérifiez-la et corrigez-la dans l'outil de ticketing.",
+  "NodeZero tripwire alert": "Alerte de tripwire NodeZero",
+  "NodeZero tripwire event, test or not unknown": "Événement de tripwire NodeZero, test ou non inconnu",
+  "NodeZero tripwire test": "Test de tripwire NodeZero",
+  "Triggered by a tripwire event that does not say whether it is a test": "Déclenché par un événement de tripwire qui ne dit pas s'il s'agit d'un test",
+  "Triggered when a tripwire NodeZero placed is tripped, tests left out": "Déclenché quand un tripwire posé par NodeZero est touché, hors tests",
+  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "Déclenché quand quelqu'un teste un tripwire NodeZero, jamais par une intrusion réelle"
 }
