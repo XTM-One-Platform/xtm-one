@@ -1573,14 +1573,14 @@ async def fetch_external_image_bytes(url: str) -> tuple[bytes, str] | None:
 
     Checked again against :func:`trusted_media_hosts` (an adapter never
     fetches an address the resolver did not vouch for), downloaded through
-    the outbound URL policy on every hop (``social_media.fetch_public_media``),
+    the outbound URL policy on every hop (``public_media.fetch_public_media``),
     bounded by :data:`MAX_EXTERNAL_IMAGE_BYTES`, and typed by its magic number,
     never by the header the host sent: anything but PNG, JPEG, GIF or WebP is
     ``None``.
     """
     if not is_trusted_media_url(url, trusted_media_hosts()):
         return None
-    from app.integrations.providers.social_media import fetch_public_media
+    from app.integrations.public_media import fetch_public_media
     from app.services.builtin_tools.image_assets import sniff_raster_type
 
     fetched = await fetch_public_media(url, source="The image host", max_bytes=MAX_EXTERNAL_IMAGE_BYTES, what="image")

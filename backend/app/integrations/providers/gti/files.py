@@ -19,7 +19,7 @@ result so the model reads it:
 
 The ``x-apikey`` header goes to Google TI's host alone: a request carrying it
 never follows a redirect, and a signed storage URL is fetched without it,
-every hop under the outbound URL policy (``social_media.fetch_public_media``).
+every hop under the outbound URL policy (``public_media.fetch_public_media``).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from app.integrations.file_delivery import (
     uploaded_file_answer,
 )
 from app.integrations.http import safe_request
-from app.integrations.providers.social_media import fetch_public_media
+from app.integrations.public_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
 from ._common import _PROVIDER, _SOURCE, client, data_of, gui_link, trunc

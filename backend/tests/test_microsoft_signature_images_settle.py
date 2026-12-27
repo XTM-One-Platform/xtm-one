@@ -100,7 +100,7 @@ def graph(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(mail, "record_mail_draft", _quiet)
     monkeypatch.setattr(mail, "record_mail_send", _quiet)
     monkeypatch.setattr(images, "SETTLE_DELAYS", (0, 0, 0))
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _fetch)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _fetch)
     return state
 
 

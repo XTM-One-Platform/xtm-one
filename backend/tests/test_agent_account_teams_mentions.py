@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.agent_accounts import teams_mentions as tm
+from app.services.agent_accounts.providers import teams_mentions as tm
 from app.services.agent_accounts.conversation import account_brief
 from app.services.agent_accounts.providers import ProviderSession
 from app.services.agent_accounts.providers import microsoft_teams as teams

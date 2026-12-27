@@ -66,6 +66,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/agent_accounts/providers/microsoft_graph.py",
         "services/agent_accounts/providers/microsoft_outlook.py",
         "services/agent_accounts/providers/microsoft_teams.py",
+        # The Graph mentions of a Teams reply, read by microsoft_teams alone.
+        "services/agent_accounts/providers/teams_mentions.py",
         "services/agent_accounts/providers/whatsapp.py",
     ),
     "adapter: one inventory source's reader, reached through inventory.connectors": (
