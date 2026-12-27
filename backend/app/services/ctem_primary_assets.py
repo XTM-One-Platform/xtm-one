@@ -36,7 +36,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_version_verdict as versions_of
-from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
+from app.services.ctem_product_identity import DISTRIBUTION_PREFIXES
 from app.services.inventory import systems
 
 #: The order a link source is shown in when several reach the same primary asset: a person's first.
@@ -177,14 +177,18 @@ def _unmatched_and_images(decision: Any, signal: Any) -> tuple[list[str], list[s
     listed = [n for n in dict.fromkeys(names("unmatched_assets")) if not is_opaque_identifier(n)]
     images = names("images_not_read")
     if signal is not None:
-        from app.services import ctem_aikido_subject as aikido
+        from app.services import ctem_finding_subject as finding_subject
         from app.services.ctem_object_references import is_asset_reference
 
         if is_asset_reference(getattr(signal, "subject_kind", None), getattr(signal, "subject_ref", None)):
             return [], images  # #6699: every name of the evidence is the one asset the case already lists
-        subject = aikido.subject_of(getattr(signal, "source_provider", None), getattr(signal, "evidence", None))
+        subject = finding_subject.subject_of(
+            getattr(signal, "source_provider", None), getattr(signal, "evidence", None)
+        )
         if subject is not None:
-            listed, unread = aikido.split_unmatched(subject, listed, looked_up=names("keys"), matched=names("assets"))
+            listed, unread = finding_subject.split_unmatched(
+                subject, listed, looked_up=names("keys"), matched=names("assets")
+            )
             images += unread
     return listed, list(dict.fromkeys(images))
 
@@ -196,8 +200,8 @@ def decision_unmatched_assets(decision: Any, signal: Any = None) -> list[str]:
     counted as matched assets, only listed on the case as named in evidence, not in inventory.
     #6306: an opaque identifier (a device's directory id an older decision recorded) is never a host:
     left out at each view build, so the stored decisions need no backfill.
-    #6672: with the *signal* the decision is about, the identifiers of one Aikido finding are left out the
-    same way (:func:`ctem_aikido_subject.split_unmatched`, the rule the gate records new decisions with).
+    #6672: with the *signal* the decision is about, the source's own ids of one finding are left out the
+    same way (:func:`ctem_finding_subject.split_unmatched`, the rule the gate records new decisions with).
     #6699: an OpenAEV asset the signal names by id is one device, already listed: its other names are left out.
     """
     return _unmatched_and_images(decision, signal)[0]
@@ -711,14 +715,8 @@ def reference_names(product: str, ref: str) -> bool | None:
 PACKAGE_SUFFIXES: frozenset[str] = frozenset(
     {"bin", "common", "data", "dev", "devel", "doc", "docs", "lib", "libs", "runtime", "utils"}
 )
-#: The ecosystem prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``. They
-#: are the names of the languages, never the registry's own (``hex``, ``npm``) unless it opens with the language's.
-PACKAGE_PREFIXES: frozenset[str] = frozenset({"lib", "perl", "py", "python2", "python3"}) | {
-    word
-    for registry, words in ECOSYSTEM_TARGETS.items()
-    for word in words
-    if word not in ECOSYSTEM_TARGETS or any(registry.startswith(w) and w != registry for w in words)
-}
+#: The prefixes a distribution puts before a library's own name: ``python3-requests`` is ``requests``.
+PACKAGE_PREFIXES: frozenset[str] = frozenset().union(*DISTRIBUTION_PREFIXES.values())
 
 
 def label_names(ref: str, label: str) -> bool | None:

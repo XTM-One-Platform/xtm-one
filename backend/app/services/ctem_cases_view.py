@@ -569,8 +569,10 @@ def surface_change(trigger_path: str | None, evidence: dict[str, Any]) -> str | 
     """What changed on the attack surface, as the signal records it (#6700); ``None`` when it does not say.
 
     One trigger path carries several facts, and the page says why the case is there: a new port is not a new
-    asset, and an asset only runZero knows may be internal.
+    asset, and an asset only one source knows may be internal.
     """
+    from app.services.ctem_exposure_read import is_unknown_asset
+
     if trigger_path != "surface_drift":
         return None
     if evidence.get("crypto_change"):
@@ -578,7 +580,7 @@ def surface_change(trigger_path: str | None, evidence: dict[str, Any]) -> str | 
     if evidence.get("new_port"):
         return "new_port"
     event = evidence.get("event")
-    if event == "runzero_unknown_asset":
+    if is_unknown_asset(evidence):
         return "unknown_asset"
     if event == "asset_created" and "internet_facing" in evidence:
         facing = str(evidence["internet_facing"]).lower() == "true"

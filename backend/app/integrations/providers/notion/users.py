@@ -30,7 +30,7 @@ def _fmt_user(u: dict[str, Any]) -> str:
     utype = u.get("type", "")
     email = ""
     if utype == "person":
-        email = u.get("person", {}).get("email", "")
+        email = (u.get("person") or {}).get("email", "")
     uid = u.get("id", "")
     detail = f" ({email})" if email else ""
     return f"• {name}{detail} [{utype}] — ID: {uid}"
@@ -155,7 +155,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
             utype = u.get("type", "")
             email = ""
             if utype == "person":
-                email = u.get("person", {}).get("email", "")
+                email = (u.get("person") or {}).get("email", "")
             avatar = u.get("avatar_url", "")
             lines = [
                 f"Name: {name}",

@@ -258,6 +258,15 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+An asset record a sync keeps is marked when a complete read of that sync comes back without it (#6723):
+`organization_asset_records.missing_since` is the first such read. Only the records the sync wrote itself
+(`sync_id`) are marked, the rule of its removals: a record of another sync of the same source, of an import or
+of a person never is. Any read that returns the record clears the mark, which stays on the record through a
+rebuild or a merge of its asset. Marking is no edit: no row version, no change log entry. The run's result and
+its history entry carry the number of records newly marked (`missing`), so a changed filter or a lost permission
+shows as a sudden number. The mark removes and closes nothing by itself: a CTEM patch case reads it to say that a
+Windows build is an old reading (`ctem-cases.md`).
+
 ### The import runs in the background
 
 The import dialog starts a job (`POST /organization-context/import/jobs`,

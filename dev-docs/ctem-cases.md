@@ -1196,7 +1196,8 @@ explained. A single-platform answer draws the card as before.
   inventory; nothing is refused when it lists no device or could not all be read.
   The answer of an accepted title says what the case holds (`case_devices`).
 - Manual merge: the surviving case lists the merged keys; recompute maps all
-  of them to it. The merged-away case's work ends with it (#4379): its open
+  of them to it. An accepted survivor takes only what its acceptance covers
+  (`ctem-accepted-risks.md`, #6726). The merged-away case's work ends with it (#4379): its open
   work items (decision cards included), the items waiting on them and its
   armed timers are cancelled through `ctem_case_delete.cancel_case_work`
   with a result naming the survivor, whose own loop decides again; no
@@ -2003,6 +2004,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   closable; also a finding on a record its EDR replaced while the new record is
   not assessed yet, `not_assessed` on the source entry, #6688; a version below
   the fix read since the old record went silent makes that row `exposed`),
+  `old_reading` (#6723: the newest reading is below the fix, and it is no longer
+  current; see the next point),
   `fix_unknown` (a version is read, no fix is known for that product or
   platform), `no_data` (no source reads the product on the device: not in the
   inventory, silent past `SILENT_DAYS`, no software listed on it (`unread_reason`
@@ -2042,6 +2045,29 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   state is fixed, not affected or accepted is never counted affected, a retest
   newer than an open source included; the live read gives the silent-device
   rule its clock.
+- An old reading below the fix (#6723, `services/ctem_old_reading.py`, one rule
+  for this table and for the close pass `ctem_case_unaffected_close`). An
+  operating system build is dated by the last contact of the source record that
+  gave it (`ctem_case_versions.build_record`: the field's source and external id,
+  never another record of the same source). The reading is old when that record is
+  marked as no longer returned by its source
+  (`organization_asset_records.missing_since`, `asset-model.md`) or when it is
+  past `attack_surface.stale_after_days`. The row then carries
+  `old_reading`: `at`, `sources`, `missing_since`, `seen_since` (the newest source
+  that saw the device on a later day), `holds_close` and `stale_after_days`. Its
+  sentence says whether the case waits for the device. It is never settled: it
+  stays in the default view, is counted apart (`state_counts.old_reading`), and a
+  finding still open at a source keeps the row `exposed`. It holds the close,
+  whatever its age: the stale rule never closes a case on a last reading below the
+  fix. `holds_close` is false in one case only: no issue of the case and none of
+  its signals names the device (a source that forgot it may no longer list it on
+  the live issue) and no validation ran on it (the inventory added it), its record is
+  marked, no source saw it on a later day, it is silent past the threshold, and no
+  other record of the device is live. The close pass sets such a device aside
+  (`left_aside`): it neither holds the close nor settles anything, so a case left
+  with those devices alone stays open, and its rows then say `holds_close`
+  (`hold_when_alone`). `closing.old_reading` serves the two counts (`holding`,
+  `released`) and the threshold.
 - Per-product fix (#6338 S5): a case whose map products carry different fixes
   (a multi-product advisory: Edge and Chrome) resolves each row's
   `fixed_version` from the product its running version names
@@ -2635,7 +2661,7 @@ Only a person's decision that chose this close lifts it (`ctem_close_decision.no
 
 The refusal names what holds the close, the answer read and why it does not lift it. A person's accept is applied as `accepted_risk` with its `decision_item_id`. A score settled below the bar with no proven exposure closes as before.
 
-**Data context of a post-quantum case (#3879).** `services/ctem_data_context.py` holds the generic `DataContextProvider` interface (`read() -> DataContextRead`: data stores, their labels, or an error), the label-to-lifetime rule (longest retention label wins; a sensitivity label without a duration takes the default of its rank, `DEFAULT_LIFETIME_BY_RANK`; public or unknown: no lifetime) and the matching of a store to inventory records on `cloud_resource_id`, `fqdn`, `hostname`, `name`, strongest first (unmatched stores answered as `not_mapped`). `integrations/providers/purview/data_context.py` is the Microsoft Purview provider: sensitivity and retention labels from Graph, labelled assets from the Data Map search, GET and the search only. `services/ctem_data_context_loop.py` runs it on a `migrate_cryptography` case: `POST /ctem-cases/{id}/data-context/suggest` records one `data_context` event (`to` `suggested` or `nothing_mapped`, `evidence` the per-group suggestion) and writes nothing outside XTM One; `POST /ctem-cases/{id}/data-context/confirm` (body `{groups: [{group_id, sensitivity_lifetime_years, decryption_horizon_years, classification?}], scenario_id?}`) writes the longest lifetime and the shortest horizon to the case's OpenCRQ scenario (`riskScenarios.updateRiskScenario`, OpenCRQ #500), records `data_context` `confirmed`, then re-prices the scenario (`crqIndicators.enqueueSimulation`, the job followed with `jobs.getJob` for at most `PRICE_WAIT_SECONDS`) and, when that job succeeded and `crqIndicators.getLatestRun` answers its run (`jobId` matched), a `risk` `priced` record from that run's `aleMean` in the profile currency; a failed, slow or older run leaves the case confirmed and unpriced (`riskScenarios.getRiskScenario` carries no run). A refused write records nothing (502). No Purview integration visible to the caller: `no_provider`, the case unchanged. The view answers `data_context: {suggestion, confirmation}`. The priced figure is also kept on the case (`risk_expected_loss`, `risk_currency`, migration `z3879pqcloss01`, nullable) and served on the list row to a viewer who reads OpenCRQ; `ctem_cases_view.list_sort_key` orders, within a priority, the priced `migrate_cryptography` cases by it, highest first, before the unpriced ones.
+**Data context of a post-quantum case (#3879).** `services/ctem_data_context.py` holds the generic `DataContextProvider` interface (`read() -> DataContextRead`: data stores, their labels, or an error), the label-to-lifetime rule (longest retention label wins; a sensitivity label without a duration takes the default of its rank, `DEFAULT_LIFETIME_BY_RANK`; public or unknown: no lifetime) and the matching of a store to inventory records on `cloud_resource_id`, `fqdn`, `hostname`, `name`, strongest first (unmatched stores answered as `not_mapped`). `integrations/providers/purview/data_context.py` is the Microsoft Purview provider: sensitivity and retention labels from Graph, labelled assets from the Data Map search, GET and the search only; it declares its opener with `register_data_context` (`integrations/data_context.py`, #6760). `services/ctem_data_context_loop.py` names no provider and runs each declared one the caller may read on a `migrate_cryptography` case: `POST /ctem-cases/{id}/data-context/suggest` records one `data_context` event (`to` `suggested` or `nothing_mapped`, `evidence` the per-group suggestion) and writes nothing outside XTM One; `POST /ctem-cases/{id}/data-context/confirm` (body `{groups: [{group_id, sensitivity_lifetime_years, decryption_horizon_years, classification?}], scenario_id?}`) writes the longest lifetime and the shortest horizon to the case's OpenCRQ scenario (`riskScenarios.updateRiskScenario`, OpenCRQ #500), records `data_context` `confirmed`, then re-prices the scenario (`crqIndicators.enqueueSimulation`, the job followed with `jobs.getJob` for at most `PRICE_WAIT_SECONDS`) and, when that job succeeded and `crqIndicators.getLatestRun` answers its run (`jobId` matched), a `risk` `priced` record from that run's `aleMean` in the profile currency; a failed, slow or older run leaves the case confirmed and unpriced (`riskScenarios.getRiskScenario` carries no run). A refused write records nothing (502). No Purview integration visible to the caller: `no_provider`, the case unchanged. The view answers `data_context: {suggestion, confirmation}`. The priced figure is also kept on the case (`risk_expected_loss`, `risk_currency`, migration `z3879pqcloss01`, nullable) and served on the list row to a viewer who reads OpenCRQ; `ctem_cases_view.list_sort_key` orders, within a priority, the priced `migrate_cryptography` cases by it, highest first, before the unpriced ones.
 
 **Remediation evidence on a patch or upgrade case (#1500).** A reference carries `evidence_type`: `remediation` (a version inventory showing every in-scope endpoint at or above the fixed build) or `validation` (a detection or behaviour test). On a `patch` or `upgrade` case only remediation evidence resolves; a validation pass is recorded with `conclusive` false and the case stays open. When the writer does not say, a provider re-scan or a conclusive check (the fixed version read) counts as remediation, anything else as validation.
 

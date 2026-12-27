@@ -143,8 +143,18 @@ async def test_an_upgraded_computer_is_fixed_though_its_new_record_is_silent_too
 
 @pytest.mark.parametrize(
     ("version", "read_at", "state"),
-    [("26.6.2", None, "exposed"), ("26.6.2", CONTACT - DAY, "not_proven"), ("27.1", None, "not_proven")],
-    ids=["below the fix", "read before the old record went silent", "no fix known on its line"],
+    [
+        ("26.6.2", LISTED, "exposed"),
+        ("26.6.2", None, "old_reading"),  # #6723: read past the staleness threshold
+        ("26.6.2", CONTACT - DAY, "not_proven"),
+        ("27.1", None, "not_proven"),
+    ],
+    ids=[
+        "below the fix",
+        "below the fix on an old reading",
+        "read before the old record went silent",
+        "no fix known on its line",
+    ],
 )
 async def test_a_new_record_not_assessed_yet_keeps_the_case_open(
     world: World, version: str, read_at: datetime | None, state: str

@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InfoTip } from "@/components/ui/info-tip";
 import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { SettingsCard } from "@/components/ui/settings-form";
@@ -58,8 +59,9 @@ import { IMPORT_SOURCE_NAMES, IMPORT_SOURCE_PROVIDER } from "@/lib/organization-
 import { SOURCE_KIND_LABELS, sourceKind } from "@/lib/organization-provenance";
 import { SOURCED_SECTION_LABELS, sourceSectionHref, type ChipSource, type SourcedSection } from "@/lib/organization-sources";
 import { useScheduleLabel } from "@/lib/organization-sync-schedule";
-import { formatCount } from "@/lib/number-format";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
+import { capTipText } from "@/lib/tip-text";
 import { isRunAsModule } from "@/components/module-run-as/ModuleRunAsField";
 import { InventoryImportJobLine, useImportJobSummary } from "./InventoryImportJobLine";
 import { InventorySharedNotice } from "./InventorySharedNotice";
@@ -335,7 +337,8 @@ export function InventorySourcesSyncs({
       : t_i18n("Signals left for the next run");
   };
 
-  const lastRunLine = (sync: OrganizationSync): string => {
+  /** The last run in one line, its counts compact; the tooltip writes them with `exactCount`. */
+  const lastRunLine = (sync: OrganizationSync, figure: typeof formatCount = formatCount): string => {
     // #5131: the run in progress, with its start when known.
     if (sync.running_since) return t_i18n("Running since {time}", { time: new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: displayTimeZone() }).format(new Date(sync.running_since)) });
     if (sync.running_since === "") return t_i18n("Running");
@@ -343,12 +346,12 @@ export function InventorySourcesSyncs({
     const when = formatTimeAgo(intl, sync.last_run_at);
     const result = sync.last_result ?? {};
     if (result.error) return t_i18n("{when}: failed", { when });
-    return t_i18n("{when}: {added} added, {updated} updated, {removed} removed", {
-      when,
-      added: result.added ?? 0,
-      updated: result.updated ?? 0,
-      removed: result.removed ?? 0,
-    });
+    const counts = { when, added: figure(locale, result.added ?? 0), updated: figure(locale, result.updated ?? 0), removed: figure(locale, result.removed ?? 0) };
+    // #6723: the assets kept that the source stopped returning, said only when a run marks some, and first: the cell
+    // holds two lines, which a longer language fills.
+    if (result.missing)
+      return t_i18n("{when}: {missing} no longer returned, {added} added, {updated} updated, {removed} removed", { ...counts, missing: figure(locale, result.missing) });
+    return t_i18n("{when}: {added} added, {updated} updated, {removed} removed", counts);
   };
 
   const nextRunLine = (sync: OrganizationSync): string => {
@@ -568,7 +571,18 @@ export function InventorySourcesSyncs({
             </span>
           </Tip>
         ) : hasRunWarning(sync.last_result) ? (
-          <Tip content={runWarning(sync.last_result)}>
+          <Tip
+            content={
+              lastRunLine(sync, exactCount) === lastRunLine(sync) ? (
+                runWarning(sync.last_result)
+              ) : (
+                <span className="flex flex-col gap-1">
+                  <span>{capTipText(runWarning(sync.last_result))}</span>
+                  <span>{lastRunLine(sync, exactCount)}</span>
+                </span>
+              )
+            }
+          >
             <span
               className="block w-max max-w-[12rem] line-clamp-2 text-feedback-warning-primary light:text-feedback-warning-tertiary"
               tabIndex={0}
@@ -578,7 +592,7 @@ export function InventorySourcesSyncs({
             </span>
           </Tip>
         ) : (
-          <TruncatedText text={lastRunLine(sync)} lines={2} className="w-max max-w-[12rem] text-default-secondary" />
+          <TruncatedText text={lastRunLine(sync)} full={lastRunLine(sync, exactCount)} lines={2} className="w-max max-w-[12rem] text-default-secondary" />
         );
       },
       sortValue: (row) => currentImport(row, importOf(row))?.ended_at ?? row.sync?.last_run_at ?? "",
@@ -961,6 +975,13 @@ function SyncHistoryPanel({ sync, name, onClose }: { sync: OrganizationSync | nu
   const { data, isLoading, isError, refetch } = useOrganizationSyncHistory(sync?.id ?? null);
   const entries = Array.isArray(data) ? data : [];
   const when = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone() }).format(new Date(iso));
+  const countsLine = (entry: (typeof entries)[number], figure: typeof formatCount): string =>
+    t_i18n(entry.missing ? "{added} added, {updated} updated, {removed} removed, {missing} no longer returned" : "{added} added, {updated} updated, {removed} removed", {
+      added: figure(locale, entry.added ?? 0),
+      updated: figure(locale, entry.updated ?? 0),
+      removed: figure(locale, entry.removed ?? 0),
+      missing: figure(locale, entry.missing ?? 0),
+    });
   return (
     <SlideOver open={sync !== null} onClose={onClose} label={t_i18n("History of {name}", { name })} width="w-[480px]">
       <div className="flex items-center justify-between gap-3 border-b border-elevation-subtle px-5 py-4">
@@ -989,7 +1010,10 @@ function SyncHistoryPanel({ sync, name, onClose }: { sync: OrganizationSync | nu
                   <p className="text-feedback-error-primary">{entry.error}</p>
                 ) : entry.added !== null || entry.updated !== null || entry.removed !== null ? (
                   <p className="text-default-secondary">
-                    {t_i18n("{added} added, {updated} updated, {removed} removed", { added: entry.added ?? 0, updated: entry.updated ?? 0, removed: entry.removed ?? 0 })}
+                    {countsLine(entry, formatCount)}
+                    {countsLine(entry, exactCount) !== countsLine(entry, formatCount) && (
+                      <InfoTip label={t_i18n("Exact numbers")} content={countsLine(entry, exactCount)} className="ml-1 align-text-bottom" />
+                    )}
                   </p>
                 ) : null}
                 {entry.by && <p className="content-compact text-default-secondary">{t_i18n("By {who}", { who: entry.by })}</p>}

@@ -62,6 +62,8 @@ FILTERS: dict[str, tuple[str, ...]] = {
 #: #6760: the sources whose signals are discarded when the asset sync leaves their repository out (#4205). GitLab
 #: has the same filters, but the signals of a project its sync leaves out still wait for an asset.
 LEFT_OUT_DISCARDS_SIGNALS: frozenset[str] = frozenset({GITHUB})
+#: #6760: the sources that open a temporary private fork for a security advisory (#5173): never an asset.
+ADVISORY_FORK_HOSTS: frozenset[str] = frozenset({GITHUB})
 #: Repositories read per run at most is the caller's ``limit``; this is the API page size.
 _PAGE = 100
 #: Concurrent SBOM reads.

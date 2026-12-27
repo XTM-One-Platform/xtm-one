@@ -50,6 +50,7 @@ import json
 import logging
 import math
 import random
+import re
 import ssl
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -181,6 +182,53 @@ def is_not_found_error(err: str | None) -> bool:
     return _NOT_FOUND_WORDING in err or "404" in err
 
 
+_ACCESS_DENIED_WORDING = "access denied while trying to"
+_STATUS_403_RE = re.compile(r"\b403\b")
+
+
+def format_access_denied(provider: str, action: str, detail: str = "") -> str:
+    """The answer for a call the credential may not make (HTTP 403).
+
+    An adapter whose provider refuses such a call under another status (GitHub
+    answers 422 to a search over a repository the token cannot see) words it
+    with this too, so every reader sees one form.
+    """
+    hint = f" Detail: {detail}" if detail else ""
+    return (
+        f"Error: {provider} {_ACCESS_DENIED_WORDING} {action} — "
+        f"insufficient permissions or scopes. The user should check the "
+        f"integration permissions.{hint}"
+    )
+
+
+def is_access_denied_error(err: str | None) -> bool:
+    """Whether *err* reports a 403: :func:`format_access_denied`'s wording, or a message naming the status."""
+    if not err:
+        return False
+    return _ACCESS_DENIED_WORDING in err or _STATUS_403_RE.search(err) is not None
+
+
+#: GraphQL error codes of an authenticated caller refused one field or mutation.
+_GRAPHQL_DENIED_CODES = frozenset({"FORBIDDEN", "INSUFFICIENT_SCOPES"})
+
+
+def graphql_denied_status(errors: Any) -> str:
+    """``" (403)"`` when a GraphQL ``errors`` list carries a refusal code, else ``""``.
+
+    GraphQL answers a refusal with HTTP 200 and a code (``type`` or
+    ``extensions.code``); an adapter appends the status it stands for to the
+    text it returns, so a refused field is never read as a dead credential.
+    """
+    for error in errors if isinstance(errors, list) else []:
+        if not isinstance(error, dict):
+            continue
+        extensions = error.get("extensions")
+        code = error.get("type") or (extensions.get("code") if isinstance(extensions, dict) else None)
+        if code in _GRAPHQL_DENIED_CODES:
+            return " (403)"
+    return ""
+
+
 def _response_header(resp: Any, name: str) -> str:
     """A response header's text, ``""`` when absent (a plain ``dict`` of headers is read in both cases)."""
     headers = getattr(resp, "headers", None) or {}
@@ -256,11 +304,7 @@ def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
             wait = _requested_wait_seconds(resp)
             advice = "Wait before trying again." if wait is None else f"Try again in {math.ceil(wait)} seconds."
             return f"Error: {provider} rate limit exceeded while trying to {action}. {advice}{hint}"
-        return (
-            f"Error: {provider} access denied while trying to {action} — "
-            f"insufficient permissions or scopes. The user should check the "
-            f"integration permissions.{hint}"
-        )
+        return format_access_denied(provider, action, detail)
     if status == 404:
         detail = _extract_error_detail(resp)
         hint = f" Detail: {detail}" if detail else ""

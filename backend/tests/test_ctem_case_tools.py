@@ -1031,9 +1031,11 @@ async def test_an_agent_merges_a_duplicate_into_the_case_it_names(env: SimpleNam
     duplicate = _case(title="Upgrade windows to a fixed version", keys=["upgrade:-/windows@latest"])
     env.created[duplicate.id] = duplicate
     calls: list[dict[str, Any]] = []
+    covers: list[dict[str, Any]] = []
 
     async def _merge(_db, **kw):
         calls.append(kw)
+        kw["not_covered"] += covers
         return env.case
 
     monkeypatch.setattr(store, "merge_cases", _merge)
@@ -1043,7 +1045,11 @@ async def test_an_agent_merges_a_duplicate_into_the_case_it_names(env: SimpleNam
     assert body["merged"] == [str(duplicate.id)] and body["into"]["id"] == str(env.case.id)
     assert calls[0]["actor"] == AGENT and calls[0]["source_ids"] == [duplicate.id]
     assert calls[0]["target_id"] == env.case.id and calls[0]["reason"] == "same fix"
-    assert env.db.commits == 1
+    assert env.db.commits == 1 and "not_covered" not in body
+    # #6726: what an accepted survivor does not cover is named, so the agent knows it is decided on its own.
+    covers.append({"name": "CVE-2026-1002", "devices": ["srv-a"]})
+    body = json.loads(await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[str(duplicate.id)]))
+    assert body["not_covered"]["count"] == 1 and body["not_covered"]["issues"] == covers
 
 
 async def test_a_merge_of_a_case_the_agent_does_not_see_is_refused(env: SimpleNamespace, monkeypatch) -> None:

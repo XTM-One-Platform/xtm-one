@@ -765,10 +765,17 @@ def plan_recompute(
     cases = list(cases)
     issues = list(issues)
     closed_ids = set(closed)
+    by_member = {i.member_id: i for i in issues}
     pinned: dict[str, str] = {}
+    leaves: dict[str, set[str]] = {}
     for case in cases:
         for member_id in case.pinned_issues:
-            pinned[member_id] = case.id
+            issue = by_member.get(member_id)
+            if case.accepted is not None and issue is not None and not case.accepted.covers(issue):
+                # #6726: a merge brought it: a pin is no acceptance.
+                leaves.setdefault(case.id, set()).add(member_id)
+            else:
+                pinned[member_id] = case.id
     grouping = group_issues(i for i in issues if i.member_id not in pinned)
 
     key_owner: dict[str, CaseSnapshot] = {}
@@ -784,7 +791,6 @@ def plan_recompute(
     plans: list[CasePlan] = []
     taken_keys: dict[str, list[str]] = {}
     retarget: dict[str, Remediation] = {}
-    leaves: dict[str, set[str]] = {}
     for key, members in grouping.groups.items():
         # #6726: an acceptance keeps the flaws it covers; the others go on as if its case did not hold the key.
         accepting = [c for c in cases if c.accepted is not None and _of_fix(key, c)]
@@ -835,7 +841,6 @@ def plan_recompute(
             continue
         seen_open[owner.id].update(m.member_id for m in members)
 
-    by_member = {i.member_id: i for i in issues}
     for case in cases:
         plan = CasePlan(case_id=case.id, remediation=retarget.get(case.id), add_keys=taken_keys.get(case.id, []))
         plan.leave = sorted(leaves.get(case.id, set()) - seen_open[case.id])

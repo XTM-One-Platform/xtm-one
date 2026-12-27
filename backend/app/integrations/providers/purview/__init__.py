@@ -36,6 +36,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.integrations.base import BaseIntegration, OAuthDefaults
+from app.integrations.data_context import register_data_context
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import PURVIEW_SCOPE, PurviewClient, TokenAcquirer, get_app_graph_token
@@ -54,6 +55,9 @@ __all__ = [
     "build_tools",
     "get_app_graph_token",
 ]
+
+# The labels and data stores a post-quantum case is priced with.
+register_data_context("purview", f"{__name__}.data_context")
 
 RefreshFn = Callable[[], Awaitable[str | None]]
 

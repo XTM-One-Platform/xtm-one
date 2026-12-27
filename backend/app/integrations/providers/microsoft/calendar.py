@@ -731,11 +731,11 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                         )
                         + "\n"
                     )
-            organizer = e.get("organizer", {}).get("emailAddress", {})
+            organizer = (e.get("organizer") or {}).get("emailAddress") or {}
             attendees = e.get("attendees", [])
             attendee_lines = []
             for a in attendees[:10]:
-                addr = a.get("emailAddress", {}).get("address", "")
+                addr = (a.get("emailAddress") or {}).get("address", "")
                 status = a.get("status", {}).get("response", "none")
                 attendee_lines.append(f"  {addr} ({status})")
             body_content = _strip_html(e.get("body", {}).get("content", ""))
