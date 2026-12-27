@@ -3545,6 +3545,10 @@ async def record_validation(
     )
     evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
     state_before = case.state
+    accepted_fixed = False
+    if case.state == "accepted_risk" and result in rules.PASSING_RESULTS and conclusive is not False:
+        # #6841: a check that would resolve an open case resolves an accepted one, once all it was accepted for is fixed.
+        accepted_fixed = not mitigation_only and await _accepted_risk_fixed(db, case, observed=observed, now=now)
     if result in rules.PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
     elif result in rules.PASSING_RESULTS:
@@ -3552,12 +3556,16 @@ async def record_validation(
             if case.state != "mitigated_watching":
                 db.add(_transition(case, "mitigated_watching", now, evidence=evidence, actor=actor))
                 case.resolution_kind = None
-        elif case.state in (*OPEN_STATES, "mitigated_watching"):
+        elif case.state in (*OPEN_STATES, "mitigated_watching") or accepted_fixed:
             db.add(_transition(case, "resolved", now, evidence=evidence, actor=actor))
             case.resolution_kind = "not_exposed" if result == "not_exposed" else "fixed"
+            if accepted_fixed:
+                from app.services.ctem_accepted_risk_fixed import end_entry
+
+                await end_entry(db, case, actor=actor, at=now, evidence=evidence)
             if events is not None:
                 events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, at))
-        if state_before in OPEN_STATES and case.state in CLOSED_STATES:
+        if (state_before in OPEN_STATES or accepted_fixed) and case.state in CLOSED_STATES:
             # The loop's own close waits on nobody, as a person's close (#3337).
             from app.services.ctem_cases_store import cancel_on_close
 
@@ -3582,6 +3590,20 @@ async def record_validation(
     if events is not None:
         events.frame(case, "validation", now)
     return case
+
+
+async def _accepted_risk_fixed(db: AsyncSession, case: CtemCase, *, observed: datetime | None, now: datetime) -> bool:
+    """Whether a conclusive check, observed at *observed*, leaves nothing open of what *case* was accepted for (#6841)."""
+    from app.services.ctem_accepted_risk_fixed import left_open
+
+    accepted_at = rules.as_utc(case.state_since)
+    if observed is not None and accepted_at is not None and observed < accepted_at:
+        why: str | None = "the check is older than the acceptance"
+    else:
+        why = await left_open(db, case, now=now, checked=True)
+    if why:
+        logger.info("CTEM #6841: a passing check leaves case %s accepted: %s", case.id, why)
+    return why is None
 
 
 #: What a ticket reference's status may say, mapped from the ITSM's own workflow by the writer.
@@ -4881,6 +4903,13 @@ async def close_signal_members(
         )
         await db.flush()
         case = await locked_case(db, case_id)
+        if case is not None and case.state == "accepted_risk":
+            # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
+            from app.services.ctem_accepted_risk_fixed import close_if_fixed
+
+            written = note or "closed at source"
+            await close_if_fixed(db, case, now=now, note=written, provider=provider, ref=external_id, events=events)
+            continue
         if case is None or case.state not in OPEN_STATES:
             continue
         still_open = (
@@ -4916,7 +4945,11 @@ CLOSE_PROPOSED = "close proposed: the source closed every member, the open remed
 CLOSE_HELD_BELOW_FIXED = "close held: the running versions still read {count} asset(s) below the fixed version"
 
 
-async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
+#: What holds the close of an accepted case whose gates or running versions could not be read (#6841).
+CLOSE_HELD_UNREAD = "close held: the open decisions or the running versions could not be read"
+
+
+async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = False) -> str | None:
     """Why a source close must not resolve *case* (#4493), ``None`` when it may.
 
     * an open ``ctem.remediation.decision`` item of the case (``ctem:remediation:<id>``): the
@@ -4924,7 +4957,8 @@ async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
     * a patch or upgrade case whose running versions (``ctem_case_versions.for_case``) still read
       an asset below the fixed version: the code says the fix is not in (:data:`CLOSE_HELD_BELOW_FIXED`).
 
-    A read that fails holds nothing: the close keeps its earlier behaviour.
+    A read that fails holds nothing: the close keeps its earlier behaviour. *strict* (an accepted risk, #6841): it
+    holds the close.
     """
     from app.services import ctem_gate_order
 
@@ -4935,6 +4969,8 @@ async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
             keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
     except Exception:  # the gate read never breaks a close
         logger.info("CTEM source close: open gates of case %s not read", case_id, exc_info=True)
+        if strict:
+            return CLOSE_HELD_UNREAD
         keys = set()
     if f"ctem:remediation:{case_id}" in keys:
         return CLOSE_PROPOSED
@@ -4947,7 +4983,7 @@ async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
             running = await case_versions.for_case(db, case)
     except Exception:  # the inventory never breaks a close
         logger.info("CTEM source close: running versions of case %s not read", case_id, exc_info=True)
-        return None
+        return CLOSE_HELD_UNREAD if strict else None
     below = (running or {}).get("assets_below_fixed") if isinstance(running, dict) else None
     if isinstance(below, int) and below > 0:
         return CLOSE_HELD_BELOW_FIXED.format(count=below)
@@ -5053,6 +5089,12 @@ async def reopen_signal_members(
             )
         )
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):
+            await db.flush()
+            continue
+        from app.services.ctem_accepted_risk_fixed import restore
+
+        if await restore(db, case, now=now, events=events):
+            # #6841: accepted until a date a person gave, and nothing new: the same acceptance goes on.
             await db.flush()
             continue
         db.add(_transition(case, case_status.reopen_target(case), now, reason=reason))
@@ -5338,6 +5380,11 @@ async def close_covered(
     for case_id in touched:
         await db.flush()
         case = await locked_case(db, case_id)
+        if case is not None and case.state == "accepted_risk":
+            from app.services.ctem_accepted_risk_fixed import close_if_fixed
+
+            await close_if_fixed(db, case, now=now, note=reason, events=events)  # #6841
+            continue
         if case is None or case.state not in OPEN_STATES:
             continue
         still_open = (
@@ -6281,6 +6328,12 @@ async def sweep(
         from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
 
         counts["unaffected"] = await close_unaffected_patch_cases(db, events=events, now=now, deadline=step_deadline[0])
+        # #6841: a case accepted as a risk with nothing left open, whenever its members closed, resolves too.
+        from app.services.ctem_accepted_risk_fixed import close_fixed_acceptances
+
+        fixed = await close_fixed_acceptances(db, events=events, now=now, deadline=step_deadline[0])
+        if fixed:
+            logger.info("CTEM: %d case(s) accepted as a risk resolved, nothing left open", fixed)
 
     async def _declared() -> None:
         # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
