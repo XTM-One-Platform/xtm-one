@@ -280,7 +280,8 @@ async def test_an_activity_query_that_does_not_answer_keeps_every_device(
     assert answer.read and answer.devices == NAMES and answer.left_out == []
     assert why in answer.telemetry_error
     text = loop.source_read_text(NO_DATA_KEY, answer)
-    assert "None was left out" in text and why in text
+    # The history row shows the first sentence alone: the reason is in it.
+    assert "none left out" in text.split(". ")[0] and why in text
     facts = loop.control_device_facts({"health_status": "nosensordata"}, answer.details["mac-0"], now=NOW)
     assert facts["sensor_activity"] == "not known" and "days_silent" not in facts
 

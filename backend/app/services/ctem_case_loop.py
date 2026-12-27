@@ -7971,9 +7971,8 @@ def source_read_text(key: str, answer: Any) -> str:
         noun = "device" if count == 1 else "devices"
         text_ = f"{label} reports {count} {noun} failing {control}"
         if answer.telemetry_error:
-            return (
-                f"{text_}. None was left out, the last sensor activity was not read: {answer.telemetry_error}.{tried}"
-            )
+            # In the first sentence: the history row shows that one alone.
+            return f"{text_}, none left out as the last sensor activity was not read: {answer.telemetry_error}.{tried}"
         if not answer.threshold_days:
             return f"{text_}.{tried}"
         # #6852: what the source lists, what was left out and why.
