@@ -255,10 +255,10 @@ def _decision(case: CtemCase, *, by: str | None = PERSON, said: dict[str, Any] |
 async def test_an_answered_accept_gives_the_person_their_words_and_a_review_date() -> None:
     case = _case("analyzing")
     item, decision = _decision(case)
-    person, reason, until, found = await answer.answered_acceptance(
+    reason, until, accepted = await answer.answered_acceptance(
         cast(AsyncSession, _Session(item, decision, [], [])), case, str(item.id), now=NOW
     )
-    assert str(person) == PERSON and reason == WORDS and found is item
+    assert str(accepted.by) == PERSON and reason == WORDS and accepted.item == item.id
     assert until == datetime(2026, 12, 17, 23, 59, 59, tzinfo=UTC) + rules.DEFAULT_MAX_ACCEPTANCE
 
 

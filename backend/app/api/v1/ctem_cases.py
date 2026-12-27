@@ -37,6 +37,7 @@ from app.core.redis import redis_client
 from app.models.ctem_case import CASE_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.models.user import User
+from app.services import ctem_accepted_risks as accepted_risks
 from app.services import ctem_access
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_audit_view as case_audit_view
@@ -114,6 +115,8 @@ class CaseUpdate(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
     evidence: str | None = Field(default=None, max_length=1000)
     accepted_until: datetime | None = None
+    #: The person says the accepted risk has no end date (#6744).
+    no_end_date: bool = False
     note: str | None = Field(default=None, max_length=2000)
     #: How a move to resolved closes the case (#4200): checked by the state rules per case, so an
     #: unknown kind fails that case alone in bulk; none keeps the kind a resolve derives (#2675).
@@ -833,6 +836,7 @@ async def _apply_update(
     user: User,
     vertical: str,
     events: case_loop.PendingEvents | None = None,
+    via: str = "case",
 ) -> None:
     """One case change as the caller (the owner check, then the state rules); raises CaseRuleError."""
     owner, team, set_team = await _owner_choice(db, body)
@@ -858,6 +862,13 @@ async def _apply_update(
         accepted_until=body.accepted_until,
         note=body.note,
         events=events,
+        accepted=accepted_risks.Acceptance(
+            by=user.id,
+            at=datetime.now(UTC),
+            via=via,
+            reason_source="person",
+            no_end_date=body.no_end_date and body.accepted_until is None,
+        ),
     )
 
 
@@ -912,7 +923,7 @@ async def bulk_update_ctem_cases(
             failed.append({"id": str(case_id), "reason": ctem_access.VIEW_ONLY_MESSAGE})
             continue
         try:
-            await _apply_update(db, case, rows, change, user, vertical, pending)
+            await _apply_update(db, case, rows, change, user, vertical, pending, via="bulk")
         except rules.CaseRuleError as exc:
             failed.append({"id": str(case_id), "reason": str(exc)})
             continue

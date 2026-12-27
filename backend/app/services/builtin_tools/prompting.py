@@ -419,6 +419,8 @@ def serialize_messages(messages: list) -> list[dict]:
             msg["name"] = m.name
         if getattr(m, "not_run", None):
             msg["not_run"] = m.not_run
+        if getattr(m, "is_error", False):
+            msg["is_error"] = True
         if getattr(m, "tool_reveal", None):
             msg["tool_reveal"] = m.tool_reveal
         result.append(msg)

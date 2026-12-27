@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.integrations.signal_resync import SignalResync, register_signal_resync
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._client import (
@@ -37,6 +38,9 @@ from ._tools import build_operation_tools, operations
 from .webhooks import EVENT_TYPES, SIGNATURE_HEADER, verify_signature
 
 logger = logging.getLogger(__name__)
+
+# The open issues a CTEM resync replays.
+register_signal_resync("aikido", SignalResync("Aikido open issues", f"{__name__}.signal_resync"))
 
 __all__ = [
     "DEFAULT_REGION",

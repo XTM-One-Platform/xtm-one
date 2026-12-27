@@ -36,6 +36,7 @@ from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools import agent_loop as al
 from app.tools.base import (
+    FAILURE_LEAD,
     CallableToolExecutor,
     CompositeToolExecutor,
     ToolCall,
@@ -70,7 +71,7 @@ def test_trace_failures_are_error_shaped(content):
     [
         ("GraphQL error in 'AddLabel': nope", True),
         ("GraphQL upload error in 'UploadFile': nope", True),
-        ("Partial failure: 2 of 3 object(s) added to container c1, 1 failed.", True),
+        ("Error: partial failure: 2 of 3 object(s) added to container c1, 1 failed.", True),
         # Benign successes must NOT be reclassified as failures — a false
         # positive here mislabels a real result on the trace and feeds the
         # consecutive-error brake.
@@ -144,11 +145,7 @@ def test_benign_rate_limit_mentions_are_not_errors(content):
     [
         "Error: GitHub rate limit exceeded while trying to list repos.",
         "429 Too Many Requests",
-        "Rate limit exceeded. Wait a moment and try again.",
-        # The statement embedded in the first line, data below it.
-        "GitHub API error: 429 Too Many Requests\nRetry-After: 60",
-        # A raised error the MCP client wrapped: the upstream message is the
-        # first paragraph after the wrapper.
+        # A raised error the MCP client wrapped: the wrapper says it failed.
         "Tool 'search' failed with error:\nUpstream rate limit exceeded\n\nHint: wait before retrying.",
     ],
 )
@@ -375,21 +372,13 @@ def test_head_scan_requires_a_top_level_error_member():
     assert is_error_shaped_result(later) is True
 
 
-def test_partial_failure_wording_stays_in_sync_with_the_classifier():
-    """``format_bulk_outcome``'s lead-ins are load-bearing for the classifier.
-
-    A future wording tweak would silently un-flag partial failures, so pin the
-    coupling rather than trusting the two files to be edited together.
-    """
-    from app.tools.base import _ERROR_PREFIXES
-
+def test_a_bulk_outcome_with_a_failure_opens_as_a_failure() -> None:
+    """One failed item makes the whole outcome a failure, in the one form a
+    tool of the platform writes it in."""
     partial = format_bulk_outcome("Added", "add", "to c1", ["a"], ["b: nope"])
     total = format_bulk_outcome("Added", "add", "to c1", [], ["b: nope"])
     for produced in (partial, total):
-        assert produced.lower().startswith(_ERROR_PREFIXES), (
-            f"{produced!r} no longer starts with a recognised error prefix — "
-            "update _ERROR_PREFIXES or format_bulk_outcome together"
-        )
+        assert produced.lower().startswith(FAILURE_LEAD)
 
 
 def test_oversized_bodies_fall_back_to_a_head_scan():
@@ -828,7 +817,7 @@ def test_partial_failure_is_reported_as_an_error():
         ["a", "b"],
         ["c: GraphQL error in 'AddToContainer': You are not allowed to do this."],
     )
-    assert out.startswith("Partial failure: 2 of 3 object(s) added to container c1")
+    assert out.startswith("Error: partial failure: 2 of 3 object(s) added to container c1")
     assert is_error_shaped_result(out) is True
     # The ids that DID succeed stay fully visible — the point is honesty
     # about the failure, not hiding the successes.
@@ -838,7 +827,7 @@ def test_partial_failure_is_reported_as_an_error():
 
 def test_total_failure_is_reported_as_an_error():
     out = format_bulk_outcome("Removed", "remove", "from container c1", [], ["a: nope"])
-    assert out.startswith("Failed to remove 1 object(s) from container c1.")
+    assert out.startswith("Error: failed to remove 1 object(s) from container c1.")
     assert is_error_shaped_result(out) is True
 
 

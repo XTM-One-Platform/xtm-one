@@ -37,6 +37,7 @@ from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import exposure_findings as ef
+from app.services.ctem_accepted_risk_fill import fill_cases
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_case_host_join_6596_postgres import CVE, NOW, _alone, _case
 
@@ -334,6 +335,8 @@ async def _accept(world: World, device: str, host: str) -> None:
     signal = await world.signal(device, host)
     signal.evidence = {**signal.evidence, "event": "defender_device_vulnerability"}
     signal.case_id, signal.state = case.id, "case_opened"
+    await world.session.flush()
+    await fill_cases(world.session)
     await world.session.commit()
 
 

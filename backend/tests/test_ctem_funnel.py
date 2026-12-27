@@ -162,7 +162,6 @@ _STACK = [
     {"product": "openssl", "label": "OpenSSL", "cpe": "", "vendor": "openssl"},
     {"product": "nginx", "label": "nginx", "cpe": "", "vendor": "f5"},
 ]
-_TODAY = __import__("datetime").date(2026, 11, 24)
 
 
 def _profile(**policy):
@@ -182,7 +181,7 @@ def _profile(**policy):
 def test_scope_without_links_or_policy_is_not_configured():
     from app.services.ctem_funnel import funnel_scope
 
-    scope = funnel_scope(profile=_profile(), index=_index(), stack=_STACK, today=_TODAY)
+    scope = funnel_scope(profile=_profile(), index=_index(), stack=_STACK)
     assert scope == {"business": {"configured": False}, "policy": {"configured": False}}
 
 
@@ -193,7 +192,7 @@ def test_business_scope_keeps_the_software_run_by_supporting_assets():
         _reacher("laptop-1", ["Chrome"], ("payments", "asset_group", "Laptops")),
         _reacher("db-1", ["OpenSSL"], ("payments", "asset", "db-1"), ("wiki", "asset", "db-1")),
     )
-    business = funnel_scope(profile=_profile(), index=index, stack=_STACK, today=_TODAY)["business"]
+    business = funnel_scope(profile=_profile(), index=index, stack=_STACK)["business"]
     assert business["configured"] is True
     assert business["labels"] == ["Google Chrome", "OpenSSL"]
     assert business["primary_assets"] == 2 and business["supporting_assets"] == 2
@@ -204,7 +203,7 @@ def test_business_scope_without_software_inventory_says_why():
     from app.services.ctem_funnel import SCOPE_NO_SOFTWARE, funnel_scope
 
     index = _index(_reacher("laptop-1", ["Chrome"], ("payments", "asset", "laptop-1")))
-    business = funnel_scope(profile=_profile(), index=index, stack=[], today=_TODAY)["business"]
+    business = funnel_scope(profile=_profile(), index=index, stack=[])["business"]
     assert business["configured"] is True and business["labels"] is None
     assert business["reason"] == SCOPE_NO_SOFTWARE
 
@@ -214,9 +213,7 @@ def test_scope_emptied_over_a_software_inventory_is_a_live_zero():
 
     # The supporting asset runs nothing of the stack; the floor removes every primary asset.
     index = _index(_reacher("wiki-1", ["Confluence"], ("wiki", "asset", "wiki-1")))
-    scope = funnel_scope(
-        profile=_profile(min_primary_asset_criticality="high"), index=index, stack=_STACK, today=_TODAY
-    )
+    scope = funnel_scope(profile=_profile(min_primary_asset_criticality="high"), index=index, stack=_STACK)
     business, policy = scope["business"], scope["policy"]
     assert business["empty"] is True and "reason" not in business and business["labels"] is None
     assert policy["empty"] is True and "reason" not in policy and policy["labels"] is None
@@ -240,22 +237,17 @@ def test_policy_scope_applies_exclusions_criticality_and_scores():
         cvss_min=7.0,
         min_primary_asset_criticality="high",
         exclusions=[{"kind": "asset_group", "value": "laptops"}],
-        accepted_risks=[
-            {"subject": "CVE-2024-3094", "owner": "CISO", "expires_on": "2027-01-01"},
-            {"subject": "CVE-2020-0001", "owner": "CISO", "expires_on": "2020-01-01"},
-            {"subject": "CVE-2023-1111", "scope": "db-1", "owner": "CISO", "expires_on": "2027-01-01"},
-        ],
     )
-    policy = funnel_scope(profile=profile, index=index, stack=_STACK, today=_TODAY)["policy"]
+    policy = funnel_scope(profile=profile, index=index, stack=_STACK, accepted=["CVE-2024-3094"])["policy"]
     assert policy["configured"] is True and policy["basis"] == "business_impact"
     # Laptops excluded, the Wiki (low) under the floor: only OpenSSL on db-1 stays.
     assert policy["labels"] == ["OpenSSL"]
-    assert policy["rules"] == ["cvss_min", "asset_group_exclusions", "accepted_risks", "min_primary_asset_criticality"]
+    assert policy["rules"] == ["cvss_min", "asset_group_exclusions", "min_primary_asset_criticality", "accepted_risks"]
     cvss, accepted = policy["filter_groups"]
     assert cvss["mode"] == "or" and {"key": ["x_opencti_cisa_kev"], "values": ["true"]} in cvss["filters"]
     # missing_score defaults to hold: the gate holds an unscored vulnerability, so the funnel drops it too.
     assert {"key": ["x_opencti_cvss_base_score"], "values": [], "operator": "nil"} not in cvss["filters"]
-    # Only the unscoped, unexpired CVE is left out by name.
+    # The CVE the accepted-risk ledger covers everywhere is left out by name.
     assert accepted["filters"][0] == {"key": ["name"], "values": ["CVE-2024-3094"], "operator": "not_eq"}
 
 
@@ -265,11 +257,11 @@ def test_policy_scores_keep_unscored_vulnerabilities_only_when_missing_score_is_
     index = _index(_reacher("db-1", ["OpenSSL"], ("payments", "asset", "db-1")))
     nil_cvss = {"key": ["x_opencti_cvss_base_score"], "values": [], "operator": "nil"}
     nil_epss = {"key": ["x_opencti_epss_score"], "values": [], "operator": "nil"}
-    held = funnel_scope(profile=_profile(cvss_min=7.0, epss_min=0.1), index=index, stack=_STACK, today=_TODAY)["policy"]
+    held = funnel_scope(profile=_profile(cvss_min=7.0, epss_min=0.1), index=index, stack=_STACK)["policy"]
     cvss, epss = held["filter_groups"][:2]
     assert nil_cvss not in cvss["filters"] and nil_epss not in epss["filters"]
     passed = funnel_scope(
-        profile=_profile(cvss_min=7.0, epss_min=0.1, missing_score="pass"), index=index, stack=_STACK, today=_TODAY
+        profile=_profile(cvss_min=7.0, epss_min=0.1, missing_score="pass"), index=index, stack=_STACK
     )["policy"]
     cvss, epss = passed["filter_groups"][:2]
     assert nil_cvss in cvss["filters"] and nil_epss in epss["filters"]
@@ -279,7 +271,7 @@ def test_policy_without_primary_assets_narrows_the_exploitable_layer():
     from app.services.ctem_funnel import funnel_scope
 
     profile = _profile(exclusions=[{"kind": "product", "value": "nginx"}])
-    policy = funnel_scope(profile=profile, index=_index(), stack=_STACK, today=_TODAY)["policy"]
+    policy = funnel_scope(profile=profile, index=_index(), stack=_STACK)["policy"]
     assert policy["basis"] == "exploitable" and policy["labels"] == ["Google Chrome", "OpenSSL"]
     assert policy["filter_groups"] == []
 
@@ -344,7 +336,7 @@ async def test_scope_counts_send_one_call_with_the_policy_filters(monkeypatch):
     from app.services.ctem_funnel import funnel_scope
 
     index = _index(_reacher("db-1", ["OpenSSL"], ("payments", "asset", "db-1")))
-    scope = funnel_scope(profile=_profile(cvss_min=7.0), index=index, stack=_STACK, today=_TODAY)
+    scope = funnel_scope(profile=_profile(cvss_min=7.0), index=index, stack=_STACK)
 
     async def fake_read(client, base_url, headers, query, stack, **kw):
         return [{"id": "sw-1", "name": "openssl", "vendor": "openssl", "cpe": ""}], True, None

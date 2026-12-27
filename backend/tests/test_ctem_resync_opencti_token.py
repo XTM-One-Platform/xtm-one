@@ -233,7 +233,7 @@ async def test_a_refused_connection_does_not_mark_a_healthy_one_refused(
     monkeypatch.setattr(resync, "_opencti_connections", _connections)
     monkeypatch.setattr(resync, "_excluded_listener_paths", _off)
     routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note)
-    world = [w for w in resync.WINDOWS if w.entity_type]
+    world = [w for w in resync.ENTITY_WINDOWS]
     assert healthy == [w.entity_type for w in world]
     for window in world:
         assert routes[window.key]["read"] == 1

@@ -537,7 +537,7 @@ def build_sub_agent_tools(
                     agent_id,
                     format_exception_message(resolver_err),
                 )
-                return f"Failed to spawn background task: {format_exception_message(resolver_err)}"
+                return f"Error: failed to spawn background task: {format_exception_message(resolver_err)}"
 
         from app.services.integration_tools import INHERITED_TEMPLATE_PICKS_KEY
         from app.services.sub_agent import (
@@ -568,7 +568,7 @@ def build_sub_agent_tools(
                 format_exception_message(count_err),
                 exc_info=True,
             )
-            return f"Failed to spawn background task: {format_exception_message(count_err)}"
+            return f"Error: failed to spawn background task: {format_exception_message(count_err)}"
         cap_message = (
             f"Cannot spawn task: this run already has {_run_limit} active "
             f"background task(s) (the per-run limit). "
@@ -647,7 +647,7 @@ def build_sub_agent_tools(
                 agent_id,
                 format_exception_message(spawn_err),
             )
-            return f"Failed to spawn background task: {format_exception_message(spawn_err)}"
+            return f"Error: failed to spawn background task: {format_exception_message(spawn_err)}"
         if sub_task is None:
             # Lost the race against a concurrent spawn for the same scope — the
             # atomic gate in create_sub_agent_task declined this one.

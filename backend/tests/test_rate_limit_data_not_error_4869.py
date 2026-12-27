@@ -5,7 +5,8 @@ exceeded" / "too many requests". A one-line JSON answer (``get_ctem_case``'s
 ``_dump``) has its whole document on that line, so a case note quoting an
 upstream rate limit stamped the read as failed; and a ``get_github_issue``
 result whose first line is an issue title quoting the phrase did the same.
-Both were recorded as ``tool_error`` frictions and fed the error brake.
+Both were recorded as ``tool_error`` frictions and fed the error brake. No
+phrase is read any more: a failure opens with ``Error: `` or is flagged.
 """
 
 from __future__ import annotations
@@ -61,17 +62,28 @@ def test_a_quoted_rate_limit_phrase_is_data(content: str) -> None:
 @pytest.mark.parametrize(
     "content",
     [
-        "GitHub API error: 429 Too Many Requests",
+        "Error: GitHub API error: 429 Too Many Requests",
         "Tool 'x' failed with error: rate limit exceeded",
         '{"error": true, "message": "rate limit exceeded"}',
-        '{"message": "API rate limit exceeded for installation 42"}',
-        '{"error": "Too many requests"}',
-        "API rate limit exceeded for installation",
-        "upstream returned rate_limit_exceeded",
+        "429 Too Many Requests",
     ],
 )
-def test_a_stated_rate_limit_is_still_an_error(content: str) -> None:
+def test_a_failed_call_that_states_a_rate_limit_is_an_error(content: str) -> None:
     assert is_error_shaped_result(content) is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"message": "API rate limit exceeded for installation 42"}',
+        "API rate limit exceeded for installation",
+        "upstream returned rate_limit_exceeded",
+        "Limite de requêtes dépassée",
+    ],
+)
+def test_a_rate_limit_sentence_alone_does_not_say_the_call_failed(content: str) -> None:
+    """In any language: the executor or the tool server says it, never the words."""
+    assert is_error_shaped_result(content) is False
 
 
 @pytest.mark.asyncio

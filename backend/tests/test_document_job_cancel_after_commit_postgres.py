@@ -308,7 +308,7 @@ async def test_a_deletion_whose_commit_fails_cancels_nothing(cancelled, deletion
         await _settled()
         remaining = await _document_ids(scratch.sessions)
 
-    assert answer is not None and ("raised" in answer or "Failed to delete" in answer), answer
+    assert answer is not None and ("raised" in answer or "failed to delete" in answer), answer
     assert cancelled == []
     assert world.deleted | world.kept <= remaining
 

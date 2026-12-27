@@ -1486,8 +1486,8 @@ order:
    sentence: `{code, at, count, scopes, empty_scopes}`; the signal sources panel
    words each code through `t_i18n` (`quiet-reason.ts`) and renders `at` with
    the locale date format. The routes follow, each route with its own read window and its own cap
-   (`MAX_PER_ROUTE`), so no type starves another. The sources (world, PIR, path 11, Aikido,
-   GitHub, OpenAEV findings) are read at the same time and each route's entities are gated
+   (`MAX_PER_ROUTE`), so no type starves another. The sources (world, PIR, path 11, the
+   declared ones below, OpenAEV findings) are read at the same time and each route's entities are gated
    concurrently (#3139), every route of the resync sharing one bound,
    `CTEM_SIGNAL_RESYNC_CONCURRENCY` (default 12, clamped to 1..20; each gate holds one web
    pool connection); two deliveries of one subject (its type route and its PIR route) never
@@ -1500,7 +1500,7 @@ order:
    (#3139 reopen). A signal's own CVE software read stays in its session, and so does a failed
    shared read (a link index not loaded, an OpenCRQ read not connected): one transient error never
    decides every entity of the resync (#3139 review). The routes and their default
-   windows live in `WINDOWS`; the dialog sends the chosen ones as
+   windows come from `all_windows`; the dialog sends the chosen ones as
    `resync_windows`, validated by `validate_windows` (1 to 365 days; an
    inside-state route also takes null, no age limit; a pass takes none). The
    dialog sends `resync_sources` `{route: {enabled, window, unit}}` instead,
@@ -1518,12 +1518,20 @@ order:
      floor is computed as live;
    - path 11: the reports naming a tracked organization's OpenCTI identity,
      through `note_tracked_organizations`;
-   - inside state (paths 3, 10): the open Aikido issues and the open Dependabot
+   - inside state (paths 3, 10): the sources that declare a route (#6760).
+     `ctem_signal_resync` names none: a provider declares its line in the
+     dialog, its default window and the module that reads it with
+     `register_signal_resync` (`integrations/signal_resync.py`) in its package,
+     or, when nothing lists its signals (GitLab: its asset sync records them),
+     the reason; the module (`providers/<key>/signal_resync.py`) holds
+     `resync_signals` and `check_signals` (the preflight).
+     `tests/test_ctem_signal_resync_declared_6760.py` proves it on an invented
+     source. Shipped: the open Aikido issues and the open Dependabot
      alerts of each GitHub organization, read with the integrations visible to
      the administrator who started the purge and the credential agents use for
      them (`resolve_token_holder`: their own account on a `per_user`
      integration). A replay never reads wider than live intake (#3193,
-     `github_targets`): the GitHub targets are the integration's managed
+     `read_targets`): the GitHub targets are the integration's managed
      webhooks (`extra_config.managed_webhooks`: an organization webhook reads
      `GET /orgs/{org}/dependabot/alerts`, a repository webhook
      `GET /repos/{owner}/{repo}/dependabot/alerts`), else the holder's recorded
@@ -1697,13 +1705,13 @@ resync alone runs again, never the delete: `GET /purge` (and the
 `get_ctem_signal_purge` tool) answers `resume` `{resumable, routes, why_not,
 confirm_word}` (`ctem_signal_purge.resumable`): resumable is a `failed` job
 that asked for a resync, whose `purge` step is `done`, whose `resync` step is
-`failed` or `skipped`, with routes left; the routes are every `ROUTE_KEYS` entry
+`failed` or `skipped`, with routes left; the routes are every `route_keys` entry
 not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
 (unticked). A route that ended with an error and recorded nothing is not
 finished (#3157): it is resumed, also from a job whose resync ended `done`, so a
 source fixed after the job (a credential re-authorized) is replayed without a new
 purge. Before the delete step a job with a resync writes `preflight`
-`{at, routes: {github | aikido | openaev_findings: ok | the error}}`
+`{at, routes: {<a declared source> | openaev_findings: ok | the error}}`
 (`ctem_signal_resync.preflight`, 30 s per route at most): the credential-bound
 routes checked as they will read; it never refuses nor stops the purge. `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
 (administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the

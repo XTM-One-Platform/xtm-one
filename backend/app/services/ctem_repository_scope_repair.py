@@ -153,10 +153,10 @@ NO_CREDENTIAL = "no GitHub integration with a credential of this administrator"
 
 async def github_token(sessions: Any, actor_id: Any) -> str | None:
     """The administrator's token on the first GitHub integration they reach (the purge resync's rule, #3157)."""
-    from app.services.ctem_signal_resync import _credential, _integrations
+    from app.services.ctem_signal_resync import starter_credential, visible_integrations
 
-    for integration in await _integrations(sessions, "github", actor_id):
-        _holder, token = await _credential(sessions, integration, "github", actor_id)
+    for integration in await visible_integrations(sessions, "github", actor_id):
+        _holder, token = await starter_credential(sessions, integration, "github", actor_id)
         if token:
             return token
     return None

@@ -4372,7 +4372,7 @@ def build_video_studio_tools(
                 await session.commit()
         except Exception as exc:
             logger.error("share_video failed: %s", format_exception_message(exc), exc_info=True)
-            return _result("Failed to change who can open the video. Nothing was changed.", error=True)
+            return _result("Error: failed to change who can open the video. Nothing was changed.", error=True)
         return _result(
             f"{format_sharing_result(title, plan, index)}\n{audience}\nThis applies now. Those with access find it "
             f"under Videos, or at /videos/{vid}. To show it in the chat: {VIDEO_MARKER.format(id=vid)}"
@@ -4444,7 +4444,7 @@ def build_video_studio_tools(
                 await session.commit()
         except Exception as exc:
             logger.error("set_video_public_link failed: %s", format_exception_message(exc), exc_info=True)
-            return _result("Failed to change the public link of the video. Nothing was changed.", error=True)
+            return _result("Error: failed to change the public link of the video. Nothing was changed.", error=True)
         return _result(
             public_links.format_public_link_result(
                 title, outcome, token, rendered=rendered, allow_download=allow, download_changed=download_changed
@@ -4504,7 +4504,7 @@ def build_video_studio_tools(
                 await session.commit()
         except Exception as exc:
             logger.error("delete_video_renders failed: %s", format_exception_message(exc), exc_info=True)
-            return _result("Failed to delete the renders of the video. Nothing was deleted.", error=True)
+            return _result("Error: failed to delete the renders of the video. Nothing was deleted.", error=True)
         await render_retention.purge(outcome.deletion)
         refused_only = (
             not ask.dry_run
@@ -4552,7 +4552,7 @@ def build_video_studio_tools(
                 await session.commit()
         except Exception as exc:
             logger.error("delete_video_recordings failed: %s", format_exception_message(exc), exc_info=True)
-            return _result("Failed to delete the recordings. Nothing was deleted.", error=True)
+            return _result("Error: failed to delete the recordings. Nothing was deleted.", error=True)
         if outcome.storage_keys:
             await purge_storage_objects(outcome.storage_keys)
         refused_only = not ask.dry_run and not outcome.deleted and bool(outcome.refused or outcome.unknown)
@@ -4595,7 +4595,7 @@ def build_video_studio_tools(
                 await session.commit()
         except Exception as exc:
             logger.error("delete_video failed: %s", format_exception_message(exc), exc_info=True)
-            return _result("Failed to delete the video. Nothing was deleted; please try again.", error=True)
+            return _result("Error: failed to delete the video. Nothing was deleted; please try again.", error=True)
         await deleted.finish()
         audience = f" It no longer opens for {', '.join(who)}." if who else ""
         return _result(

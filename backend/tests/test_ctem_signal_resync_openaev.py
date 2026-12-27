@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 
@@ -193,8 +195,13 @@ async def test_a_failed_findings_route_leaves_the_other_routes_going(monkeypatch
     async def _by_path(sessions: Any) -> dict[str, Any]:
         return {}
 
-    for name in ("resync_pir", "resync_third_party", "resync_aikido", "resync_github"):
+    for name in (
+        "resync_pir",
+        "resync_third_party",
+    ):
         monkeypatch.setattr(resync, name, _ok)
+    for source in (aikido_resync, github_resync):
+        monkeypatch.setattr(source, "resync_signals", _ok)
     monkeypatch.setattr(resync, "resync_world", _world)
     monkeypatch.setattr(resync, "resync_openaev_findings", _boom)
     monkeypatch.setattr(resync, "resync_passes", _passes)
@@ -215,4 +222,4 @@ def test_the_findings_route_is_an_inside_route_with_no_age_limit_by_default() ->
     described = {r["key"]: r for r in resync.describe_windows()}
     assert described["openaev_findings"]["group"] == "inside" and described["openaev_findings"]["windowed"] is True
     assert resync.default_windows()["openaev_findings"] is None
-    assert described["openaev"]["windowed"] is False and "openaev" in resync.UNLISTED
+    assert described["openaev"]["windowed"] is False and "openaev" in resync.unlisted()

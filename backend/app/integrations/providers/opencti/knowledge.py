@@ -3588,7 +3588,7 @@ def register_knowledge(
                     near = list(dict.fromkeys(str(e.get("value")) for e in near_edges if e.get("value")))[:5]
                     hint = f" Existing labels that look close: {', '.join(near)}." if near else ""
                     return (
-                        f"Failed to add label '{label_name}': no such label exists "
+                        f"Error: failed to add label '{label_name}': no such label exists "
                         "in OpenCTI and this account cannot create labels "
                         "(creating one needs the SETTINGS_SETLABELS capability; "
                         f"attaching an existing one does not).{hint} Nothing was "
@@ -3597,7 +3597,7 @@ def register_knowledge(
                 created = create_data.get("labelAdd") or {}
                 label_id = created.get("id")
                 if not label_id:
-                    return f"Failed to create label '{label_name}'."
+                    return f"Error: failed to create label '{label_name}'."
                 used_value = created.get("value") or label_name
             # Step 3: Add the label to the element using the label ID
             _, err = await _graphql(
