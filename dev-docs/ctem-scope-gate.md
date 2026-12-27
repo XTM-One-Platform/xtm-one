@@ -132,7 +132,8 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
 - Device identifiers (#6306): an evidence value equal to an inventory row's
   `device_id` (the Entra device id Intune and Defender share) or `serial` names
   that row, as the inventory matcher answers (#5614). A device-scoped finding
-  (`event` in `DEVICE_SCOPED_EVENTS`: Defender's `defender_device_vulnerability`,
+  (its provider declares the `event` in `one_device_events`, #6760: Defender's
+  `defender_device_vulnerability`,
   whose `assets` are one device's name, machine id and identity keys) that
   matched an inventory asset records no `unmatched_assets`: its other
   identifiers are that device's. An opaque identifier (a UUID, a 32 or 40 hex
@@ -142,7 +143,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   unreconciled records of one device hold it) folds as the alias of the one
   candidate the same issue already names (`ctem_case_assets.settle_ambiguous`);
   with none, or several, it stays unresolved, never guessed.
-- Aikido findings (#6672, `ctem_aikido_subject`): the repository name and id and
+- Findings that carry their source's own ids (#6672, `ctem_finding_subject`): the
+  provider declares the module that reads them (`finding_subject`, #6760). Aikido's
+  (`providers/aikido/finding_subject.py`): the repository name and id and
   the image name and id of one finding are one subject. An Aikido id (of the
   issue, the repository or the image) matches inventory rows of source `aikido`
   only, never a row of another source whose `external_id` is the same number.

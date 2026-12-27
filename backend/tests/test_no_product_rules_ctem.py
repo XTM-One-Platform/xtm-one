@@ -40,7 +40,6 @@ OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
 SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_aikido_bare_name_repair.py": "repairs the signals Aikido sent",
     "services/ctem_aikido_repo_names.py": "reads Aikido's repository names",
-    "services/ctem_aikido_subject.py": "reads the subject of an Aikido issue",
     "services/ctem_attack_surface.py": "one reader per attack surface source",
     "services/ctem_background_passes.py": "the registry of the source passes",
     "services/ctem_code_findings.py": "one reader per code host",
@@ -60,12 +59,14 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_snyk_issues.py": "reads Snyk's issues",
     "services/ctem_supplier_ratings.py": "reads SecurityScorecard's ratings",
     "services/ctem_surface_crypto.py": "maps Shodan and Censys certificates",
+    "services/ctem_upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
     "services/ctem_wiz_findings.py": "reads Wiz's findings",
 }
 
 #: ``(module, definition)`` holding a standard vocabulary, a format or a display name. None may decide whether a
 #: device is vulnerable.
 VOCABULARIES: dict[tuple[str, str], str] = {
+    ("services/ctem_cases_view.py", "_RULE_EXTENSIONS"): "file extension of each rule language, as agents write it",
     ("services/ctem_case_versions.py", "_ECOSYSTEM_ALIASES"): "package ecosystem names, mapped to their purl type",
     ("services/ctem_control_source_members.py", "SOURCE_LABEL"): "display name of the source",
     ("services/ctem_dependabot_close_guard.py", "_CARGO_SECTIONS"): "sections of an ecosystem's manifest format",
@@ -88,6 +89,8 @@ OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("services/ctem_case_delete.py", "flow"): "the platform's own flows",
     ("services/ctem_case_loop.py", "someone"): "the pronoun, a vendor in a fixture",
     ("services/ctem_case_stall.py", "someone"): "the pronoun, a vendor in a fixture",
+    ("services/ctem_detection_platform.py", "flow"): "the common word, never a platform by itself",
+    ("services/ctem_detection_platform.py", "xdr"): "a class of tool (EDR, XDR, SIEM), not one product",
     ("services/ctem_metrics_collector.py", "mitre attack"): "the public knowledge base of attack techniques",
     ("services/ctem_pass_runs.py", "slack"): "spare time before a limit",
     ("services/ctem_primary_assets.py", "installer"): "the common noun",
@@ -103,16 +106,10 @@ OTHER_MEANINGS: dict[tuple[str, str], str] = {
 #: (``services/inventory/systems.py``), where every system follows one rule.
 PRODUCT_RULES: dict[str, dict[str, int]] = {}
 
-#: Sources named in a module every source shares, to be declared by the source: occurrences per module and name.
-#: Lower a count with the name you remove, never raise one.
-SOURCE_NAMES: dict[str, dict[str, int]] = {
-    "services/ctem_cases_view.py": {"runzero": 1, "splunk": 1},
-    "services/ctem_data_context_loop.py": {"purview": 1},
-    "services/ctem_detection_platform.py": {"flow": 1, "xdr": 1},
-    "services/ctem_exposure_title.py": {"runzero": 1},
-    "services/ctem_scope_gate.py": {"aikido": 2, "defender": 1, "github": 2},
-    "services/ctem_upgrade_repairs.py": {"aikido": 1},
-}
+#: Sources named in a module every source shares: occurrences per module and name. The last ones left with #6760. It
+#: stays empty: a source declares what it does in its own package (``app/integrations/signal_sources.py``,
+#: ``signal_resync.py``, ``ticketing.py``, ``data_context.py``), and the shared module reads the declaration.
+SOURCE_NAMES: dict[str, dict[str, int]] = {}
 
 
 def _kept(module: str, found: product_rules.Finding) -> bool:

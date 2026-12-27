@@ -4,8 +4,8 @@
 
 Two steps, never one:
 
-1. :func:`suggest` reads the data-security platforms visible to the caller (Microsoft
-   Purview today, any ``DataContextProvider``), maps their labelled data stores to the
+1. :func:`suggest` reads the data-security platforms visible to the caller (each provider
+   declared in ``app.integrations.data_context``), maps their labelled data stores to the
    asset groups of the case's assets and records one ``data_context`` event with the
    suggestion per group and its evidence (``to`` ``suggested``). Nothing leaves XTM One.
 2. :func:`confirm` takes the owner's values per group (the suggestion, or what the
@@ -29,6 +29,7 @@ stays the owner's alone.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import uuid
 from collections.abc import Sequence
@@ -57,22 +58,18 @@ def applies(case: CtemCase) -> bool:
 
 
 async def providers_for(db: AsyncSession, user_id: str) -> list[dc.DataContextProvider]:
-    """The data-context providers the caller may read: each Purview integration visible to them."""
+    """The data-context providers the caller may read: each declared integration visible to them."""
     from app.api.v1.helpers import integration_visible_filter
-    from app.integrations.providers.purview import PurviewClient
-    from app.integrations.providers.purview.data_context import PurviewDataContext
+    from app.integrations.data_context import data_context_openers
     from app.models.integration import Integration
-    from app.services.integration_tools import (
-        _get_extra_config_value,
-        _get_token,
-        _make_azure_delegated_token_fn,
-    )
+    from app.services.integration_tools import _get_token  # its import registers every provider
 
+    openers = data_context_openers()
     rows = (
         (
             await db.execute(
                 select(Integration)
-                .where(Integration.provider == "purview", await integration_visible_filter(db, user_id))
+                .where(Integration.provider.in_(openers), await integration_visible_filter(db, user_id))
                 .order_by(Integration.created_at)
                 .limit(3)
             )
@@ -82,13 +79,10 @@ async def providers_for(db: AsyncSession, user_id: str) -> list[dc.DataContextPr
     )
     out: list[dc.DataContextProvider] = []
     for integration in rows:
-        integration_id = str(integration.id)
-        token = await _get_token(db, integration_id, "purview", user_id=user_id)
-        if not token:
-            continue
-        acquirer = _make_azure_delegated_token_fn(integration_id) if integration.auth_type == "oauth" else None
-        account = await _get_extra_config_value(db, integration_id, "account_name")
-        out.append(PurviewDataContext(PurviewClient(token, token_acquirer=acquirer, account_name=account)))
+        token = await _get_token(db, str(integration.id), integration.provider, user_id=user_id)
+        if token:
+            opener = importlib.import_module(openers[integration.provider])
+            out.append(await opener.open_data_context(db, integration, token))
     return out
 
 

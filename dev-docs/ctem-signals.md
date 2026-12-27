@@ -668,7 +668,8 @@ former fields are unchanged. The table lives in
 provider declares with `register_signal_sources`
 (`integrations/signal_sources.py`, #6760) in its own package: the paths it
 feeds, the line shown, off by default or not, its place in the list, its short
-names, and whether it measures weaknesses. The service names only XTM One's own
+names, whether it measures weaknesses, the events about one device and the module
+that reads what a finding sits on. The service names only XTM One's own
 platforms: a new source is declared, never added there. A test fails when a
 listener row of section 2 has no source row.
 

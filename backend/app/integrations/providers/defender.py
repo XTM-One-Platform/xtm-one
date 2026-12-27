@@ -96,6 +96,8 @@ register_signal_sources(
     SignalSource("new_vulnerability", "sync", "The Defender asset sync reads a vulnerability on one of your devices"),
     aliases=("mde", "mdatp"),
     order=30,
+    # Its evidence names the device by its name, its machine id and its directory id (#6306).
+    one_device_events=("defender_device_vulnerability",),
 )
 
 _PROVIDER = "Microsoft Defender"

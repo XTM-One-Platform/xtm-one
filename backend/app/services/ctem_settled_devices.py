@@ -56,7 +56,7 @@ def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: 
     """The devices a signal is about (pure)."""
     from app.services import ctem_case_loop as loop
     from app.services.ctem_primary_assets import decision_assets, is_opaque_identifier
-    from app.services.ctem_scope_gate import DEVICE_SCOPED_EVENTS
+    from app.services.ctem_signal_sources import ONE_DEVICE_EVENTS
     from app.services.ctem_signals import finding_ref_id
 
     ev = _dict(evidence)
@@ -69,7 +69,7 @@ def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: 
     if not names:
         # Nothing else names the device: the identifier, else the address, is all there is to compare.
         names, ids, addresses = (ids, [], addresses) if ids else (addresses, [], [])
-    one = str(ev.get("event") or "") in DEVICE_SCOPED_EVENTS
+    one = str(ev.get("event") or "") in ONE_DEVICE_EVENTS
     return Devices(tuple(names), tuple(addresses), tuple(ids), one=one)
 
 

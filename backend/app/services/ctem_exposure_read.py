@@ -25,6 +25,8 @@ PROVIDER = "openaev"
 #: The OpenAEV event and the trigger path of a listed asset.
 LISTED_EVENT = "asset_created"
 LISTED_PATH = "surface_drift"
+#: How the event of an asset no other inventory source knows ends, after the source that found it.
+UNKNOWN_ASSET_EVENT = "_unknown_asset"
 #: The trigger path of an OpenAEV finding.
 FINDING_PATH = "new_exposure"
 #: The evidence keys written on a listed asset's signal once a port or a scan result was read.
@@ -89,6 +91,11 @@ def named_ports(evidence: Any) -> list[str]:
         return []
     values = [v for key in (PORTS, "port", "new_port") for v in _list(evidence.get(key))]
     return list(dict.fromkeys(str(v).strip() for v in values if str(v or "").strip()))
+
+
+def is_unknown_asset(evidence: Any) -> bool:
+    """Whether a signal is an asset only its own source knows: its event is ``<source>_unknown_asset``."""
+    return isinstance(evidence, Mapping) and str(evidence.get("event") or "").endswith(UNKNOWN_ASSET_EVENT)
 
 
 def is_listed_asset(provider: Any, trigger_path: Any, evidence: Any) -> bool:
