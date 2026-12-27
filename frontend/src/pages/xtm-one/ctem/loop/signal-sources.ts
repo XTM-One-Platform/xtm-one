@@ -183,6 +183,11 @@ export function noDeliveryYet(source: CtemSignalPathSource): boolean {
   return !connectedIntegrations(source).some((i) => i.used && i.last_delivery_at);
 }
 
+/** Whether a webhook of an integration used on this source leaves out an event it reads, whatever else it delivers (#6860). */
+export function webhookIncomplete(source: CtemSignalPathSource): boolean {
+  return isWebhookListener(source) && connectedIntegrations(source).some((i) => i.used && !!i.incomplete_webhooks?.length);
+}
+
 export function sourceState(source: CtemSignalPathSource, connected: ReadonlySet<string>): SourceState {
   // A source XTM One provisions in error on one of its integrations reads Error, as its platform line does (#2442 UX r1 B1).
   if ((source.error_count ?? 0) > 0) return "error";
@@ -460,6 +465,24 @@ export function withIntegrationUse(current: SignalSourcesSettings | undefined, k
     current?.pirs,
     withPathKey(current?.excluded_integrations, key, integrationId, !use),
   );
+}
+
+/**
+ * The `signal_sources` of the profile with one source taken off (`excluded` true) or put back on one
+ * path (#1445): the other paths and sources are kept, an empty path list is dropped, keys sorted
+ * like the backend stores them. A source off by default (`default_on` false, #2436) is switched
+ * through `included` instead; `included` and `pirs` always travel whole.
+ */
+export function withExclusion(
+  current: SignalSourcesSettings | undefined,
+  path: string,
+  key: string,
+  excluded: boolean,
+  defaultOn = true,
+): SignalSourcesSettings {
+  const included = defaultOn ? { ...(current?.included ?? {}) } : withPathKey(current?.included, path, key, !excluded);
+  const excl = defaultOn ? withPathKey(current?.excluded, path, key, excluded) : withPathKey(current?.excluded, path, key, false);
+  return settings(excl, included, current?.pirs, current?.excluded_integrations);
 }
 
 /** The OpenCTI `pir_type` values a path takes by default, as the backend's `PIR_PATH_TYPES` (#2436). */
