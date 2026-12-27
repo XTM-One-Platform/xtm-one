@@ -605,8 +605,8 @@ twenty pasted files, its result) dropped every round.
   `digest`, `call_digest(name, arguments)` over the whole arguments (the stored
   arguments are cut). The note message carries the calls in
   `ChatMessage.in_flight` (never sent, never stored); `run_agent_loop` reads
-  them with `in_flight_writes()` (calls the shared `classify_tool_name` reads
-  as reads are left out: a read may run again) and answers the first identical
+  them with `in_flight_writes()` (calls of a tool that only reads, by its
+  declared effects, are left out: a read may run again) and answers the first identical
   repeat of each write without running it (`not_run="in_flight_repeat"`,
   `in_flight_repeat_refusal()`): read the state first, then make the same call
   again and it runs. Observed: a resumed run re-ran an in-flight
