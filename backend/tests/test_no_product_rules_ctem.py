@@ -5,9 +5,11 @@
 A rule written for one product - a table of its releases, a regular expression on
 its name, ``names_macos`` - fixes the incident that revealed it and sends every
 other product down another path. This guard reads every ``ctem_*.py`` and
-``exposure_*.py`` module of ``app/``, and the ``services/ctem/`` package, and refuses the name of a product, an operating
-system, a framework or a vendor in a module table, a regular expression, a
-comparison, a text test, or the name of a function, a class or a constant.
+``exposure_*.py`` module of ``app/``, the ``services/ctem/`` package and the
+``signals.py`` and ``retest.py`` of each provider package, and refuses the name of a
+product, an operating system, a framework or a vendor in a module table, a regular
+expression, a comparison, a text test, or the name of a function, a class or a
+constant. A provider package may name its own source.
 
 What replaces such a rule: the ranges and the fixes the sources state, the release
 lines seen in the data, CPE and purl fields. When they do not decide, the answer is
@@ -117,7 +119,7 @@ def _kept(module: str, found: product_rules.Finding) -> bool:
         return True
     if (module, found.holder) in VOCABULARIES or (module, found.name) in OTHER_MEANINGS:
         return True
-    return kind == "provider" and module in SOURCE_ADAPTERS
+    return kind == "provider" and (module in SOURCE_ADAPTERS or found.name in product_rules.own_names(module))
 
 
 def _left(module: str, rows: list[product_rules.Finding], *, sources: bool) -> list[product_rules.Finding]:
@@ -222,3 +224,11 @@ def test_an_adapter_names_its_source_but_no_product() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'macos'"))
     assert {r.name for r in rows if not _kept("services/ctem_wiz_findings.py", r)} == {"macos"}
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
+
+
+def test_a_provider_package_names_its_own_source_alone() -> None:
+    rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'picus' or x == 'macos'"))
+    module = "integrations/providers/picus/signals.py"
+    assert product_rules.is_guarded(module)
+    assert {r.name for r in rows if not _kept(module, r)} == {"wiz", "macos"}
+    assert {r.name for r in rows if not _kept("services/ctem/sources/reads.py", r)} == {"wiz", "picus", "macos"}

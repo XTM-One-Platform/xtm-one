@@ -31,9 +31,27 @@ _VERSION_WORD = re.compile(r"v?\d[\w]*")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
+#: The CTEM modules of a provider package: they may name their own source, and nothing else.
+_PROVIDER_MODULE = re.compile(r"integrations/providers/(\w+)/(?:signals|retest)\.py")
+
+
 def is_guarded(module: str) -> bool:
     """Whether the guard reads *module*, a path relative to ``app/``."""
-    return module.startswith("services/ctem/") or Path(module).name.startswith(("ctem_", "exposure_"))
+    if module.startswith("services/ctem/") or _PROVIDER_MODULE.fullmatch(module):
+        return True
+    return Path(module).name.startswith(("ctem_", "exposure_"))
+
+
+def own_names(module: str) -> frozenset[str]:
+    """The names of the provider whose package holds *module*: its key and its catalog name; none elsewhere."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    found = _PROVIDER_MODULE.fullmatch(module)
+    if found is None:
+        return frozenset()
+    catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
+    provider = found[1]
+    return frozenset(" ".join(words(text)) for text in (provider, str(catalog[provider]["name"])))
 
 
 def words(text: str) -> tuple[str, ...]:
