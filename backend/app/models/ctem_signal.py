@@ -23,8 +23,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -156,6 +156,10 @@ class CtemSignal(Base):
             text("coalesce(gate_attempted_at, updated_at)"),
             postgresql_where=text(ACCEPTED_HOLD_WHERE),
         ),
+        # #6880: the reason code and CVE filters, and the rows whose keys are not filled yet (migration r6880sigkeys1).
+        Index("ix_ctem_signals_org_reason", "organization_id", "reason_code"),
+        Index("ix_ctem_signals_named_cves", "named_cves", postgresql_using="gin"),
+        Index("ix_ctem_signals_keys_unfilled", "id", postgresql_where=text("named_cves IS NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -182,6 +186,11 @@ class CtemSignal(Base):
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="new")
     #: The reconcile and scope gate decision: its inputs, outcome and reason.
     decision: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: #6880: the decision's reason code and every CVE id the subject, the label or the evidence names, for the SQL
+    #: filters. A trigger derives both (``services/ctem_signal_filter_keys``): never set them, and read them in SQL,
+    #: since a flushed object does not see the values. ``named_cves`` NULL: a row written before the trigger.
+    reason_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    named_cves: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     case_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("ctem_cases.id", ondelete="SET NULL"), nullable=True
     )

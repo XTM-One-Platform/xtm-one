@@ -83,6 +83,7 @@ def migration(monkeypatch):
             "_ensure_model_columns",
             "_ensure_schema_extras",
             "_ensure_exposure_finding_counts",
+            "_ensure_ctem_signal_filter_keys",
             "_ensure_model_indexes",
         ):
             monkeypatch.setattr(migrations, name, record(name))

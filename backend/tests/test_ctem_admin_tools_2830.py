@@ -423,7 +423,8 @@ def test_the_reason_code_is_read_as_text_from_the_decision() -> None:
 
     dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
     compiled = str(signals._reason_code_column().compile(dialect=dialect))
-    assert "->>" in compiled and "decision" in compiled
+    # #6880: the kept column, the decision record for a row whose keys are not filled yet.
+    assert "ELSE ctem_signals.reason_code" in compiled and "->>" in compiled and "decision" in compiled
 
 
 async def test_count_signals_refuses_an_unknown_dimension() -> None:
