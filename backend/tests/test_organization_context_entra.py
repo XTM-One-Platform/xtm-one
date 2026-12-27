@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -173,6 +173,7 @@ async def test_no_token() -> None:
     assert read.error == entra.no_token_message()
 
 
-def test_options_offer_the_identity_kinds() -> None:
-    options = imp._entra_options()
+@pytest.mark.asyncio
+async def test_options_offer_the_identity_kinds() -> None:
+    options = await entra.READER.options(cast(Any, None), "u", entra.ENTRA, "assets")
     assert [o["value"] for o in options.options["entra_type"]] == list(entra.KINDS)

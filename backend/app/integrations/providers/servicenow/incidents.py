@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _MAX_BODY_CHARS,
@@ -301,6 +302,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_servicenow_incidents",
+            effects=Effects.READ,
             description=(
                 "List/search ServiceNow incidents with structured filters (state, "
                 "priority, assignment_group, assigned_to, caller, active, text) or "
@@ -347,6 +349,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_incident",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one incident by number (e.g. INC0010001) or "
                 "sys_id, including a deep link to the record in ServiceNow."
@@ -366,6 +369,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="create_servicenow_incident",
+            effects=Effects.ADDS,
             description=(
                 "Open a new ServiceNow incident. short_description is required; "
                 "reference fields (caller_id, assignment_group, assigned_to) take "
@@ -398,6 +402,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="update_servicenow_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Update fields on an incident by number or sys_id (only the fields "
                 f"you pass change). state is numeric ({_STATES}). Reference fields "
@@ -428,6 +433,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="add_servicenow_incident_work_note",
+            effects=Effects.ADDS,
             description=(
                 "Add a work note (internal, default) or a customer-visible comment "
                 "(public=true) to an incident's activity log."
@@ -450,6 +456,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="resolve_servicenow_incident",
+            effects=Effects.ASKS,
             description=(
                 "Resolve an incident (state -> Resolved) with a required close_notes "
                 "(resolution) and a close_code (default 'Solved (Permanently)')."
@@ -471,6 +478,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="close_servicenow_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Close an incident (state -> Closed) with a required close_notes and "
                 "a close_code. Permanent state transition."

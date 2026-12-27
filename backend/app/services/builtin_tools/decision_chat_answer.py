@@ -28,6 +28,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ def build_decision_chat_answer_tools(
     definitions = [
         ToolDefinition(
             name=CHAT_ANSWER_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Record the answer the person you are talking with just gave to a decision a work item you own "
                 "waits for from them: the item id, their words verbatim as quote, the option key when they chose one."

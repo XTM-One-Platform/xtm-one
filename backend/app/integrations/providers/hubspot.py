@@ -70,6 +70,7 @@ from app.integrations.providers.hubspot_records import (
 )
 from app.integrations.providers.hubspot_scope import api_object_type, apply_object_type_scope
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _BASE_URL = "https://api.hubapi.com"
 
@@ -2377,6 +2378,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Contacts ──
         ToolDefinition(
             name="get_hubspot_contact",
+            effects=Effects.READ,
             personal_records=True,
             description=(
                 "Get a HubSpot contact by ID: name, email, company, lifecycle stage and lead status (labels, raw ID "
@@ -2415,6 +2417,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hubspot_contacts",
+            effects=Effects.READ,
             personal_records=True,
             description=(
                 "Search, filter, and list HubSpot contacts. Each line: name, email, company, job title, lifecycle stage, "
@@ -2478,6 +2481,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hubspot_contact",
+            effects=Effects.ADDS,
             description="Create a new contact in HubSpot CRM.",
             priority=0,
             input_schema={
@@ -2524,6 +2528,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hubspot_contact",
+            effects=Effects.CHANGES,
             description="Update properties of an existing HubSpot contact. Pass a JSON object of properties to update.",
             input_schema={
                 "type": "object",
@@ -2545,6 +2550,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Companies ──
         ToolDefinition(
             name="get_hubspot_company",
+            effects=Effects.READ,
             description=(
                 "Get a HubSpot company by ID: name, domain, industry, location, size, revenue, lifecycle stage "
                 "(labels, raw ID alongside), owner (name, email, teams), last contacted; plus any properties named in "
@@ -2581,6 +2587,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hubspot_companies",
+            effects=Effects.READ,
             description=(
                 "Search, filter, and list HubSpot companies. Each line: name, domain, industry, country, lifecycle "
                 "stage, owner (name), created, plus the properties named in properties. "
@@ -2641,6 +2648,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hubspot_company",
+            effects=Effects.ADDS,
             description="Create a new company in HubSpot CRM.",
             input_schema={
                 "type": "object",
@@ -2683,6 +2691,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hubspot_company",
+            effects=Effects.CHANGES,
             description="Update properties of an existing HubSpot company. Pass a JSON object of properties to update.",
             input_schema={
                 "type": "object",
@@ -2704,6 +2713,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Deals ──
         ToolDefinition(
             name="list_hubspot_deals",
+            effects=Effects.READ,
             description="List deals from HubSpot CRM with pagination support. Returns deal name, amount, stage, pipeline, close date, and owner.",
             input_schema={
                 "type": "object",
@@ -2726,6 +2736,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hubspot_deal",
+            effects=Effects.READ,
             description="Get detailed information about a specific HubSpot deal by ID, optionally including associated records (contacts, companies).",
             priority=0,
             input_schema={
@@ -2754,6 +2765,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hubspot_deals",
+            effects=Effects.READ,
             description=(
                 "Search, filter, and list HubSpot deals. Returns name, amount, stage, pipeline, and close date. "
                 "Supports free-text search, structured property filters, and sorting by any property. "
@@ -2820,6 +2832,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hubspot_deal",
+            effects=Effects.ADDS,
             description="Create a new deal in HubSpot CRM.",
             input_schema={
                 "type": "object",
@@ -2856,6 +2869,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hubspot_deal",
+            effects=Effects.CHANGES,
             description="Update properties of an existing HubSpot deal. Pass a JSON object of properties to update.",
             input_schema={
                 "type": "object",
@@ -2874,6 +2888,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Campaigns ──
         ToolDefinition(
             name="list_hubspot_campaigns",
+            effects=Effects.READ,
             description="List marketing email campaigns from HubSpot with name, subject, type, and status.",
             priority=2,
             input_schema={
@@ -2896,6 +2911,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hubspot_campaign",
+            effects=Effects.READ,
             description="Get detailed information about a specific HubSpot marketing email campaign including statistics.",
             input_schema={
                 "type": "object",
@@ -2913,6 +2929,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Utility ──
         ToolDefinition(
             name="list_hubspot_pipelines",
+            effects=Effects.READ,
             description="List deal or ticket pipelines and their stages. Use this to discover valid stage IDs for creating/updating deals.",
             priority=2,
             input_schema={
@@ -2930,6 +2947,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hubspot_owners",
+            effects=Effects.READ,
             description="List HubSpot owners (team members) who can be assigned to contacts, companies, or deals.",
             priority=2,
             input_schema={
@@ -2947,6 +2965,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_hubspot_owners",
+            effects=Effects.READ,
             description=(
                 "Search HubSpot owners (team members) by name or email. "
                 "Matches a case-insensitive substring against first/last name "
@@ -2976,6 +2995,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hubspot_owner",
+            effects=Effects.READ,
             description=(
                 "Get a single HubSpot owner (team member) by ID — name, email, "
                 "user ID, teams, and timestamps. Use after list_hubspot_owners "
@@ -3001,6 +3021,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Associations ──
         ToolDefinition(
             name="get_hubspot_associations",
+            effects=Effects.READ,
             description=(
                 "Get records associated with a given HubSpot record. "
                 "Example: get all contacts associated with a deal, or all deals associated with a company. "
@@ -3028,6 +3049,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hubspot_association",
+            effects=Effects.ADDS,
             description=(
                 "Associate two HubSpot records (e.g. a contact to a company, a deal to a contact). Without label or "
                 "association_type_id: the default association type. With a label name (e.g. 'Primary' from deals to "
@@ -3054,6 +3076,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_hubspot_association",
+            effects=Effects.DELETES,
             description=(
                 "Remove one association type (a label, e.g. 'Primary' from a deal to a company) between two HubSpot "
                 "records, the records staying associated by their other types; without label or "
@@ -3076,6 +3099,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Delete ──
         ToolDefinition(
             name="delete_hubspot_record",
+            effects=Effects.DELETES,
             description="Archive (soft-delete) a HubSpot CRM record. Works for contacts, companies, deals, tickets, and other object types.",
             input_schema={
                 "type": "object",
@@ -3097,6 +3121,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Tickets ──
         ToolDefinition(
             name="search_hubspot_tickets",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Search and filter HubSpot support tickets. Supports free-text search, structured property filters "
@@ -3154,6 +3179,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_hubspot_ticket",
+            effects=Effects.READ,
             description="Get detailed information about a specific HubSpot support ticket by ID, optionally including associated records.",
             priority=0,
             input_schema={
@@ -3182,6 +3208,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_hubspot_ticket",
+            effects=Effects.ADDS,
             description=(
                 "Create a new support ticket in HubSpot. Set the pipeline and stage "
                 "with hs_pipeline / hs_pipeline_stage (use list_hubspot_pipelines with "
@@ -3228,6 +3255,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_hubspot_ticket",
+            effects=Effects.CHANGES,
             description=(
                 "Update properties of an existing HubSpot support ticket. Pass a JSON "
                 "object of properties to update. Use this to change the ticket stage "
@@ -3253,6 +3281,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Files and record attachments ──
         ToolDefinition(
             name="search_hubspot_files",
+            effects=Effects.READ,
             description=(
                 "Search the HubSpot file manager by name, extension or type, newest first. "
                 "Each file comes with its id, size, access and URL. Files attached to CRM "
@@ -3278,6 +3307,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_hubspot_attachments",
+            effects=Effects.READ,
             description=(
                 "List the files attached to a CRM record (contact, company, deal, ticket...) "
                 "through its notes, emails, calls, meetings and tasks: each file's id, name, "
@@ -3299,6 +3329,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_hubspot_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a HubSpot file (a file-manager file or a record attachment) into the "
@@ -3342,6 +3373,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_hubspot_file",
+            effects=Effects.ADDS,
             description=(
                 "Upload a file of this conversation to the HubSpot file manager byte-for-byte: "
                 "any file attached by the user, generated, or downloaded by another tool, by "
@@ -3374,6 +3406,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="upload_hubspot_attachment",
+            effects=Effects.ADDS,
             description=(
                 "Attach a file of this conversation to a CRM record byte-for-byte, as HubSpot "
                 "does from its UI: the file is uploaded privately and a note carrying it is added "

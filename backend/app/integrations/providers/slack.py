@@ -32,6 +32,7 @@ from app.services.agent_posts import record_slack_file_shares, record_slack_post
 from app.services.content_safety import single_line
 from app.services.slack_conversations import claim_reply as claim_slack_reply
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "Slack"
 _BASE_URL = "https://slack.com/api"
@@ -1130,6 +1131,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Search
         ToolDefinition(
             name="search_slack_messages",
+            effects=Effects.READ,
             description="Search messages across the entire Slack workspace. Searches all public channels, private channels, and DMs the user has access to.",
             input_schema={
                 "type": "object",
@@ -1157,6 +1159,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="search_slack_files",
+            effects=Effects.READ,
             description="Search files shared across the Slack workspace.",
             input_schema={
                 "type": "object",
@@ -1175,6 +1178,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Read
         ToolDefinition(
             name="list_slack_channels",
+            effects=Effects.READ,
             description="List Slack channels the user has access to. Returns channel name, ID, member count, and purpose.",
             input_schema={
                 "type": "object",
@@ -1186,6 +1190,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="read_slack_messages",
+            effects=Effects.READ,
             description="Read recent messages from a Slack channel or DM. Returns timestamp, user, and text.",
             input_schema={
                 "type": "object",
@@ -1203,6 +1208,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="read_slack_thread",
+            effects=Effects.READ,
             description="Read all replies in a Slack message thread.",
             input_schema={
                 "type": "object",
@@ -1221,6 +1227,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="list_slack_dms",
+            effects=Effects.READ,
             description="List direct message conversations (1:1 and group DMs).",
             input_schema={
                 "type": "object",
@@ -1232,6 +1239,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="get_slack_user",
+            effects=Effects.READ,
             description="Get information about a Slack user (name, email, title, status).",
             input_schema={
                 "type": "object",
@@ -1248,6 +1256,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="list_slack_users",
+            effects=Effects.READ,
             description="List users in the Slack workspace with name, email, title, and status.",
             input_schema={
                 "type": "object",
@@ -1265,6 +1274,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="search_slack_users",
+            effects=Effects.READ,
             description="Search users in the Slack workspace by name or email.",
             input_schema={
                 "type": "object",
@@ -1287,6 +1297,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Files
         ToolDefinition(
             name="list_slack_files",
+            effects=Effects.READ,
             description="List files shared in a channel, DM, or across the workspace.",
             input_schema={
                 "type": "object",
@@ -1310,6 +1321,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="get_slack_file_info",
+            effects=Effects.READ,
             description="Get detailed information about a Slack file (name, type, size, links, preview, shared channels).",
             input_schema={
                 "type": "object",
@@ -1321,6 +1333,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="download_slack_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a Slack file by ID into the conversation: a download card, "
@@ -1342,6 +1355,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="upload_slack_file",
+            effects=Effects.ADDS,
             description=(
                 "Upload a file to one or more Slack channels: either text content, or "
                 "file_id - any file attached, generated or downloaded in this "
@@ -1391,6 +1405,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # DMs
         ToolDefinition(
             name="open_slack_dm",
+            effects=Effects.CHANGES,
             description="Open or resume a direct message conversation with a Slack user. Returns the DM channel ID which can be used to send messages.",
             input_schema={
                 "type": "object",
@@ -1408,6 +1423,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Write
         ToolDefinition(
             name="send_slack_message",
+            effects=Effects.ADDS,
             description="Send a message to a Slack channel or DM.",
             input_schema={
                 "type": "object",
@@ -1427,6 +1443,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="reply_slack_thread",
+            effects=Effects.CHANGES,
             description="Reply to a specific message thread in Slack. The reply appears in the thread, not as a new channel message.",
             input_schema={
                 "type": "object",
@@ -1448,6 +1465,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Reactions
         ToolDefinition(
             name="add_slack_reaction",
+            effects=Effects.DRAFTS,
             description="Add an emoji reaction to a Slack message.",
             input_schema={
                 "type": "object",
@@ -1466,6 +1484,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="get_slack_reactions",
+            effects=Effects.READ,
             description="Get emoji reactions on a Slack message. Returns each reaction emoji, count, and which users reacted.",
             input_schema={
                 "type": "object",
@@ -1481,6 +1500,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # User profile
         ToolDefinition(
             name="set_slack_user_status",
+            effects=Effects.CHANGES,
             description="Set the authenticated user's Slack status (status text, emoji, and optional expiration).",
             input_schema={
                 "type": "object",
@@ -1508,6 +1528,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Channel management
         ToolDefinition(
             name="set_slack_channel_topic",
+            effects=Effects.CHANGES,
             description="Set the topic of a Slack channel.",
             input_schema={
                 "type": "object",
@@ -1525,6 +1546,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="set_slack_channel_purpose",
+            effects=Effects.CHANGES,
             description="Set the purpose/description of a Slack channel.",
             input_schema={
                 "type": "object",
@@ -1542,6 +1564,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="create_slack_channel",
+            effects=Effects.ADDS,
             description="Create a new public or private Slack channel.",
             input_schema={
                 "type": "object",
@@ -1563,6 +1586,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="archive_slack_channel",
+            effects=Effects.CHANGES,
             description="Archive a Slack channel. Archived channels are hidden but can be unarchived by an admin.",
             input_schema={
                 "type": "object",
@@ -1579,6 +1603,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="rename_slack_channel",
+            effects=Effects.CHANGES,
             description="Rename a Slack channel.",
             input_schema={
                 "type": "object",
@@ -1599,6 +1624,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="invite_to_slack_channel",
+            effects=Effects.ADDS,
             description="Invite one or more users to a Slack channel (public or private).",
             input_schema={
                 "type": "object",
@@ -1616,6 +1642,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="kick_from_slack_channel",
+            effects=Effects.IRREVERSIBLE,
             description="Remove a user from a Slack channel.",
             input_schema={
                 "type": "object",
@@ -1633,6 +1660,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="delete_slack_file",
+            effects=Effects.DELETES,
             description="Delete a file from Slack.",
             input_schema={
                 "type": "object",
@@ -1647,6 +1675,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         # Bookmarks
         ToolDefinition(
             name="list_slack_bookmarks",
+            effects=Effects.READ,
             description="List bookmarks saved in a Slack channel.",
             input_schema={
                 "type": "object",
@@ -1658,6 +1687,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         ),
         ToolDefinition(
             name="add_slack_bookmark",
+            effects=Effects.ADDS,
             description="Add a link bookmark to a Slack channel.",
             input_schema={
                 "type": "object",

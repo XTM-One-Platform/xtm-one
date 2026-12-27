@@ -61,6 +61,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -949,6 +950,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_xdr_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Cortex XDR connection and report the number of "
                 "accessible incidents. Use first if other XDR tools fail."
@@ -960,6 +962,7 @@ def build_tools(
         # ── 1. Incidents ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_xdr_incidents",
+            effects=Effects.READ,
             description=(
                 "List Cortex XDR incidents (gathering incidents). Filter by status "
                 "(new, under_investigation, resolved_threat_handled, "
@@ -991,6 +994,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_incident",
+            effects=Effects.READ,
             description=(
                 "Get full Cortex XDR incident detail by id: alerts (with MITRE), "
                 "and network + file artifacts for IOC extraction."
@@ -1008,6 +1012,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_xdr_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Cortex XDR incident: status, manual severity, assignee "
                 "(assigned_user_mail), or resolve comment. Only provided fields change."
@@ -1035,6 +1040,7 @@ def build_tools(
         # ── 2. Alerts ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_xdr_alerts",
+            effects=Effects.READ,
             description="List Cortex XDR alerts with MITRE technique mapping. Filter by severity and recency (since_hours).",
             input_schema={
                 "type": "object",
@@ -1054,6 +1060,7 @@ def build_tools(
         # ── 3. Endpoints ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_xdr_endpoints",
+            effects=Effects.READ,
             description=(
                 "List Cortex XDR endpoints (agents). Filter by hostname, platform "
                 "(windows/linux/macos/android), endpoint_status "
@@ -1079,6 +1086,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_endpoint",
+            effects=Effects.READ,
             description="Get full details of a single Cortex XDR endpoint by endpoint id.",
             input_schema={
                 "type": "object",
@@ -1091,6 +1099,7 @@ def build_tools(
         # ── Response actions ───────────────────────────────────────────────
         ToolDefinition(
             name="isolate_xdr_endpoint",
+            effects=Effects.IRREVERSIBLE,
             description="Isolate a Cortex XDR endpoint from the network (containment). Reversible. Optionally link to an incident_id.",
             input_schema={
                 "type": "object",
@@ -1105,6 +1114,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unisolate_xdr_endpoint",
+            effects=Effects.CHANGES,
             description="Release a Cortex XDR endpoint from network isolation.",
             input_schema={
                 "type": "object",
@@ -1119,6 +1129,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="scan_xdr_endpoints",
+            effects=Effects.CHANGES,
             description="Run a malware scan on specific Cortex XDR endpoints (by id) — or ALL endpoints when no ids are given. Use deliberately.",
             input_schema={
                 "type": "object",
@@ -1133,6 +1144,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="quarantine_xdr_file",
+            effects=Effects.IRREVERSIBLE,
             description="Quarantine a malicious file (by SHA256 and path) on a Cortex XDR endpoint.",
             input_schema={
                 "type": "object",
@@ -1149,6 +1161,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="retrieve_xdr_file",
+            effects=Effects.READ,
             description="Retrieve a file from a Cortex XDR endpoint for forensic analysis (specify the platform and absolute file path).",
             input_schema={
                 "type": "object",
@@ -1167,6 +1180,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_file_retrieval_links",
+            effects=Effects.READ,
             description=(
                 "Get the per-endpoint download links of the files a "
                 "retrieve_xdr_file action took, once it completed. Files taken "
@@ -1184,6 +1198,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_action_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description="Get the per-endpoint status of a Cortex XDR response action (isolate, scan, script, etc.) by its action id.",
@@ -1198,6 +1213,7 @@ def build_tools(
         # ── 4. Scripts ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_xdr_scripts",
+            effects=Effects.READ,
             description="List Cortex XDR scripts available to run on endpoints (live response / remediation).",
             input_schema={
                 "type": "object",
@@ -1209,6 +1225,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_xdr_script",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a Cortex XDR script's definition (its YAML in a ZIP, by "
@@ -1229,6 +1246,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_xdr_script",
+            effects=Effects.ADDS,
             description=(
                 "Insert or update a Cortex XDR script from a file of the "
                 "conversation (attached, generated or downloaded - by file_id): "
@@ -1249,6 +1267,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_xdr_script",
+            effects=Effects.ADDS,
             description="Run a Cortex XDR script (by script_uid from list_xdr_scripts) on one or more endpoints. Returns an action id to track.",
             input_schema={
                 "type": "object",
@@ -1268,6 +1287,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_script_results",
+            effects=Effects.READ,
             description=(
                 "Get the results (output) of a Cortex XDR script execution by its "
                 "action id, with the signed download link (10 minutes) of the "
@@ -1286,6 +1306,7 @@ def build_tools(
         # ── 5. XQL (threat hunting) ────────────────────────────────────────
         ToolDefinition(
             name="run_xdr_xql_query",
+            effects=Effects.ADDS,
             description=(
                 "Run an XQL (XDR Query Language) query for threat hunting across "
                 "XDR data and wait for results. Example: 'dataset = xdr_data | "
@@ -1310,6 +1331,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_xql_results",
+            effects=Effects.READ,
             description="Fetch results for a previously started XQL query by its execution id (use when run_xdr_xql_query was still pending).",
             input_schema={
                 "type": "object",
@@ -1322,6 +1344,7 @@ def build_tools(
         # ── 6. Threat Intelligence — hash block / allow ────────────────────
         ToolDefinition(
             name="blocklist_xdr_files",
+            effects=Effects.CHANGES,
             description=(
                 "Add file SHA256 hashes to the Cortex XDR BLOCK list so they are "
                 "blocked from executing across endpoints (CREATING INTELLIGENCE / "
@@ -1345,6 +1368,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="allowlist_xdr_files",
+            effects=Effects.CHANGES,
             description="Add file SHA256 hashes to the Cortex XDR ALLOW list (permit execution / suppress false positives).",
             input_schema={
                 "type": "object",
@@ -1361,6 +1385,7 @@ def build_tools(
         # ── 7. Tags + audit ────────────────────────────────────────────────
         ToolDefinition(
             name="manage_xdr_endpoint_tag",
+            effects=Effects.MARKS,
             description="Assign or remove a tag on Cortex XDR endpoints (for grouping and policy targeting).",
             input_schema={
                 "type": "object",
@@ -1380,6 +1405,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_xdr_audit_logs",
+            effects=Effects.READ,
             description="Get recent Cortex XDR management audit logs (who did what, when).",
             input_schema={
                 "type": "object",

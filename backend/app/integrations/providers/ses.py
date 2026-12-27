@@ -63,6 +63,7 @@ from app.services.email_signatures import (
     text_to_html,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1117,6 +1118,7 @@ def build_tools(
         # ── 0. Sending ────────────────────────────────────────────────────
         ToolDefinition(
             name="send_ses_email",
+            effects=Effects.SENDS,
             description=(
                 "Send an email via Amazon SES with a subject and a text and/or "
                 "HTML body. The From address must be a verified SES identity. "
@@ -1171,6 +1173,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_ses_templated_email",
+            effects=Effects.SENDS,
             description=(
                 "Send an email rendered from a stored SES template, replacing "
                 "{{placeholders}} with template_data. The From address must be a "
@@ -1200,6 +1203,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_ses_bulk_email",
+            effects=Effects.SENDS,
             description=(
                 "Send a templated email to many recipients in one call. Provide "
                 "a template_name, optional default_template_data, and a "
@@ -1244,6 +1248,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_email_signature",
+            effects=Effects.READ,
             description=(
                 "Retrieve the email signature send_ses_email adds for a From address, and where it "
                 "comes from (the integration's signature integration). When there is none, it says "
@@ -1265,6 +1270,7 @@ def build_tools(
         # ── 1. Account ────────────────────────────────────────────────────
         ToolDefinition(
             name="get_ses_account",
+            effects=Effects.READ,
             description=(
                 "Get the Amazon SES account status: whether sending is enabled, "
                 "production vs sandbox access, the 24-hour sending quota, max "
@@ -1277,6 +1283,7 @@ def build_tools(
         # ── 2. Identities ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_ses_identities",
+            effects=Effects.READ,
             description=(
                 "List email-address and domain identities with their "
                 "verification status and whether sending is enabled."
@@ -1294,6 +1301,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_identity",
+            effects=Effects.READ,
             description=(
                 "Get an identity's verification status, DKIM signing status and "
                 "CNAME tokens, and MAIL FROM configuration."
@@ -1313,6 +1321,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_ses_identity",
+            effects=Effects.ADDS,
             description=(
                 "Verify a new sender identity. For an email address SES sends a "
                 "verification link; for a domain SES returns DKIM CNAME records "
@@ -1333,6 +1342,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_ses_identity",
+            effects=Effects.DELETES,
             description="Delete a verified email-address or domain identity.",
             input_schema={
                 "type": "object",
@@ -1345,6 +1355,7 @@ def build_tools(
         # ── 3. Templates ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_ses_templates",
+            effects=Effects.READ,
             description="List the email templates defined in the account.",
             input_schema={
                 "type": "object",
@@ -1359,6 +1370,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_template",
+            effects=Effects.READ,
             description="Get the subject, text, and HTML content of an email template.",
             input_schema={
                 "type": "object",
@@ -1370,6 +1382,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_ses_template",
+            effects=Effects.ADDS,
             description=(
                 "Create an email template. Use {{placeholder}} syntax in the "
                 "subject and bodies for later personalization."
@@ -1389,6 +1402,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_ses_template",
+            effects=Effects.CHANGES,
             description="Update an existing email template's subject and body.",
             input_schema={
                 "type": "object",
@@ -1405,6 +1419,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_ses_template",
+            effects=Effects.DELETES,
             description="Delete an email template.",
             input_schema={
                 "type": "object",
@@ -1417,6 +1432,7 @@ def build_tools(
         # ── 4. Configuration sets ─────────────────────────────────────────
         ToolDefinition(
             name="list_ses_configuration_sets",
+            effects=Effects.READ,
             description="List configuration sets (groups of sending rules and event destinations).",
             input_schema={
                 "type": "object",
@@ -1431,6 +1447,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_configuration_set",
+            effects=Effects.READ,
             description="Get the delivery, sending, reputation, and suppression options of a configuration set.",
             input_schema={
                 "type": "object",
@@ -1442,6 +1459,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_ses_configuration_set",
+            effects=Effects.CHANGES,
             description=(
                 "Create a configuration set. tls_policy is REQUIRE or OPTIONAL; "
                 "reputation_metrics and sending_enabled default to true."
@@ -1465,6 +1483,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_ses_configuration_set",
+            effects=Effects.DELETES,
             description="Delete a configuration set.",
             input_schema={
                 "type": "object",
@@ -1477,6 +1496,7 @@ def build_tools(
         # ── 5. Suppression list ───────────────────────────────────────────
         ToolDefinition(
             name="list_ses_suppressed_destinations",
+            effects=Effects.READ,
             description=(
                 "List addresses on the account-level suppression list. Filter by reason (BOUNCE or COMPLAINT)."
             ),
@@ -1494,6 +1514,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_suppressed_destination",
+            effects=Effects.READ,
             description="Check whether a specific address is on the suppression list and why.",
             input_schema={
                 "type": "object",
@@ -1505,6 +1526,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_ses_suppressed_destination",
+            effects=Effects.ADDS,
             description="Add an address to the account suppression list. reason: BOUNCE or COMPLAINT.",
             input_schema={
                 "type": "object",
@@ -1519,6 +1541,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_ses_suppressed_destination",
+            effects=Effects.DELETES,
             description="Remove an address from the account suppression list (allow sending to it again).",
             input_schema={
                 "type": "object",
@@ -1531,6 +1554,7 @@ def build_tools(
         # ── 6. Contact lists ──────────────────────────────────────────────
         ToolDefinition(
             name="list_ses_contact_lists",
+            effects=Effects.READ,
             description="List contact lists in the account.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=src,
@@ -1538,6 +1562,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_contact_list",
+            effects=Effects.READ,
             description="Get a contact list's description and its topics.",
             input_schema={
                 "type": "object",
@@ -1549,6 +1574,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_ses_contact_list",
+            effects=Effects.ADDS,
             description=(
                 "Create a contact list. 'topics' is an optional array of "
                 "{TopicName, DisplayName, DefaultSubscriptionStatus, Description} "
@@ -1568,6 +1594,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_ses_contact_list",
+            effects=Effects.DELETES,
             description="Delete a contact list and all of its contacts.",
             input_schema={
                 "type": "object",
@@ -1580,6 +1607,7 @@ def build_tools(
         # ── 7. Contacts ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_ses_contacts",
+            effects=Effects.READ,
             personal_records=True,
             description="List the contacts in a contact list.",
             input_schema={
@@ -1596,6 +1624,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ses_contact",
+            effects=Effects.READ,
             personal_records=True,
             description="Get a contact's per-topic subscription preferences.",
             input_schema={
@@ -1611,6 +1640,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_ses_contact",
+            effects=Effects.ADDS,
             description=(
                 "Add a contact to a list. 'topic_preferences' is an optional "
                 "array of {TopicName, SubscriptionStatus} (OPT_IN or OPT_OUT)."
@@ -1630,6 +1660,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_ses_contact",
+            effects=Effects.CHANGES,
             description=(
                 "Update a contact's topic subscriptions, or unsubscribe them from all topics (unsubscribe_all=true)."
             ),
@@ -1648,6 +1679,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_ses_contact",
+            effects=Effects.DELETES,
             description="Remove a contact from a contact list.",
             input_schema={
                 "type": "object",

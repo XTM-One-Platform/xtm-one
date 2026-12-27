@@ -28,6 +28,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Google Gemini"
 _BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -429,6 +430,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="query_gemini",
+            effects=Effects.READ,
             description=(
                 "Send a prompt directly to a Google Gemini model and return its raw "
                 "answer. Use this to ask Gemini what it knows or thinks about a topic "
@@ -477,6 +479,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_gemini_models",
+            effects=Effects.READ,
             description=(
                 "List the Gemini models available to this API key that support content "
                 "generation. Call this before query_gemini / compare_gemini_models when "
@@ -488,6 +491,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="evaluate_with_gemini",
+            effects=Effects.ASKS,
             description=(
                 "Use Gemini as an impartial judge (LLM-as-a-judge) to evaluate a piece of "
                 "CONTENT against explicit CRITERIA, returning a structured SCORE / VERDICT "
@@ -530,6 +534,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="compare_gemini_models",
+            effects=Effects.COMPARES,
             description=(
                 "Send the same prompt to several Gemini models at once and return their "
                 "answers side by side. Useful for spotting differences between model "
@@ -565,6 +570,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="query_gemini_grounded",
+            effects=Effects.READ,
             description=(
                 "Ask Gemini a question with Google Search grounding enabled, so the answer "
                 "is grounded in current web results and returns the search queries Gemini "

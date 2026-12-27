@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 from app.core.utils import format_exception_message
 from app.models.agent_friction import FRICTION_CLASSES, FRICTION_DISPOSITIONS, FRICTION_KINDS
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from sqlalchemy import Select
@@ -299,6 +300,7 @@ def build_friction_tools(
     definitions = [
         ToolDefinition(
             name="record_friction",
+            effects=Effects.ASKS,
             description=(
                 "Record a friction of this run: what a better tool, skill, prompt or document would "
                 "have spared (a tool missing or wrong, a rule applied from memory, a step a person "
@@ -319,6 +321,7 @@ def build_friction_tools(
         ),
         ToolDefinition(
             name="list_frictions",
+            effects=Effects.READ,
             description=(
                 "List frictions, newest first (default: this run's), with count, class and "
                 "disposition. "
@@ -340,6 +343,7 @@ def build_friction_tools(
         ),
         ToolDefinition(
             name="dispose_friction",
+            effects=Effects.ASKS,
             description=(
                 "Classify a friction and name its fix: class harness (tool or platform fix; any HTTP 5xx), "
                 "procedure (skill), persona_prompt_trigger, knowledge, or platform_acceptable (a rollout resume, "

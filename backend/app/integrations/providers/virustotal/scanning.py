@@ -18,6 +18,7 @@ from urllib.parse import quote, urlsplit
 from app.integrations.file_delivery import uploaded_file_answer
 from app.integrations.http import safe_request
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -249,6 +250,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="scan_vt_url",
+            effects=Effects.CHANGES,
             description=(
                 "Submit a URL to VirusTotal for analysis by 70+ URL scanners. "
                 "Returns an analysis id - poll get_vt_analysis until "
@@ -268,6 +270,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="scan_vt_file",
+            effects=Effects.CHANGES,
             description=(
                 "Upload a file the user attached in this conversation to "
                 "VirusTotal for analysis by 70+ antivirus engines and "
@@ -297,6 +300,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="rescan_vt_object",
+            effects=Effects.ASKS,
             description=(
                 "Request a FRESH analysis of a file, URL, domain, or IP that "
                 "VirusTotal already knows, without re-uploading anything. Use "
@@ -323,6 +327,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_analysis",
+            effects=Effects.READ,
             description=(
                 "Check a submitted VirusTotal analysis by id (from "
                 "scan_vt_url, scan_vt_file, or rescan_vt_object). Returns the "

@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.health import audit_actions
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +265,7 @@ _IDS = {"type": "array", "items": _ID}
 _DEFINITIONS = [
     ToolDefinition(
         name="build_dataset_from_traces",
+        effects=Effects.PRODUCES,
         description=(
             "Build an evaluation dataset from a target's consented production work: negatively rated answers and "
             "failed runs become cases to fix, positively rated answers (completed runs for a flow) non-regression "
@@ -289,6 +291,7 @@ _DEFINITIONS = [
     ),
     ToolDefinition(
         name="run_health_evaluation",
+        effects=Effects.ADDS,
         description=(
             "Evaluate sandbox copies of agents and flows (create_sandbox_copy; never production ones) on a Platform Health dataset. "
             "Without model_ids each agent runs on its own model; a flow runs on its nodes' models. Returns the "
@@ -309,12 +312,14 @@ _DEFINITIONS = [
     ),
     ToolDefinition(
         name="get_health_evaluation",
+        effects=Effects.READ,
         description="A Platform Health evaluation's runs: subject, model, status, progress and headline scores.",
         input_schema={"type": "object", "properties": {"evaluation_id": _ID}, "required": ["evaluation_id"]},
         source=_SOURCE,
     ),
     ToolDefinition(
         name="compare_health_runs",
+        effects=Effects.INSPECTS,
         description=(
             "Compare two completed runs of one Platform Health evaluation: the quality verdict against the noise margin "
             "(progression, neutral, regression, or none with the reason), every compared score, cost, tokens and "

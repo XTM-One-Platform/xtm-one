@@ -42,6 +42,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -928,6 +929,7 @@ def build_tools(
         # ── 0. Connection ──────────────────────────────────────────────────
         ToolDefinition(
             name="get_logrhythm_status",
+            effects=Effects.READ,
             description=(
                 "Validate the LogRhythm SIEM connection and report reachable "
                 "context (entities). Use first if other LogRhythm tools fail."
@@ -939,6 +941,7 @@ def build_tools(
         # ── 1. Cases (incident management) ─────────────────────────────────
         ToolDefinition(
             name="list_logrhythm_cases",
+            effects=Effects.READ,
             description=(
                 "List LogRhythm cases (incident records), newest first. Filter by "
                 "status (Created/Completed/Incident/Mitigated/Resolved, or 1-5), "
@@ -966,6 +969,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_logrhythm_case",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a LogRhythm case by id (status, priority, "
                 "entity, owner, collaborators, tags, summary, resolution, timeline)."
@@ -985,6 +989,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_logrhythm_case",
+            effects=Effects.ADDS,
             description=(
                 "Create a LogRhythm case (incident record). priority is 1 (highest) "
                 "to 5; summary and due_date (RFC 3339) are optional."
@@ -1011,6 +1016,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_logrhythm_case",
+            effects=Effects.CHANGES,
             description=(
                 "Update a LogRhythm case's name, priority (1-5), summary, "
                 "resolution, or due_date. To change the workflow status use "
@@ -1033,6 +1039,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_logrhythm_case_status",
+            effects=Effects.CHANGES,
             description=(
                 "Change a LogRhythm case's workflow status: Created, Completed, "
                 "Incident, Mitigated, or Resolved (or the number 1-5)."
@@ -1053,6 +1060,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_logrhythm_case_note",
+            effects=Effects.ADDS,
             description=("Add an investigation note (text evidence) to a LogRhythm case for the audit trail."),
             input_schema={
                 "type": "object",
@@ -1068,6 +1076,7 @@ def build_tools(
         # ── 2. Alarms (detection triage) ───────────────────────────────────
         ToolDefinition(
             name="list_logrhythm_alarms",
+            effects=Effects.READ,
             description=(
                 "List LogRhythm alarms (rule detections). Filter by status "
                 "(New/Opened/Working/Escalated/Closed and Closed_* variants), "
@@ -1091,6 +1100,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_logrhythm_alarm",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a LogRhythm alarm by numeric id (rule, status, "
                 "entity, RBP, event counts/dates, associated cases)."
@@ -1105,6 +1115,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_logrhythm_alarm_status",
+            effects=Effects.CHANGES,
             description=(
                 "Update a LogRhythm alarm's status (New, Opened, Working, "
                 "Escalated, Closed, Closed_FalseAlarm, Closed_Resolved, "
@@ -1129,6 +1140,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_logrhythm_alarm_comment",
+            effects=Effects.ADDS,
             description="Add a comment to a LogRhythm alarm for the investigation audit trail.",
             input_schema={
                 "type": "object",
@@ -1143,6 +1155,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_logrhythm_alarm_events",
+            effects=Effects.READ,
             description=(
                 "List the underlying log events that contributed to a LogRhythm "
                 "alarm (forensic drill-down: timestamps, log source, host, user, "
@@ -1162,6 +1175,7 @@ def build_tools(
         # ── 3. Search (log / event hunting) ────────────────────────────────
         ToolDefinition(
             name="run_logrhythm_search",
+            effects=Effects.ADDS,
             description=(
                 "Hunt LogRhythm logs/events: submit an indexed search, wait for it "
                 "to finish, and return the matching logs. keyword matches the raw "
@@ -1200,6 +1214,7 @@ def build_tools(
         # ── 4. Context (admin) ─────────────────────────────────────────────
         ToolDefinition(
             name="list_logrhythm_hosts",
+            effects=Effects.READ,
             description=(
                 "List LogRhythm hosts (the asset model) for endpoint/asset context "
                 "- OS, risk/threat level, and status. Optionally filter by name."
@@ -1217,6 +1232,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_logrhythm_entities",
+            effects=Effects.READ,
             description=(
                 "List LogRhythm entities (the network/organisation segmentation "
                 "used to scope cases, alarms, and hosts). Optionally filter by name."

@@ -115,6 +115,7 @@ from app.services.workspaces import (
     resolve_workspace_scope,
     workspace_namespace,
 )
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -5776,6 +5777,7 @@ def flow_builtin_tools() -> list[tuple[Any, Any]]:
         (
             ToolDefinition(
                 name="web_fetch",
+                effects=Effects.READ,
                 description=("Fetch a URL and extract its readable text content."),
                 input_schema={
                     "type": "object",

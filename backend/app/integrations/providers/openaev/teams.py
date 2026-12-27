@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, _search_body, json_answer
 
@@ -292,6 +293,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_team",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV teams. Actions: 'list' (search), 'get' (team_id), "
                 "'create' (name, optional description/organization_id/tags/contextual), "
@@ -330,6 +332,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_player",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV players (the simulated users / targets). Actions: "
                 "'list' (search), 'create' (email + optional firstname/lastname/"

@@ -61,6 +61,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Ransomware.live"
 _SOURCE = "integration:ransomware_live"
@@ -1420,6 +1421,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="list_ransomlive_recent_victims",
+            effects=Effects.READ,
             description=(
                 "List the most recently claimed ransomware victims from "
                 "Ransomware.live (organizations posted on ransomware groups' "
@@ -1452,6 +1454,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_ransomlive_victims",
+            effects=Effects.READ,
             description=(
                 "Search claimed ransomware victims by keyword and/or structured "
                 "filters. Prefer this over recent-victims when answering 'was "
@@ -1508,6 +1511,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_victim",
+            effects=Effects.READ,
             description=(
                 "Get enriched detail for a single ransomware victim by its "
                 "Base64 victim_id (from the listing/search tools). Returns the "
@@ -1530,6 +1534,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_ransomlive_groups",
+            effects=Effects.READ,
             description=(
                 "List the ransomware groups tracked by Ransomware.live "
                 "(alphabetical), each with its name, alternative name, and "
@@ -1552,6 +1557,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_group",
+            effects=Effects.READ,
             description=(
                 "Get a ransomware group's intelligence profile: description, "
                 "activity summary (victim count, first/last seen), known leak "
@@ -1578,6 +1584,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_ransomlive_press",
+            effects=Effects.READ,
             description=(
                 "List cyberattack press coverage tracked by Ransomware.live "
                 "(news articles about incidents, enriched with a ransomware link "
@@ -1611,6 +1618,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_stats",
+            effects=Effects.READ,
             description=(
                 "Get global Ransomware.live dataset statistics: total active "
                 "victims, number of tracked ransomware groups, press/cyberattack "
@@ -1624,6 +1632,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_status",
+            effects=Effects.READ,
             description=(
                 "Check Ransomware.live connectivity and report the active API "
                 "tier. On the PRO tier it validates the X-API-KEY and returns "
@@ -1637,6 +1646,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_ransomlive_sectors",
+            effects=Effects.READ,
             description=(
                 "List the valid victim sector/industry values (with per-sector "
                 "victim counts) used by Ransomware.live. Use to discover the "
@@ -1649,6 +1659,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_iocs",
+            effects=Effects.READ,
             description=(
                 "Get indicators of compromise (IOCs) published for ransomware "
                 "groups. Omit 'group' to list which groups have IOCs (with a "
@@ -1681,6 +1692,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_yara",
+            effects=Effects.READ,
             description=(
                 "Get YARA detection rules associated with ransomware groups. "
                 "Omit 'group' to list which groups have YARA rules (with counts); "
@@ -1704,6 +1716,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_ransomlive_negotiations",
+            effects=Effects.READ,
             description=(
                 "List leaked ransom negotiation chats. Omit 'group' to list "
                 "which groups have negotiation logs (with chat counts); pass a "
@@ -1727,6 +1740,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_negotiation_chat",
+            effects=Effects.READ,
             description=(
                 "Read the complete message thread and ransom outcome (initial "
                 "demand, negotiated amount, paid flag) for one leaked "
@@ -1755,6 +1769,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_ransomlive_ransomnotes",
+            effects=Effects.READ,
             description=(
                 "List ransom notes. Omit 'group' to list which groups have "
                 "ransom notes (with counts); pass a group to list its note "
@@ -1776,6 +1791,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_ransomnote",
+            effects=Effects.READ,
             description=(
                 "Get the full text of a specific ransom note (identified by "
                 "group + note name from list_ransomlive_ransomnotes). Long notes "
@@ -1798,6 +1814,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_ransomlive_csirt_contacts",
+            effects=Effects.READ,
             description=(
                 "Get national CSIRT/CERT contacts for a country (name, email, "
                 "website, phone, constituency), sourced from ENISA and FIRST. "
@@ -1820,6 +1837,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_ransomlive_8k_filings",
+            effects=Effects.READ,
             description=(
                 "List SEC Form 8-K cybersecurity incident filings tracked by "
                 "Ransomware.live: Item 1.05 (Material Cybersecurity Incident, "

@@ -23,6 +23,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -259,6 +260,7 @@ def register(
     return [
         ToolDefinition(
             name="lookup_crowdsec_ip",
+            effects=Effects.READ,
             description=(
                 "Look up one IP in the CrowdSec CTI (crowd-sourced reputation "
                 "from 100k+ real deployments). Returns the full report: "
@@ -287,6 +289,7 @@ def register(
         ),
         ToolDefinition(
             name="search_crowdsec_ips",
+            effects=Effects.READ,
             description=(
                 "Hunt the CrowdSec smoke database with a Lucene query over the "
                 'CTI taxonomy. Useful fields: behaviors.label (e.g. "SSH '
@@ -335,6 +338,7 @@ def register(
         ),
         ToolDefinition(
             name="lookup_crowdsec_ips",
+            effects=Effects.READ,
             description=(
                 "Batch CTI lookup: enrich up to 100 IPs in a single CrowdSec "
                 "call, one summary line per IP (reputation, confidence, AS, "
@@ -359,6 +363,7 @@ def register(
         ),
         ToolDefinition(
             name="get_crowdsec_fire_ips",
+            effects=Effects.READ,
             description=(
                 "Pull the CrowdSec community blocklist (fire) - the curated "
                 "list of validated malevolent IPs the community currently "
@@ -396,6 +401,7 @@ def register(
         ),
         ToolDefinition(
             name="get_crowdsec_service_info",
+            effects=Effects.READ,
             description=(
                 "Verify the CrowdSec Service API key and return the console "
                 "context: organization id, subscription type, and the API key "

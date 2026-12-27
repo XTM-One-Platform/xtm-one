@@ -119,10 +119,10 @@ async def test_get_integration_token_own_query_excludes_company_managed():
 
 @pytest.mark.asyncio
 async def test_get_drata_integration_own_query_excludes_company_managed():
-    from app.services import kb_sync
+    from app.services import kb_source_drata
 
     db = _RecordingDB()
-    result = await kb_sync._get_drata_integration(db, uuid.uuid4())
+    result = await kb_source_drata._get_drata_integration(db, uuid.uuid4())
 
     assert result is None
     queries = _integration_queries(db)

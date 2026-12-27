@@ -72,6 +72,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1635,6 +1636,7 @@ def build_tools(
         # ── 0. Connection ─────────────────────────────────────────────────
         ToolDefinition(
             name="get_socradar_status",
+            effects=Effects.READ,
             description=(
                 "Validate the SOCRadar connection and report the company "
                 "scope (company ID and the number of incidents visible to "
@@ -1647,6 +1649,7 @@ def build_tools(
         # ── 1. Incidents (alarms) ─────────────────────────────────────────
         ToolDefinition(
             name="list_socradar_incidents",
+            effects=Effects.READ,
             description=(
                 "List SOCRadar incidents (alarms) with structured filters: "
                 "status (OPEN, CLOSED, ON_HOLD), severities (INFO, LOW, "
@@ -1717,6 +1720,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_socradar_incident",
+            effects=Effects.READ,
             description=(
                 "Get one SOCRadar incident (alarm) by its numeric alarm ID "
                 "with the full triage context: related entities and assets, "
@@ -1738,6 +1742,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="change_socradar_incident_status",
+            effects=Effects.CHANGES,
             description=(
                 "Change the status of one or more SOCRadar alarms - the "
                 "triage/resolution action. status_reason is one of the 11 "
@@ -1772,6 +1777,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_socradar_incident_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add an investigation comment to a SOCRadar alarm. "
                 "user_email identifies the SOCRadar platform user the "
@@ -1800,6 +1806,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="assign_socradar_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Assign a SOCRadar alarm to one or more analysts by email. "
                 "The users must exist in the same SOCRadar company."
@@ -1823,6 +1830,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_socradar_incident_tags",
+            effects=Effects.CHANGES,
             description=(
                 "Add or remove a tag on a SOCRadar alarm. action='add' "
                 "applies the tag, action='remove' strips it. Tags help "
@@ -1853,6 +1861,7 @@ def build_tools(
         # ── 2. Threat intelligence ────────────────────────────────────────
         ToolDefinition(
             name="analyze_socradar_indicator",
+            effects=Effects.ASKS,
             description=(
                 "Enrich an IOC with SOCRadar ThreatFusion threat analysis: "
                 "risk score (0-1000), whitelist status, threat feed "
@@ -1877,6 +1886,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_socradar_threat_feed",
+            effects=Effects.READ,
             description=(
                 "Pull the IOCs of a SOCRadar threat intelligence feed "
                 "collection (value, type, maintainer, score, seen count, "
@@ -1905,6 +1915,7 @@ def build_tools(
         # ── 3. Dark web monitoring ────────────────────────────────────────
         ToolDefinition(
             name="search_socradar_dark_web",
+            effects=Effects.READ,
             description=(
                 "Search SOCRadar dark web monitoring findings for the "
                 "company. source selects the dataset: botnet_data (stealer "
@@ -1969,6 +1980,7 @@ def build_tools(
         # ── 4. Brand + fraud protection ───────────────────────────────────
         ToolDefinition(
             name="list_socradar_brand_protection",
+            effects=Effects.READ,
             description=(
                 "List SOCRadar brand protection findings for one category: "
                 "impersonating_domains (lookalike/phishing domains), "
@@ -2041,6 +2053,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_socradar_fraud_protection",
+            effects=Effects.READ,
             description=(
                 "List SOCRadar fraud protection findings - payment cards "
                 "belonging to the company's BINs detected in dark web "
@@ -2112,6 +2125,7 @@ def build_tools(
         # ── 5. Attack surface management ──────────────────────────────────
         ToolDefinition(
             name="list_socradar_digital_assets",
+            effects=Effects.READ,
             description=(
                 "List the company's SOCRadar attack surface (ASM) digital "
                 "assets of one type: domain, ipAddress, website, loginPage, "
@@ -2157,6 +2171,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_socradar_digital_asset",
+            effects=Effects.ADDS,
             description=(
                 "Register a new digital asset for SOCRadar ASM monitoring. "
                 "asset_name is the asset value (the domain, IP address, "
@@ -2200,6 +2215,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_socradar_digital_asset",
+            effects=Effects.CHANGES,
             description=(
                 "Manage an existing SOCRadar ASM digital asset: "
                 "mark_false_positive removes a wrongly attributed asset "
@@ -2243,6 +2259,7 @@ def build_tools(
         # ── 6. Takedowns ──────────────────────────────────────────────────
         ToolDefinition(
             name="create_socradar_takedown",
+            effects=Effects.ADDS,
             description=(
                 "File a SOCRadar takedown request against malicious "
                 "content. kind selects the flow: 'domain' takes entity = "
@@ -2306,6 +2323,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_socradar_takedown_progress",
+            effects=Effects.READ,
             description=(
                 "Track the progress of a SOCRadar takedown request. "
                 "asset_id is the takedown target's asset/finding ID and "
@@ -2332,6 +2350,7 @@ def build_tools(
         # ── 7. Audit logs ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_socradar_audit_logs",
+            effects=Effects.READ,
             description=(
                 "List the SOCRadar platform user audit trail (who did what "
                 "and when in the SOCRadar UI/API). Filter by a date "

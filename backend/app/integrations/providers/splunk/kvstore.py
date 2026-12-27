@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     MAX_RESULTS,
@@ -176,6 +177,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
     return [
         ToolDefinition(
             name="list_splunk_kvstore_collections",
+            effects=Effects.READ,
             description=(
                 "List KV Store collections in a Splunk app (default 'search'). The KV "
                 "Store holds lookup/enrichment data that SPL searches join against."
@@ -193,6 +195,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="query_splunk_kvstore",
+            effects=Effects.READ,
             description=(
                 "Query records in a KV Store collection. Pass an optional MongoDB-style "
                 "JSON filter in 'query' (e.g. '{\"ip\": \"1.2.3.4\"}' or "
@@ -214,6 +217,7 @@ def register(base_url: str, api: ApiFn, executor: CallableToolExecutor) -> list[
         ),
         ToolDefinition(
             name="manage_splunk_kvstore_record",
+            effects=Effects.CHANGES,
             description=(
                 "Add, update, or delete a KV Store record - push enrichment/IOC data "
                 "into Splunk for SPL lookups. action='add' inserts (record JSON, "

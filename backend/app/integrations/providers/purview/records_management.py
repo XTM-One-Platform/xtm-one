@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import DELEGATED_ONLY_HINT, PurviewClient, dt, fmt_list, safe_json, trunc
 
@@ -253,6 +254,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="list_purview_retention_labels",
+            effects=Effects.READ,
             description=(
                 "List the Microsoft Purview retention labels (Data Lifecycle / "
                 "Records Management) - the policies that control how long content "
@@ -271,6 +273,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_retention_label",
+            effects=Effects.READ,
             description=(
                 "Get one retention label by id, including its full retention "
                 "settings and any associated retention event type. Requires "
@@ -286,6 +289,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_purview_retention_label",
+            effects=Effects.DRAFTS,
             description=(
                 "Create a retention label. behavior_during_retention_period is one "
                 "of doNotRetain/retain/retainAsRecord/retainAsRegulatoryRecord; "
@@ -333,6 +337,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="manage_purview_retention_label",
+            effects=Effects.MARKS,
             description=(
                 "Update or delete a retention label. action='update' changes the "
                 "display_name / descriptions; action='delete' permanently removes "
@@ -355,6 +360,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_retention_event_types",
+            effects=Effects.READ,
             description=(
                 "List retention event types - the named categories of real-world "
                 "events (e.g. 'Employee departure', 'Contract expiration') that can "
@@ -373,6 +379,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_retention_events",
+            effects=Effects.READ,
             description=(
                 "List the retention events that have been triggered - each starts "
                 "the retention clock for content tagged with a matching event-based "
@@ -390,6 +397,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="manage_purview_retention_event",
+            effects=Effects.CHANGES,
             description=(
                 "Manage retention events. action='get' reads one event by event_id; "
                 "action='create' triggers a new event (needs display_name and "

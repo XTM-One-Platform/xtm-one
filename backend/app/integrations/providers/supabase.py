@@ -76,6 +76,7 @@ from app.integrations.http import bearer_auth_headers, parse_compound_token
 from app.integrations.providers import supabase_postgres as pg
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "Supabase"
 _SOURCE = "integration:supabase"
@@ -1786,9 +1787,17 @@ def build_tools(
         ),
     }
 
-    def _tool(name: str, description: str, properties: dict, required: list[str], priority: int = 0) -> ToolDefinition:
+    def _tool(
+        name: str,
+        description: str,
+        properties: dict,
+        required: list[str],
+        priority: int = 0,
+        effects: ToolEffects | None = None,
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -1802,6 +1811,7 @@ def build_tools(
             {},
             [],
             priority=1,
+            effects=Effects.READ,
         ),
         _tool(
             "list_supabase_projects",
@@ -1818,6 +1828,7 @@ def build_tools(
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_supabase_project",
@@ -1828,6 +1839,7 @@ def build_tools(
             ),
             {"project_ref": project_ref_param},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_supabase_tables",
@@ -1853,6 +1865,7 @@ def build_tools(
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "describe_supabase_table",
@@ -1869,6 +1882,7 @@ def build_tools(
                 "project_ref": project_ref_param,
             },
             ["table"],
+            effects=Effects.READ,
         ),
         _tool(
             "query_supabase_sql",
@@ -1896,6 +1910,7 @@ def build_tools(
                 },
             },
             ["query"],
+            effects=Effects.READ,
         ),
         _tool(
             "execute_supabase_sql",
@@ -1917,12 +1932,14 @@ def build_tools(
             },
             ["query"],
             priority=1,
+            effects=Effects.CHANGES,
         ),
         _tool(
             "list_supabase_migrations",
             "List the migrations recorded in a Supabase project's migration history (version and name).",
             {"project_ref": project_ref_param},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "apply_supabase_migration",
@@ -1939,6 +1956,7 @@ def build_tools(
             },
             ["name", "query"],
             priority=1,
+            effects=Effects.CHANGES,
         ),
         _tool(
             "get_supabase_advisors",
@@ -1970,6 +1988,7 @@ def build_tools(
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "query_supabase_logs",
@@ -2010,6 +2029,7 @@ def build_tools(
                 },
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_supabase_edge_functions",
@@ -2020,6 +2040,7 @@ def build_tools(
             ),
             {"project_ref": project_ref_param},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_supabase_edge_function",
@@ -2029,12 +2050,14 @@ def build_tools(
                 "project_ref": project_ref_param,
             },
             ["slug"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_supabase_storage_buckets",
             "List the Storage buckets of a Supabase project and whether each one is public.",
             {"project_ref": project_ref_param},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_supabase_branches",
@@ -2042,6 +2065,7 @@ def build_tools(
             {"project_ref": project_ref_param},
             [],
             priority=1,
+            effects=Effects.READ,
         ),
         _tool(
             "get_supabase_typescript_types",
@@ -2056,6 +2080,7 @@ def build_tools(
             },
             [],
             priority=2,
+            effects=Effects.READ,
         ),
         _tool(
             "list_supabase_functions",
@@ -2068,6 +2093,7 @@ def build_tools(
             ),
             {},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "call_supabase_function",
@@ -2106,6 +2132,7 @@ def build_tools(
                 },
             },
             ["function"],
+            effects=Effects.ASKS,
         ),
     ]
     return [tool for tool in tools if tool.name not in withheld]

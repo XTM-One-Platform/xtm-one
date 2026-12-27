@@ -6,6 +6,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -612,6 +613,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_job",
@@ -629,6 +631,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["job_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "search_ashby_jobs",
@@ -645,6 +648,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "create_ashby_job",
@@ -664,6 +668,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["title", "department_id", "location_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "update_ashby_job",
@@ -680,6 +685,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["job_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "set_ashby_job_status",
@@ -692,6 +698,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["job_id", "status"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "list_ashby_job_postings",
@@ -709,6 +716,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_job_posting",
@@ -721,6 +729,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["job_posting_id"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "update_ashby_job_posting",
@@ -737,6 +746,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["job_posting_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "list_ashby_openings",
@@ -745,6 +755,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"created_after": since, "limit": limit_schema(), "cursor": CURSOR_SCHEMA},
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_opening",
@@ -752,6 +763,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"opening_id": id_schema("opening")},
             ["opening_id"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "search_ashby_openings",
@@ -762,6 +774,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "manage_ashby_opening",
@@ -788,5 +801,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["action"],
             2,
+            effects=Effects.CHANGES,
         ),
     ]

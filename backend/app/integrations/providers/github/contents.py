@@ -38,6 +38,7 @@ from app.tools.base import (
     register_fetched_file,
     workspace_ingest_requested,
 )
+from app.tools.effects import Effects
 
 from . import _common, full_ci_gate
 from ._common import _BASE_URL, _GRAPHQL_URL, _PROVIDER, _coerce_int, _coerce_str, _enc, _json_headers, parse_repo
@@ -3190,6 +3191,7 @@ def register(
     return [
         ToolDefinition(
             name="get_github_file",
+            effects=Effects.READ,
             description=(
                 "Read a file's content from a GitHub repository by path and branch, a window at a time: max_chars "
                 "characters from offset (the result says how many remain and the next offset), with the file's web "
@@ -3219,6 +3221,7 @@ def register(
         ),
         ToolDefinition(
             name="download_github_file",
+            effects=Effects.READ,
             description=(
                 "Download a repository file (any type - an image, a PDF, a binary, a file "
                 "too large to read inline - up to 100 MB) into the conversation: a download "
@@ -3244,6 +3247,7 @@ def register(
         ),
         ToolDefinition(
             name="download_github_repository_archive",
+            effects=Effects.READ,
             description=(
                 "Download a repository's tree at a branch, tag or commit SHA as one tar.gz archive (no git "
                 "history), up to 256 MB, into the conversation. To work on the files in code_interpreter, "
@@ -3273,6 +3277,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_repository_tree",
+            effects=Effects.READ,
             description=(
                 "List a repository's file tree recursively for a branch, tag, or commit SHA. "
                 "Returns file/directory paths so you can discover the project layout in one call before "
@@ -3301,6 +3306,7 @@ def register(
         ),
         ToolDefinition(
             name="create_or_update_github_file",
+            effects=Effects.CHANGES,
             description=(
                 "Create or update a file in a GitHub repository. Provide the full file content as plain text — "
                 "or file_id, any file of this conversation (an image, a PDF, a binary) committed byte-for-byte. "
@@ -3338,6 +3344,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_commit",
+            effects=Effects.ADDS,
             description=(
                 "Commit several file changes to a GitHub branch as ONE commit: write files (full plain-text "
                 "content, or file_id for any file of this conversation - an image, a PDF, a binary - committed "
@@ -3461,6 +3468,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_github_file",
+            effects=Effects.DELETES,
             description=(
                 "Delete a file from a GitHub repository branch: one commit GitHub signs. Calls on one branch run one "
                 "after the other; for several files use ONE create_github_commit with delete_paths."

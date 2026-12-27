@@ -24,6 +24,7 @@ from typing import Any
 
 from app.core.module_versions import RegisteredVersionFn, version_answer
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolHandler, ToolResult
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql
 
@@ -1399,6 +1400,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_opencti_user",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI users (requires SETTINGS_SETACCESSES). Actions: "
                 "'list' (search), 'get' (user_id), 'create' (name + optional "
@@ -1481,6 +1483,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_opencti_group",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI groups (requires SETTINGS_SETACCESSES). Actions: "
                 "'list' (search), 'get' (group_id), 'create' (name, optional "
@@ -1549,6 +1552,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_opencti_role",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI roles (requires SETTINGS_SETACCESSES). Actions: "
                 "'list' (search), 'get' (role_id - shows assigned capabilities), "
@@ -1586,6 +1590,7 @@ def register(
         ),
         ToolDefinition(
             name="list_opencti_capabilities",
+            effects=Effects.READ,
             description=(
                 "List all OpenCTI capabilities (permissions) with their IDs. Use the "
                 "returned id values with manage_opencti_role add_capability/"
@@ -1596,6 +1601,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_opencti_profile",
+            effects=Effects.CHANGES,
             description=(
                 "Read or update the authenticated user's own OpenCTI profile. "
                 "Actions: 'get' (returns name, email, theme, language, unit_system, "
@@ -1629,6 +1635,7 @@ def register(
         ),
         ToolDefinition(
             name="get_opencti_platform_version",
+            effects=Effects.READ,
             description=(
                 "Read the version the bound OpenCTI platform runs (GraphQL about). "
                 "Read-only; compare it with a release to tell whether an upgrade landed."

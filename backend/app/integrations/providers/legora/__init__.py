@@ -51,6 +51,7 @@ from app.integrations.http import (
 from app.integrations.providers.legora.operations import OPERATIONS, Operation, covered_routes
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects, effects_of_method
 
 __all__ = [
     "MCP_URL",
@@ -443,10 +444,15 @@ def _schema_of(op: Operation) -> dict[str, Any]:
     return schema
 
 
+#: A legal hold is exported with a POST that changes nothing.
+_EFFECTS = {"export_legora_legal_hold_snapshot": Effects.READ}
+
+
 def _definition(op: Operation) -> ToolDefinition:
     description = f"{op.description} Legora {op.method} /api/v1{op.path}, scope {op.scope}."
     return ToolDefinition(
         name=op.tool,
+        effects=_EFFECTS.get(op.tool, effects_of_method(op.method)),
         description=description,
         input_schema=_schema_of(op),
         source=SOURCE,
@@ -531,6 +537,7 @@ def _content_text(result: Any) -> str:
 def _ask_definition() -> ToolDefinition:
     return ToolDefinition(
         name="ask_legora",
+        effects=Effects.READ,
         description=(
             "Ask Legora's legal AI a question or task (research, drafting, review) as the signed-in Legora user. "
             "Waits about 20 s and answers with Legora's reply and the link to the thread in Legora."

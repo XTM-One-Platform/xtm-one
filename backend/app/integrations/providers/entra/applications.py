@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import EntraClient, build_search_params, dt, fmt_list, safe_json
 
@@ -293,6 +294,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_applications",
+            effects=Effects.READ,
             description=(
                 "List Entra ID application registrations (the app definitions / "
                 "manifests owned by this tenant). Returns objectId, appId (client "
@@ -314,6 +316,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_application",
+            effects=Effects.READ,
             description="Get an app registration by object id, including a credential count summary.",
             input_schema={
                 "type": "object",
@@ -327,6 +330,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_service_principals",
+            effects=Effects.READ,
             description=(
                 "List service principals (enterprise applications) - the local "
                 "instances of apps that can sign in or be granted access in this "
@@ -346,6 +350,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_service_principal",
+            effects=Effects.READ,
             description="Get a service principal (enterprise application) by its object id.",
             input_schema={
                 "type": "object",
@@ -357,6 +362,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_app_role_assignments",
+            effects=Effects.READ,
             description=(
                 "List the users / groups / service principals assigned to an "
                 "enterprise application (who can access it). Pass the service "
@@ -379,6 +385,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_oauth2_grants",
+            effects=Effects.READ,
             description=(
                 "List delegated OAuth2 permission (consent) grants - which scopes "
                 "apps have been consented to access on behalf of users. Pass sp_id to "
@@ -404,6 +411,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="manage_entra_application",
+            effects=Effects.CHANGES,
             description=(
                 "Consolidated application / service-principal sub-operations. action "
                 "is one of: 'list_credentials' (secret + certificate expiry for an "

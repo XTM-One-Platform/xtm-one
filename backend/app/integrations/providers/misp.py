@@ -46,6 +46,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1452,6 +1453,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 0. Instance / identity ────────────────────────────────────────
         ToolDefinition(
             name="get_misp_version",
+            effects=Effects.READ,
             description=(
                 "Get the MISP instance version. Use as a quick connectivity/"
                 "health check of the configured MISP integration."
@@ -1462,6 +1464,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_misp_me",
+            effects=Effects.READ,
             description=(
                 "Get the profile of the account this MISP integration connects "
                 "as (email, organisation, role). Use it to understand which "
@@ -1474,6 +1477,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 1. Search ─────────────────────────────────────────────────────
         ToolDefinition(
             name="search_misp_attributes",
+            effects=Effects.READ,
             description=(
                 "Search MISP attributes (IOCs) with structured filters - the "
                 "primary indicator lookup. Pass an indicator in value (IP, "
@@ -1552,6 +1556,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_misp_events",
+            effects=Effects.READ,
             description=(
                 "Search MISP events with structured filters (keyword across "
                 "info/attributes, event info, tags, org, date range, threat "
@@ -1616,6 +1621,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 2. Events ─────────────────────────────────────────────────────
         ToolDefinition(
             name="get_misp_event",
+            effects=Effects.READ,
             description=(
                 "Get the full details of a MISP event by ID or UUID: metadata, "
                 "tags, attributes (IOCs), and objects, plus a deep link to the "
@@ -1637,6 +1643,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_misp_event",
+            effects=Effects.ADDS,
             description=(
                 "Create a new MISP event (an incident/report container). The "
                 "event starts unpublished; add IOCs with add_misp_attribute, "
@@ -1687,6 +1694,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_misp_event",
+            effects=Effects.CHANGES,
             description=(
                 "Update metadata on an existing MISP event (info, distribution, "
                 "threat level, analysis, date). Only provided fields are "
@@ -1734,6 +1742,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="publish_misp_event",
+            effects=Effects.ADDS,
             description=(
                 "Publish a MISP event to its configured communities and synced "
                 "servers, or unpublish it. Publishing distributes the data - "
@@ -1760,6 +1769,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_misp_event",
+            effects=Effects.DELETES,
             description=("Delete a MISP event and all of its attributes permanently. This action cannot be undone."),
             input_schema={
                 "type": "object",
@@ -1777,6 +1787,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 3. Attributes ─────────────────────────────────────────────────
         ToolDefinition(
             name="get_misp_attribute",
+            effects=Effects.READ,
             description=(
                 "Get the full details of a single MISP attribute (IOC) by its "
                 "numeric ID or UUID, including tags and comment."
@@ -1796,6 +1807,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="describe_misp_attribute_types",
+            effects=Effects.READ,
             description=(
                 "List the valid MISP attribute categories, and the attribute "
                 "types allowed within a category. Call this before "
@@ -1818,6 +1830,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_misp_attribute",
+            effects=Effects.ADDS,
             description=(
                 "Add an attribute (IOC) to a MISP event. Provide the MISP "
                 "attribute type (e.g. 'ip-dst', 'domain', 'sha256', 'url', "
@@ -1868,6 +1881,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_misp_attribute",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing MISP attribute (value, type, category, IDS "
                 "flag, comment). Only provided fields are changed. Pass to_ids "
@@ -1914,6 +1928,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_misp_attribute",
+            effects=Effects.DELETES,
             description=(
                 "Delete a MISP attribute. Soft delete by default (the "
                 "attribute is retired but recoverable and propagates as "
@@ -1941,6 +1956,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 4. Tags ───────────────────────────────────────────────────────
         ToolDefinition(
             name="list_misp_tags",
+            effects=Effects.READ,
             description=(
                 "List or search the tags available on the MISP instance "
                 "(taxonomy tags like tlp:/misp-galaxy:, plus custom tags). Use "
@@ -1968,6 +1984,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_misp_tag",
+            effects=Effects.DRAFTS,
             description=(
                 "Attach a tag to a MISP event OR attribute, addressed by its "
                 "UUID (both entity types work). Use galaxy cluster tag names "
@@ -1999,6 +2016,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="remove_misp_tag",
+            effects=Effects.UNMARKS,
             description=("Remove a tag from a MISP event OR attribute, addressed by its UUID."),
             input_schema={
                 "type": "object",
@@ -2020,6 +2038,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 5. Sightings ──────────────────────────────────────────────────
         ToolDefinition(
             name="add_misp_sighting",
+            effects=Effects.ADDS,
             description=(
                 "Record a sighting on a MISP attribute - the detection "
                 "feedback loop. Report that an IOC was actually observed "
@@ -2059,6 +2078,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_misp_sightings",
+            effects=Effects.READ,
             description=(
                 "List the sightings recorded on a MISP event's attributes - "
                 "how often its IOCs were observed, marked false positive, or "
@@ -2080,6 +2100,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 6. Objects ────────────────────────────────────────────────────
         ToolDefinition(
             name="search_misp_objects",
+            effects=Effects.READ,
             description=(
                 "Search structured MISP objects (grouped attributes following "
                 "an object template, e.g. 'file' with filename+hashes, "
@@ -2115,6 +2136,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 7. Galaxies ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_misp_galaxies",
+            effects=Effects.READ,
             description=(
                 "List MISP galaxy definitions - the contextual knowledge "
                 "libraries (threat actors, malware families, ransomware, "
@@ -2142,6 +2164,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_misp_galaxy_clusters",
+            effects=Effects.READ,
             description=(
                 "List the clusters inside a MISP galaxy (e.g. each threat "
                 "actor in the threat-actor galaxy). Returns the cluster tag "
@@ -2174,6 +2197,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 8. Warninglists ───────────────────────────────────────────────
         ToolDefinition(
             name="list_misp_warninglists",
+            effects=Effects.READ,
             description=(
                 "List the warninglists on the MISP instance - curated lists "
                 "of known-benign indicators (public DNS resolvers, CDN "
@@ -2200,6 +2224,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="check_misp_warninglists",
+            effects=Effects.READ,
             description=(
                 "Check one or more indicator values (comma-separated) against "
                 "the enabled warninglists. A hit means the value is likely "
@@ -2222,6 +2247,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 9. Feeds ──────────────────────────────────────────────────────
         ToolDefinition(
             name="list_misp_feeds",
+            effects=Effects.READ,
             description=(
                 "List the OSINT/threat feeds configured on the MISP instance "
                 "with their enabled state, provider, and format. Returns the "
@@ -2233,6 +2259,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="manage_misp_feed",
+            effects=Effects.CHANGES,
             description=(
                 "Manage MISP feeds: enable or disable a feed, fetch one feed "
                 "(fetch), fetch every enabled feed (fetch_all), or re-cache "
@@ -2261,6 +2288,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 10. Organisations & users ─────────────────────────────────────
         ToolDefinition(
             name="list_misp_organisations",
+            effects=Effects.READ,
             description=(
                 "List the organisations known to the MISP instance (local and "
                 "remote) - useful for understanding sharing scope and for the "
@@ -2287,6 +2315,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_misp_users",
+            effects=Effects.READ,
             description=(
                 "List the user accounts on the MISP instance with their org "
                 "and role (read-only; requires the integration key to belong "

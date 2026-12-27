@@ -21,6 +21,7 @@ import json
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, _search_body, _validate_filter_group, json_answer
 
@@ -401,6 +402,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_notification",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV notifications: NOTIFIERS (delivery channels - UI, "
                 "EMAIL, WEBHOOK), NOTIFICATION TRIGGERS (what to notify about: "

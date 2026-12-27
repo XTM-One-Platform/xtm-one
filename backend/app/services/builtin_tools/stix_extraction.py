@@ -41,6 +41,7 @@ from app.tools.base import (
     tool_call_timeout,
     tool_result_char_cap,
 )
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from app.services.stix_extraction.pipeline import PlatformNames
@@ -375,6 +376,7 @@ def build_stix_extraction_tool(
     executor.register(TOOL_NAME, _extract)
     definition = ToolDefinition(
         name=TOOL_NAME,
+        effects=Effects.READ,
         description=(
             "Extract a report's cyber threat intelligence (attached file or text) as a "
             "STIX 2.1 bundle of grounded objects and relationships; one call extracts every "

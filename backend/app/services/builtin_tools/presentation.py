@@ -189,6 +189,7 @@ from app.services.presentation_spec import (
 )
 from app.services.share_principals import MAX_PRINCIPALS_PER_CALL
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, WriteReadBack
+from app.tools.effects import Effects
 from app.tools.tool_events import PRESENTATION_SAVED_EVENT, emit_tool_event
 
 from ._shared import TurnExport, export_result, format_file_size, logger
@@ -1481,8 +1482,8 @@ def build_presentation_tools(
                 # The template of a NEW deck is the user's choice. In a
                 # chat where the user can pick from several templates, the deck
                 # is only created once the choice is demonstrably theirs: their
-                # request names the template (or asks for none), or the
-                # question was already put to them in this conversation and the
+                # request names the template, or the question was already
+                # put to them in this conversation and the
                 # call relays their answer. Anything else - a blank template_id,
                 # or one the model picked on its own after a search_templates -
                 # creates nothing and returns the list for the agent to ask
@@ -3892,6 +3893,7 @@ def build_presentation_tools(
     definitions = [
         ToolDefinition(
             name="generate_presentation",
+            effects=Effects.PRODUCES,
             description=build_generate_presentation_description(),
             input_schema={
                 "type": "object",
@@ -4307,6 +4309,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="edit_presentation",
+            effects=Effects.CHANGES,
             description=_EDIT_DESCRIPTION,
             input_schema=_EDIT_INPUT_SCHEMA,
             # The same deck edited again and again in one run is flagged.
@@ -4315,6 +4318,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="get_presentation",
+            effects=Effects.READ,
             description=(
                 "Read the deck CATALOG with reference (no presentation_id): the fields, "
                 "bounds and a minimal example of the layouts, blocks or types you name "
@@ -4373,6 +4377,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="search_presentation_text",
+            effects=Effects.READ,
             description=(
                 "Find every occurrence of a word or phrase in a deck the user can read, WITHOUT "
                 "changing anything: whether a name, figure or date still appears anywhere, before "
@@ -4421,6 +4426,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="duplicate_presentation",
+            effects=Effects.ADDS,
             description=(
                 "Copy an existing deck into a NEW deck the user owns, under a new title, in one "
                 "call. The copy keeps the template, theme, aspect ratio, header / footer settings "
@@ -4458,6 +4464,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="delete_presentation",
+            effects=Effects.DELETES,
             description=(
                 "Delete a deck the user OWNS. IRREVERSIBLE from here: there is no trash and no "
                 "restore - the deck, its version history, review comments, sharing and public link "
@@ -4486,6 +4493,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="list_presentation_comments",
+            effects=Effects.READ,
             description=(
                 "List the review comments on a presentation you or the user can "
                 "read: open ones by default, or the resolved / all threads, "
@@ -4530,6 +4538,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="add_presentation_comment",
+            effects=Effects.ADDS,
             description=(
                 "Leave a review note on a presentation, posted in its Comments "
                 "panel as the user you act for — on one slide or page "
@@ -4581,6 +4590,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="resolve_presentation_comment",
+            effects=Effects.ASKS,
             description=(
                 "Close (resolved=true, the default) or reopen (resolved=false) a "
                 "review thread by its comment id, optionally posting a short "
@@ -4626,6 +4636,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="capture_presentation_slides",
+            effects=Effects.ASKS,
             description=(
                 "LOOK at a deck you generated: renders it server-side and attaches "
                 "the chosen slides to the result as images you can actually see. "
@@ -4662,6 +4673,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="share_presentation",
+            effects=Effects.CHANGES,
             description=(
                 "Change who can open a presentation: give people (their email or "
                 "user id on this platform) and groups access, change their access, "
@@ -4719,6 +4731,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="set_presentation_public_link",
+            effects=Effects.CHANGES,
             description=(
                 "Turn on, replace or turn off the PUBLIC link of a presentation: a "
                 "unique URL that lets ANYONE who has it view the deck read-only "
@@ -4763,6 +4776,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="presentation_poll",
+            effects=Effects.ASKS,
             description=(
                 "Read or drive the live polls (poll blocks) of a presentation. 'results' "
                 "(default) returns every poll: its audience link, the open question, "
@@ -4801,6 +4815,7 @@ def build_presentation_tools(
         ),
         ToolDefinition(
             name="export_presentation",
+            effects=Effects.READ,
             description=(
                 "Export a deck you generated to a downloadable file, rendered "
                 "server-side exactly as it looks on screen: 'pdf' (vector, one "

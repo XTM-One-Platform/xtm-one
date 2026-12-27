@@ -30,6 +30,7 @@ from typing import Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +141,7 @@ def build_timer_tools(
     definitions = [
         ToolDefinition(
             name=ARM_TOOL,
+            effects=Effects.ASKS,
             description=(
                 "Raise timer.due (correlation_key, payload) once at due_at (ISO 8601, offset). "
                 "Same key replaces (answer shows the old one), if_absent refuses; unless_* item done or state resolved skips."
@@ -161,6 +163,7 @@ def build_timer_tools(
         ),
         ToolDefinition(
             name=CANCEL_TOOL,
+            effects=Effects.CHANGES,
             description="Cancel an armed timer.",
             input_schema={
                 "type": "object",
@@ -171,6 +174,7 @@ def build_timer_tools(
         ),
         ToolDefinition(
             name=LIST_TOOL,
+            effects=Effects.READ,
             description="List this agent's timers.",
             input_schema={
                 "type": "object",

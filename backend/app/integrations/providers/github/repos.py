@@ -6,6 +6,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _json_headers, login_error, parse_repo
@@ -390,6 +391,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_repos",
+            effects=Effects.READ,
             description="List GitHub repositories. Specify org to list repos for a specific organization; omit to list the user's accessible repos.",
             input_schema={
                 "type": "object",
@@ -413,6 +415,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_repository",
+            effects=Effects.READ,
             description="Get a repository's full profile: description, default branch, topics, languages, star/fork/issue counts, license, visibility, and archived/fork status.",
             input_schema=_REPO_ONLY,
             source=_SOURCE,
@@ -420,6 +423,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_collaborators",
+            effects=Effects.READ,
             description="List a repository's collaborators with their permission level (admin/maintain/push/triage/pull). Filter by affiliation (all, direct, outside).",
             input_schema={
                 "type": "object",
@@ -435,6 +439,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_contributors",
+            effects=Effects.READ,
             description="List a repository's top contributors ranked by number of commits.",
             input_schema={
                 "type": "object",
@@ -449,6 +454,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_repository",
+            effects=Effects.CHANGES,
             description=(
                 "Administer a repository. action=create (new repo named 'name' under 'org' or the user), "
                 "update (description/private/homepage/default_branch), set_topics (REPLACES topics), "

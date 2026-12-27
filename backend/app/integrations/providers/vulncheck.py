@@ -52,6 +52,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1234,6 +1235,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="lookup_vulncheck_cve",
+            effects=Effects.READ,
             description=(
                 "Look up the full enriched CVE record from VulnCheck's NVD-2 index: "
                 "description, CVSS score/severity, published and last-modified dates, "
@@ -1261,6 +1263,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_kev",
+            effects=Effects.READ,
             description=(
                 "Check the VulnCheck KEV (Known Exploited Vulnerabilities) index - "
                 "VulnCheck's broader, faster-moving superset of the CISA KEV. Pass a "
@@ -1290,6 +1293,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_exploits",
+            effects=Effects.READ,
             description=(
                 "Get VulnCheck exploit intelligence for a CVE: whether a public or "
                 "weaponized exploit exists, the maximum exploit maturity, whether it "
@@ -1312,6 +1316,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_epss",
+            effects=Effects.READ,
             description=(
                 "Get the EPSS (Exploit Prediction Scoring System) score and "
                 "percentile for a CVE from VulnCheck. The score is the probability "
@@ -1332,6 +1337,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_vulncheck_advisory",
+            effects=Effects.READ,
             description=(
                 "Query VulnCheck's v4 advisory index (structured CVE 5.0 records) "
                 "across all vendor advisory feeds. Filter by cve_id, vendor, product, "
@@ -1366,6 +1372,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_vulncheck_indexes",
+            effects=Effects.READ,
             description=(
                 "List the VulnCheck indexes the API key is licensed for (name + "
                 "description), in alphabetical order. Use this to discover which data "
@@ -1389,6 +1396,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_vulncheck_index",
+            effects=Effects.READ,
             description=(
                 "Query ANY licensed VulnCheck index by name with the full documented "
                 "filter set - the consolidated escape hatch for indexes without a "
@@ -1442,6 +1450,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_vulncheck_threat_actors",
+            effects=Effects.READ,
             description=(
                 "List VulnCheck threat actors and the CVEs they target. Filter by "
                 "threat_actor name, mitre_id (MITRE ATT&CK group id, e.g. G0013), "
@@ -1466,6 +1475,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_vulncheck_ransomware",
+            effects=Effects.READ,
             description=(
                 "List ransomware families tracked by VulnCheck and the CVEs they "
                 "exploit. Filter by ransomware group name or by cve (which "
@@ -1487,6 +1497,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_vulncheck_botnets",
+            effects=Effects.READ,
             description=(
                 "List botnets tracked by VulnCheck and the CVEs they exploit. Filter "
                 "by botnet name or by cve. Use to understand which botnets weaponize "
@@ -1507,6 +1518,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_initial_access",
+            effects=Effects.READ,
             description=(
                 "List VulnCheck Initial Access Intelligence entries - remotely "
                 "exploitable (typically unauthenticated RCE) vulnerabilities used for "
@@ -1529,6 +1541,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_vulncheck_ip_intel",
+            effects=Effects.READ,
             description=(
                 "Query VulnCheck IP Intelligence for malicious infrastructure over a "
                 "rolling window (3d / 10d / 30d / 90d): C2, honeypot, and "
@@ -1568,6 +1581,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_ip_tag",
+            effects=Effects.READ,
             description=(
                 "Get the list of IP addresses for a VulnCheck IP tag (e.g. "
                 "'vulncheck-c2') - a ready-to-use attacker/C2 denylist for "
@@ -1596,6 +1610,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_pdns_list",
+            effects=Effects.READ,
             description=(
                 "Get the list of hostnames for a VulnCheck Protective DNS list (e.g. "
                 "'vulncheck-c2') - a ready-to-use denylist for Protective DNS / "
@@ -1623,6 +1638,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_cpe_cves",
+            effects=Effects.READ,
             description=(
                 "List the CVEs related to a specific CPE 2.2 or 2.3 URI string. By "
                 "default returns every CVE that mentions the CPE (including as part "
@@ -1651,6 +1667,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_vulncheck_cpe",
+            effects=Effects.READ,
             description=(
                 "Search for CVEs by CPE attributes without building a full CPE URI: "
                 "part ('a' application, 'o' OS, 'h' hardware), vendor, product, and "
@@ -1684,6 +1701,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_vulncheck_purls",
+            effects=Effects.READ,
             description=(
                 "Look up known vulnerabilities for a batch of package URLs (PURLs, "
                 "up to 100). Returns, per package, the associated CVEs and any "
@@ -1712,6 +1730,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="identify_vulncheck_product",
+            effects=Effects.ASKS,
             description=(
                 "Resolve a free-form (vendor, product, version) query into the "
                 "best-match CPE and PURL identifiers with confidence levels. Use this "
@@ -1733,6 +1752,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulncheck_initial_access_rules",
+            effects=Effects.READ,
             description=(
                 "Download VulnCheck's Initial Access Intelligence Suricata or Snort "
                 "detection rules - network signatures that detect remote exploitation "

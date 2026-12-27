@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 from app.core.utils import safe_uuid
 from app.services import inbound_claims
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from . import agent_builder as _builder
 from ._shared import logger
@@ -1035,6 +1036,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
     return [
         ToolDefinition(
             name=LIST_TOOL,
+            effects=Effects.READ,
             description=f"List {whose}: platform, mode, agent, status, response mode, rules. {about}",
             input_schema={
                 "type": "object",
@@ -1052,6 +1054,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=GET_TOOL,
+            effects=Effects.READ,
             description=(
                 "Get one agent account: whose account it is and as whom it speaks, its reply settings, schedule, "
                 "instructions, its rules in order as stored, and whether it hears its conversations (sync problems)."
@@ -1061,6 +1064,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=OPTIONS_TOOL,
+            effects=Effects.READ,
             description=(
                 f"What creating an agent account needs: the platforms ({labels}), what each supports, the "
                 "starting settings of each mode, and the integrations the user may use for each."
@@ -1076,6 +1080,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=CREATE_TOOL,
+            effects=Effects.ADDS,
             description=(
                 f"Create an agent account owned by the user. {about} It starts from its mode's preset "
                 f"(`{OPTIONS_TOOL}`); a setting given overrides it. The integration must be signed in as the "
@@ -1098,6 +1103,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Change an agent account: enable or disable it (enabled), its reply settings, label, schedule, "
                 "instructions, agent, integration, mode, or its whole rule list. Only the fields given change; "
@@ -1135,6 +1141,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=RULE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Add, change, remove or move ONE rule of an agent account; the others are kept. Rules are read "
                 "top to bottom and the first enabled one whose scope and trigger match decides, so order is the "
@@ -1157,6 +1164,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=DELETE_TOOL,
+            effects=Effects.DELETES,
             description=(
                 "Delete an agent account: it stops listening, and its waiting approvals, replies and activity log "
                 "go with it. Cannot be undone: confirm with the user first (disabling keeps everything)."
@@ -1166,6 +1174,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=PREVIEW_TOOL,
+            effects=Effects.READ,
             description=(
                 "What an agent account would do with a sample message, with its saved rules or proposed ones: "
                 "which rule matches, whether and how the agent answers, or why the message is left. Nothing is "
@@ -1197,6 +1206,7 @@ def _definitions(*, source: str, whose: str, account_ref: str) -> list[ToolDefin
         ),
         ToolDefinition(
             name=DECISIONS_TOOL,
+            effects=Effects.READ,
             description=(
                 "The activity log of an agent account, newest first: it holds every message sent through the "
                 "account, not only the replies. Each message it heard, what it did with it and why (rule, reason, the "

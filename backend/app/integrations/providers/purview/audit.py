@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PurviewClient, dt, fmt_list, next_skiptoken, safe_json, trunc
 
@@ -423,6 +424,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="search_purview_audit_log",
+            effects=Effects.READ,
             description=(
                 "Start an asynchronous search of the Microsoft Purview unified "
                 "audit log across Microsoft 365 (Exchange, SharePoint, OneDrive, "
@@ -470,6 +472,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_audit_query",
+            effects=Effects.READ,
             description=(
                 "Poll the status of an audit log search created by "
                 "search_purview_audit_log. Returns the query's status "
@@ -487,6 +490,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_audit_records",
+            effects=Effects.READ,
             description=(
                 "Read the audit records matched by a completed audit log search. "
                 "Returns for every record its id (stable, for deduplication), "
@@ -537,6 +541,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_audit_queries",
+            effects=Effects.READ,
             description=(
                 "List recent Purview audit log search queries and their statuses, "
                 "so you can resume reading the records of an earlier search instead "

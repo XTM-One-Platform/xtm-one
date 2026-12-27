@@ -54,6 +54,7 @@ import app.services.health.flow_experiments  # noqa: F401
 from app.core import database
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -617,9 +618,12 @@ async def _run_flow_shadow(db: AsyncSession, caller: Any, assignment: str = "", 
 _RUN_KIND = {"type": "string", "enum": ["flow_run", "assignment_run"]}
 
 
-def _definition(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+def _definition(
+    name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+) -> ToolDefinition:
     return ToolDefinition(
         name=name,
+        effects=effects,
         description=description,
         input_schema={"type": "object", "properties": properties, "required": required},
         source=SOURCE,
@@ -634,6 +638,7 @@ def _definitions() -> list[ToolDefinition]:
             "errors and duration percentiles - and its runs as replay cases, failed first.",
             {"flow": {"type": "string", "description": "Flow id or exact name."}, "last_runs": {"type": "integer"}},
             ["flow"],
+            effects=Effects.READ,
         ),
         _definition(
             "get_assignment_path",
@@ -644,6 +649,7 @@ def _definitions() -> list[ToolDefinition]:
                 "last_runs": {"type": "integer"},
             },
             ["assignment"],
+            effects=Effects.READ,
         ),
         _definition(
             "find_flow_candidates",
@@ -654,12 +660,14 @@ def _definitions() -> list[ToolDefinition]:
                 "min_occurrences": {"type": "integer"},
             },
             ["agent"],
+            effects=Effects.READ,
         ),
         _definition(
             "get_flow_shadow",
             "A shadow's status, pair counts, verdict (agreement, success rates, simulated writes) and watch.",
             {"shadow_id": {"type": "string"}},
             ["shadow_id"],
+            effects=Effects.READ,
         ),
         _definition(
             "get_flow_run_comparison",
@@ -672,6 +680,7 @@ def _definitions() -> list[ToolDefinition]:
                 "right_id": {"type": "string"},
             },
             ["left_kind", "left_id", "right_kind", "right_id"],
+            effects=Effects.READ,
         ),
         _definition(
             "get_flow_node_catalog",
@@ -679,6 +688,7 @@ def _definitions() -> list[ToolDefinition]:
             "Reference an upstream output as {{node_id.output_variable}}.",
             {},
             [],
+            effects=Effects.READ,
         ),
         _definition(
             "create_sandbox_flow",
@@ -692,6 +702,7 @@ def _definitions() -> list[ToolDefinition]:
                 "name": {"type": "string"},
             },
             ["graph"],
+            effects=Effects.ADDS,
         ),
         _definition(
             "update_sandbox_flow",
@@ -701,6 +712,7 @@ def _definitions() -> list[ToolDefinition]:
                 "graph": {"type": "string", "description": "The canvas document as JSON."},
             },
             ["sandbox_flow_id", "graph"],
+            effects=Effects.CHANGES,
         ),
         _definition(
             "record_flow_finding",
@@ -717,6 +729,7 @@ def _definitions() -> list[ToolDefinition]:
                 "counts": {"type": "object"},
             },
             ["target_type", "target_id", "pattern_kind", "hypothesis"],
+            effects=Effects.ASKS,
         ),
         _definition(
             "draft_flow_variant",
@@ -733,6 +746,7 @@ def _definitions() -> list[ToolDefinition]:
                 "summary": {"type": "string"},
             },
             ["finding_id", "change_type", "sandbox_flow_id", "summary"],
+            effects=Effects.ASKS,
         ),
         _definition(
             "run_flow_shadow",
@@ -740,6 +754,7 @@ def _definitions() -> list[ToolDefinition]:
             "a paired flow run, every write intercepted, the outputs compared.",
             {"assignment": {"type": "string"}, "sandbox_flow_id": {"type": "string"}},
             ["assignment", "sandbox_flow_id"],
+            effects=Effects.ADDS,
         ),
     ]
 

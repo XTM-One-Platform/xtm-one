@@ -22,6 +22,7 @@ from urllib.parse import quote as _url_encode
 from app.integrations.http import AutoRefreshClient
 from app.services.content_safety import single_line, wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 from ._common import _PROVIDER, MicrosoftContext
 from ._drive import _WORKBOOK_EXTS, _is_folder
@@ -558,9 +559,12 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         "description": "Rows of cells; a text starting with '=' is a formula, null leaves a cell as it is",
     }
 
-    def _tool(name: str, description: str, properties: dict[str, Any], required: list[str]) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, properties: dict[str, Any], required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={
                 "type": "object",
@@ -577,6 +581,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             "List the worksheets (used range, visibility) and tables of an Excel workbook on OneDrive / SharePoint.",
             {},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "read_microsoft_workbook_range",
@@ -591,6 +596,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "formulas": {"type": "boolean", "default": False, "description": "Show the formulas instead of values"},
             },
             ["worksheet"],
+            effects=Effects.READ,
         ),
         _tool(
             "write_microsoft_workbook_range",
@@ -606,6 +612,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 },
             },
             ["worksheet", "values"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "clear_microsoft_workbook_range",
@@ -616,6 +623,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "apply_to": {"type": "string", "enum": ["contents", "formats", "all"], "default": "contents"},
             },
             ["worksheet", "address"],
+            effects=Effects.ASKS,
         ),
         _tool(
             "manage_microsoft_workbook_sheet",
@@ -626,6 +634,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "new_name": {"type": "string", "default": "", "description": "With rename: the new name"},
             },
             ["action", "worksheet"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "add_microsoft_workbook_table_rows",
@@ -635,5 +644,6 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 "values": rows_prop,
             },
             ["table", "values"],
+            effects=Effects.ADDS,
         ),
     ]

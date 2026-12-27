@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 
 from app.core.utils import format_exception_message, safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -136,6 +137,7 @@ def build_phone_tools(
     definitions = [
         ToolDefinition(
             name="notify_my_phone",
+            effects=Effects.ASKS,
             description=(
                 "Send a short notification to the phone(s) the user linked to XTM One, and to their notification "
                 "bell. Use it when something deserves the user's attention while they are away from the app: a "

@@ -23,6 +23,7 @@ from typing import Any
 
 from app.services.content_safety import wrap_untrusted
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql, _graphql_upload
 from .access import _refuse_unapplied
@@ -767,6 +768,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_ingestion",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI ingestion feeds (requires INGESTION_SETINGESTIONS for "
                 "writes). feed_type: 'rss', 'csv', 'json', 'taxii' (pull from a remote "
@@ -835,6 +837,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_form",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI intake forms (requires INGESTION_SETINGESTIONS for "
                 "writes). Actions: 'list' (search), 'get' (form_id), 'create' (name + "

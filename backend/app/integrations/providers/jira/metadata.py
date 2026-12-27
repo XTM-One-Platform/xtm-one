@@ -8,6 +8,7 @@ small read-only lookups do not each consume a slot in the agent's tool list.
 from __future__ import annotations
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _SOURCE, api3, clamp, jira_request
 
@@ -91,6 +92,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_jira_metadata",
+            effects=Effects.READ,
             description=(
                 "List Jira reference data by 'kind': 'issue_types', 'priorities', "
                 "'statuses', 'resolutions', 'link_types' (with inward/outward names "

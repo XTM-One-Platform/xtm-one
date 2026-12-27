@@ -37,6 +37,7 @@ from app.services.inventory.connectors.microsoft import (
     has_credential,
     os_family,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 logger = logging.getLogger(__name__)
 
@@ -493,3 +494,6 @@ async def _members(graph: _Graph, project: str) -> tuple[list[str], bool]:
         after = page.get("endCursor") if page.get("hasNextPage") else None
         if not after:
             return list(dict.fromkeys(members)), True
+
+
+READER = ModuleReader(__name__, noun="resource")

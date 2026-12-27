@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import LIMIT, OFFSET, OvhClient, clamp, list_with_details, page_note, render, seg, tool
 
@@ -106,24 +107,28 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             "commercial range, reverse, IP, monitoring, support level.",
             {"limit": LIMIT, "offset": OFFSET},
             priority=0,
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_dedicated_server",
             "Read one bare metal server: its detail, IPs, service info (expiration, renewal) and tags.",
             server,
             ["service_name"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_dedicated_server_ips",
             "List the IP addresses and blocks routed to one bare metal server.",
             server,
             ["service_name"],
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_dedicated_server_hardware",
             "Read one bare metal server's hardware (CPU, memory, disks) and network specifications.",
             server,
             ["service_name"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_dedicated_server_tasks",
@@ -131,6 +136,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {**server, "limit": LIMIT},
             ["service_name"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "reboot_ovhcloud_dedicated_server",
@@ -138,5 +144,6 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             server,
             ["service_name"],
             priority=2,
+            effects=Effects.IRREVERSIBLE,
         ),
     ]

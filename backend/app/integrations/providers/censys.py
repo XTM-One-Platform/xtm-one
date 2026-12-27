@@ -33,6 +33,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
 from app.services.ctem_surface_crypto import censys_key, from_censys, obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Censys"
 _SOURCE = "integration:censys"
@@ -346,6 +347,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         definitions.append(
             ToolDefinition(
                 name=function.__name__,
+                effects=Effects.READ,
                 description=description,
                 input_schema=schema,
                 source=_SOURCE,

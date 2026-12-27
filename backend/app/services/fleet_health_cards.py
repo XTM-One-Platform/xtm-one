@@ -118,34 +118,36 @@ def past_due_answer_due_at(label: str | None, text: str | None, *, answered_at: 
     return None
 
 
-#: Words of an option or a text that ask for a new due date.
-_NEW_DUE = re.compile(r"\b(due date|days?|deadline)\b", re.IGNORECASE)
+#: The key of a ``past_due`` card's new due date option; ``due_date_7`` also carries its days.
+DUE_DATE_OPTION = "due_date"
 
 
 def past_due_answer_fields(
-    key: object, label: str | None, text: str | None, *, answered_at: datetime
+    key: object, label: str | None, text: str | None, *, option: object = None, answered_at: datetime
 ) -> dict[str, Any]:
     """The resolved value an answer to the ``past_due`` card *key* carries, stored on ``payload.answer`` (#4304).
 
-    ``due_at`` (ISO) when the option or the text names a new due date;
-    ``missing`` (``"due date"``) when the answer asks for one but names none,
-    so "Fleet health answered" puts the card back to its owner instead of
-    completing it done. Empty for any other card or answer.
+    *option* is the key of the option chosen: :data:`DUE_DATE_OPTION`, alone or
+    with its days, is the new due date one. ``due_at`` (ISO) when the answer
+    names a date; ``missing`` (``"due date"``) when that option was chosen and no
+    date can be read, so "Fleet health answered" puts the card back to its owner
+    instead of completing it done. Empty for any other card or answer.
 
-    The text is read for a date only when the chosen option is the new due
-    date one, or when no option label is given: a new owner or a cancellation
-    whose text mentions days or a deadline carries nothing.
+    The text is read for a date only under the new due date option, or when no
+    option is chosen: a new owner or a cancellation whose text mentions days
+    carries nothing. A card filed without these keys still carries the value its
+    label writes (``New due date: +7 days``).
     """
     if not is_past_due_card(key):
         return {}
-    if label and not _NEW_DUE.search(label):
-        return {}
-    due = past_due_answer_due_at(label, text, answered_at=answered_at)
+    chosen, _, days = str(option or "").strip().casefold().partition(f"{DUE_DATE_OPTION}_")
+    asks_date = chosen == DUE_DATE_OPTION or (not chosen and bool(days))
+    if asks_date and days.isdigit():
+        label = f"+{int(days)} days"
+    due = past_due_answer_due_at(label, text if asks_date or not label else None, answered_at=answered_at)
     if due is not None:
         return {"due_at": due.isoformat()}
-    if any(_NEW_DUE.search(source) for source in (label, text) if source):
-        return {"missing": "due date"}
-    return {}
+    return {"missing": "due date"} if asks_date else {}
 
 
 def _ids(values: Iterable[object] | None) -> list[str]:

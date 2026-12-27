@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app.services.inventory import rows
+from app.services.inventory.connectors import intune_rows
 from app.services.organization import profile as oc
 
 #: Two Intune managed devices as Graph answers them (trimmed), plus detected apps.
@@ -50,19 +51,19 @@ def _saved(plan: rows.RowPlan) -> oc.OrganizationProfile:
 
 
 def test_an_intune_device_maps_to_the_platform_taxonomy() -> None:
-    laptop = rows.intune_device_row(_DEVICES[0])
+    laptop = intune_rows.device_row(_DEVICES[0])
     assert laptop["category"] == "host" and laptop["subcategory"] == "laptop"
     assert laptop["external_id"] == "d-1"
     assert "compliance:compliant" in laptop["tags"] and "os:windows" in laptop["tags"]
     assert "device_user" not in laptop and "asset_owner" not in laptop
-    phone = rows.intune_device_row(_DEVICES[1], include_owner=True)
+    phone = intune_rows.device_row(_DEVICES[1], include_owner=True)
     assert (phone["category"], phone["subcategory"]) == ("mobile_device", "smartphone")
     assert phone["device_user"] == "Bob Durand"  # the primary user, never the asset owner (#5583)
     oc.AssetEntry.model_validate({**phone, "source": "intune"})
 
 
 def test_detected_apps_keep_security_products_only_once() -> None:
-    found = rows.intune_security_products(_APPS)
+    found = intune_rows.security_products(_APPS)
     assert [r["product"] for r in found] == ["Microsoft Defender", "CrowdStrike Falcon"]
 
 

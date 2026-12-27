@@ -27,6 +27,7 @@ import json
 import uuid
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -155,6 +156,7 @@ def build_learned_lesson_tool(
     executor.register(LEARNED_LESSON_TOOL, _record)
     definition = ToolDefinition(
         name=LEARNED_LESSON_TOOL,
+        effects=Effects.ASKS,
         description=(
             "Write a durable lesson for this organization into your learned skill (an asset owner, a false "
             "positive pattern, a routing rule). Versioned with this run. Profile changes: propose them instead. "

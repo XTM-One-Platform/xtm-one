@@ -55,6 +55,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1464,6 +1465,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="list_feedly_folders",
+            effects=Effects.READ,
             description=(
                 "List the team's Feedly folders (curated groups of RSS/news "
                 "feeds) with their stream ids and member feeds. Use this first "
@@ -1487,6 +1489,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_feedly_boards",
+            effects=Effects.READ,
             description=(
                 "List the team's Feedly boards (manually curated collections "
                 "of saved articles) with their stream ids and article counts. "
@@ -1501,6 +1504,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_feedly_ai_feeds",
+            effects=Effects.READ,
             description=(
                 "List the team's Feedly AI Feeds (saved AI-powered searches "
                 "that continuously match new articles, e.g. 'ransomware "
@@ -1515,6 +1519,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_stream_articles",
+            effects=Effects.READ,
             description=(
                 "Collect the latest articles from any Feedly stream: a team "
                 "folder, board, AI Feed, or a raw feed id "
@@ -1557,6 +1562,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_article",
+            effects=Effects.READ,
             description=(
                 "Fetch one Feedly article by entryId with the full AI "
                 "enrichment: summary, detected entities (threat actors, "
@@ -1581,6 +1587,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_feedly_articles",
+            effects=Effects.READ,
             description=(
                 "Search Feedly's AI-enriched article corpus. Combine a "
                 "free-text query with Feedly entity ids (from "
@@ -1645,6 +1652,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_feedly_entities",
+            effects=Effects.READ,
             description=(
                 "Resolve a name, CVE id, IoC, or keyword to Feedly entity ids "
                 "(autocomplete). Feedly entities are disambiguated AI concepts: "
@@ -1676,6 +1684,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_feedly_entity",
+            effects=Effects.READ,
             description=(
                 "Fetch the Feedly Insight Card for any entity: threat actor, "
                 "malware family, IoC, company, or CVE. Returns description, "
@@ -1709,6 +1718,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_cve",
+            effects=Effects.READ,
             description=(
                 "Fetch the Feedly CVE Insights Card for one CVE: description, "
                 "affected vendors/products, CVSS v3 score + vector, Feedly AI "
@@ -1738,6 +1748,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_entities",
+            effects=Effects.READ,
             description=(
                 "Bulk-fetch metadata for up to 100 Feedly entities and/or CVE "
                 "ids in ONE call (POST /v3/entities/.mget). Much cheaper than "
@@ -1764,6 +1775,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_entity_relationships",
+            effects=Effects.READ,
             description=(
                 "Fetch the relationship graph for a threat actor or malware "
                 "family: associated actors/malware, exploited CVEs, targeted "
@@ -1800,6 +1812,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_stream_iocs",
+            effects=Effects.READ,
             description=(
                 "Export the Indicators of Compromise referenced in a Feedly "
                 "stream (folder, board, or AI Feed) as a summarized STIX 2.1 "
@@ -1840,6 +1853,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_trending_threats",
+            effects=Effects.READ,
             description=(
                 "Read the Feedly Threat Landscape dashboard: the currently "
                 "trending vulnerabilities (up to 25 CVEs with CVSS + vendor "
@@ -1874,6 +1888,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_feedly_vulnerability_dashboard",
+            effects=Effects.READ,
             description=(
                 "Query the Feedly Vulnerability Agent with structured filters "
                 "- the CVE research workhorse. Filter by period, trending "
@@ -1950,6 +1965,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_feedly_cyberattacks",
+            effects=Effects.READ,
             description=(
                 "Query the Feedly Cyberattacks Agent for structured cyber "
                 "attack records (victim, attack type, threat actor, malware, "
@@ -2003,6 +2019,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_emerging_trends",
+            effects=Effects.READ,
             description=(
                 "Discover emerging trends from Feedly AI Trend Discovery: "
                 "topics gaining momentum, classified by growth stage "
@@ -2062,6 +2079,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="ask_feedly_ai",
+            effects=Effects.READ,
             description=(
                 "Ask Feedly AI a natural-language question answered from "
                 "Feedly's article corpus (RAG) with source citations. "
@@ -2108,6 +2126,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_feedly_team_users",
+            effects=Effects.READ,
             description=(
                 "List the Feedly enterprise team roster: name, email, role "
                 "(admin/member), and last activity. Use to identify teammates "
@@ -2119,6 +2138,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_feedly_article_to_board",
+            effects=Effects.ADDS,
             description=(
                 "Save an article to a Feedly team board (triage/curation "
                 "write). Boards are shared, manually curated collections - "
@@ -2145,6 +2165,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="annotate_feedly_article",
+            effects=Effects.ASKS,
             description=(
                 "Add a text note (annotation) to a Feedly article, visible to "
                 "the team. Use to leave triage context ('confirmed relevant "
@@ -2169,6 +2190,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="remove_feedly_article_from_board",
+            effects=Effects.REMOVES,
             description=(
                 "Remove an article from a Feedly team board. This is "
                 "permanent - there is no undo, and the article disappears "
@@ -2195,6 +2217,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_feedly_profile",
+            effects=Effects.READ,
             description=(
                 "Validate the Feedly connection and report the token identity "
                 "(user, email, team). Use first if other Feedly tools fail "

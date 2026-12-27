@@ -27,6 +27,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Mistral AI"
 _BASE_URL = "https://api.mistral.ai/v1"
@@ -379,6 +380,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="query_mistral",
+            effects=Effects.READ,
             description=(
                 "Send a prompt directly to a Mistral AI model and return its raw answer. "
                 "Use this to ask Mistral what it knows or thinks about a topic (e.g. brand "
@@ -422,6 +424,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_mistral_models",
+            effects=Effects.READ,
             description=(
                 "List the models available to this Mistral API key (with vision/tools "
                 "capability tags). Call this before query_mistral / compare_mistral_models "
@@ -433,6 +436,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="evaluate_with_mistral",
+            effects=Effects.ASKS,
             description=(
                 "Use a Mistral model as an impartial judge (LLM-as-a-judge) to evaluate a "
                 "piece of CONTENT against explicit CRITERIA, returning a structured SCORE "
@@ -475,6 +479,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="compare_mistral_models",
+            effects=Effects.COMPARES,
             description=(
                 "Send the same prompt to several Mistral models at once and return their "
                 "answers side by side. Useful for spotting differences between model "
@@ -510,6 +515,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="query_mistral_web_search",
+            effects=Effects.READ,
             description=(
                 "Ask a Mistral model a question with Mistral's built-in web search "
                 "connector enabled, so the answer is grounded in current web results and "

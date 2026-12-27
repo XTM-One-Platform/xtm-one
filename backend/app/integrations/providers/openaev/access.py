@@ -18,6 +18,7 @@ import json
 import logging
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, _search_body, json_answer
 
@@ -546,6 +547,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_openaev_organization",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV organizations. Actions: 'list' (search), 'create' "
                 "(name, optional description/tags), 'update' (organization_id + "
@@ -568,6 +570,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_user",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV platform users. scope: 'tenant' (/api/users) or "
                 "'platform' (/api/platform-users, Enterprise Edition). Actions: 'list' "
@@ -605,6 +608,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_group",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV groups. scope: 'tenant' (/api/groups) or 'platform' "
                 "(/api/platform-groups, EE). Actions: 'list' (search), 'get' "
@@ -655,6 +659,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_role",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV roles (capability sets). scope: 'tenant' (/api/roles) "
                 "or 'platform' (/api/platform-roles, EE). Actions: 'list' (search), "
@@ -680,6 +685,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_profile",
+            effects=Effects.CHANGES,
             description=(
                 "Read or update the authenticated OpenAEV user. Actions: 'get' "
                 "(email, name, admin), 'tokens' (list personal API tokens), 'update' "

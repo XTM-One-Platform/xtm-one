@@ -15,6 +15,7 @@ from typing import Any
 
 from app.services.opencrq_job_events import risk_scenario_ids
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     JOB_STATUSES,
@@ -297,6 +298,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_jobs",
+            effects=Effects.READ,
             description=(
                 "List the background runs of an OpenCRQ tenant (CRQ "
                 "simulations, connector and CVE syncs, recomputes), newest "
@@ -334,6 +336,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_job",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ background job's status and times (use after "
                 "run_opencrq_crq_simulation to see whether it is queued, "
@@ -359,6 +362,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencrq_job",
+            effects=Effects.CHANGES,
             description=(
                 "Cancel a running OpenCRQ background job or retry a failed "
                 "one from the dead-letter queue. Confirm with the user "

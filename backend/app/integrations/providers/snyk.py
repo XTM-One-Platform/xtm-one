@@ -55,6 +55,7 @@ from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -841,9 +842,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         },
     }
 
-    def _read(name: str, description: str, properties: dict[str, Any], required: list[str]) -> ToolDefinition:
+    def _read(
+        name: str, description: str, properties: dict[str, Any], required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -851,10 +855,17 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         )
 
     def _write(
-        name: str, description: str, properties: dict[str, Any], required: list[str], *, always_ask: bool = False
+        name: str,
+        description: str,
+        properties: dict[str, Any],
+        required: list[str],
+        *,
+        always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -872,6 +883,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "after": after_prop,
             },
             [],
+            effects=Effects.READ,
         ),
         _read(
             "list_snyk_projects",
@@ -889,12 +901,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "after": after_prop,
             },
             ["org_id"],
+            effects=Effects.READ,
         ),
         _read(
             "get_snyk_project",
             "Get one Snyk project: type, origin, target, tags, attributes and issue counts.",
             project,
             ["org_id", "project_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_snyk_issues",
@@ -912,12 +926,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "after": after_prop,
             },
             ["org_id"],
+            effects=Effects.READ,
         ),
         _read(
             "get_snyk_issue",
             "Get one Snyk issue: problems (CVE, CWE), fixability, reachability, remedies and resolution.",
             {**org, "issue_id": {"type": "string", "description": "Issue id (the REST id from list_snyk_issues)."}},
             ["org_id", "issue_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_snyk_project_aggregated_issues",
@@ -925,6 +941,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "version, upgradable or patchable, exploit maturity, priority score, ignore state.",
             {**project, "max_issues": {"type": "integer", "description": "At most this many issues shown (1 to 200)."}},
             ["org_id", "project_id"],
+            effects=Effects.READ,
         ),
         _read(
             "get_snyk_project_sbom",
@@ -935,12 +952,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "max_components": {"type": "integer", "description": "At most this many components shown (1 to 500)."},
             },
             ["org_id", "project_id"],
+            effects=Effects.READ,
         ),
         _read(
             "list_snyk_project_ignores",
             "List the ignores set on a project's issues: reason type, reason, who ignored and expiry.",
             project,
             ["org_id", "project_id"],
+            effects=Effects.READ,
         ),
         _read(
             "get_snyk_import_job",
@@ -951,6 +970,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "job_id": {"type": "string", "description": "Import job id."},
             },
             ["org_id", "integration_id", "job_id"],
+            effects=Effects.READ,
         ),
     ]
     writes = [
@@ -969,36 +989,42 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "ignore_path": {"type": "string", "description": "Dependency path to ignore, default * (every path)."},
             },
             ["org_id", "project_id", "issue_id", "reason"],
+            effects=Effects.ASKS,
         ),
         _write(
             "unignore_snyk_issue",
             "Remove every ignore of one issue on a Snyk project.",
             issue_in_project,
             ["org_id", "project_id", "issue_id"],
+            effects=Effects.ASKS,
         ),
         _write(
             "activate_snyk_project",
             "Activate a Snyk project: recurring tests, pull request tests and fix pull requests resume.",
             project,
             ["org_id", "project_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "deactivate_snyk_project",
             "Deactivate a Snyk project: no more recurring test, pull request test or alert.",
             project,
             ["org_id", "project_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "add_snyk_project_tag",
             "Add a key=value tag to a Snyk project.",
             {**project, "key": {"type": "string"}, "value": {"type": "string"}},
             ["org_id", "project_id", "key", "value"],
+            effects=Effects.DRAFTS,
         ),
         _write(
             "remove_snyk_project_tag",
             "Remove a key=value tag from a Snyk project.",
             {**project, "key": {"type": "string"}, "value": {"type": "string"}},
             ["org_id", "project_id", "key", "value"],
+            effects=Effects.UNMARKS,
         ),
         _write(
             "set_snyk_project_attributes",
@@ -1013,6 +1039,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "lifecycle": {"type": "string", "description": f"Comma list among {', '.join(LIFECYCLES)}."},
             },
             ["org_id", "project_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "set_snyk_fix_pull_requests",
@@ -1025,6 +1052,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "pull_request_tests": {"type": "boolean", "description": "Test every pull request of the repository."},
             },
             ["org_id", "project_id"],
+            effects=Effects.CHANGES,
         ),
         _write(
             "import_snyk_target",
@@ -1042,6 +1070,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "files": {"type": "string", "description": "Comma list of manifest paths to test (default: all)."},
             },
             ["org_id", "integration_id", "owner", "repository"],
+            effects=Effects.ADDS,
         ),
         _write(
             "delete_snyk_project",
@@ -1049,6 +1078,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             project,
             ["org_id", "project_id"],
             always_ask=True,
+            effects=Effects.DELETES,
         ),
     ]
     return reads + writes

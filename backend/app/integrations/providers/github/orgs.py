@@ -6,6 +6,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_str, _json_headers, login_error, team_slug_error
@@ -427,6 +428,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_organizations",
+            effects=Effects.READ,
             description="List GitHub organizations and accounts the app/user has access to. Use this to discover available orgs before listing repos or working with them.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -434,6 +436,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_organization",
+            effects=Effects.READ,
             description="Get an organization's profile: plan and seat usage, public/private repo counts, follower counts, and metadata.",
             input_schema=_org,
             source=_SOURCE,
@@ -441,6 +444,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_org_members",
+            effects=Effects.READ,
             description=(
                 "List members of an organization WITH each member's role (admin = organization owner, "
                 "member = regular member). Filter by role (all, admin, member). This is the org-membership "
@@ -465,6 +469,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_org_membership",
+            effects=Effects.READ,
             description=(
                 "Get one user's organization membership: their role (admin = owner, member) and state "
                 "(active or pending invitation). Use for a targeted RBAC check on a single member."
@@ -482,6 +487,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_teams",
+            effects=Effects.READ,
             description="List teams in an organization with their slug (needed for other team tools), privacy, and description.",
             input_schema={
                 "type": "object",
@@ -496,6 +502,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_team",
+            effects=Effects.READ,
             description="Get a team's details plus its members (maintainers are labelled) and the repositories it can access. Use the team slug from list_github_teams.",
             input_schema={
                 "type": "object",
@@ -510,6 +517,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_team_membership",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a team's membership and repository access. action=add_member/remove_member "
                 "manages a user's team membership (role=member|maintainer); action=add_repo/remove_repo "

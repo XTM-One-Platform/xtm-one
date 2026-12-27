@@ -53,6 +53,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1118,6 +1119,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="get_sekoia_status",
+            effects=Effects.READ,
             description=(
                 "Validate the Sekoia.io connection and API key. Use first if "
                 "other Sekoia.io tools fail with authentication errors."
@@ -1128,6 +1130,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="lookup_sekoia_indicator",
+            effects=Effects.READ,
             description=(
                 "Check whether an IOC (IP, domain, URL, file hash, email, ...) is a "
                 "known indicator in the Sekoia.io Intelligence Center. Returns "
@@ -1159,6 +1162,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sekoia_indicator_context",
+            effects=Effects.READ,
             description=(
                 "Get the full threat context of an IOC from the Sekoia.io "
                 "Intelligence Center: the indicator plus its related malware, "
@@ -1187,6 +1191,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_sekoia_intelligence",
+            effects=Effects.READ,
             description=(
                 "Full-text search of Sekoia.io Intelligence Center STIX objects "
                 "(threat actors, intrusion sets, malware, campaigns, reports, "
@@ -1210,6 +1215,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sekoia_intelligence_object",
+            effects=Effects.READ,
             description=(
                 "Get one Intelligence Center STIX object by its id (e.g. "
                 "'intrusion-set--...' from search_sekoia_intelligence). Set "
@@ -1232,6 +1238,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_sekoia_observables",
+            effects=Effects.READ,
             description=(
                 "Search Sekoia.io Intelligence Center observables by value and/or "
                 "type. Unlike lookup_sekoia_indicator (which finds *indicators* - "
@@ -1259,6 +1266,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sekoia_feed_objects",
+            effects=Effects.READ,
             description=(
                 "Consume STIX objects from a Sekoia.io intelligence feed "
                 "(collection) with cursor pagination. Use the feed id from the "
@@ -1289,6 +1297,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_sekoia_ioc_collections",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Sekoia.io IOC collections (your own CTI used for "
                 "detection). Actions: 'create_collection' (name required), "
@@ -1340,6 +1349,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sekoia_alerts",
+            effects=Effects.READ,
             description=(
                 "List Sekoia.io XDR alerts with filters: status "
                 "(Pending/Acknowledged/Ongoing/Rejected/Closed, comma-separated), "
@@ -1385,6 +1395,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sekoia_alert",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a Sekoia.io alert by UUID or short id (e.g. "
                 "'ALUnyZCYZ9Ga'): rule, entity, urgency, status, timeline, "
@@ -1405,6 +1416,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_sekoia_alert_status",
+            effects=Effects.CHANGES,
             description=(
                 "Change a Sekoia.io alert's workflow status: pending, "
                 "acknowledged (being evaluated), ongoing (confirmed true "
@@ -1434,6 +1446,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="comment_sekoia_alert",
+            effects=Effects.ASKS,
             description="Post an analyst comment on a Sekoia.io alert (by UUID or short id).",
             input_schema={
                 "type": "object",
@@ -1449,6 +1462,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sekoia_alert_comments",
+            effects=Effects.READ,
             description="Read the comment thread of a Sekoia.io alert (by UUID or short id).",
             input_schema={
                 "type": "object",
@@ -1463,6 +1477,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sekoia_cases",
+            effects=Effects.READ,
             description=(
                 "List Sekoia.io cases. Filter by alert_uuid to find the cases "
                 "containing a given alert, or by case_short_id (e.g. "
@@ -1489,6 +1504,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_sekoia_events",
+            effects=Effects.READ,
             description=(
                 "Search Sekoia.io XDR events (telemetry) with a Dork query - the "
                 "same language as the Sekoia.io Events page, e.g. "
@@ -1527,6 +1543,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sekoia_rules",
+            effects=Effects.READ,
             description=(
                 "Browse the Sekoia.io detection rules catalog: name, enabled "
                 "state, severity, and type (sigma, correlation, ...). Filter by "
@@ -1546,6 +1563,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_sekoia_assets",
+            effects=Effects.READ,
             description=(
                 "List Sekoia.io assets (inventory) with their type and "
                 "criticality. Filter by asset type name (e.g. 'computer', "
@@ -1568,6 +1586,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_sekoia_asset",
+            effects=Effects.READ,
             description=(
                 "Get one Sekoia.io asset by UUID: type, criticality, description, attributes, and detection keys."
             ),

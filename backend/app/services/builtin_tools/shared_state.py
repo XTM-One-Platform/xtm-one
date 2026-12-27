@@ -70,6 +70,7 @@ from app.tools.base import (
     current_workspace,
     workspace_ingest_requested,
 )
+from app.tools.effects import Effects
 
 from ._shared import logger
 from .paging import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, answer_budget, page_bounds, page_line, rows_that_fit
@@ -2127,6 +2128,7 @@ def build_shared_state_tools(
     definitions = [
         ToolDefinition(
             name="get_shared_state",
+            effects=Effects.READ,
             description=(
                 "Read the shared, cross-run state under an exact key; call it at "
                 "the start of a run to continue from the fleet's state. Shows the "
@@ -2182,6 +2184,7 @@ def build_shared_state_tools(
         ),
         ToolDefinition(
             name="set_shared_state",
+            effects=Effects.CHANGES,
             description=(
                 "Create or update the durable shared state of a key. One "
                 "stable key per thing, no date in it (put 'as of' in `note`); retire it with "
@@ -2283,6 +2286,7 @@ def build_shared_state_tools(
         ),
         ToolDefinition(
             name="list_shared_state",
+            effects=Effects.READ,
             description=(
                 "List shared-state entries visible to you (active only by "
                 "default). Each entry shows its status, stale flag, value age and "
@@ -2322,6 +2326,7 @@ def build_shared_state_tools(
         ),
         ToolDefinition(
             name="resolve_shared_state",
+            effects=Effects.ASKS,
             description=(
                 "Mark a shared-state entry RESOLVED once the thing it tracks has "
                 "concluded (e.g. the order shipped, the incident closed). This is "
@@ -2342,6 +2347,7 @@ def build_shared_state_tools(
         ),
         ToolDefinition(
             name="delete_shared_state",
+            effects=Effects.DELETES,
             description=(
                 "Permanently PURGE a shared-state entry the fleet no longer needs "
                 "(e.g. a one-off or obsolete record). Use this - not a status in "

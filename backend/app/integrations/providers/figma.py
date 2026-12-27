@@ -21,6 +21,7 @@ from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.file_delivery import link_lines
 from app.integrations.http import AutoRefreshClient, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1130,6 +1131,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── User ──
         ToolDefinition(
             name="get_figma_me",
+            effects=Effects.READ,
             description="Get the currently authenticated Figma user's profile (name, email, ID).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:figma",
@@ -1138,6 +1140,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── File metadata ──
         ToolDefinition(
             name="get_figma_file_metadata",
+            effects=Effects.READ,
             description="Get lightweight metadata for a Figma file: name, folder, thumbnail, last modified, creator, URL.",
             input_schema={
                 "type": "object",
@@ -1155,6 +1158,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── File content ──
         ToolDefinition(
             name="get_figma_file",
+            effects=Effects.READ,
             description="Get a Figma file's full document tree including pages, layers, components, and styles. Use depth to control how deep into the tree to go (1=pages only, 2=pages+top-level objects).",
             input_schema={
                 "type": "object",
@@ -1179,6 +1183,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── File nodes ──
         ToolDefinition(
             name="get_figma_file_nodes",
+            effects=Effects.READ,
             description="Get specific nodes from a Figma file by their IDs. Returns detailed node data including children and properties.",
             input_schema={
                 "type": "object",
@@ -1202,6 +1207,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Export images ──
         ToolDefinition(
             name="export_figma_images",
+            effects=Effects.READ,
             description="Export/render images from specific nodes in a Figma file. Returns download URLs for the rendered images (valid for 30 days).",
             input_schema={
                 "type": "object",
@@ -1231,6 +1237,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Download rendered image as a forwardable file ──
         ToolDefinition(
             name="download_figma_image",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -1293,6 +1300,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Comments ──
         ToolDefinition(
             name="get_figma_comments",
+            effects=Effects.READ,
             description="Get all comments on a Figma file, including replies and resolution status.",
             input_schema={
                 "type": "object",
@@ -1306,6 +1314,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="post_figma_comment",
+            effects=Effects.ADDS,
             description="Post a comment on a Figma file. Can reply to an existing comment or position on a specific node.",
             input_schema={
                 "type": "object",
@@ -1330,6 +1339,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_figma_comment",
+            effects=Effects.DELETES,
             description="Delete a comment from a Figma file. Only the comment author can delete their own comments.",
             input_schema={
                 "type": "object",
@@ -1347,6 +1357,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="post_figma_comment_reaction",
+            effects=Effects.DRAFTS,
             description="React to a Figma comment with an emoji shortcode (e.g. ':heart:', ':+1:', ':eyes:').",
             input_schema={
                 "type": "object",
@@ -1368,6 +1379,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_figma_comment_reactions",
+            effects=Effects.READ,
             description="Get all emoji reactions on a specific comment in a Figma file.",
             input_schema={
                 "type": "object",
@@ -1383,6 +1395,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Version history ──
         ToolDefinition(
             name="get_figma_file_versions",
+            effects=Effects.READ,
             description="Get the version history of a Figma file, including labels, descriptions, and authors.",
             input_schema={
                 "type": "object",
@@ -1397,6 +1410,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Projects ──
         ToolDefinition(
             name="get_figma_team_projects",
+            effects=Effects.READ,
             description="List all projects in a Figma team. Team ID is found in the URL of the team page in Figma.",
             input_schema={
                 "type": "object",
@@ -1410,6 +1424,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_figma_project_files",
+            effects=Effects.READ,
             description="List all files in a Figma project, with branch metadata.",
             input_schema={
                 "type": "object",
@@ -1424,6 +1439,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Components ──
         ToolDefinition(
             name="get_figma_components",
+            effects=Effects.READ,
             description="Get published components from a Figma file or team library, or get detailed metadata for a specific component by key. Use component_key for a single component, or scope='file'/'team' to list all.",
             input_schema={
                 "type": "object",
@@ -1454,6 +1470,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Component sets ──
         ToolDefinition(
             name="get_figma_component_sets",
+            effects=Effects.READ,
             description="Get published component sets (variant groups) from a Figma file or team library, or get detailed metadata for a specific component set by key. Use component_set_key for a single set, or scope='file'/'team' to list all.",
             input_schema={
                 "type": "object",
@@ -1484,6 +1501,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Styles ──
         ToolDefinition(
             name="get_figma_styles",
+            effects=Effects.READ,
             description="Get published styles (colors, text styles, effects, grids) from a Figma file or team library, or get detailed metadata for a specific style by key. Use style_key for a single style, or scope='file'/'team' to list all.",
             input_schema={
                 "type": "object",
@@ -1514,6 +1532,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── Dev resources ──
         ToolDefinition(
             name="get_figma_dev_resources",
+            effects=Effects.READ,
             description="Get dev resources (links to code, docs, tickets) attached to a Figma file or specific node.",
             input_schema={
                 "type": "object",
@@ -1532,6 +1551,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_figma_dev_resource",
+            effects=Effects.ADDS,
             description="Attach a dev resource (link to code, docs, ticket, etc.) to a node in a Figma file.",
             input_schema={
                 "type": "object",
@@ -1554,6 +1574,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_figma_dev_resource",
+            effects=Effects.CHANGES,
             description="Update an existing dev resource's name or URL in a Figma file.",
             input_schema={
                 "type": "object",
@@ -1584,6 +1605,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_figma_dev_resource",
+            effects=Effects.DELETES,
             description="Delete a dev resource from a Figma file.",
             input_schema={
                 "type": "object",

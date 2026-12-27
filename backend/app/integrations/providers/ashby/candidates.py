@@ -6,6 +6,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -412,6 +413,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         tool(
             "get_ashby_candidate",
@@ -429,6 +431,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         tool(
             "search_ashby_candidates",
@@ -443,6 +446,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         tool(
             "create_ashby_candidate",
@@ -462,6 +466,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.ADDS,
         ),
         tool(
             "update_ashby_candidate",
@@ -481,6 +486,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["candidate_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         tool(
             "create_ashby_candidate_note",
@@ -508,6 +514,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["candidate_id", "note"],
             1,
+            effects=Effects.ADDS,
         ),
         tool(
             "list_ashby_candidate_notes",
@@ -515,6 +522,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id, "limit": limit, "cursor": cursor},
             ["candidate_id"],
             0,
+            effects=Effects.READ,
         ),
         tool(
             "add_ashby_candidate_tag",
@@ -523,6 +531,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id, "tag_id": {"type": "string", "description": "Tag ID"}},
             ["candidate_id", "tag_id"],
             1,
+            effects=Effects.DRAFTS,
         ),
         tool(
             "remove_ashby_candidate_tag",
@@ -530,6 +539,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id, "tag_id": {"type": "string", "description": "Tag ID"}},
             ["candidate_id", "tag_id"],
             1,
+            effects=Effects.UNMARKS,
         ),
         tool(
             "add_ashby_candidate_to_project",
@@ -538,6 +548,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id, "project_id": {"type": "string", "description": "Project ID"}},
             ["candidate_id", "project_id"],
             1,
+            effects=Effects.ADDS,
         ),
         tool(
             "remove_ashby_candidate_from_project",
@@ -545,6 +556,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id, "project_id": {"type": "string", "description": "Project ID"}},
             ["candidate_id", "project_id"],
             1,
+            effects=Effects.REMOVES,
         ),
         tool(
             "list_ashby_candidate_projects",
@@ -552,6 +564,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id},
             ["candidate_id"],
             1,
+            effects=Effects.READ,
         ),
         tool(
             "anonymize_ashby_candidate",
@@ -560,5 +573,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"candidate_id": candidate_id},
             ["candidate_id"],
             2,
+            effects=Effects.ASKS,
         ),
     ]

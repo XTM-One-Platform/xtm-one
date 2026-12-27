@@ -7,6 +7,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.file_delivery import PersistFileFn, deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _BASE_URL, _PROVIDER, _coerce_int, _enc, _json_headers, parse_repo
@@ -340,6 +341,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_releases",
+            effects=Effects.READ,
             description=(
                 "List a GitHub repository's releases (newest first). Shows release name/tag, draft/prerelease status, "
                 "publish date, and URL. Use for release notes or syncing release info."
@@ -361,6 +363,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_release",
+            effects=Effects.READ,
             description="Get a release by tag or numeric ID, or the latest published release when both are omitted. Includes release notes and download assets.",
             input_schema={
                 "type": "object",
@@ -384,6 +387,7 @@ def register(
         ),
         ToolDefinition(
             name="download_github_release_asset",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a release asset (asset_id from get_github_release) into the "
@@ -403,6 +407,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_release",
+            effects=Effects.CHANGES,
             description=(
                 "Create, update, publish, or delete a release. action=create (needs tag_name; set "
                 "generate_release_notes to auto-build notes from merged PRs), update (needs release_id), publish "

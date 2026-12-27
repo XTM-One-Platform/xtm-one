@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, CartaClient, seg
 
@@ -421,6 +422,12 @@ def _make_handler(client: CartaClient, op: Operation) -> Callable[..., Awaitable
     return handler
 
 
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS: dict[str, ToolEffects] = {
+    "create_carta_draft_option_grant": Effects.DRAFTS,
+}
+
+
 def build_operation_tools(client: CartaClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     """A tool per operation of the table, handlers registered."""
     tools: list[ToolDefinition] = []
@@ -429,6 +436,7 @@ def build_operation_tools(client: CartaClient, executor: CallableToolExecutor) -
         tools.append(
             ToolDefinition(
                 name=op.name,
+                effects=_EFFECTS.get(op.name, effects_of_method(op.method)),
                 description=_description(op),
                 input_schema=_schema(op),
                 source=SOURCE,

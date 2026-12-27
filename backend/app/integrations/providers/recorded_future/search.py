@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -265,6 +266,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="search_rf_entities",
+            effects=Effects.READ,
             description=(
                 "Search a Recorded Future entity type (ip / domain / url / hash "
                 "/ vulnerability / malware / company) by risk filters to surface "
@@ -316,6 +318,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="list_rf_risk_rules",
+            effects=Effects.READ,
             description=(
                 "List the risk rules for a Recorded Future entity type (ip / "
                 "domain / url / hash / vulnerability / company) with their "
@@ -337,6 +340,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="resolve_rf_entity",
+            effects=Effects.ASKS,
             description=(
                 "Resolve a human-readable name or alias (malware family, "
                 "vulnerability alias, threat actor, product) to Recorded Future "
@@ -365,6 +369,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_entity",
+            effects=Effects.READ,
             description=(
                 "Resolve an opaque Recorded Future entity id back to its name, "
                 "type, and aliases - the reverse of resolve_rf_entity. Use when "

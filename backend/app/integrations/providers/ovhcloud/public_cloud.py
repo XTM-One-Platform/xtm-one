@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     LIMIT,
@@ -260,6 +261,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             "list_ovhcloud_cloud_projects",
             "List the OVHcloud Public Cloud projects: id, description, status, plan.",
             priority=0,
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_instances",
@@ -267,24 +269,28 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {**project, "region": REGION, "limit": LIMIT, "offset": OFFSET},
             ["project_id"],
             priority=0,
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_cloud_instance",
             "Read one Public Cloud instance in full: flavor, image, IP addresses, attached volumes, SSH key name.",
             instance,
             ["project_id", "instance_id"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_volumes",
             "List one Public Cloud project's block storage volumes: size, type, region, attached instances.",
             {**project, "region": REGION, "limit": LIMIT, "offset": OFFSET},
             ["project_id"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_networks",
             "List one Public Cloud project's private (vRack) and public networks.",
             project,
             ["project_id"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_load_balancers",
@@ -292,6 +298,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {**project, "region": REGION},
             ["project_id"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_kubernetes_clusters",
@@ -304,6 +311,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
                 },
             },
             ["project_id"],
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_databases",
@@ -318,6 +326,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["project_id"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_storage",
@@ -325,6 +334,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {**project, "region": REGION},
             ["project_id"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_cloud_ssh_keys",
@@ -332,6 +342,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             project,
             ["project_id"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_cloud_quota",
@@ -339,6 +350,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             project,
             ["project_id"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "reboot_ovhcloud_cloud_instance",
@@ -346,6 +358,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {**instance, "hard": {"type": "boolean", "description": "Hard reboot (power cycle) instead of soft."}},
             ["project_id", "instance_id"],
             priority=2,
+            effects=Effects.IRREVERSIBLE,
         ),
         tool(
             "start_ovhcloud_cloud_instance",
@@ -353,6 +366,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             instance,
             ["project_id", "instance_id"],
             priority=2,
+            effects=Effects.ADDS,
         ),
         tool(
             "stop_ovhcloud_cloud_instance",
@@ -360,5 +374,6 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             instance,
             ["project_id", "instance_id"],
             priority=2,
+            effects=Effects.CHANGES,
         ),
     ]

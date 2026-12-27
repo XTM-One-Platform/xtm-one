@@ -152,8 +152,8 @@ APPLIED_GAP_OUTCOMES: frozenset[str] = frozenset({"done", "apply", "applied", "d
 #: The lead of the line the kept decision's card shows about its folded drafts.
 FOLDED_CONTEXT_LEAD = "Also decides the drafted text of "
 _ASK_CONTEXT_CHARS = 800
-#: Where the folded drafts start in a Full context, its own folded line removed; first when the decision had no text.
-_FOLDED_DRAFTS = re.compile(r"(?:\A\n?|\n\n)Folded draft ")
+#: What opens each folded draft in a Full context: written and read back with this one value.
+_FOLDED_DRAFT_LEAD = "Folded draft "
 #: The key prefix of the one production change decision of a detection rule (#5530): it names no case.
 RULE_CHANGE_PREFIX = "ctem:production-change:rule:"
 #: #6052: the one production change decision of an endpoint prevention control; it names no case either.
@@ -169,12 +169,6 @@ _RULE_ALONE_KINDS: frozenset[str] = frozenset({RULE_DEFECT_KIND, OVERLAP_REMOVAL
 SHARED_CHANGE_PREFIXES: tuple[str, ...] = (RULE_CHANGE_PREFIX, CONTROL_CHANGE_PREFIX)
 #: How many open cards a new case decision takes in at its creation, at most.
 ABSORB_CAP = 200
-#: Cards that are their own decision and never fold (#5558): an execution fault holds the case's re-run
-#: gate behind it (#4334), and its repair item is the fault's own follow-up (#5486).
-NEVER_FOLDED_PREFIXES: tuple[str, ...] = (
-    "openaev:detection-desk:execution-failure:",
-    "openaev:detection-desk:execution-repair:",
-)
 
 
 def _uuid(value: object) -> uuid.UUID | None:
@@ -204,8 +198,15 @@ def is_ctem_gate(key: object) -> bool:
 
 
 def never_folded(key: object) -> bool:
-    """Whether *key* is a CTEM gate or a card that is its own decision (:data:`NEVER_FOLDED_PREFIXES`). Pure."""
-    return is_ctem_gate(key) or (isinstance(key, str) and key.startswith(NEVER_FOLDED_PREFIXES))
+    """Whether *key* is a CTEM gate or a card that is its own decision and never folds (#5558). Pure.
+
+    An execution fault holds the case's re-run gate behind it (#4334), and its repair item is the
+    fault's own follow-up (#5486).
+    """
+    from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
+    from app.services.ctem_execution_failure_link import REPAIR_KEY_PREFIX
+
+    return is_ctem_gate(key) or (isinstance(key, str) and key.startswith((EXECUTION_FAILURE_PREFIX, REPAIR_KEY_PREFIX)))
 
 
 def unowned_dated_clause(now: datetime | None = None) -> Any:
@@ -500,6 +501,12 @@ def _without_folded_lines(text_: object) -> list[str]:
     return [part for part in str(text_ or "").split("\n") if not part.startswith(FOLDED_CONTEXT_LEAD)]
 
 
+def _without_folded_drafts(text_: str) -> str:
+    """*text_* up to its first folded draft: a paragraph opened by :data:`_FOLDED_DRAFT_LEAD`."""
+    own, _, _ = f"\n\n{text_}".partition(f"\n\n{_FOLDED_DRAFT_LEAD}")
+    return own
+
+
 def _folded_draft_text(entry: Mapping[str, Any]) -> str:
     """What Full context says of one folded entry: a reference line when the card shows it as an artifact (#5742)."""
     from app.services.decision_artifacts import artifact_of, reference_line
@@ -549,8 +556,8 @@ def _with_folded_line(ask: object, artefacts: Sequence[Mapping[str, Any]]) -> ob
     if not isinstance(ask, Mapping) or line is None:
         return ask
     unfolded = "\n".join(_without_folded_lines(ask.get(FULL_CONTEXT_FIELD) or ask.get("context")))
-    whole = _FOLDED_DRAFTS.split(unfolded, maxsplit=1)[0].replace(FULL_CONTEXT_CUT_MARKER, "").strip()
-    drafts = [f"Folded draft {entry.get('key')}:\n{_folded_draft_text(entry)}" for entry in artefacts]
+    whole = _without_folded_drafts(unfolded).replace(FULL_CONTEXT_CUT_MARKER, "").strip()
+    drafts = [f"{_FOLDED_DRAFT_LEAD}{entry.get('key')}:\n{_folded_draft_text(entry)}" for entry in artefacts]
     full = "\n\n".join(p for p in (f"{line}\n{whole}".strip(), *drafts) if p)
     if len(full) > MAX_FULL_CONTEXT_CHARS:
         # Never a silent cut: the person approving the card is told the shown draft stops here.
@@ -1876,8 +1883,6 @@ async def restore_folded_artefacts(db: Any) -> int:
     return restored
 
 
-#: The key prefix of the detection desk's launch approvals, a re-run card among them.
-DESK_LAUNCH_PREFIX = "openaev:detection-desk:launch:"
 #: A case's re-run gate key written in a card's text, the case id captured.
 _VALIDATION_GATE_IN_TEXT = re.compile(
     r"ctem:validation:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
@@ -1904,6 +1909,7 @@ async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
     by the platform. A card held by a run or answered is left to its run; a launch card naming no
     case (a simulation that validates none) is never touched.
     """
+    from app.agents.openaev_detection_desk import LAUNCH_PREFIX
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
     from app.services.ctem_execution_failure_link import is_parked
     from app.services.fleet_health_cards import card_in_hand
@@ -1914,7 +1920,7 @@ async def retire_desk_reruns(db: Any, *, now: datetime) -> int:
                 select(WorkItem).where(
                     WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
                     WorkItem.needs_human.is_(True),
-                    WorkItem.correlation_key.like(f"{DESK_LAUNCH_PREFIX}%"),
+                    WorkItem.correlation_key.like(f"{LAUNCH_PREFIX}%"),
                 )
             )
         )

@@ -5,7 +5,7 @@ same URL / hex shape for both), so the tests pin both shapes through the
 same set of input cases.
 """
 
-from app.services.kb_sync import _extract_notion_id
+from app.services.kb_source_notion import _extract_notion_id
 
 # A well-known fixed UUID used across all test cases.
 _UUID_WITH_DASHES = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"

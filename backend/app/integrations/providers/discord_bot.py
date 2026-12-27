@@ -34,6 +34,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "Discord Bot"
 _SOURCE = "integration:discord_bot"
@@ -382,6 +383,7 @@ def build_tools(
         # Read
         ToolDefinition(
             name="list_discord_bot_channels",
+            effects=Effects.READ,
             description="List text channels in a Discord server. Returns channel names, IDs, and topics.",
             input_schema={
                 "type": "object",
@@ -398,6 +400,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_discord_bot_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an attachment of a Discord message (the ids are listed under the "
@@ -419,6 +422,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_discord_bot_file",
+            effects=Effects.ADDS,
             description=(
                 "Post a file of this conversation (attached, generated or downloaded; up to "
                 "10 MB) to a Discord channel as the bot, with an optional message."
@@ -438,6 +442,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_discord_bot_messages",
+            effects=Effects.READ,
             description="Read recent messages from a Discord channel. Returns message ID, author, content and attachments.",
             input_schema={
                 "type": "object",
@@ -460,6 +465,7 @@ def build_tools(
         # Write
         ToolDefinition(
             name="send_discord_bot_message",
+            effects=Effects.ADDS,
             description="Send a message to a Discord channel as the bot (max 2000 characters).",
             input_schema={
                 "type": "object",
@@ -480,6 +486,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_discord_bot_reaction",
+            effects=Effects.ADDS,
             description="Add an emoji reaction to a Discord message. Use Unicode emoji (e.g. '\U0001f44d') or custom emoji format (name:id).",
             input_schema={
                 "type": "object",
@@ -504,6 +511,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="pin_discord_bot_message",
+            effects=Effects.CHANGES,
             description="Pin a message in a Discord channel. Channels can have up to 50 pinned messages.",
             input_schema={
                 "type": "object",
@@ -524,6 +532,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unpin_discord_bot_message",
+            effects=Effects.CHANGES,
             description="Unpin a previously pinned message in a Discord channel.",
             input_schema={
                 "type": "object",
@@ -544,6 +553,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_discord_bot_thread",
+            effects=Effects.ADDS,
             description="Create a thread in a Discord channel. Optionally attach to an existing message.",
             input_schema={
                 "type": "object",
@@ -569,6 +579,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_discord_bot_message",
+            effects=Effects.DELETES,
             description="Delete a message from a Discord channel. The bot can delete its own messages, or messages in channels where it has Manage Messages permission.",
             input_schema={
                 "type": "object",

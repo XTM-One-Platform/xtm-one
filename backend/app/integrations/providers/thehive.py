@@ -52,6 +52,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "TheHive"
 _SOURCE = "integration:thehive"
@@ -2050,6 +2051,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 0. Current user ───────────────────────────────────────────────
         ToolDefinition(
             name="get_thehive_myself",
+            effects=Effects.READ,
             description=(
                 "Get the authenticated TheHive user's profile - login, organisation, "
                 "and profile/permissions. Use to discover the login usable as an "
@@ -2062,6 +2064,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 1. Cases ──────────────────────────────────────────────────────
         ToolDefinition(
             name="search_thehive_cases",
+            effects=Effects.READ,
             description=(
                 "Search TheHive incident-response cases with structured filters "
                 "(keyword in title/description, status, stage New/InProgress/Closed, "
@@ -2124,6 +2127,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_thehive_case",
+            effects=Effects.READ,
             description=(
                 "Get full details of a TheHive case by number (e.g. '42') or id "
                 "(e.g. '~40964152'): description, custom fields, recent comments, "
@@ -2145,6 +2149,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_thehive_case",
+            effects=Effects.ADDS,
             description=(
                 "Create a new TheHive incident-response case. A case template (name "
                 "or id) can seed investigation tasks and custom fields. To create a "
@@ -2193,6 +2198,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_thehive_case",
+            effects=Effects.CHANGES,
             description=(
                 "Update fields on an existing TheHive case (title, description, "
                 "severity, status, assignee, summary, TLP/PAP, add/remove tags). "
@@ -2248,6 +2254,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="close_thehive_case",
+            effects=Effects.CHANGES,
             description=(
                 "Close a TheHive case with a resolution status and a mandatory "
                 "summary. Default closed statuses: TruePositive, FalsePositive, "
@@ -2284,6 +2291,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="merge_thehive_cases",
+            effects=Effects.CHANGES,
             description=(
                 "Merge two or more TheHive cases into one (combines observables, "
                 "tasks, and descriptions). Provide at least two comma-separated "
@@ -2305,6 +2313,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 2. Alerts ─────────────────────────────────────────────────────
         ToolDefinition(
             name="search_thehive_alerts",
+            effects=Effects.READ,
             description=(
                 "Search TheHive alerts (the triage inbox) with structured filters "
                 "(keyword, type, source, status e.g. 'New', stage, severity, tags, "
@@ -2366,6 +2375,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_thehive_alert",
+            effects=Effects.READ,
             description=(
                 "Get full details of a TheHive alert by id, including its "
                 "observables, custom fields, related case, and a deep link. "
@@ -2386,6 +2396,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_thehive_alert",
+            effects=Effects.ADDS,
             description=(
                 "Create a new TheHive alert. type/source/source_ref uniquely "
                 "identify it (e.g. 'siem'/'splunk'/'evt-123'). Add observables "
@@ -2436,6 +2447,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_thehive_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Update fields on an existing TheHive alert (title, description, "
                 "severity, status, tags, TLP). Only provided fields change; tags "
@@ -2471,6 +2483,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="promote_thehive_alert",
+            effects=Effects.ADDS,
             description=(
                 "Promote a TheHive alert to a NEW case (triage escalation) - "
                 "imports observables and description. A case template can seed "
@@ -2503,6 +2516,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="merge_thehive_alert_into_case",
+            effects=Effects.CHANGES,
             description=(
                 "Merge a TheHive alert into an EXISTING case - imports the alert's "
                 "observables and procedures and marks the alert as imported. Use "
@@ -2528,6 +2542,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 3. Observables ────────────────────────────────────────────────
         ToolDefinition(
             name="list_thehive_observables",
+            effects=Effects.READ,
             description=(
                 "List the observables (IOCs/artifacts) of a TheHive case OR alert. "
                 "Optionally filter by data type (e.g. 'ip', 'domain', 'hash') or "
@@ -2567,6 +2582,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_thehive_observable",
+            effects=Effects.ADDS,
             description=(
                 "Add one or more observables (IOCs) to a TheHive case OR alert. "
                 "data accepts multiple values separated by commas or newlines "
@@ -2623,6 +2639,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_thehive_observable",
+            effects=Effects.CHANGES,
             description=(
                 "Update flags/metadata on a TheHive observable - flag as IOC, "
                 "record a sighting, change note, tags (replaces), or TLP. ioc and "
@@ -2667,6 +2684,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 4. Tasks + logs ───────────────────────────────────────────────
         ToolDefinition(
             name="list_thehive_tasks",
+            effects=Effects.READ,
             description=(
                 "List investigation tasks of a TheHive case (case_id) or org-wide "
                 "(no case_id). Filter by status (Waiting, InProgress, Completed, "
@@ -2702,6 +2720,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_thehive_task",
+            effects=Effects.ADDS,
             description=(
                 "Create an investigation task in a TheHive case. group organises "
                 "tasks into sections (e.g. 'identification', 'containment', "
@@ -2743,6 +2762,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="update_thehive_task",
+            effects=Effects.CHANGES,
             description=(
                 "Update a TheHive investigation task - set status='Completed' to "
                 "complete it, 'InProgress' to start it, or change title/assignee/"
@@ -2786,6 +2806,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_thehive_task_logs",
+            effects=Effects.READ,
             description=(
                 "List the work logs of a TheHive task (analyst findings and "
                 "progress notes, newest first). Use skip for pagination."
@@ -2807,6 +2828,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_thehive_task_log",
+            effects=Effects.ADDS,
             description=(
                 "Add a work log to a TheHive task to document findings, evidence, "
                 "or progress (markdown supported). Set include_in_timeline=true to "
@@ -2837,6 +2859,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 5. Comments ───────────────────────────────────────────────────
         ToolDefinition(
             name="list_thehive_comments",
+            effects=Effects.READ,
             description=(
                 "List comments on a TheHive case OR alert (newest first). Returns "
                 "comment ids usable with manage_thehive_item for edit/delete. Use "
@@ -2865,6 +2888,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_thehive_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add a comment to a TheHive case OR alert (markdown supported). "
                 "Use for triage notes and collaboration; use add_thehive_task_log "
@@ -2896,6 +2920,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 6. Cortex analyzers ───────────────────────────────────────────
         ToolDefinition(
             name="list_thehive_analyzers",
+            effects=Effects.READ,
             description=(
                 "List Cortex analyzers available in TheHive for observable "
                 "enrichment (e.g. VirusTotal, AbuseIPDB). Optionally filter by "
@@ -2918,6 +2943,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="run_thehive_analyzer",
+            effects=Effects.ADDS,
             description=(
                 "Run a Cortex analyzer on a TheHive observable for enrichment "
                 "(reputation, sandbox, whois...). The Cortex server is "
@@ -2948,6 +2974,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_thehive_analyzer_job",
+            effects=Effects.READ,
             description=(
                 "Get the status and report of a Cortex analyzer job started with "
                 "run_thehive_analyzer. Includes the report summary when the job "
@@ -2969,6 +2996,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 7. Reference data ─────────────────────────────────────────────
         ToolDefinition(
             name="list_thehive_statuses",
+            effects=Effects.READ,
             description=(
                 "List the case or alert statuses configured in the organisation "
                 "(including custom ones) with their stage. Use before setting a "
@@ -2992,6 +3020,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_thehive_observable_types",
+            effects=Effects.READ,
             description=(
                 "List the observable data types configured in TheHive (e.g. 'ip', "
                 "'domain', 'url', 'hash', 'mail'). Use before "
@@ -3004,6 +3033,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         # ── 8. Consolidated manage ────────────────────────────────────────
         ToolDefinition(
             name="manage_thehive_item",
+            effects=Effects.CHANGES,
             description=(
                 "Manage TheHive items - long-tail operations: follow_alert / "
                 "unfollow_alert (track alert updates), update_comment (needs "

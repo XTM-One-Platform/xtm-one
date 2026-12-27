@@ -11,6 +11,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -358,6 +359,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_crowdsec_allowlist",
+            effects=Effects.CHANGES,
             description=(
                 "Manage CrowdSec centralized allowlists - trusted IPs/networks "
                 "that subscribed Security Engines must never remediate "

@@ -66,6 +66,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Vulnerability Intelligence"
 _SOURCE = "integration:vuln_intel"
@@ -1310,6 +1311,7 @@ def build_tools(
     return [
         ToolDefinition(
             name="assess_vulnintel_cve",
+            effects=Effects.ASKS,
             description=(
                 "Answer 'is this CVE exploited in the wild and how urgent is "
                 "it?' in ONE call: queries the NVD (CVSS impact, description, "
@@ -1336,6 +1338,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulnintel_cve",
+            effects=Effects.READ,
             description=(
                 "Get the full NVD record for a single CVE: description, all "
                 "CVSS metrics (v2/v3/v4 with vector strings), CWE weaknesses, "
@@ -1359,6 +1362,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_vulnintel_cves",
+            effects=Effects.READ,
             description=(
                 "Search the NVD for CVEs by keyword, affected product (CPE "
                 "2.3 name), CVSS v3/v4 severity, CWE weakness, CISA KEV "
@@ -1441,6 +1445,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_vulnintel_recent_cves",
+            effects=Effects.READ,
             description=(
                 "List the newest CVEs published to the NVD in the last N days "
                 "(newest first), optionally filtered by CVSS v3 severity or "
@@ -1484,6 +1489,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulnintel_cve_history",
+            effects=Effects.READ,
             description=(
                 "Get the NVD change history (audit trail) for a CVE: when it "
                 "was received, analyzed, modified, translated, KEV-updated, "
@@ -1511,6 +1517,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="check_vulnintel_kev",
+            effects=Effects.READ,
             description=(
                 "Check whether a CVE is in the CISA Known Exploited "
                 "Vulnerabilities (KEV) catalog - the authoritative 'exploited "
@@ -1535,6 +1542,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_vulnintel_kev",
+            effects=Effects.READ,
             description=(
                 "Search and monitor the CISA KEV catalog: recent additions "
                 "(added_within_days), upcoming federal remediation deadlines "
@@ -1592,6 +1600,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulnintel_epss",
+            effects=Effects.READ,
             description=(
                 "Get the FIRST EPSS exploitation probability for one or many "
                 "CVEs (comma-separated batch of up to 100): the probability "
@@ -1627,6 +1636,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_vulnintel_top_epss",
+            effects=Effects.READ,
             description=(
                 "List the CVEs most likely to be exploited according to EPSS, "
                 "ranked by score (descending), optionally above an EPSS "
@@ -1666,6 +1676,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_vulnintel_status",
+            effects=Effects.READ,
             description=(
                 "Check connectivity to all three vulnerability intelligence "
                 "sources (NVD CVE API, CISA KEV catalog, FIRST EPSS API) and "

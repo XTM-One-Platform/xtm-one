@@ -27,6 +27,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Anthropic"
 _BASE_URL = "https://api.anthropic.com/v1"
@@ -351,6 +352,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="query_anthropic",
+            effects=Effects.READ,
             description=(
                 "Send a prompt directly to an Anthropic Claude model and return its raw "
                 "answer. Use this to ask Claude what it knows or thinks about a topic "
@@ -396,6 +398,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_anthropic_models",
+            effects=Effects.READ,
             description=(
                 "List the Claude models available to this Anthropic API key, with their "
                 "ids and display names. Call this before query_anthropic / "
@@ -407,6 +410,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="evaluate_with_anthropic",
+            effects=Effects.ASKS,
             description=(
                 "Use Claude as an impartial judge (LLM-as-a-judge) to evaluate a piece of "
                 "CONTENT against explicit CRITERIA, returning a structured SCORE / VERDICT "
@@ -449,6 +453,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="compare_anthropic_models",
+            effects=Effects.COMPARES,
             description=(
                 "Send the same prompt to several Claude models at once and return their "
                 "answers side by side. Useful for spotting differences between model "
@@ -484,6 +489,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="query_anthropic_web_search",
+            effects=Effects.READ,
             description=(
                 "Ask Claude a question with Anthropic's server-side web search enabled, so "
                 "the answer is grounded in current web results and returns cited sources "

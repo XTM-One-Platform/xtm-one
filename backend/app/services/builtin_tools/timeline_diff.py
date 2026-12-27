@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from dateutil import parser as dtparser
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import normalize_tool_error
 
@@ -306,6 +307,7 @@ def build_timeline_diff_tool() -> tuple[list[ToolDefinition], CallableToolExecut
 
     definition = ToolDefinition(
         name="analyze_stix_timeline",
+        effects=Effects.ASKS,
         description=(
             "Analyze timestamps in STIX 2.1 bundles. With one bundle: "
             "produces timestamp coverage and windowed trends (daily/weekly "

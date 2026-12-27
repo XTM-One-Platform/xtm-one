@@ -53,6 +53,7 @@ from app.core.egress import egress_client
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.llm.ovhcloud_ai_endpoints_provider import API_HOST, BASE_URL, PROVIDER, ModelKind, model_kind
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +363,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name=ovhcloud_ai_endpoints_list_models.__name__,
+            effects=Effects.READ,
             description=(
                 "List the OVHcloud AI Endpoints models: each model's vendor, kind (chat, embedding, or speech, "
                 "image and other), context window, output cap and USD prices per million input and output tokens, "

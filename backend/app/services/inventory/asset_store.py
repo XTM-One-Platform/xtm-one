@@ -61,6 +61,7 @@ from app.models.organization_asset_record import (
 )
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_identity as identity
+from app.services.inventory.source_catalog import INVENTORY_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -687,22 +688,7 @@ def sbom_document_key(doc: Any, file_name: str) -> str:
 #: Software documents an endpoint source writes on its own device records (#1251): ``format`` is the
 #: source, so the software ranks by that source's class (``mdm``, ``edr``), not as an SBOM.
 ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset(
-    {
-        "intune",
-        "defender",
-        "tanium",
-        "github",
-        "gitlab",
-        "wiz",
-        "aws",
-        "azure",
-        "gcp",
-        "tenable",
-        "kubernetes",
-        "sentinelone",
-        "runzero",
-        "snyk",
-    }
+    source.key for source in INVENTORY_SOURCES if source.writes_software
 )
 
 

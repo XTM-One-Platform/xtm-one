@@ -42,6 +42,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "HarfangLab"
 _DEFAULT_TIMEOUT = 30
@@ -1146,6 +1147,7 @@ def build_tools(
         # ── 0. Security events (alerts) ───────────────────────────────────
         ToolDefinition(
             name="list_harfanglab_security_events",
+            effects=Effects.READ,
             description=(
                 "List HarfangLab EDR security events (alerts), most recent "
                 "first. Filter by status (new, investigating, "
@@ -1171,6 +1173,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_harfanglab_security_event",
+            effects=Effects.READ,
             description=(
                 "Get full details of a HarfangLab security event (alert) by "
                 "ID: rule, level, status, endpoint, process (command line, "
@@ -1186,6 +1189,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_harfanglab_security_event_status",
+            effects=Effects.CHANGES,
             description=(
                 "Set the status of one or more HarfangLab security events. "
                 "event_ids is comma-separated. status: new, investigating, "
@@ -1208,6 +1212,7 @@ def build_tools(
         # ── 1. Threats ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_harfanglab_threats",
+            effects=Effects.READ,
             description=(
                 "List HarfangLab threats (correlated groups of security "
                 "events), newest first. Filter by level (low, medium, high, "
@@ -1229,6 +1234,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_harfanglab_threat",
+            effects=Effects.READ,
             description=(
                 "Get full details of a HarfangLab threat by ID: level, "
                 "status, event/endpoint/rule counts, top impacted endpoints, "
@@ -1244,6 +1250,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_harfanglab_threat_status",
+            effects=Effects.CHANGES,
             description=(
                 "Set the status of a HarfangLab threat (new, investigating, "
                 "false_positive, closed). By default the threat's security "
@@ -1266,6 +1273,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_harfanglab_threat_note",
+            effects=Effects.ADDS,
             description=(
                 "Add or update the analyst note attached to a HarfangLab "
                 "threat (investigation summary, findings, decisions)."
@@ -1284,6 +1292,7 @@ def build_tools(
         # ── 2. Endpoints / Agents ─────────────────────────────────────────
         ToolDefinition(
             name="list_harfanglab_endpoints",
+            effects=Effects.READ,
             description=(
                 "List HarfangLab endpoints (EDR agents). Filter by exact "
                 "hostname or free-text search. Returns hostname, OS, agent "
@@ -1305,6 +1314,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_harfanglab_endpoint",
+            effects=Effects.READ,
             description=(
                 "Get full details of a HarfangLab endpoint (agent) by agent "
                 "ID: OS, agent version, policy, groups, IP, isolation state, "
@@ -1320,6 +1330,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="isolate_harfanglab_endpoint",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Network-isolate a HarfangLab endpoint to contain an active "
                 "threat. DESTRUCTIVE: cuts the machine off the network (it "
@@ -1339,6 +1350,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="deisolate_harfanglab_endpoint",
+            effects=Effects.ASKS,
             description=("Remove network isolation from a HarfangLab endpoint and reconnect it to the network."),
             input_schema={
                 "type": "object",
@@ -1350,6 +1362,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_harfanglab_policies",
+            effects=Effects.READ,
             description=("List HarfangLab agent policies (protection configurations) with their IDs and agent counts."),
             input_schema={
                 "type": "object",
@@ -1365,6 +1378,7 @@ def build_tools(
         # ── 3. Hunting / telemetry ────────────────────────────────────────
         ToolDefinition(
             name="search_harfanglab_telemetry",
+            effects=Effects.READ,
             description=(
                 "Search HarfangLab telemetry (historical endpoint activity). "
                 "event_type: processes, binary, network, dns, eventlog, "
@@ -1397,6 +1411,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="hunt_harfanglab_process_hash",
+            effects=Effects.ASKS,
             description=(
                 "Hunt a binary hash (MD5/SHA1/SHA256) across the fleet: "
                 "returns currently RUNNING processes and previously EXECUTED "
@@ -1419,6 +1434,7 @@ def build_tools(
         # ── 4. Threat Intelligence IOCs ───────────────────────────────────
         ToolDefinition(
             name="list_harfanglab_ioc_sources",
+            effects=Effects.READ,
             description=(
                 "List HarfangLab IOC sources (containers for IOC rules). "
                 "Use the returned source id when adding IOCs with "
@@ -1437,6 +1453,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_harfanglab_iocs",
+            effects=Effects.READ,
             description=(
                 "Search IOC rules in the HarfangLab threat intelligence "
                 "database by value substring, optionally scoped to a source."
@@ -1455,6 +1472,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_harfanglab_ioc",
+            effects=Effects.ADDS,
             description=(
                 "Add an IOC rule to a HarfangLab IOC source so the EDR "
                 "detects or blocks the indicator. ioc_type: hash, filename, "
@@ -1482,6 +1500,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_harfanglab_ioc",
+            effects=Effects.DELETES,
             description=(
                 "Delete an IOC rule from the HarfangLab threat intelligence "
                 "database by rule ID. Permanent — cannot be undone."
@@ -1497,6 +1516,7 @@ def build_tools(
         # ── 5. Investigation jobs ─────────────────────────────────────────
         ToolDefinition(
             name="run_harfanglab_hunt_job",
+            effects=Effects.ADDS,
             description=(
                 "Trigger an investigation/artifact-collection job on a "
                 "HarfangLab endpoint (runs asynchronously on the agent). "
@@ -1519,6 +1539,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_harfanglab_job_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -1535,6 +1556,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_harfanglab_job_results",
+            effects=Effects.READ,
             description=(
                 "Fetch the results of a finished HarfangLab investigation "
                 "job. job_type must match the type passed to "

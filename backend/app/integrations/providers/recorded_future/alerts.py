@@ -19,6 +19,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
@@ -480,6 +481,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_rf_alerts",
+            effects=Effects.READ,
             description=(
                 "List/search classic Recorded Future alerts (keyword & "
                 "entity-watchlist alerts). Filter by triggered time window, "
@@ -512,6 +514,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_alert",
+            effects=Effects.READ,
             description=(
                 "Get a single classic Recorded Future alert by id, including the "
                 "triggering rule, workflow status, and the intelligence hits that "
@@ -527,6 +530,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="update_rf_alerts",
+            effects=Effects.CHANGES,
             description=(
                 "Batch-update classic Recorded Future alerts: set workflow status "
                 "(New/Resolved/Pending/Dismissed/Flag for Tuning), assignee, "
@@ -553,6 +557,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="list_rf_alert_rules",
+            effects=Effects.READ,
             description=(
                 "List classic alert rules to discover the rule ids used to filter "
                 "list_rf_alerts. Optionally search by freetext."
@@ -569,6 +574,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_rf_playbook_alerts",
+            effects=Effects.READ,
             description=(
                 "Search Recorded Future Playbook Alerts (high-fidelity enriched "
                 "alerts: domain abuse, vulnerability, identity exposure, code-repo "
@@ -602,6 +608,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_playbook_alert",
+            effects=Effects.READ,
             description=(
                 "Get the common preview data for a Recorded Future Playbook Alert "
                 "by id: status, priority, assignee, category, and log summary."
@@ -616,6 +623,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_rf_playbook_alert_details",
+            effects=Effects.READ,
             description=(
                 "Get the category-specific evidence panels for a Recorded "
                 "Future Playbook Alert - the full detail the common preview "
@@ -647,6 +655,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="update_rf_playbook_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Recorded Future Playbook Alert: set status "
                 "(New/InProgress/Dismissed/Resolved), priority "

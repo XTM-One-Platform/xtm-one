@@ -33,6 +33,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.inventory.source_catalog import INVENTORY_SOURCES
 from app.services.organization.profile import AGENT_SOURCE_PREFIX, OrganizationProfile
 
 #: The profile lists that carry a row source, with the section key the syncs and the UI use. The software
@@ -49,32 +50,7 @@ FIELD_SCOPES: dict[str, str] = {
     "asset_groups": "inventory",
 }
 #: Display names of the systems known by their source key; any other key is shown as written.
-DISPLAY_NAMES: dict[str, str] = {
-    "opencti": "OpenCTI",
-    "openaev": "OpenAEV",
-    "opencrq": "OpenCRQ",
-    "intune": "Microsoft Intune",
-    "defender": "Microsoft Defender for Endpoint",
-    "github": "GitHub",
-    "gitlab": "GitLab",
-    "crowdstrike": "CrowdStrike",
-    "tanium": "Tanium",
-    "sentinelone": "SentinelOne",
-    "servicenow": "ServiceNow",
-    "wiz": "Wiz",
-    "aws": "AWS",
-    "azure": "Microsoft Azure",
-    "runzero": "runZero",
-    "gcp": "Google Cloud",
-    "tenable": "Tenable",
-    "qualys": "Qualys",
-    "rapid7": "Rapid7 InsightVM",
-    "kubernetes": "Kubernetes",
-    "entra": "Microsoft Entra ID",
-    "okta": "Okta",
-    "prisma_cloud": "Prisma Cloud",
-    "snyk": "Snyk",
-}
+DISPLAY_NAMES: dict[str, str] = {source.key: source.name for source in INVENTORY_SOURCES}
 #: The key of the rows a person typed: never listed as a source (#5261), never purged.
 HAND_KEY = "manual"
 #: How many saved versions :func:`writer_agents` reads back.

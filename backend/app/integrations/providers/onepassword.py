@@ -93,6 +93,7 @@ from app.integrations.onepassword_connect import json_list as _json_list
 from app.integrations.onepassword_connect import pid as _pid
 from app.integrations.onepassword_connect import sid as _sid
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "1Password"
 _SOURCE = "integration:onepassword"
@@ -2170,6 +2171,7 @@ def build_tools(
         # -- 1. Vaults + items (read) --------------------------------------
         ToolDefinition(
             name="list_onepassword_vaults",
+            effects=Effects.READ,
             description=(
                 "List the 1Password vaults the Connect token can access, with "
                 "ids, types, and item counts. Optionally filter by vault name "
@@ -2192,6 +2194,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="search_onepassword_items",
+            effects=Effects.READ,
             description=(
                 "Search 1Password items by title keyword, category, tag, and "
                 "favorite flag - in one vault (pass vault) or across all "
@@ -2238,6 +2241,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_onepassword_item",
+            effects=Effects.READ,
             description=(
                 "Get the full detail of one 1Password item: fields grouped "
                 "by section, URLs, tags, files, and metadata. Concealed "
@@ -2259,6 +2263,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_onepassword_otp",
+            effects=Effects.READ,
             description=(
                 "Get the CURRENT one-time password (TOTP / 2FA code) for a "
                 "1Password item, with the remaining validity in seconds. "
@@ -2286,6 +2291,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="reveal_onepassword_field",
+            effects=Effects.ASKS,
             description=(
                 "Reveal the plaintext value of ONE field of a 1Password item "
                 "(a password, API key, or other concealed value). "
@@ -2313,6 +2319,7 @@ def build_tools(
         # -- 2. Files (read) -------------------------------------------------
         ToolDefinition(
             name="list_onepassword_files",
+            effects=Effects.READ,
             description=(
                 "List the files attached to a 1Password item (names, sizes, "
                 "ids, Connect download URLs). Use read_onepassword_file to read "
@@ -2332,6 +2339,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_onepassword_file",
+            effects=Effects.READ,
             description=(
                 "Read the text content of a file attached to a 1Password "
                 "item (config files, recovery codes, certificates...). "
@@ -2360,6 +2368,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_onepassword_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a file attached to a 1Password item - a Document item's "
@@ -2387,6 +2396,7 @@ def build_tools(
         # -- 3. Item lifecycle (write) ----------------------------------------
         ToolDefinition(
             name="create_onepassword_item",
+            effects=Effects.ADDS,
             description=(
                 "Create a new item in a 1Password vault (LOGIN, PASSWORD, "
                 "API_CREDENTIAL, SECURE_NOTE, DATABASE, SERVER, SSH_KEY...). "
@@ -2465,6 +2475,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_onepassword_item",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing 1Password item: rename, replace tags, "
                 "toggle favorite, set the primary URL, set field values by "
@@ -2521,6 +2532,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_onepassword_item",
+            effects=Effects.DELETES,
             description=(
                 "Delete a 1Password item from its vault. PERMANENT and "
                 "cannot be undone through the Connect API - double-check the "
@@ -2540,6 +2552,7 @@ def build_tools(
         # -- 4. Connect activity (read) ---------------------------------------
         ToolDefinition(
             name="get_onepassword_activity",
+            effects=Effects.READ,
             description=(
                 "List the 1Password Connect server's API activity log: which "
                 "access token performed which READ/CREATE/UPDATE/DELETE, on "
@@ -2561,6 +2574,7 @@ def build_tools(
         # -- 5. Events Reporting (read) ---------------------------------------
         ToolDefinition(
             name="list_onepassword_signin_attempts",
+            effects=Effects.READ,
             description=(
                 "List 1Password account sign-in attempts (Events Reporting "
                 "API, 1Password Business): who signed in (or failed to), "
@@ -2587,6 +2601,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_onepassword_item_usages",
+            effects=Effects.READ,
             description=(
                 "List 1Password item usage events (Events Reporting API, "
                 "1Password Business): who accessed/filled/revealed/exported "
@@ -2618,6 +2633,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_onepassword_audit_events",
+            effects=Effects.READ,
             description=(
                 "List 1Password account audit events (Events Reporting API, "
                 "1Password Business): admin and lifecycle actions - user "
@@ -2650,6 +2666,7 @@ def build_tools(
         # -- 6. SCIM provisioning ----------------------------------------------
         ToolDefinition(
             name="list_onepassword_users",
+            effects=Effects.READ,
             description=(
                 "List 1Password account members via the SCIM bridge "
                 "(1Password Business): names, emails, ids, and "
@@ -2679,6 +2696,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_onepassword_groups",
+            effects=Effects.READ,
             description=(
                 "List the 1Password groups managed through the SCIM bridge, "
                 "with ids and member counts. Use "
@@ -2702,6 +2720,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_onepassword_provisioning",
+            effects=Effects.CHANGES,
             description=(
                 "Manage 1Password users and groups through the SCIM bridge. "
                 "Actions: get_user, create_user (email [+ given_name/"

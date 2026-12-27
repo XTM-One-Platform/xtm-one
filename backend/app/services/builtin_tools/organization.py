@@ -42,6 +42,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -213,6 +214,7 @@ def build_organization_context_tool(
     executor.register(ORGANIZATION_CONTEXT_TOOL, _get)
     definition = ToolDefinition(
         name=ORGANIZATION_CONTEXT_TOOL,
+        effects=Effects.READ,
         description=(
             "Read the organization profile: sector, regions, size, primary assets and business "
             "services, PIRs, risk appetite, loaded hourly rate and "

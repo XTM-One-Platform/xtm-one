@@ -715,13 +715,14 @@ def test_a_code_generator_script_is_a_check_whatever_its_name():
     argv = _argv(found)
     assert argv["graphql:node-build-types"] == ("yarn", "build:types")
     assert argv["front:node-relay"] == ("yarn", "relay")
-    # A script that only calls another script by name is not a generator of its own.
-    assert not {"graphql:node-build-prod", "front:node-dev"} & set(argv)
+    assert argv["graphql:node-build-prod"] == ("yarn", "build:prod")
+    # A plain name whose script only calls another script by name is not a generator of its own.
+    assert "front:node-dev" not in argv
     names = list(found.checks)
     assert names.index("node-install") < names.index("front:node-relay")
 
 
-def test_a_workspace_member_namespaced_generator_and_gate_scripts_are_checks():
+def test_a_workspace_member_namespaced_scripts_are_checks():
     """A front package of a Yarn workspace: its i18n scripts were met in CI only, and argv is refused."""
     root = json.dumps(
         {
@@ -750,12 +751,13 @@ def test_a_workspace_member_namespaced_generator_and_gate_scripts_are_checks():
     assert argv["front:node-i18n-extract"] == ("yarn", "i18n:extract")
     assert argv["front:node-i18n-extract-clean"] == ("yarn", "i18n:extract:clean")
     assert argv["front:node-i18n-compile"] == ("yarn", "i18n:compile")
-    # The kinds stay, and a namespaced script with no generator or gate verb is not a check.
+    # The kinds stay, and no word of a namespaced script has to be a known one (#6761).
     assert argv["front:node-types"] == ("yarn", "check-ts")
-    assert not {"front:node-fds-css", "front:node-lint-fix", "node-lint-lint", "node-knip-fix"} & set(argv)
+    assert {"front:node-fds-css", "front:node-lint-fix", "node-knip-fix"} <= set(argv)
+    assert "front:node-dev" not in argv
 
 
-def test_a_hyphenated_gate_or_generator_script_is_a_check() -> None:
+def test_a_hyphenated_script_is_a_check() -> None:
     """OpenAEV's front names its i18n gate ``i18n-checker``: it was met in CI only, and argv is refused."""
     front = json.dumps(
         {
@@ -778,9 +780,11 @@ def test_a_hyphenated_gate_or_generator_script_is_a_check() -> None:
     assert argv["openaev-front:node-generate-i18n-checker-constant"] == ("yarn", "generate-i18n-checker-constant")
     assert argv["openaev-front:node-extract-translation"] == ("yarn", "extract-translation")
     assert argv["openaev-front:node-check-licenses"] == ("yarn", "check-licenses")
-    # check-ts is the types kind; no gate word, a URL (a live API) or an end-to-end word leaves a script out.
+    # The repository declares the script: no word of its name has to be a known one (#6761).
+    assert argv["openaev-front:node-sort-translation"] == ("yarn", "sort-translation")
+    # check-ts is the types kind; a URL (a live API) or an end-to-end word leaves a script out.
     assert argv["openaev-front:node-types"] == ("yarn", "check-ts") and "openaev-front:node-check-ts" not in argv
-    left_out = {"sort-translation", "generate-types-from-api", "generate-test-e2e", "show-report-e2e"}
+    left_out = {"generate-types-from-api", "generate-test-e2e", "show-report-e2e"}
     assert not {f"openaev-front:node-{name}" for name in left_out} & set(argv)
 
 

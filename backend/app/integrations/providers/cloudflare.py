@@ -31,6 +31,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Cloudflare"
 _SOURCE = "integration:cloudflare"
@@ -270,6 +271,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         definitions.append(
             ToolDefinition(
                 name=function.__name__,
+                # Checking the credential has always asked, where the other reads do not.
+                effects=Effects.ASKS if function is verify_cloudflare_token else Effects.READ,
                 description=description,
                 input_schema=schema,
                 source=_SOURCE,

@@ -18,6 +18,7 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.http import parse_compound_token, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 _PROVIDER = "Google Search"
 _BASE_URL = "https://www.googleapis.com/customsearch/v1"
@@ -207,6 +208,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="search_google_web",
+            effects=Effects.READ,
             description=(
                 "Search the web using Google Search. Returns web page titles, snippets, and URLs. "
                 "Supports filtering by language, date range, file type, site restriction, and exclusions. "
@@ -263,6 +265,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_google_images",
+            effects=Effects.READ,
             description=(
                 "Search for images on the web using Google Image Search. Returns image URLs, inline thumbnail "
                 "previews, dimensions, and source pages. Use this when asked to find, look up, or show images "

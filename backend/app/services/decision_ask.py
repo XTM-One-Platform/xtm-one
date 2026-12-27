@@ -57,7 +57,7 @@ a view renders it as a card with one button per option:
 
 The question, the context and the option texts are read by a person: they
 are refused when they carry what only an agent reads (a timestamp, an id, a
-message id, a correlation or timer key, "card sent"), with a message saying
+message id, a correlation or timer key), with a message saying
 how to rewrite them (:func:`unreadable_reasons`, #776). Those details belong
 in ``blocked_reason``, which the card shows under "Technical details".
 
@@ -69,12 +69,15 @@ ask: the views show its ``blocked_reason`` as the question.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
+
+from app.integrations.page_links import PageLink, PageLinkReader, page_link_readers, reference_addresses
 
 MAX_QUESTION_CHARS = 500
 MAX_CONTEXT_CHARS = 800
@@ -132,10 +135,6 @@ _UNREADABLE: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"\b[a-z][a-z0-9_]*:[a-z0-9][a-z0-9_.]*-[a-z0-9][a-z0-9_.-]*", re.IGNORECASE),
         "a correlation or timer key: describe the matter in plain words, keys go in blocked_reason",
-    ),
-    (
-        re.compile(r"\bcard sent\b|\bmsg\b", re.IGNORECASE),
-        "delivery bookkeeping ('card sent', 'msg'): the reader needs the decision, not how it reached them",
     ),
 )
 
@@ -746,50 +745,42 @@ def _accept_until(value: object) -> str:
 
 
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
-_JIRA_KEY = re.compile(r"/browse/([A-Z][A-Z0-9]+-\d+)")
-_GITHUB = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/(pull|issues)/(\d+)")
+
+
+@functools.cache
+def _link_readers() -> tuple[PageLinkReader, ...]:
+    """The readers of every provider's own pages (:mod:`app.integrations.page_links`)."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider, which registers
+
+    return tuple(page_link_readers().values())
+
+
+def _page_link(url: str) -> PageLink | None:
+    """What *url* opens, told by the provider that serves it; ``None`` when none does."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return next((found for read in _link_readers() if (found := read(url, host)) is not None), None)
 
 
 def link_kind(url: str) -> tuple[str, str] | None:
     """What a source URL opens, ``(kind, value)``; ``None`` for a URL the platform does not recognise.
 
     ``kind`` is ``pull_request`` or ``issue`` (value: the number), ``ticket``
-    (value: the Jira key, ``""`` when the URL names none), ``page`` (Notion) or
-    ``document`` (Concord). The decision cards word their buttons from it in the
-    reader's language (#1177).
+    (value: its key, ``""`` when the URL names none), ``page`` or ``document``.
+    The decision cards word their buttons from it in the reader's language (#1177).
     """
-    try:
-        host = (urlsplit(url).hostname or "").lower()
-    except ValueError:
-        return None
-    if host.endswith(".atlassian.net"):
-        key = _JIRA_KEY.search(url)
-        return "ticket", key.group(1) if key else ""
-    if host == "github.com":
-        match = _GITHUB.match(url)
-        if match:
-            return ("pull_request" if match.group(3) == "pull" else "issue"), match.group(4)
-        return None
-    if host in ("notion.so", "notion.site") or host.endswith((".notion.so", ".notion.site")):
-        return "page", ""
-    if host == "concordnow.com" or host.endswith(".concordnow.com"):
-        return "document", ""
-    return None
+    found = _page_link(url)
+    return (found.kind, found.value) if found is not None else None
 
 
 def _link_label(url: str) -> str | None:
     """The button text of a source URL the write path recognises; ``None`` for any other URL."""
-    found = link_kind(url)
-    if found is None:
-        return None
-    kind, value = found
-    if kind == "ticket":
-        return value or "Jira"
-    if kind in ("pull_request", "issue"):
-        match = _GITHUB.match(url)
-        repo = match.group(2) if match else ""
-        return f"{repo} {'PR' if kind == 'pull_request' else 'Issue'} #{value}"
-    return "Notion page" if kind == "page" else "Concord document"
+    found = _page_link(url)
+    return found.label if found is not None else None
 
 
 def is_derived_label(link: dict[str, Any]) -> bool:
@@ -836,13 +827,15 @@ def card_link_label(link: dict[str, Any], language: str | None = None) -> str:
 
 
 def reference_links(refs: object, payload: object = None) -> list[dict[str, str]]:
-    """The ``{label, url}`` of the GitHub pull requests and issues a work item tracks (#1177).
+    """The ``{label, url}`` of the pull requests and issues a work item tracks (#1177).
 
     Read from its ``blocked_on_refs`` (``pull_request`` and ``issue`` kinds, and a
     ``deployment`` ref naming a pull request) and its ``payload.pull_requests``
     (the url each binding records), first seen first, at most :data:`MAX_LINKS`.
     What :func:`with_reference_links` puts in an ask that names no source.
     """
+    _link_readers()  # the providers are imported, so their addresses are registered
+    address = next(iter(reference_addresses().values()), None)
     urls: list[str] = []
     for ref in refs if isinstance(refs, list) else []:
         if not isinstance(ref, dict) or ref.get("kind", "pull_request") not in ("pull_request", "issue", "deployment"):
@@ -850,8 +843,8 @@ def reference_links(refs: object, payload: object = None) -> list[dict[str, str]
         repo, number = ref.get("repo"), ref.get("number")
         if not isinstance(repo, str) or repo.count("/") != 1 or isinstance(number, bool) or not isinstance(number, int):
             continue
-        path = "issues" if ref.get("kind") == "issue" else "pull"
-        urls.append(f"https://github.com/{repo}/{path}/{number}")
+        if address is not None:
+            urls.append(address(repo, "issue" if ref.get("kind") == "issue" else "pull_request", number))
     prs = payload.get("pull_requests") if isinstance(payload, dict) else None
     for pr in prs if isinstance(prs, list) else []:
         if isinstance(pr, dict) and isinstance(pr.get("url"), str):
@@ -916,7 +909,7 @@ def _strings(value: object) -> Iterator[str]:
 
 
 def source_links(*texts: object) -> list[dict[str, str]]:
-    """The Jira, GitHub, Notion and Concord links found in *texts*, first seen first (#834).
+    """The links of *texts* a provider recognises as its own pages, first seen first (#834).
 
     Deterministic, no model: what the write path and the backfill put in
     ``ask.links`` when the agent wrote none. A payload is read string by string,

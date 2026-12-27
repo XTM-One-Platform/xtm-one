@@ -40,6 +40,7 @@ from app.integrations.http import (
 )
 from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "Shodan"
 _BASE_URL = "https://api.shodan.io"
@@ -874,9 +875,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     for _name, _fn in _handlers.items():
         executor.register(_name, _fn)
 
-    def _tool(name: str, description: str, schema: dict[str, Any], priority: int = 0) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, schema: dict[str, Any], priority: int = 0, effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema=schema,
             source=_SOURCE,
@@ -911,6 +915,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
                 ["ip"],
             ),
+            effects=Effects.READ,
         ),
         _tool(
             "search_shodan_hosts",
@@ -939,6 +944,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
                 ["query"],
             ),
+            effects=Effects.READ,
         ),
         _tool(
             "count_shodan_hosts",
@@ -952,72 +958,85 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
                 ["query"],
             ),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_search_facets",
             "List the facet properties (asn, country, org, port, ...) that can be "
             "requested to summarise search or count results.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_search_filters",
             "List the search filters (port, country, org, product, vuln, net, ...) "
             "that can be used inside a Shodan query string.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "parse_shodan_query_tokens",
             "Break a search query into the filters and parameters Shodan detects. Use "
             "this to validate or debug a complex query before running search_shodan_hosts.",
             _obj({"query": {**_str, "description": "Query string to parse"}}, ["query"]),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_ports",
             "List the port numbers that Shodan's crawlers actively scan on the Internet.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_protocols",
             "List the protocols that can be used when requesting an on-demand Internet scan.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_scans",
             "List the on-demand scans created on this account, with their status and size.",
             _obj({"page": {**_int, "description": "Result page (default 1)", "default": 1}}),
+            effects=Effects.READ,
         ),
         _tool(
             "get_shodan_scan_status",
             "Check the progress of a submitted scan (SUBMITTING, QUEUE, PROCESSING, DONE). "
             "Use after request_shodan_scan to know when results are indexed.",
             _obj({"scan_id": {**_str, "description": "Scan ID returned by request_shodan_scan"}}, ["scan_id"]),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_alerts",
             "List all network monitoring alerts on the account (IP ranges being watched and their enabled triggers).",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "get_shodan_alert",
             "Get the full configuration of a single network alert (monitored IPs, triggers, expiry).",
             _obj({"alert_id": {**_str, "description": "Alert ID"}}, ["alert_id"]),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_alert_triggers",
             "List the trigger types (malware, industrial_control_system, vulnerable, "
             "new_service, uncommon, ...) that can be enabled on network alerts.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_notifiers",
             "List the notification services (email, Slack, webhook, telegram, ...) the "
             "user has created for alert delivery.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_notifier_providers",
             "List the available notifier provider types and the arguments each requires.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "search_shodan_query_directory",
@@ -1040,11 +1059,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                     },
                 }
             ),
+            effects=Effects.READ,
         ),
         _tool(
             "list_shodan_query_tags",
             "List the most popular tags applied to saved search queries.",
             _obj({"size": {**_int, "description": "Number of tags to return (default 10)", "default": 10}}),
+            effects=Effects.READ,
         ),
         _tool(
             "resolve_shodan_dns",
@@ -1053,11 +1074,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 {"hostnames": {**_str, "description": "Comma-separated hostnames, e.g. 'google.com,bing.com'"}},
                 ["hostnames"],
             ),
+            effects=Effects.ASKS,
         ),
         _tool(
             "reverse_shodan_dns",
             "Reverse-resolve one or more IP addresses to their hostnames (comma-separated).",
             _obj({"ips": {**_str, "description": "Comma-separated IPs, e.g. '8.8.8.8,1.1.1.1'"}}, ["ips"]),
+            effects=Effects.ASKS,
         ),
         _tool(
             "get_shodan_domain_info",
@@ -1085,28 +1108,33 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 },
                 ["domain"],
             ),
+            effects=Effects.READ,
         ),
         _tool(
             "get_shodan_account_profile",
             "Get the Shodan account profile (display name, membership, credits) linked to the configured API key.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "get_shodan_api_info",
             "Get the API plan and remaining query/scan credits for the configured API "
             "key. Check this before running credit-consuming searches or scans.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "get_shodan_my_ip",
             "Return the current external IP address as seen from the Internet.",
             _obj({}),
+            effects=Effects.READ,
         ),
         _tool(
             "get_shodan_org_info",
             "Get the Shodan organization details (name, members, admins, authorized "
             "domains). Requires an Enterprise organization.",
             _obj({}),
+            effects=Effects.READ,
         ),
         # Writes (priority 1)
         _tool(
@@ -1119,6 +1147,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 ["ips"],
             ),
             priority=1,
+            effects=Effects.ADDS,
         ),
         _tool(
             "create_shodan_alert",
@@ -1137,6 +1166,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 ["name", "ips"],
             ),
             priority=1,
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_shodan_alert",
@@ -1149,6 +1179,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 ["alert_id", "ips"],
             ),
             priority=1,
+            effects=Effects.CHANGES,
         ),
         _tool(
             "manage_shodan_alert_trigger",
@@ -1174,6 +1205,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 ["alert_id", "action"],
             ),
             priority=1,
+            effects=Effects.CHANGES,
         ),
         _tool(
             "manage_shodan_notifier",
@@ -1204,6 +1236,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 ["action"],
             ),
             priority=1,
+            effects=Effects.CHANGES,
         ),
         _tool(
             "manage_shodan_org_member",
@@ -1219,6 +1252,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 ["action", "user"],
             ),
             priority=1,
+            effects=Effects.CHANGES,
         ),
         # Destructive (priority 2)
         _tool(
@@ -1226,5 +1260,6 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "Permanently delete a network alert. This cannot be undone.",
             _obj({"alert_id": {**_str, "description": "Alert ID to delete"}}, ["alert_id"]),
             priority=2,
+            effects=Effects.DELETES,
         ),
     ]

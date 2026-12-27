@@ -732,6 +732,7 @@ async def _do_refresh_integration(
         build_token_request,
         provider_token_url,
         substitute_tenant,
+        token_endpoint_client_options,
     )
     from app.services.vault import SecretUnavailableError, reveal_field
 
@@ -836,11 +837,8 @@ async def _do_refresh_integration(
     try:
         async with contextlib.AsyncExitStack() as stack:
             client = http
-            if integration.provider == "openapi":
-                # A user-supplied token URL: pinned connection, client certificate.
-                from app.integrations.providers.openapi import token_client_options
-
-                client = await stack.enter_async_context(egress_client(**token_client_options(app_row)))
+            if client_options := token_endpoint_client_options(app_row):
+                client = await stack.enter_async_context(egress_client(**client_options))
             resp = await client.post(token_url, timeout=30, **request_kwargs)
             # A rotated client secret only matters to the standard token request.
             if service_request is None and (retry_secret := await rotated_client_secret(app_row, client_secret, resp)):

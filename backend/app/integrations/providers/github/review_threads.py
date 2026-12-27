@@ -40,6 +40,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _coerce_str, parse_repo
@@ -333,6 +334,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_pr_review_threads",
+            effects=Effects.READ,
             description=(
                 "List a pull request's review threads (the conversations a merge waits on, a code review bot's "
                 "included) with their thread id, file and line, outdated flag, first comment and last replier, "
@@ -354,6 +356,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_pr_review_thread",
+            effects=Effects.CHANGES,
             description=(
                 "Act on one pull request review thread by its id (from list_github_pr_review_threads): "
                 "action=reply posts 'body' in the thread, resolve or unresolve changes its state, "

@@ -31,6 +31,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 _PROVIDER = "PagerDuty"
 _SOURCE = "integration:pagerduty"
@@ -507,9 +508,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     offset_prop = {"type": "integer", "description": "Items to skip, from the previous page's hint"}
     incident_prop = _str("Incident id (e.g. PT4KHLK), not its number")
 
-    def _tool(name: str, description: str, properties: dict, required: list[str]) -> ToolDefinition:
+    def _tool(
+        name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -533,12 +537,14 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "offset": offset_prop,
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_pagerduty_incident",
             "Read one PagerDuty incident: status, urgency, service, assignees, escalation policy, details and link.",
             {"incident_id": incident_prop},
             ["incident_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "create_pagerduty_incident",
@@ -555,6 +561,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "incident_key": _str("De-duplication key"),
             },
             ["service_id", "title"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "update_pagerduty_incident",
@@ -570,18 +577,21 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "resolution": _str("Resolution note, with status=resolved"),
             },
             ["incident_id"],
+            effects=Effects.CHANGES,
         ),
         _tool(
             "list_pagerduty_incident_notes",
             "List the notes on a PagerDuty incident.",
             {"incident_id": incident_prop},
             ["incident_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "add_pagerduty_incident_note",
             "Add a note to a PagerDuty incident (findings, remediation progress).",
             {"incident_id": incident_prop, "content": _str("Note text")},
             ["incident_id", "content"],
+            effects=Effects.ADDS,
         ),
         _tool(
             "list_pagerduty_log_entries",
@@ -595,24 +605,28 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "offset": offset_prop,
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_pagerduty_log_entry",
             "Read one PagerDuty log entry.",
             {"log_entry_id": _str("Log entry id")},
             ["log_entry_id"],
+            effects=Effects.READ,
         ),
         _tool(
             "list_pagerduty_services",
             "List PagerDuty services (the id create_pagerduty_incident needs), optionally by name.",
             {"query": _str("Part of the service name"), "limit": limit_prop},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_pagerduty_escalation_policies",
             "List PagerDuty escalation policies, optionally by name.",
             {"query": _str("Part of the policy name"), "limit": limit_prop},
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "list_pagerduty_oncalls",
@@ -622,11 +636,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 "schedule_ids": _id_list("Schedule ids"),
             },
             [],
+            effects=Effects.READ,
         ),
         _tool(
             "get_pagerduty_user",
             "Read a PagerDuty user: name, email, role, time zone and teams.",
             {"user_id": _str("User id")},
             ["user_id"],
+            effects=Effects.READ,
         ),
     ]

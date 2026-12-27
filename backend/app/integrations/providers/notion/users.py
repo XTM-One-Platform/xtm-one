@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -176,6 +177,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ── Users ──────────────────────────────────────────────────────
         ToolDefinition(
             name="get_notion_me",
+            effects=Effects.READ,
             description=(
                 "Identify the Notion integration/bot that owns the connected "
                 "token (the 'who am I' for this connection): its name, ID, "
@@ -188,6 +190,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_notion_users",
+            effects=Effects.READ,
             description="List all users in the Notion workspace (people and bots).",
             priority=2,
             input_schema={
@@ -213,6 +216,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_notion_user",
+            effects=Effects.READ,
             description="Retrieve details about a specific Notion user by ID.",
             priority=2,
             input_schema={
