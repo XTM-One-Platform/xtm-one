@@ -17,7 +17,7 @@ def test_the_property_defaults_off_and_contact_tools_declare_it() -> None:
     providers = Path(__file__).resolve().parents[1] / "app" / "integrations" / "providers"
     declared = set()
     for path in (providers / "hubspot.py", providers / "ses.py", providers / "drata" / "personnel.py"):
-        declared |= set(re.findall(r'name="(\w+)",\n\s+personal_records=True,', path.read_text()))
+        declared |= set(re.findall(r'name="(\w+)",\n\s+effects=[\w.]+,\n\s+personal_records=True,', path.read_text()))
     assert declared == {
         "search_hubspot_contacts",
         "get_hubspot_contact",

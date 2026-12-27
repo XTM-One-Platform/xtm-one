@@ -94,15 +94,17 @@ def test_a_call_on_an_agent_without_the_suite_is_a_real_builtin_not_a_typo():
 
 def test_every_tool_is_a_read_exempt_from_approval():
     from app.services.hitl_whitelist_default import SHIPPED_DEFAULT_WHITELIST
-    from app.services.tool_classification import classify_tool_name
+    from app.services.tool_classification import classify_tool_name, effects_of
+    from tests.tool_class_census import written_tools
 
+    written = written_tools()
     for name in TOOLS:
-        assert classify_tool_name(name)[0] == "read", name
+        assert effects_of(written[name]).access == "read", name
         assert name in SHIPPED_DEFAULT_WHITELIST, name
-    # The override is the chart tool's alone: "render" stays a write elsewhere.
+    # The chart tool declares it: "render" stays a write in a name nobody declares.
     assert classify_tool_name("render_video")[0] == "write"
     for name in WRITE_TOOLS:
-        assert classify_tool_name(name)[0] != "read", name
+        assert effects_of(written[name]).access != "read", name
         assert name not in SHIPPED_DEFAULT_WHITELIST, name
 
 

@@ -20,8 +20,8 @@ import pytest
 
 from app.services.builtin_tools import health_orchestrator
 from app.services.builtin_tools.health_orchestrator import TOOL_NAMES, build_health_orchestrator_tools
-from app.services.mcp_tool_metadata import annotations_read_from_name, tool_annotations
-from app.services.tool_classification import classify_tool_name
+from app.services.mcp_tool_metadata import tool_to_mcp
+from app.services.tool_classification import effects_of
 
 
 class _Db:
@@ -110,9 +110,9 @@ def test_the_tool_is_offered_in_chats_and_runs_and_annotated_as_an_additive_writ
         definitions, executor = build_health_orchestrator_tools("", allow_requests=allow)
         assert "rerun_lost_run" in {d.name for d in definitions}
         assert "rerun_lost_run" in executor.tool_names
-    assert classify_tool_name("rerun_lost_run")[0] == "write"
-    assert annotations_read_from_name("rerun_lost_run")
-    annotations = tool_annotations("rerun_lost_run")
+    definition = next(d for d in definitions if d.name == "rerun_lost_run")
+    assert effects_of(definition).access == "write"
+    annotations = tool_to_mcp(definition)["annotations"]
     assert annotations["readOnlyHint"] is False and annotations["destructiveHint"] is False
 
 
