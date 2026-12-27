@@ -444,14 +444,20 @@ def worst_action(matches: list[NovaMatch]) -> str | None:
 # ─── DB loading ──────────────────────────────────────────────────────────────
 
 
+# The integration whose connection activates the guard.
+GUARD_PROVIDER = "nova"
+
+# The summary of the audit entry a match writes.
+NOVA_MATCH_SUMMARY = "Nova rule match"
+
 # Shown to the user when a `block` rule fires, before any LLM call.
 NOVA_REFUSAL_MESSAGE = (
     "Sorry, I can't process that message — it was flagged by a safety rule. Please rephrase your request."
 )
 
-# The actor of a match recorded by the platform on its own: the acting user's
-# account is gone, so the row is anchored on the agent's owner (``system:`` +
-# this, see ``audit.log_security_event``).
+# The ``source`` of a match, and its actor when the platform records it on its own:
+# no user made the write, or the acting user's account is gone, so the row is anchored
+# on the agent's owner (``system:`` + this, see ``audit.log_security_event``).
 NOVA_GUARD_AUDIT_ACTOR = "nova_guard"
 
 

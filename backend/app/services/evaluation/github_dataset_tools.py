@@ -41,18 +41,12 @@ from sqlalchemy import select
 from app.core.database import async_session
 from app.core.utils import format_exception_message
 from app.models.user import User
+from app.services.evaluation.github_dataset_import import DATASET_IMPORT_TOOLS
 from app.tools.base import ToolDefinition
 
 logger = logging.getLogger(__name__)
 
-GITHUB_DATASET_TOOL_NAMES = frozenset(
-    {
-        "inspect_github_repository",
-        "read_github_file",
-        "preview_github_dataset_conversion",
-        "import_github_dataset",
-    }
-)
+GITHUB_DATASET_TOOL_NAMES = frozenset(DATASET_IMPORT_TOOLS)
 
 #: The two that run the conversion script in the code interpreter's sandbox: withheld
 #: while the interpreter is off (``build_evaluation_tools``), since they could only fail.
