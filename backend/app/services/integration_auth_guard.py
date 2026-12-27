@@ -34,16 +34,13 @@ integrations all answered leaves both empty: nothing changes for it.
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
-from app.integrations.http import FORCE_TOKEN_REMINT, TOKEN_REFRESH_OUTCOMES
+from app.integrations.http import FORCE_TOKEN_REMINT, TOKEN_REFRESH_OUTCOMES, is_access_denied_error
 from app.tools.base import ToolCall, ToolDefinition, ToolResult, is_auth_failure_result
 
 #: Prefix of ``ToolDefinition.source`` for an integration tool.
 INTEGRATION_SOURCE_PREFIX = "integration:"
-
-_FORBIDDEN_RE = re.compile(r"\b403\b|\bforbidden\b|\bpermission denied\b|\binsufficient (?:scope|permission)", re.I)
 
 STATUS_REJECTED = "401"
 STATUS_FORBIDDEN = "403"
@@ -61,8 +58,13 @@ AUTH_FAILURE_RECORDED_REF = "integration auth failure recorded on the run"
 
 
 def auth_failure_status(content: str) -> str:
-    """``"403"`` for a call the credential may not make, ``"401"`` for a credential rejected."""
-    return STATUS_FORBIDDEN if _FORBIDDEN_RE.search(content or "") else STATUS_REJECTED
+    """``"403"`` for a call the credential may not make, ``"401"`` for a credential rejected.
+
+    Read from the status the failure states or the platform's own 403 answer,
+    never from a provider's wording: an adapter whose provider says it another
+    way writes the status.
+    """
+    return STATUS_FORBIDDEN if is_access_denied_error(content) else STATUS_REJECTED
 
 
 class IntegrationAuthGuard:

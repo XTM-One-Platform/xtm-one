@@ -17,6 +17,7 @@ import httpx
 import pytest
 
 from app.integrations.http import format_http_error
+from app.integrations.providers.github._common import name_unseen_target
 from app.integrations.providers.opencti._common import (
     _describe_graphql_failure,
     _operation_names,
@@ -159,6 +160,11 @@ def _raising(executor_cls: type, exc: Exception) -> Callable[[], object]:
     return build
 
 
+def _github_answer(status: int, body: dict[str, object], action: str) -> str:
+    """What the GitHub adapter's ``safe_request`` returns for that answer."""
+    return name_unseen_target(_http_error(status, body, "GitHub", action), "GitHub", action) or ""
+
+
 def _http_error(status: int, body: dict, provider: str = "GitHub", action: str = "list repos") -> str:
     response = httpx.Response(
         status,
@@ -199,7 +205,7 @@ _AUTH_FAILURES = {
     ),
     "format_http_error_422_permission": _returning(
         _SafeIntegrationExecutor,
-        _http_error(
+        _github_answer(
             422,
             {
                 "message": "Validation Failed",

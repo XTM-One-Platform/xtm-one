@@ -28,8 +28,10 @@ from urllib.parse import quote, unquote, urlsplit
 
 from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
+    format_access_denied,
     format_entity_list,
     format_pagination_hint,
+    graphql_denied_status,
 )
 from app.integrations.http import safe_request as _http_safe_request
 
@@ -421,7 +423,26 @@ async def safe_request(
         err = await _name_moved_repository(
             client, provider, err, moved.group(1), kwargs.get("headers"), _requested_repository(url)
         )
-    return resp, err
+    return resp, name_unseen_target(err, provider, action)
+
+
+#: How GitHub words a 422 that is a refusal: a search over a repository or a
+#: user the token cannot see.
+_UNSEEN_TARGET_SENTENCES = ("cannot be searched", "you do not have permission", "permission to view them")
+_VALIDATION_ANSWER = " — validation error. "
+
+
+def name_unseen_target(err: str | None, provider: str, action: str) -> str | None:
+    """*err*, a 422 that is a refusal worded as the 403 it stands for.
+
+    GitHub refuses a search over a repository the token cannot see with 422
+    "Validation Failed": read as a wrong argument, the model rewords the query
+    and sends it again.
+    """
+    _, answered, detail = (err or "").partition(_VALIDATION_ANSWER)
+    if answered and any(sentence in detail.lower() for sentence in _UNSEEN_TARGET_SENTENCES):
+        return format_access_denied(provider, action, detail)
+    return err
 
 
 #: A redirect GitHub answers for a transferred or renamed repository: the
@@ -793,7 +814,8 @@ async def gh_graphql(
     if gql_errors:
         msgs = [e.get("message", "Unknown error") for e in gql_errors if isinstance(e, dict)]
         partial = body.get("data") if keep_partial and isinstance(body.get("data"), dict) else None
-        return partial, "Error: GitHub GraphQL error: " + "; ".join(msgs or ["Unknown error"])
+        said = "; ".join(msgs or ["Unknown error"])
+        return partial, f"Error: GitHub GraphQL error: {said}{graphql_denied_status(gql_errors)}"
     data = body.get("data")
     if data is None:
         return None, "Error: GitHub GraphQL response contained no data."

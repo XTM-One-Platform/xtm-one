@@ -965,10 +965,7 @@
         "set_openaev_run_scope": 4,
         "update_openaev_attack_path_step": 4,
         "update_openaev_run_status": 6
-      },
-      "phrase_lists": [
-        "_PROGRESS_ERROR_MARKERS"
-      ]
+      }
     },
     "services/brand_asset_source.py": {
       "family": "content_sources",
@@ -1560,12 +1557,6 @@
         "opencrq": 1,
         "opencti": 1
       }
-    },
-    "services/integration_auth_guard.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_FORBIDDEN_RE"
-      ]
     },
     "services/integration_component_versions.py": {
       "family": "suite_products",
@@ -2597,7 +2588,6 @@
       "family": "error_wording",
       "phrase_lists": [
         "_AUTH_FAILURE_KEYWORDS",
-        "_PERMISSION_VALIDATION_KEYWORDS",
         "_RATE_LIMIT_KEYWORDS"
       ]
     }

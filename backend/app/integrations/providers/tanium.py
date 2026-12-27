@@ -45,6 +45,7 @@ from app.integrations.file_delivery import (
 )
 from app.integrations.http import (
     format_entity_list,
+    graphql_denied_status,
     parse_compound_token,
     safe_request,
 )
@@ -705,7 +706,7 @@ def build_tools(
         if isinstance(result, str):
             return result
         if result.get("errors"):
-            return f"Error: Tanium GraphQL error: {result['errors']}"
+            return f"Error: Tanium GraphQL error: {result['errors']}{graphql_denied_status(result['errors'])}"
         edges = ((result.get("data") or {}).get("endpoints") or {}).get("edges") or []
         nodes = [e.get("node", {}) for e in edges if isinstance(e, dict)]
 

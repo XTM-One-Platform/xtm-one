@@ -927,11 +927,11 @@ def _permission_hint(
     named = f" '{root_field}'" if root_field else ""
     if capability:
         return (
-            f" — permission denied: the token's role lacks the capability "
+            f" — permission denied (403): the token's role lacks the capability "
             f"required for{named}, typically {capability}. "
             f"{_CAPABILITY_CHECK_HINT}"
         )
-    return f" — permission denied: the token's role lacks the capability required for{named}. {_CAPABILITY_CHECK_HINT}"
+    return f" — permission denied (403): the token's role lacks the capability required for{named}. {_CAPABILITY_CHECK_HINT}"
 
 
 def _describe_graphql_failure(
