@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy.dialects import postgresql
 
 from app.agents.builtin_agents import ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS, BUILTIN_ASSIGNMENTS
-from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, PROVISIONING_STATE_KEYS, SEEDED_FLEET_OPT_IN
+from app.agents.fleet_opt_in import ENABLED_BY_DEFAULT_ALLOWLIST, SEEDED_FLEET_OPT_IN
 
 _FLEET_ASSIGNMENTS = {
     ("ctem-threat-response-orchestrator", "New relevant threat"),
@@ -200,13 +200,15 @@ def test_golden_dashboard_and_decay_automations_unchanged():
 
 
 def test_the_provisioning_state_keys_are_the_provisioners_own():
-    from app.services import jira_webhooks, openaev_trigger_provisioning, opencti_trigger_provisioning
+    """Stored in ``trigger_config``: the exact names, one per registered provisioner."""
+    from app.services import trigger_provisioning
 
-    assert set(PROVISIONING_STATE_KEYS) == {
-        opencti_trigger_provisioning.STATE_KEY,
-        openaev_trigger_provisioning.STATE_KEY,
-        jira_webhooks.STATE_KEY,
-    }
+    assert trigger_provisioning.provisioning_state_keys() == (
+        "opencti_provisioning",
+        "openaev_provisioning",
+        "jira_webhook",
+        "wordsmith_webhook",
+    )
 
 
 def _sql(clause) -> str:
@@ -293,10 +295,19 @@ async def test_pre_existing_member_gets_the_fleet_only_on_a_run_the_fleet_starte
 
 
 def test_pre_existing_members_are_the_nine_agents_of_1_261102_0():
-    from app.agents.builtin_fleets import BUILTIN_FLEETS
-    from app.agents.fleet_opt_in import PRE_EXISTING_FLEET_MEMBERS
+    from app.agents.builtin_fleets import BUILTIN_FLEETS, PRE_EXISTING_FLEET_MEMBERS
 
-    assert len(PRE_EXISTING_FLEET_MEMBERS) == 9
+    assert {
+        "openaev-scenario-creator",
+        "opencti-threat-hunt-creator",
+        "opencti-detection-rule-converter",
+        "ctem-scoping-analyst",
+        "ctem-discovery-analyst",
+        "ctem-prioritization-analyst",
+        "ctem-validation-analyst",
+        "ctem-mobilization-analyst",
+        "exposure-briefing-analyst",
+    } == PRE_EXISTING_FLEET_MEMBERS
     members = {m["agent"] for f in BUILTIN_FLEETS for m in f.get("members") or []}
     assert PRE_EXISTING_FLEET_MEMBERS.issubset(members)
 

@@ -7,7 +7,7 @@ apart from ``platform_registrations`` so the procedure list, which runs to hundr
 is never loaded with the registration rows the heartbeat and the settings page list.
 
 ``procedures`` is ``path -> {"type": "query" | "mutation", "input": <reduced JSON Schema> | None}``,
-already reduced by ``providers/opencrq/procedure_manifest.reduce_schema`` at intake. It is
+already reduced by ``core/procedure_manifest.reduce_schema`` at intake. It is
 written only by ``POST /platform/register`` (``api/v1/platform._record_procedure_manifest``)
 and read by ``core/platform_identity.registered_procedure_manifest``, which hands it to a tool
 build only while ``fingerprint`` is the one the registration last reported

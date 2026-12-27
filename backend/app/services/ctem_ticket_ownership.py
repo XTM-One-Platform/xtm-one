@@ -133,6 +133,8 @@ _SEVERITY = r"severity: (?:p\d|not set)(?: \([^)]*\))?"
 _DUE = r"due \(sla\): \d{4}-\d\d-\d\d(?: \(breached\))?"
 #: Every kind the model knows, as a Fix line named it before #5688 (the raw kind) and names it since (#6608).
 _KINDS = "|".join(re.escape(words.casefold()) for kind in REMEDIATION_KINDS for words in (kind, fix_words(kind)))
+#: What a shared description said before #6870 where it was cut, at any character.
+SHARED_CUT = "(cut: every case is listed in XTM One)"
 #: The lines the sync itself writes, in the current format and in the one before #5688, whatever their values.
 _OWN_LINES = tuple(
     re.compile(pattern)
@@ -157,6 +159,7 @@ _OWN_LINES = tuple(
         r"xtm one reference: xtm-ctem-\S+",
         r"this ticket covers \d+ xtm one ctem cases, one section each\. each case closes on its own re-test; "
         r"closing this ticket reaches every case below\.",
+        r"the sections left out are on the page of each case\.|\(cut: every case is listed in xtm one\)",
     )
 )
 
@@ -465,12 +468,21 @@ def holds_steps(current: str, plan: Sequence[str]) -> bool:
 
     A step taken out or moved by hand leaves only lines the sync wrote. A plan the description had no room for says so.
     """
-    lines = [_plain(line) for line in current.split("\n")]
+    return listed_steps(current, plan) == len(plan) or says_cut(current)
+
+
+def listed_steps(current: str, plan: Sequence[str]) -> int:
+    """How many steps of *plan*, from the first one and in order, *current* lists whole (pure, #6870)."""
     left = [_plain(step) for step in plan]
-    for line in lines:
-        if left and line == left[0]:
+    for line in current.split("\n"):
+        if left and _plain(line) == left[0]:
             left.pop(0)
-    return not left or any(_CUT.fullmatch(line) for line in lines)
+    return len(plan) - len(left)
+
+
+def says_cut(text: str) -> bool:
+    """Whether a description says that steps it has no room for are on the case (pure, #6870)."""
+    return any(_CUT.fullmatch(_plain(line)) for line in text.split("\n"))
 
 
 def _is_asset(item: str, names: Collection[str]) -> bool:

@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_agentic_ai
 from app.api.v1.helpers import get_user_group_ids
 from app.core.database import get_db
+from app.core.suite_products import PRODUCT_IDS
 from app.models.health_check import (
     MODULES,
     SEVERITIES,
@@ -66,7 +67,7 @@ HISTORY_WINDOWS = (7, 30, 90)
 #: The most findings one page of the list answers.
 MAX_PAGE = 200
 #: The modules the Module Analyst investigates (#101 S14, section 12): their cards carry its last cycle.
-ANALYST_MODULES: tuple[str, ...] = ("opencti", "openaev", "opencrq")
+ANALYST_MODULES: tuple[str, ...] = PRODUCT_IDS
 #: The check id segment of a finding the Module Analyst discovered (``<module>.agentic.<slug>``, section 12.4).
 AGENTIC_SEGMENT = ".agentic."
 

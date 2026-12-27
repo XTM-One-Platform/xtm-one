@@ -32,8 +32,18 @@ from __future__ import annotations
 
 import re
 
-from . import NativeCheck, NativeError
+from . import NativeCheck, NativeDashboard, NativeError
 from ._filters import KEY_RE, check_filter_group, check_key, empty_group
+
+NATIVE_FORM = "an OpenCTI dashboard widget {type, perspective, dataSelection, parameters}"
+#: Rows of 62 px and gaps of 20 px; a variable is named ``$var:<id>``. A custom dashboard is stored as this manifest
+#: (``dev-docs/dashboard-studio-next.md`` D6-D8).
+DASHBOARD = NativeDashboard(
+    row_pitch=82,
+    widget_keys=("type", "perspective", "dataSelection", "parameters"),
+    variable_reference="$var:{id}",
+    stores_manifest=True,
+)
 
 #: OpenCTI's filter operators (``enum FilterOperator``), without ``script``,
 #: which runs a script on the platform and has no place in a portable widget.
@@ -139,9 +149,9 @@ def _check_selection(selection: object, where: str, default_perspective: str) ->
         out[key] = saved
     for key in ("filters", "dynamicFrom", "dynamicTo"):
         out[key] = (
-            check_filter_group(selection.get(key), style="opencti", operators=OPERATORS, where=f"{where}.{key}")
+            check_filter_group(selection.get(key), style="nested", operators=OPERATORS, where=f"{where}.{key}")
             if selection.get(key) is not None
-            else empty_group("opencti")
+            else empty_group("nested")
         )
     if "columns" in selection:
         columns = selection["columns"]

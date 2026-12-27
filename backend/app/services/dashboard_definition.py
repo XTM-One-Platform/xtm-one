@@ -53,6 +53,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.core.suite_products import ProductId
 from app.services.custom_dashboard_spec import (
     DASHBOARD_WIDGET_KINDS,
     MAX_SHORT_TEXT_CHARS,
@@ -372,7 +373,7 @@ class _Refreshed(_Model):
 class PlatformSourceOptions(_Refreshed):
     """An OpenCTI / OpenAEV widget or an OpenCRQ metric, read live with the viewer's access."""
 
-    source: Literal["opencti", "openaev", "opencrq"]
+    source: ProductId
     integration_id: uuid.UUID
     native: dict
     #: The period read: a range key (``7d``...), fixed dates (``2026-01-01/2026-03-31``, an OpenCTI dashboard's
@@ -837,7 +838,7 @@ class EntityOptions(_Model):
     """An entity of a platform, picked by the viewer among those of ``entityTypes`` (searched with their access):
     the token holds its id. An OpenCTI custom view's "current entity" is one."""
 
-    source: Literal["opencti", "openaev", "opencrq"]
+    source: ProductId
     #: The integration searched; a pack's input has none until it is inserted.
     integration_id: uuid.UUID | None = None
     entity_types: Annotated[

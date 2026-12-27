@@ -38,7 +38,7 @@ Writing: ``text`` widgets and OpenCTI platform widgets become an OpenCTI
 dashboard export, packed on the grid in order; anything else is listed as left
 out - an OpenCTI dashboard cannot draw an XTM One score or an OpenAEV widget.
 The dashboard inputs its widgets read become its variables when OpenCTI has
-their type (an entity, a text, a number: ``dashboard_native.opencti_variable``),
+their type (an entity, a text, a number: ``dashboard_native.manifest_variable``),
 with the ids the stored manifest gives them.
 """
 
@@ -368,6 +368,7 @@ def parse_export_document(document: object) -> ParsedWidgets:
         report=report,
         platform_version=version,
         inputs=inputs,
+        source="opencti",
     )
 
 
@@ -494,12 +495,12 @@ def build_dashboard_export(
 
     *inputs*: the dashboard's inputs by id; those OpenCTI has a variable type for become its variables.
     """
-    from app.services.dashboard_native import opencti_variable
+    from app.services.dashboard_native import manifest_variable
 
     variables = {
         v["name"]: v
         for iid, item in (inputs or {}).items()
-        if isinstance(item, dict) and (v := opencti_variable(iid, item))
+        if isinstance(item, dict) and (v := manifest_variable(iid, item))
     }
     report = ConversionReport()
     kept = _opencti_widgets(widgets, report, variables=variables)

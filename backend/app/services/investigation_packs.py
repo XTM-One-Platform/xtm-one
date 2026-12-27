@@ -60,6 +60,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from app.core.suite_products import Can, product_name, products_with
+from app.services.investigation_public_lookups import PUBLIC_LOOKUPS
 from app.services.investigation_state import PlannedStep
 
 # ── Subject types ───────────────────────────────────────────────────────────
@@ -175,6 +177,11 @@ def classify_subject(value: str) -> str:
 #:   name has to be lowercased and underscored or the page 404s.
 VALUE_TRANSFORMS: tuple[str | None, ...] = (None, "host", "slug")
 
+#: The kinds that are a connected product of the suite, by its id: what it
+#: already knows about the subject, read as the caller - is it known, in which
+#: reports, tied to which campaign or intrusion set.
+KNOWLEDGE_KINDS: tuple[str, ...] = products_with(Can.KNOW_SUBJECTS)
+
 #: What a source IS, which decides which querier answers it.
 #:
 #: Added because the original shape — a `url_template` and nothing else — made
@@ -193,18 +200,21 @@ SOURCE_KINDS = (
     # passive DNS service saw it resolve to.
     "site_fingerprint",
     "passive_dns",
-    # What the connected OpenCTI already knows about the subject - the
-    # platform's own knowledge, read as the caller: is it known, in
-    # which reports, tied to which campaign or intrusion set.
-    "opencti",
+    *KNOWLEDGE_KINDS,
 )
 
-#: Most values one OpenCTI lookup asks about at once (a pivot's co-hosted
-#: sites): one bounded query, so the hop costs one step, not one per site.
-MAX_OPENCTI_VALUES = 60
 
-#: Most domains one list subject carries: one OpenCTI lookup holds them all.
-MAX_LIST_SEEDS = MAX_OPENCTI_VALUES
+def _hop_ref_key(kind: str) -> str:
+    """The key of a stored ref that says its hops ask *kind*, one of :data:`KNOWLEDGE_KINDS`."""
+    return f"hop_{kind}"
+
+
+#: Most values one knowledge lookup asks about at once (a pivot's co-hosted
+#: sites): one bounded query, so the hop costs one step, not one per site.
+MAX_KNOWLEDGE_VALUES = 60
+
+#: Most domains one list subject carries: one knowledge lookup holds them all.
+MAX_LIST_SEEDS = MAX_KNOWLEDGE_VALUES
 #: Longest text read as a list of domains: `MAX_LIST_SEEDS` long names with
 #: their separators. Past it the text is not a list.
 MAX_LIST_TEXT = 16_000
@@ -729,12 +739,12 @@ class SourceDefinition:
     #: The goal-plan action this source serves (`GoalAction.slug`), or None.
     #: Decides when it runs: an action's sources go before the next action's.
     action: str | None = None
-    #: `opencti` only: the values looked up in one query (a pivot's co-hosted
-    #: sites). Empty = the subject itself.
-    opencti_values: tuple[str, ...] = ()
-    #: `passive_dns` only: whether the hops this source plans also look the
-    #: next subjects up in OpenCTI (the pack had one for the caller).
-    hop_opencti: bool = False
+    #: `KNOWLEDGE_KINDS` only: the values looked up in one query (a pivot's
+    #: co-hosted sites). Empty = the subject itself.
+    lookup_values: tuple[str, ...] = ()
+    #: `passive_dns` only: the one of `KNOWLEDGE_KINDS` the hops this source
+    #: plans also look the next subjects up in (the pack had it for the caller).
+    hop_knowledge: str | None = None
     #: `passive_dns` only: the domains of a list subject, each resolved to its
     #: newest IP in one step, the IPs several of them share being the hops.
     seed_values: tuple[str, ...] = ()
@@ -797,10 +807,15 @@ class SourceDefinition:
         if self.kind == "knowledge_base":
             _check_query_template(self.name, self.query_template, allow_empty=True)
             _check_min_similarity(self.name, self.min_similarity)
-        if self.opencti_values and self.kind != "opencti":
-            raise ValueError(f"source {self.name!r} is {self.kind}; only an opencti source looks up a list of values")
-        if len(self.opencti_values) > MAX_OPENCTI_VALUES:
-            raise ValueError(f"source {self.name!r} looks up more than {MAX_OPENCTI_VALUES} values at once")
+        if self.lookup_values and self.kind not in KNOWLEDGE_KINDS:
+            raise ValueError(
+                f"source {self.name!r} is {self.kind}; only an {'/'.join(KNOWLEDGE_KINDS)} source "
+                "looks up a list of values"
+            )
+        if self.hop_knowledge is not None and self.hop_knowledge not in KNOWLEDGE_KINDS:
+            raise ValueError(f"source {self.name!r} hops to {self.hop_knowledge!r}; known: {KNOWLEDGE_KINDS}")
+        if len(self.lookup_values) > MAX_KNOWLEDGE_VALUES:
+            raise ValueError(f"source {self.name!r} looks up more than {MAX_KNOWLEDGE_VALUES} values at once")
         if self.kind != "passive_dns" and (self.seed_values or self.max_pages is not None or not self.hop_fingerprint):
             raise ValueError(
                 f"source {self.name!r} is {self.kind}; seeds, pages and hop fingerprints are passive_dns settings"
@@ -904,10 +919,13 @@ class SourceDefinition:
                 keywords = HOSTNAME_KEYWORD_SETS[self.hostname_keywords]
                 asked += f", host names matching /{keywords.pattern}/"
             return asked
-        if self.kind == "opencti":
-            values = self.opencti_lookup_values(subject_value)
+        if self.kind in KNOWLEDGE_KINDS:
+            values = self.values_to_look_up(subject_value)
             shown = ", ".join(values[:6]) + (f" and {len(values) - 6} more" if len(values) > 6 else "")
-            return f"OpenCTI: what is known about {shown} (observables, containers, campaigns, intrusion sets)"
+            return (
+                f"{product_name(self.kind)}: what is known about {shown} "
+                "(observables, containers, campaigns, intrusion sets)"
+            )
         if self.mcp_argument:
             return f"{self.mcp_tool_name}({self.mcp_argument}={subject_value!r})"
         # Unpinned: the argument is decided when the tool is called, and the
@@ -915,10 +933,10 @@ class SourceDefinition:
         # rather than naming an argument this source has not chosen.
         return f"{self.mcp_tool_name}(…={subject_value!r})"
 
-    def opencti_lookup_values(self, subject_value: str) -> list[str]:
-        """What an `opencti` source looks up: its listed values, else the subject's host."""
-        if self.opencti_values:
-            return list(self.opencti_values)
+    def values_to_look_up(self, subject_value: str) -> list[str]:
+        """What a source of `KNOWLEDGE_KINDS` looks up: its listed values, else the subject's host."""
+        if self.lookup_values:
+            return list(self.lookup_values)
         host = urlsplit(subject_value).hostname if "://" in subject_value else None
         return [(host or subject_value).strip()]
 
@@ -941,8 +959,8 @@ class SourceDefinition:
         base = self.access_identity()
         if self.subject is not None:
             base = (*base, ("subject", self.subject))
-        if self.opencti_values:
-            base = (*base, ("values", self.opencti_values))
+        if self.lookup_values:
+            base = (*base, ("values", self.lookup_values))
         if self.seed_values:
             base = (*base, ("seeds", self.seed_values))
         if self.max_pages is not None:
@@ -981,10 +999,10 @@ class SourceDefinition:
                 self.hostname_keywords,
                 self.value_transform,
             )
-        if self.kind == "opencti":
-            # The caller's own OpenCTI, resolved when the source is queried:
-            # the place is the platform, whatever value is looked up there.
-            return ("opencti",)
+        if self.kind in KNOWLEDGE_KINDS:
+            # The caller's own product, resolved when the source is queried:
+            # the place is the product, whatever value is looked up there.
+            return (self.kind,)
         return ("mcp_tool", self.mcp_server_id, self.mcp_tool_name, self.mcp_argument)
 
     def can_query(self, subject_value: str) -> bool:
@@ -1035,8 +1053,8 @@ class SourceDefinition:
                 ref["hostname_keywords"] = self.hostname_keywords
             if self.value_transform:
                 ref["value_transform"] = self.value_transform
-            if self.hop_opencti:
-                ref["hop_opencti"] = True
+            if self.hop_knowledge:
+                ref[_hop_ref_key(self.hop_knowledge)] = True
             if self.seed_values:
                 ref["seeds"] = list(self.seed_values)
             if self.max_pages is not None:
@@ -1047,9 +1065,9 @@ class SourceDefinition:
                 ref["pivot_scope"] = self.pivot_scope
             if self.hop_action:
                 ref["hop_action"] = self.hop_action
-        elif self.kind == "opencti":
-            if self.opencti_values:
-                ref["values"] = list(self.opencti_values)
+        elif self.kind in KNOWLEDGE_KINDS:
+            if self.lookup_values:
+                ref["values"] = list(self.lookup_values)
         else:
             ref["server_id"] = self.mcp_server_id
             ref["tool"] = self.mcp_tool_name
@@ -1136,7 +1154,7 @@ class SourceDefinition:
                 integration_id=str(ref.get("integration_id") or "") or None,
                 hostname_keywords=ref.get("hostname_keywords") or None,
                 value_transform=ref.get("value_transform") or None,
-                hop_opencti=bool(ref.get("hop_opencti")),
+                hop_knowledge=next((k for k in KNOWLEDGE_KINDS if ref.get(_hop_ref_key(k))), None),
                 seed_values=_text_values(ref.get("seeds"), name),
                 max_pages=_page_count(ref.get("max_pages"), name),
                 hop_fingerprint=ref.get("hop_fingerprint") is not False,
@@ -1144,11 +1162,11 @@ class SourceDefinition:
                 pivot_scope=str(ref.get("pivot_scope") or "shared"),
                 hop_action=str(ref.get("hop_action") or "") or None,
             )
-        if kind == "opencti":
+        if kind in KNOWLEDGE_KINDS:
             values = ref.get("values") or ()
             if not isinstance(values, (list, tuple)) or not all(isinstance(v, str) for v in values):
-                raise ValueError(f"source ref {name!r} carries non-text OpenCTI values")
-            return cls(**common, opencti_values=tuple(values))
+                raise ValueError(f"source ref {name!r} carries non-text {product_name(kind)} values")
+            return cls(**common, lookup_values=tuple(values))
         return cls(
             **common,
             mcp_server_id=ref.get("server_id"),
@@ -1510,25 +1528,7 @@ def with_knowledge_bases(pack: SourcePack, resolved: Sequence[ResolvedSelector])
     )
 
 
-#: The only pack wired in this slice. Every source below was verified to
-#: actually serve content to a plain server-side fetch — which eliminated most
-#: of the obvious candidates and is worth recording, because a pack whose
-#: sources return nothing produces a run full of honest `empty` steps that
-#: looks like a broken feature:
-#:
-#: * NVD's HTML detail page is a client-rendered app (10 characters of text);
-#:   its JSON API is used instead.
-#: * The abuse.ch browse pages are likewise JS shells (343 characters of
-#:   boilerplate), and their APIs are POST-only or need an auth key.
-#: * CISA's KEV catalogue search answers 403 to a non-browser client.
-#: * MITRE ATT&CK has no public search endpoint (``/search/`` is a 404).
-#:
-#: There is deliberately **no source for `hash` subjects**: no keyless GET
-#: endpoint survived the check (MalwareBazaar and ThreatFox are POST + key,
-#: VirusTotal needs a key). A hash subject therefore produces an empty plan,
-#: which the orchestrator reports as such rather than silently querying
-#: sources that cannot answer — covering hashes is what the integration-backed
-#: packs of the full feature are for.
+#: The keyless reference lookups (`investigation_public_lookups`).
 WEB_GENERAL = SourcePack(
     slug="web-general",
     label="General web",
@@ -1537,68 +1537,14 @@ WEB_GENERAL = SourcePack(
         "vulnerability, fetched directly. No search engine, no API key."
     ),
     subject_types=ONE_SUBJECT_TYPES,
-    sources=(
+    sources=tuple(
         SourceDefinition(
-            name="NVD",
-            url_template=("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={value}"),
-            subject_types=("cve",),
-        ),
-        SourceDefinition(
-            name="CVE.org record",
-            url_template="https://cveawg.mitre.org/api/cve/{value}",
-            subject_types=("cve",),
-        ),
-        SourceDefinition(
-            # Qualified even though the three RDAP sources can never appear in
-            # one run — `plan_for` filters by the run's single subject type, so
-            # they are disjoint. The confusion is across runs: an analyst
-            # comparing an IP investigation with a domain one otherwise sees
-            # the same source name against two different endpoints.
-            name="RDAP registration (IP)",
-            url_template="https://rdap.org/ip/{value}",
-            subject_types=("ip",),
-        ),
-        SourceDefinition(
-            name="Shodan InternetDB",
-            url_template="https://internetdb.shodan.io/{value}",
-            subject_types=("ip",),
-        ),
-        SourceDefinition(
-            name="RDAP registration (domain)",
-            url_template="https://rdap.org/domain/{value}",
-            subject_types=("domain",),
-        ),
-        SourceDefinition(
-            name="Certificate Transparency (crt.sh)",
-            url_template="https://crt.sh/?q={value}&output=json",
-            subject_types=("domain",),
-        ),
-        # A `url` subject reaches the host-keyed sources through the `host`
-        # transform; without it a URL would have no applicable source at all.
-        SourceDefinition(
-            name="RDAP registration (host)",
-            url_template="https://rdap.org/domain/{value}",
-            subject_types=("url",),
-            value_transform="host",
-        ),
-        SourceDefinition(
-            name="Certificate Transparency (host)",
-            url_template="https://crt.sh/?q={value}&output=json",
-            subject_types=("url",),
-            value_transform="host",
-        ),
-        SourceDefinition(
-            name="Malpedia actor",
-            url_template="https://malpedia.caad.fkie.fraunhofer.de/actor/{value}",
-            subject_types=("threat_actor", "campaign", "unknown"),
-            value_transform="slug",
-        ),
-        SourceDefinition(
-            name="Malpedia family",
-            url_template="https://malpedia.caad.fkie.fraunhofer.de/details/{value}",
-            subject_types=("malware",),
-            value_transform="slug",
-        ),
+            name=lookup.name,
+            url_template=lookup.url_template,
+            subject_types=lookup.subject_types,
+            value_transform=lookup.value_transform,
+        )
+        for lookup in PUBLIC_LOOKUPS
     ),
 )
 
@@ -1678,7 +1624,6 @@ VIGINUM_MIN_SIMILARITY = 0.5
 #: — a site is a Channel, a story a Narrative — so it is asked about modelling
 #: the subject, not searched for the subject's name, which it never contains.
 # Goal-plan actions of the disinformation infrastructure pack.
-ACTION_CHECK_OPENCTI = "check_opencti"
 ACTION_QUALIFY_SEED = "qualify_seed"
 ACTION_MAP_INFRASTRUCTURE = "map_infrastructure"
 ACTION_PIVOT_NEIGHBOURS = "pivot_neighbours"
@@ -1686,17 +1631,29 @@ ACTION_QUALIFY_NEIGHBOURS = "qualify_neighbours"
 ACTION_APPLY_DOCTRINE = "apply_doctrine"
 ACTION_WRITE_REPORT = "write_report"
 
-#: The one action every plan starts with when OpenCTI is connected: what the
-#: platform already knows about the subject, before anything is fetched. The
-#: same definition serves a declared plan and the default one.
-CHECK_OPENCTI_ACTION = GoalAction(
-    slug=ACTION_CHECK_OPENCTI,
-    label="Check what OpenCTI already knows",
-    description="Look the subject up in OpenCTI: is it known, in which reports, tied to which campaign or intrusion set?",
-    cost=1,
-    preconditions=("seed_defined",),
-    effects=("known_checked",),
-    icon="database",
+
+def check_action_slug(kind: str) -> str:
+    """The action that asks *kind*, one of :data:`KNOWLEDGE_KINDS`, what it already knows (stored in runs)."""
+    return f"check_{kind}"
+
+
+#: What every plan starts with when a product of :data:`KNOWLEDGE_KINDS` is
+#: connected: what it already knows about the subject, before anything is
+#: fetched. The same definition serves a declared plan and the default one.
+KNOWLEDGE_CHECK_ACTIONS: tuple[GoalAction, ...] = tuple(
+    GoalAction(
+        slug=check_action_slug(kind),
+        label=f"Check what {product_name(kind)} already knows",
+        description=(
+            f"Look the subject up in {product_name(kind)}: is it known, in which reports, "
+            "tied to which campaign or intrusion set?"
+        ),
+        cost=1,
+        preconditions=("seed_defined",),
+        effects=("known_checked",),
+        icon="database",
+    )
+    for kind in KNOWLEDGE_KINDS
 )
 
 #: CheckFirst's method ("Noise without effect", chapter 5) as a goal plan:
@@ -1727,7 +1684,7 @@ DISINFO_GOAL = GoalPlan(
         "report_written",
     ),
     actions=(
-        CHECK_OPENCTI_ACTION,
+        *KNOWLEDGE_CHECK_ACTIONS,
         GoalAction(
             slug=ACTION_QUALIFY_SEED,
             label="Qualify the seed site",
@@ -1825,7 +1782,7 @@ DISINFO_LIST_GOAL = GoalPlan(
     ),
     goal=("known_checked", "infrastructure_mapped", "neighbours_found", "doctrine_applied", "report_written"),
     actions=(
-        CHECK_OPENCTI_ACTION,
+        *KNOWLEDGE_CHECK_ACTIONS,
         GoalAction(
             slug=ACTION_MAP_INFRASTRUCTURE,
             label="Map the seeds' hosting",
@@ -1895,7 +1852,7 @@ _DEFAULT_SOURCE_ACTIONS: dict[str, GoalAction] = {
     for action in (
         # The default plan has no "seed_defined": its subject predicate is
         # `subject_defined`, and the action is the same one otherwise.
-        dataclasses.replace(CHECK_OPENCTI_ACTION, preconditions=("subject_defined",)),
+        *(dataclasses.replace(check, preconditions=("subject_defined",)) for check in KNOWLEDGE_CHECK_ACTIONS),
         GoalAction(
             slug=ACTION_READ_SOURCES,
             label="Read the external sources",
@@ -1943,7 +1900,7 @@ DEFAULT_ACTION_BY_KIND: dict[str, str] = {
     "mcp_tool": ACTION_READ_SOURCES,
     "web_search": ACTION_SEARCH_WEB,
     "knowledge_base": ACTION_SEARCH_CORPUS,
-    "opencti": ACTION_CHECK_OPENCTI,
+    **{kind: check_action_slug(kind) for kind in KNOWLEDGE_KINDS},
 }
 
 
@@ -2143,10 +2100,6 @@ VIGINUM_DOCTRINE = KnowledgeBaseSelector(
     action=ACTION_APPLY_DOCTRINE,
 )
 
-#: The integration provider a `passive_dns` source reads through.
-OPENCTI_PROVIDER = "opencti"
-VIRUSTOTAL_PROVIDER = "virustotal"
-
 
 def _web_general_source(name: str) -> SourceDefinition:
     """A `web-general` source, reused as is.
@@ -2164,7 +2117,7 @@ def _co_hosted_source(
     integration_id: str,
     subject: str | None = None,
     *,
-    hop_opencti: bool = False,
+    hop_knowledge: str | None = None,
     max_pages: int | None = None,
     hop_fingerprint: bool = True,
     action: str = ACTION_PIVOT_NEIGHBOURS,
@@ -2178,7 +2131,7 @@ def _co_hosted_source(
         hostname_keywords=NEWS_OUTLET_KEYWORDS.slug,
         subject=subject,
         action=action,
-        hop_opencti=hop_opencti,
+        hop_knowledge=hop_knowledge,
         max_pages=max_pages,
         hop_fingerprint=hop_fingerprint,
         hop_action=hop_action,
@@ -2194,7 +2147,7 @@ def seed_ip_leads(source: SourceDefinition, ips: Sequence[str]) -> tuple[SourceD
         _co_hosted_source(
             str(source.integration_id),
             subject=ip,
-            hop_opencti=source.hop_opencti,
+            hop_knowledge=source.hop_knowledge,
             max_pages=SHARED_IP_MAX_PAGES,
             hop_fingerprint=False,
             action=source.hop_action or ACTION_PIVOT_NEIGHBOURS,
@@ -2204,22 +2157,25 @@ def seed_ip_leads(source: SourceDefinition, ips: Sequence[str]) -> tuple[SourceD
     )
 
 
-def opencti_source(
-    name: str = "OpenCTI knowledge",
+def knowledge_source(
+    kind: str,
+    name: str | None = None,
     *,
     subject_types: tuple[str, ...] = ("domain", "url", "ip", "campaign", "threat_actor", "domain_list", "unknown"),
-    action: str | None = ACTION_CHECK_OPENCTI,
+    action: str | None = None,
     subject: str | None = None,
     values: Sequence[str] = (),
 ) -> SourceDefinition:
-    """A lookup in the caller's OpenCTI: what the platform already knows."""
+    """A lookup in the caller's *kind* (one of :data:`KNOWLEDGE_KINDS`): what the product already knows.
+
+    It serves the action that checks it (:func:`check_action_slug`) unless ``action`` names another."""
     return SourceDefinition(
-        name=name,
+        name=name or f"{product_name(kind)} knowledge",
         subject_types=subject_types,
-        kind="opencti",
-        action=action,
+        kind=kind,
+        action=action or check_action_slug(kind),
         subject=subject,
-        opencti_values=tuple(dict.fromkeys(values))[:MAX_OPENCTI_VALUES],
+        lookup_values=tuple(dict.fromkeys(values))[:MAX_KNOWLEDGE_VALUES],
     )
 
 
@@ -2233,21 +2189,23 @@ def pivot_leads(source: SourceDefinition, ip: str) -> tuple[SourceDefinition, ..
         _co_hosted_source(
             str(source.integration_id),
             subject=ip,
-            hop_opencti=source.hop_opencti,
+            hop_knowledge=source.hop_knowledge,
             action=action,
             hop_action=source.hop_action,
         ),
     ]
-    if source.hop_opencti:
-        leads.append(opencti_source("OpenCTI knowledge (IP)", subject_types=("ip",), action=action, subject=ip))
+    if source.hop_knowledge:
+        name = f"{product_name(source.hop_knowledge)} knowledge (IP)"
+        leads.append(knowledge_source(source.hop_knowledge, name, subject_types=("ip",), action=action, subject=ip))
     return tuple(leads)
 
 
 def neighbour_leads(
-    sites: Sequence[str], *, opencti: bool = False, fingerprint: bool = True, action: str | None = None
+    sites: Sequence[str], *, knowledge: str | None = None, fingerprint: bool = True, action: str | None = None
 ) -> tuple[SourceDefinition, ...]:
     """The hop from an IP to the newest newsroom-named sites it served: their
-    fingerprints, and - with OpenCTI - one lookup of every site the IP served,
+    fingerprints, and - with ``knowledge``, one of :data:`KNOWLEDGE_KINDS` - one
+    lookup of every site the IP served,
     so the run says which neighbours the platform already knows and which are
     new. Without ``fingerprint`` (a list run's lighter pivot) only the
     lookup, part of the pivot itself. ``action``, when given, is the one
@@ -2267,10 +2225,11 @@ def neighbour_leads(
         if fingerprint
         else []
     )
-    if opencti and sites:
+    if knowledge and sites:
         leads.append(
-            opencti_source(
-                "OpenCTI knowledge of the co-hosted sites",
+            knowledge_source(
+                knowledge,
+                f"{product_name(knowledge)} knowledge of the co-hosted sites",
                 subject_types=("ip", "domain"),
                 action=action or (ACTION_QUALIFY_NEIGHBOURS if fingerprint else ACTION_PIVOT_NEIGHBOURS),
                 values=sites,
@@ -2288,8 +2247,8 @@ def with_seeds(pack: SourcePack, seeds: Sequence[str]) -> SourcePack:
         if "domain_list" in source.subject_types and not source.subject:
             if source.kind == "passive_dns":
                 source = dataclasses.replace(source, seed_values=seeds)
-            elif source.kind == "opencti" and not source.opencti_values:
-                source = dataclasses.replace(source, opencti_values=seeds)
+            elif source.kind in KNOWLEDGE_KINDS and not source.lookup_values:
+                source = dataclasses.replace(source, lookup_values=seeds)
         sources.append(source)
     if not any(s.seed_values for s in sources):
         return dataclasses.replace(pack, sources=tuple(sources))
@@ -2338,8 +2297,8 @@ PIVOT_DEPTH_OPTION = PackOption(
 
 
 def disinfo_infrastructure_pack(
-    virustotal: tuple[str, str] | None = None,
-    opencti: tuple[str, str] | None = None,
+    passive_dns: tuple[str, str] | None = None,
+    knowledge: Mapping[str, tuple[str, str]] | None = None,
 ) -> SourcePack:
     """The pack that maps a news-site disinformation network from one site.
 
@@ -2351,14 +2310,14 @@ def disinfo_infrastructure_pack(
     report. The hops are leads: a domain's resolutions bring the IP's sources,
     the IP's sites bring their fingerprints, all inside ONE run.
 
-    ``virustotal`` is ``(integration id, name)`` of the caller's VirusTotal
+    ``passive_dns`` is ``(integration id, name)`` of the caller's VirusTotal
     integration, or None. Without one there is no hop: the description says so
     and a domain still gets its fingerprint, registration, web research and
     the doctrine.
 
-    ``opencti`` is ``(integration id, name)`` of the OpenCTI registered with
-    this platform when the caller can see it, or None. With it the plan starts
-    with what OpenCTI already knows (the seed, then the hosting IP, then every
+    ``knowledge`` is ``(integration id, name)`` per :data:`KNOWLEDGE_KINDS` of
+    the product registered with this platform when the caller can see it (today
+    OpenCTI). With it the plan starts with what the product already knows (the seed, then the hosting IP, then every
     co-hosted site, read as the caller), so the run tells the known from the
     new; without it that action has no source and the block says so.
 
@@ -2371,8 +2330,9 @@ def disinfo_infrastructure_pack(
     """
     domain_and_url = ("domain", "url")
     sources: list[SourceDefinition] = []
-    if opencti is not None:
-        sources.append(opencti_source())
+    knowledge = knowledge or {}
+    hop_knowledge = next(iter(knowledge), None)
+    sources += [knowledge_source(kind) for kind in knowledge]
     sources += [
         SourceDefinition(
             name="Site fingerprint",
@@ -2387,8 +2347,8 @@ def disinfo_infrastructure_pack(
         # the strongest qualification there is, and it is cited, not paraphrased.
         dataclasses.replace(WEB_RESEARCH.sources[0], subject_types=domain_and_url, action=ACTION_QUALIFY_SEED),
     ]
-    if virustotal is not None:
-        integration_id, _integration_name = virustotal
+    if passive_dns is not None:
+        integration_id, _integration_name = passive_dns
         sources.append(
             SourceDefinition(
                 name="VirusTotal passive DNS",
@@ -2397,14 +2357,14 @@ def disinfo_infrastructure_pack(
                 integration_id=integration_id,
                 value_transform="host",
                 action=ACTION_MAP_INFRASTRUCTURE,
-                hop_opencti=opencti is not None,
+                hop_knowledge=hop_knowledge,
             )
         )
     # For an IP the registration names the network that announces it — which
     # hosting company — before the co-hosted sites are read.
     sources.append(dataclasses.replace(_web_general_source("RDAP registration (IP)"), action=ACTION_PIVOT_NEIGHBOURS))
-    if virustotal is not None:
-        sources.append(_co_hosted_source(virustotal[0], hop_opencti=opencti is not None))
+    if passive_dns is not None:
+        sources.append(_co_hosted_source(passive_dns[0], hop_knowledge=hop_knowledge))
         # A pasted list: every seed resolved in one step, then the pivot on the
         # IPs they share, or on every seed's (`PIVOT_DEPTH_OPTION`); the seeds
         # are given by `with_seeds`.
@@ -2413,9 +2373,9 @@ def disinfo_infrastructure_pack(
                 name="VirusTotal passive DNS of the seeds",
                 subject_types=("domain_list",),
                 kind="passive_dns",
-                integration_id=virustotal[0],
+                integration_id=passive_dns[0],
                 action=ACTION_MAP_INFRASTRUCTURE,
-                hop_opencti=opencti is not None,
+                hop_knowledge=hop_knowledge,
             )
         )
     sources.append(dataclasses.replace(_web_general_source("Shodan InternetDB"), action=ACTION_PIVOT_NEIGHBOURS))
@@ -2431,14 +2391,14 @@ def disinfo_infrastructure_pack(
         "as one network: each domain's newest IP, then a pivot on the IPs several "
         "of them share, or on every one of them."
     )
-    if opencti is None:
+    if not knowledge:
         description += " Connect OpenCTI to check what the platform already knows."
-    else:
-        description += f" OpenCTI {opencti[1]!r} is read as you."
-    if virustotal is None:
+    for kind, (_integration_id, integration_name) in knowledge.items():
+        description += f" {product_name(kind)} {integration_name!r} is read as you."
+    if passive_dns is None:
         description += " Connect a VirusTotal integration to add passive DNS; without it there is no pivot."
     else:
-        description += f" Passive DNS uses the VirusTotal integration {virustotal[1]!r} and its quota."
+        description += f" Passive DNS uses the VirusTotal integration {passive_dns[1]!r} and its quota."
     return SourcePack(
         slug=DISINFO_INFRASTRUCTURE_SLUG,
         label="Disinformation infrastructure",
@@ -2451,7 +2411,7 @@ def disinfo_infrastructure_pack(
         knowledge_bases=(VIGINUM_DOCTRINE,),
         goal=DISINFO_GOAL,
         subject_goals=(("domain_list", DISINFO_LIST_GOAL),),
-        options=(PIVOT_DEPTH_OPTION,) if virustotal is not None else (),
+        options=(PIVOT_DEPTH_OPTION,) if passive_dns is not None else (),
     )
 
 

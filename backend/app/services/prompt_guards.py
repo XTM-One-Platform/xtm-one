@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
+from app.services.nova_guard import GUARD_PROVIDER as GUARD_PROVIDER
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,9 +58,6 @@ if TYPE_CHECKING:
     from app.services.nova_guard import NovaMatch
 
 logger = logging.getLogger(__name__)
-
-#: The integration whose connection activates the guard.
-GUARD_PROVIDER = "nova"
 
 SURFACE_CHAT_MESSAGE = "chat_message"
 SURFACE_MEMORY_WRITE = "memory_write"
