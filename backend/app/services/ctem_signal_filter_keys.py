@@ -40,8 +40,8 @@ _LOCK_KEY = "ctem-signal-filter-keys"
 
 #: An id holds at most 19 digits after the year (the CVE record format), which also bounds an index entry; a longer
 #: run of digits is no CVE id and is not kept. The match is greedy, so a longer id is never kept as a shorter one.
-FUNCTION_SQL = f"""
-CREATE OR REPLACE FUNCTION {TRIGGER_FUNCTION}() RETURNS trigger AS $$
+FUNCTION_SQL = """
+CREATE OR REPLACE FUNCTION ctem_signals_filter_keys() RETURNS trigger AS $$
 BEGIN
     BEGIN
         NEW.reason_code := NEW.decision ->> 'reason_code';
@@ -52,7 +52,7 @@ BEGIN
         SELECT DISTINCT upper(named[1])
         FROM regexp_matches(
             concat_ws(chr(10), NEW.subject_ref, NEW.subject_label, CAST(NEW.evidence AS text)),
-            'CVE-[0-9]{{4}}-[0-9]{{4,}}', 'gi'
+            'CVE-[0-9]{4}-[0-9]{4,}', 'gi'
         ) AS named
         WHERE length(named[1]) <= 28
         ORDER BY 1
