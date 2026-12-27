@@ -25611,5 +25611,12 @@
   "NodeZero tripwire test": "NodeZero トリップワイヤーのテスト",
   "Triggered by a tripwire event that does not say whether it is a test": "テストかどうかを示さないトリップワイヤーのイベントで発生します",
   "Triggered when a tripwire NodeZero placed is tripped, tests left out": "NodeZero が設置したトリップワイヤーが作動したときに発生します（テストは除く）",
-  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "誰かが NodeZero のトリップワイヤーをテストしたときに発生します。実際の侵入では発生しません"
+  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "誰かが NodeZero のトリップワイヤーをテストしたときに発生します。実際の侵入では発生しません",
+  "The AttackIQ read finds an assessment whose attack was not prevented on an asset": "AttackIQ の読み取りで、アセット上で攻撃が防止されなかった評価が見つかったとき",
+  "The AttackIQ read finds an attack that was prevented before and no longer is": "AttackIQ の読み取りで、以前は防止されていたが現在は防止されない攻撃が見つかったとき",
+  "The NodeZero read finds a credential a pentest captured and used": "NodeZero の読み取りで、ペンテストが取得して使用した認証情報が見つかったとき",
+  "The NodeZero read finds a weakness with proof of exploitation on an asset": "NodeZero の読み取りで、アセット上に悪用の証拠がある弱点が見つかったとき",
+  "The NodeZero read finds a weakness without proof of exploitation on an asset": "NodeZero の読み取りで、アセット上に悪用の証拠がない弱点が見つかったとき",
+  "The Picus read finds a simulated attack that reached its objective on an asset": "Picus の読み取りで、アセット上で目的を達成した模擬攻撃が見つかったとき",
+  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "Picus の読み取りで、以前は阻止されていたが現在は阻止されない攻撃、または低下した防御スコアが見つかったとき"
 }
