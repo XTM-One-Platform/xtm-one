@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -166,6 +168,41 @@ def test_a_file_reading_the_parsed_source_runs_in_a_process_of_its_own_without_w
     assert ["-n" in argv for argv, _ in calls] == [True, False, False, True]
     out = capsys.readouterr().out
     assert "5 file(s) in 4 pytest process(es), failed: 1 (2 file(s), exit 1); 2 (tests/test_b.py, exit 1)" in out
+
+
+@pytest.mark.parametrize("callers", [False, True])
+def test_a_hung_test_s_stacks_are_printed_though_a_later_process_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], callers: bool
+) -> None:
+    """#6901: the second process opens the report of the same worker anew; no report is left where pytest runs."""
+    (tmp_path / "conftest.py").write_text("from tests.conftest import pytest_runtest_protocol  # noqa: F401\n")
+    (tmp_path / "test_hangs.py").write_text("import time\n\ndef test_stuck_forever():\n    time.sleep(60)\n")
+    (tmp_path / "test_passes.py").write_text("def test_quick():\n    assert True\n")
+    monkeypatch.chdir(tmp_path)
+    backend = str(REPO_ROOT / "backend")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [backend, os.environ.get("PYTHONPATH")])))
+    monkeypatch.setenv("PYTEST_STALL_SECONDS", "2")
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw9")
+    for name in ("PYTEST_STALL_DIR", "PYTEST_MARKED_FILES", "PYTEST_SHARD"):
+        monkeypatch.delenv(name, raising=False)
+    mine = tmp_path / "mine"
+    if callers:
+        mine.mkdir()
+        (mine / "stall-gw5.log").write_text("an earlier run's stacks")
+        monkeypatch.setenv("PYTEST_STALL_DIR", str(mine))
+    monkeypatch.setattr(queue_tests, "is_gate", lambda path: True)
+
+    assert queue_tests.run_files(sys.executable, ["test_hangs.py", "test_passes.py"]) == 1
+
+    out = capsys.readouterr().out
+    assert "2 pytest process(es), failed: 1 (test_hangs.py, exit 1). Exit 1." in out
+    stacks = out.index('test_hangs.py", line 4 in test_stuck_forever')
+    assert out.index("process 1 hung") < stacks < out.index("queue_tests: process 2/2")
+    assert out.count(" hung, ") == 1
+    assert list(tmp_path.glob("stall-*.log")) == []
+    if callers:
+        assert (mine / "stall-gw5.log").read_text() == "an earlier run's stacks"
+        assert "test_stuck_forever" in (mine / "stall-gw9-process-1.log").read_text()
 
 
 def _heavy(monkeypatch: pytest.MonkeyPatch, close: dict[str, str] | None = None) -> list[str]:
