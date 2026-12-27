@@ -14,20 +14,26 @@ For each signal of a delivering source, on an asset that has findings only deliv
 The asset is :func:`ctem_signal_listeners.finding_asset`, the rule of the deliveries: a signal it answers no asset for
 writes nothing. A flaw whose signal was purged cannot be rebuilt: the next delivery of the source writes it.
 
-Bounded: :data:`BATCH` signals per transaction, the next one read after the last id. Safe to run again: a flaw that has
-its finding is left as it is. :func:`run_upgrade_repair` runs it once per :data:`UPGRADE_REPAIR_VERSION`, on one
-replica at a time (an advisory lock), with a Redis marker (``ctem_upgrade_repairs``).
+Bounded: the sources that deliver are read once (:func:`delivering_sources`), then their signals alone, :data:`BATCH`
+per transaction, the next one read after the last id. The signals of a source only read whole are never read: asking it
+per signal read every finding of that source each time, past the statement timeout on a large tenant.
+
+Safe to run again: a flaw that has its finding is left as it is. :func:`run_upgrade_repair` runs it once per
+:data:`UPGRADE_REPAIR_VERSION`, on one replica at a time (an advisory lock), with a Redis marker
+(``ctem_upgrade_repairs``). A run cut midway keeps the last id it read, and the next start goes on after it.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
@@ -37,6 +43,8 @@ logger = logging.getLogger(__name__)
 UPGRADE_REPAIR_VERSION = "6859.1"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:finding-issue-rebuild:{UPGRADE_REPAIR_VERSION}"
+#: The Redis key of a run not finished yet: ``{"after": the last signal id read, "totals": the counts so far}``.
+UPGRADE_PROGRESS_KEY = f"{UPGRADE_MARKER_KEY}:progress"
 _UPGRADE_LOCK_KEY = "ctem-finding-issue-rebuild"
 #: Signals read, and their findings written, per transaction.
 BATCH = 500
@@ -44,8 +52,28 @@ BATCH = 500
 DELIVERED_KINDS: tuple[str, ...] = ("listener", "pir_playbook")
 
 
-async def rebuild_batch(db: AsyncSession, after: uuid.UUID | None) -> tuple[uuid.UUID | None, dict[str, int]]:
-    """Rebuild the findings of the next :data:`BATCH` signals after the id *after*: ``(last id read, counts)``.
+def _no_counts() -> dict[str, int]:
+    return {"signals": 0, "rebuilt": 0, "rekeyed": 0, "no_asset": 0}
+
+
+async def delivering_sources(db: AsyncSession) -> list[tuple[uuid.UUID, str]]:
+    """The ``(organization, source as its signals spell it)`` a delivery wrote findings for."""
+    from app.models.ctem_signal import CtemSignal as S
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services.exposure_findings import provider_key
+
+    findings = select(F.organization_id, F.source_provider).where(F.source_kind.in_(DELIVERED_KINDS)).distinct()
+    delivered = {(organization_id, provider) for organization_id, provider in (await db.execute(findings)).all()}
+    if not delivered:
+        return []
+    spelled = (await db.execute(select(S.organization_id, S.source_provider).distinct())).all()
+    return [(org, name) for org, name in spelled if (org, provider_key(name)) in delivered]
+
+
+async def rebuild_batch(
+    db: AsyncSession, after: uuid.UUID | None, sources: Sequence[tuple[uuid.UUID, str]]
+) -> tuple[uuid.UUID | None, dict[str, int]]:
+    """Rebuild the findings of the next :data:`BATCH` signals of *sources* after the id *after*: ``(last id, counts)``.
 
     The last id is ``None`` once every signal was read. The caller commits.
     """
@@ -56,16 +84,11 @@ async def rebuild_batch(db: AsyncSession, after: uuid.UUID | None) -> tuple[uuid
     from app.services.ctem_signal_listeners import finding_asset
     from app.services.ctem_signals import INTEGRATION_EVIDENCE
 
-    counts = {"signals": 0, "rebuilt": 0, "rekeyed": 0, "no_asset": 0}
-    delivered = select(F.id).where(
-        F.organization_id == S.organization_id,
-        F.source_provider == func.lower(S.source_provider),
-        F.source_kind.in_(DELIVERED_KINDS),
-    )
+    counts = _no_counts()
     wanted = [
+        tuple_(S.organization_id, S.source_provider).in_(sources),
         S.trigger_path.in_(tuple(exposure_findings.PATH_KINDS)),
         S.source_external_id.is_not(None),
-        delivered.exists(),
     ]
     if after is not None:
         wanted.append(S.id > after)
@@ -96,32 +119,29 @@ async def rebuild_batch(db: AsyncSession, after: uuid.UUID | None) -> tuple[uuid
     if not read:
         return last, counts
 
-    stored = (
-        await db.execute(
-            select(
-                F.organization_id,
-                F.source_provider,
-                F.integration_id,
-                F.asset_key,
-                F.finding_key,
-                F.external_id,
-                F.other_issues,
-                F.source_kind,
-                F.state,
-                F.description,
-            ).where(
-                F.organization_id.in_({s.organization_id for s, _fields, _row in read}),
-                or_(
-                    F.asset_key.in_({row.asset_key for _s, _fields, row in read}),
-                    exposure_finding_issues.names_issue(row.external_id for _s, _fields, row in read),
-                ),
-            )
-        )
-    ).all()
+    in_scope = (
+        F.organization_id.in_({s.organization_id for s, _fields, _row in read}),
+        F.source_provider.in_({exposure_findings.provider_key(s.source_provider) for s, _fields, _row in read}),
+    )
+    # Who wrote the findings of each asset, one row per integration and source kind, never the findings themselves.
+    writers = (F.organization_id, F.source_provider, F.asset_key, F.integration_id, F.source_kind)
+    on_assets = select(*writers).where(*in_scope, F.asset_key.in_({row.asset_key for _s, _fields, row in read}))
     by_asset: dict[tuple[Any, str, str], list[Any]] = {}
-    by_issue: dict[tuple[Any, str, str], Any] = {}
-    for found in stored:
+    for found in (await db.execute(on_assets.distinct())).all():
         by_asset.setdefault((found.organization_id, found.source_provider, found.asset_key), []).append(found)
+    of_issues = select(
+        F.organization_id,
+        F.source_provider,
+        F.integration_id,
+        F.asset_key,
+        F.finding_key,
+        F.external_id,
+        F.other_issues,
+        F.state,
+        F.description,
+    ).where(*in_scope, exposure_finding_issues.names_issue(row.external_id for _s, _fields, row in read))
+    by_issue: dict[tuple[Any, str, str], Any] = {}
+    for found in (await db.execute(of_issues)).all():
         for issue_id in exposure_finding_issues.issue_ids(found):
             by_issue[(found.organization_id, found.source_provider, issue_id)] = found
 
@@ -183,18 +203,31 @@ async def rebuild_batch(db: AsyncSession, after: uuid.UUID | None) -> tuple[uuid
     return last, counts
 
 
-async def rebuild(session_factory: Any) -> dict[str, int]:
-    """Every batch, each committed in a transaction of its own; the summed counts."""
-    totals = {"signals": 0, "rebuilt": 0, "rekeyed": 0, "no_asset": 0}
-    after: uuid.UUID | None = None
-    while True:
+async def rebuild(
+    session_factory: Any,
+    *,
+    after: uuid.UUID | None = None,
+    totals: dict[str, int] | None = None,
+    keep: Callable[[uuid.UUID, dict[str, int]], Awaitable[None]] | None = None,
+) -> dict[str, int]:
+    """Every batch, each committed in a transaction of its own; the summed counts.
+
+    *after* and *totals* go on from a run cut midway; *keep* is told the last id read and the counts after each batch.
+    """
+    totals = {**_no_counts(), **(totals or {})}
+    async with session_factory() as db:
+        sources = await delivering_sources(db)
+    while sources:
         async with session_factory() as db:
-            after, counts = await rebuild_batch(db, after)
+            after, counts = await rebuild_batch(db, after, sources)
             await db.commit()
         for name, count in counts.items():
             totals[name] += count
         if after is None:
-            return totals
+            break
+        if keep is not None:
+            await keep(after, totals)
+    return totals
 
 
 async def run_upgrade_repair() -> dict[str, int]:
@@ -205,6 +238,10 @@ async def run_upgrade_repair() -> dict[str, int]:
     totals: dict[str, int] = {}
     try:
         client: Any = await redis_client()
+
+        async def _keep(after: uuid.UUID, counts: dict[str, int]) -> None:
+            await client.set(UPGRADE_PROGRESS_KEY, json.dumps({"after": str(after), "totals": counts}))
+
         if await client.exists(UPGRADE_MARKER_KEY):
             return totals
         async with async_session() as lock_db:
@@ -214,8 +251,11 @@ async def run_upgrade_repair() -> dict[str, int]:
             if not taken:
                 return totals
             try:
-                totals = await rebuild(async_session)
+                kept = json.loads(await client.get(UPGRADE_PROGRESS_KEY) or "{}")
+                after = uuid.UUID(kept["after"]) if kept else None
+                totals = await rebuild(async_session, after=after, totals=kept.get("totals"), keep=_keep)
                 await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
+                await client.delete(UPGRADE_PROGRESS_KEY)
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
         logger.info("exposure findings rebuilt from the kept signals (#6859): %s", totals)
