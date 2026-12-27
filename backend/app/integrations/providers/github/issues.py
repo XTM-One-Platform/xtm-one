@@ -11,6 +11,7 @@ import httpx
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common, attachments, body_edits, pr_inherit, pr_title
 from ._common import (
@@ -1321,6 +1322,7 @@ def register(
     return [
         ToolDefinition(
             name="search_github_issues",
+            effects=Effects.READ,
             # The rest of the toolset enumerates with ``list_`` (labels,
             # milestones, teams): a model calls this one by that guess.
             aliases=("list_github_issues",),
@@ -1355,6 +1357,7 @@ def register(
         ),
         ToolDefinition(
             name="get_github_issue",
+            effects=Effects.READ,
             description=(
                 "Read an issue: state, labels, assignees, milestone, sub-issue progress, the first 1,500 characters "
                 "of the body and one line per comment (the latest 10). include_body=true reads the body by window "
@@ -1394,6 +1397,7 @@ def register(
         ),
         ToolDefinition(
             name="create_github_issue",
+            effects=Effects.ADDS,
             description=(
                 "Create a new issue in a repository with title, body, labels, assignees, optional milestone "
                 "and optional issue type (the Type field: e.g. Feature, Bug, Task), all in one call."
@@ -1427,6 +1431,7 @@ def register(
         ),
         ToolDefinition(
             name="update_github_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Update an existing issue. Change state (open/closed), title, body, labels, assignees, milestone, or issue type. "
                 "Only provided fields are changed. Use state='closed' to close an issue, state='open' to reopen. "
@@ -1467,6 +1472,7 @@ def register(
         ),
         ToolDefinition(
             name="add_github_comment",
+            effects=Effects.ADDS,
             description=(
                 "Add a comment to a GitHub issue or pull request. attachment_file_ids: files of this conversation "
                 "committed to branch xtm-assets, images shown inline, others linked."
@@ -1493,6 +1499,7 @@ def register(
         ),
         ToolDefinition(
             name="update_github_comment",
+            effects=Effects.CHANGES,
             description=(
                 "Change an issue or pull request comment in place: find/replace 'edits' on the stored body "
                 "(diff returned), or a whole 'body'."
@@ -1513,6 +1520,7 @@ def register(
         ),
         ToolDefinition(
             name="assign_coding_agent_to_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Assign a GitHub coding agent to an issue so it automatically creates a branch, writes code, and "
                 "opens a pull request. Supports Copilot (default), Claude, and Codex as provider agents, plus "
@@ -1544,6 +1552,7 @@ def register(
         ),
         ToolDefinition(
             name="add_github_labels",
+            effects=Effects.ADDS,
             description="Add labels to a GitHub issue or pull request. Creates labels if they don't exist in the repo.",
             input_schema={
                 "type": "object",
@@ -1559,6 +1568,7 @@ def register(
         ),
         ToolDefinition(
             name="remove_github_labels",
+            effects=Effects.REMOVES,
             description="Remove specific labels from a GitHub issue or pull request.",
             input_schema={
                 "type": "object",
@@ -1574,6 +1584,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_labels",
+            effects=Effects.READ,
             description="List all labels defined in a repository with their color and description. Use to discover valid label names before applying them.",
             input_schema={
                 "type": "object",
@@ -1588,6 +1599,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_label",
+            effects=Effects.MARKS,
             description="Create, update, or delete a repository label. action=create|update|delete. color is a 6-char hex (no '#'); use new_name to rename. Delete is permanent.",
             input_schema={
                 "type": "object",
@@ -1610,6 +1622,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_milestones",
+            effects=Effects.READ,
             description="List a repository's milestones with issue progress (closed/total), state, and due date. Use for sprint/release tracking.",
             input_schema={
                 "type": "object",
@@ -1631,6 +1644,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_milestone",
+            effects=Effects.CHANGES,
             description="Create, update, or delete a milestone. action=create (needs title), update (needs number), or delete (needs number). due_on is ISO 8601. Delete is permanent.",
             input_schema={
                 "type": "object",
@@ -1654,6 +1668,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_sub_issues",
+            effects=Effects.READ,
             description=(
                 "List the sub-issues of a parent issue - the issue breakdown/hierarchy used to plan and track work "
                 "(the product backlog tree). Returns each sub-issue's number, title, and state."
@@ -1672,6 +1687,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_sub_issue",
+            effects=Effects.CHANGES,
             description=(
                 "Manage an issue's sub-issues (issue hierarchy). action=add attaches sub_issue_number under "
                 "parent_number (set replace_parent=true to move it from another parent); action=remove detaches it; "
@@ -1708,6 +1724,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_github_issue",
+            effects=Effects.CHANGES,
             description="Lock or unlock an issue/PR conversation. action=lock (optional lock_reason: off-topic|too heated|resolved|spam) or unlock.",
             input_schema={
                 "type": "object",

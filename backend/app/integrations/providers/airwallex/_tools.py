@@ -29,6 +29,7 @@ from typing import Any
 
 from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects, ToolEffects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, AirwallexClient, seg
 
@@ -861,6 +862,7 @@ def _report_tools(
     return [
         ToolDefinition(
             name="export_airwallex_financial_report",
+            effects=Effects.READ,
             description=(
                 "Generate an Airwallex financial report (account statement, balance activity, transaction "
                 "reconciliation, settlement) for a date range and deliver it as a file of the run."
@@ -889,6 +891,7 @@ def _report_tools(
         ),
         ToolDefinition(
             name="download_airwallex_financial_report",
+            effects=Effects.READ,
             description="Download a completed Airwallex financial report by id as a file of the run.",
             input_schema={
                 "type": "object",
@@ -900,6 +903,15 @@ def _report_tools(
             priority=1,
         ),
     ]
+
+
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS: dict[str, ToolEffects] = {
+    "validate_airwallex_beneficiary": Effects.READ,
+    "delete_airwallex_beneficiary": Effects.DELETES,
+    "create_airwallex_transfer": Effects.IRREVERSIBLE,
+    "cancel_airwallex_transfer": Effects.IRREVERSIBLE,
+}
 
 
 def build_operation_tools(
@@ -915,6 +927,7 @@ def build_operation_tools(
         tools.append(
             ToolDefinition(
                 name=op.name,
+                effects=_EFFECTS.get(op.name, effects_of_method(op.method)),
                 description=_description(op),
                 input_schema=_schema(op),
                 source=SOURCE,

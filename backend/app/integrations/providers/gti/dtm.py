@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -466,6 +467,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_gti_dtm_alerts",
+            effects=Effects.READ,
             description=(
                 "List Google TI Digital Threat Monitoring alerts - "
                 "deep/dark-web hits from your monitors (compromised "
@@ -519,6 +521,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_dtm_alert",
+            effects=Effects.READ,
             description=(
                 "Read one DTM alert in full: title, status, severity, type, "
                 "monitor, tags, analyst analysis, and a sanitized excerpt of "
@@ -540,6 +543,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="update_gti_dtm_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Update a DTM alert as part of triage: change its status "
                 "(new, read, escalated, in_progress, closed, "
@@ -571,6 +575,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_gti_dtm_docs",
+            effects=Effects.READ,
             description=(
                 "Search the raw deep/dark-web document corpus behind DTM "
                 "with a Lucene query - forums, marketplaces, pastes, chats, "
@@ -618,6 +623,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="list_gti_dtm_monitors",
+            effects=Effects.READ,
             description=(
                 "List your organisation's DTM monitors (the saved conditions "
                 "that generate alerts): name, enabled state, and id for "
@@ -642,6 +648,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_dtm_monitor",
+            effects=Effects.READ,
             description=(
                 "Read one DTM monitor: name, description, enabled state, "
                 "dates, and the JSON matching condition that defines what it "
@@ -662,6 +669,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="manage_gti_dtm_monitor",
+            effects=Effects.CHANGES,
             description=(
                 "Manage DTM monitors: 'create' (name + doc_condition JSON - "
                 "a Condition object with operator/topic/match, e.g. keyword "

@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import EntraClient, build_search_params, dt, fmt_list
 
@@ -118,6 +119,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_devices",
+            effects=Effects.READ,
             description=(
                 "List devices registered or joined to Entra ID. Returns object id, "
                 "deviceId, OS, enabled/compliant state, trust type, and last sign-in. "
@@ -141,6 +143,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_device",
+            effects=Effects.READ,
             description="Get a single Entra ID device object by its object id.",
             input_schema={
                 "type": "object",
@@ -152,6 +155,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="manage_entra_device",
+            effects=Effects.CHANGES,
             description=(
                 "Device sub-operations. action is one of: 'enable' / 'disable' (block "
                 "the device from authenticating - use 'disable' for a lost/stolen "

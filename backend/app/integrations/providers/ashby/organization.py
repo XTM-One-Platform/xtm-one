@@ -10,6 +10,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -643,6 +644,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {},
             [],
             2,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_departments",
@@ -651,6 +653,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"include_archived": archived},
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_locations",
@@ -658,6 +661,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"include_archived": archived},
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_users",
@@ -670,6 +674,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "search_ashby_users",
@@ -682,6 +687,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_user",
@@ -689,6 +695,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"user_id": id_schema("user")},
             ["user_id"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_sources",
@@ -697,6 +704,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"include_archived": archived},
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_candidate_tags",
@@ -704,6 +712,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"include_archived": archived},
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "create_ashby_candidate_tag",
@@ -711,6 +720,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"title": {"type": "string", "description": "Tag title"}},
             ["title"],
             2,
+            effects=Effects.DRAFTS,
         ),
         definition(
             "list_ashby_reference_data",
@@ -726,6 +736,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["kind"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "set_ashby_custom_field_value",
@@ -741,6 +752,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["object_type", "object_id", "field_id", "value"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "manage_ashby_hiring_team",
@@ -757,6 +769,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["action", "user_id", "role_id"],
             1,
+            effects=Effects.CHANGES,
         ),
         definition(
             "list_ashby_projects",
@@ -764,6 +777,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"created_after": since, "limit": limit_schema(), "cursor": CURSOR_SCHEMA},
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "search_ashby_projects",
@@ -774,6 +788,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "manage_ashby_project",
@@ -787,6 +802,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["action"],
             2,
+            effects=Effects.CHANGES,
         ),
         definition(
             "list_ashby_referrals",
@@ -800,6 +816,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "create_ashby_referral",
@@ -812,6 +829,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["credited_to_user_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "get_ashby_report",
@@ -824,6 +842,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["report_id"],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_survey_submissions",
@@ -837,6 +856,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["survey_type"],
             2,
+            effects=Effects.READ,
         ),
         definition(
             "list_ashby_approvals",
@@ -850,5 +870,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             2,
+            effects=Effects.READ,
         ),
     ]

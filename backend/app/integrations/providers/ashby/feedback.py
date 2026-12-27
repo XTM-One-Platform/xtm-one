@@ -6,6 +6,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -217,6 +218,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "submit_ashby_application_feedback",
@@ -238,6 +240,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id", "feedback_form_definition_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "request_ashby_application_feedback",
@@ -250,6 +253,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["application_id", "interview_id", "interviewer_user_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "list_ashby_feedback_forms",
@@ -261,6 +265,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             1,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_feedback_form",
@@ -269,5 +274,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"feedback_form_definition_id": form_id},
             ["feedback_form_definition_id"],
             1,
+            effects=Effects.READ,
         ),
     ]

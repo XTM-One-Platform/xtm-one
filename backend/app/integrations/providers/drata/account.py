@@ -7,6 +7,7 @@ from typing import Any
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -162,6 +163,7 @@ def register(
     return [
         ToolDefinition(
             name="list_drata_custom_connections",
+            effects=Effects.READ,
             description="List Drata custom connections (integrations).",
             input_schema=_empty,
             source="integration:drata",
@@ -169,6 +171,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_audit_events",
+            effects=Effects.READ,
             description=(
                 "List Drata audit-log events, newest first: type, category and source, actor "
                 "(user or connection), target entity, time and description. Filter by type, "

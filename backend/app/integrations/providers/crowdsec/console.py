@@ -16,6 +16,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -343,6 +344,7 @@ def register(
     return [
         ToolDefinition(
             name="list_crowdsec_integrations",
+            effects=Effects.READ,
             description=(
                 "List the organization's CrowdSec integration endpoints - the "
                 "pull URLs firewalls and remediation components use to consume "
@@ -363,6 +365,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_crowdsec_integration",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a CrowdSec integration endpoint. Actions: 'get' (full "
                 "detail incl. subscribed blocklists/allowlists/CVE feeds), "
@@ -420,6 +423,7 @@ def register(
         ),
         ToolDefinition(
             name="get_crowdsec_remediation_metrics",
+            effects=Effects.READ,
             description=(
                 "CrowdSec remediation metrics for ROI reporting: how much "
                 "malicious traffic the fleet dropped vs allowed, raw and "

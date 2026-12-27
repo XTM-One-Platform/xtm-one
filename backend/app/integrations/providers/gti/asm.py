@@ -28,6 +28,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -429,6 +430,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_gti_asm_projects",
+            effects=Effects.READ,
             description=(
                 "List the Google TI Attack Surface Management projects "
                 "visible to this account (a project is the top-level "
@@ -442,6 +444,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_gti_asm_entities",
+            effects=Effects.READ,
             description=(
                 "Search internet-facing entities discovered by ASM - "
                 "domains, IPs, network services, certificates, cloud "
@@ -484,6 +487,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_asm_entity",
+            effects=Effects.READ,
             description=(
                 "Read one ASM entity's details: name, type, country, "
                 "first/last seen, scope status, tags, open-issue count, and "
@@ -508,6 +512,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_gti_asm_issues",
+            effects=Effects.READ,
             description=(
                 "Search attack-surface issues found by ASM "
                 "(misconfigurations, exposures, vulnerable services). "
@@ -546,6 +551,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_gti_asm_issue",
+            effects=Effects.READ,
             description=(
                 "Read one ASM issue in full: name, summary, severity (1 = "
                 "critical to 5 = info), detailed status, affected entity, "
@@ -570,6 +576,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="set_gti_asm_issue_status",
+            effects=Effects.CHANGES,
             description=(
                 "Set the triage status of an ASM issue: open_new, "
                 "open_triaged, open_in_progress, closed_resolved, "
@@ -601,6 +608,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_gti_asm_technologies",
+            effects=Effects.READ,
             description=(
                 "Search the technologies ASM detected across your attack "
                 "surface (software, services, frameworks). Keyword "

@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     GRAPH_BASE,
@@ -286,6 +287,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
     return [
         ToolDefinition(
             name="list_entra_groups",
+            effects=Effects.READ,
             description=(
                 "List or search Entra ID groups (security, Microsoft 365, "
                 "distribution, dynamic). Use 'search' for free-text or 'odata_filter' "
@@ -309,6 +311,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="get_entra_group",
+            effects=Effects.READ,
             description="Get a single Entra ID group's details, including dynamic membership rule if any.",
             input_schema={
                 "type": "object",
@@ -320,6 +323,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="create_entra_group",
+            effects=Effects.ADDS,
             description=(
                 "Create an Entra ID group. Defaults to an assigned-membership "
                 "security group. Set unified=true for a Microsoft 365 group, or pass "
@@ -355,6 +359,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="update_entra_group",
+            effects=Effects.CHANGES,
             description="Update a group's attributes (display name, description, visibility, dynamic rule, or arbitrary properties).",
             input_schema={
                 "type": "object",
@@ -373,6 +378,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="delete_entra_group",
+            effects=Effects.DELETES,
             description="Delete an Entra ID group. Microsoft 365 groups go to the 30-day recycle bin; security groups are removed permanently.",
             input_schema={
                 "type": "object",
@@ -384,6 +390,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="list_entra_group_members",
+            effects=Effects.READ,
             description="List a group's members. Set transitive=true to include members of nested groups.",
             input_schema={
                 "type": "object",
@@ -403,6 +410,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="add_entra_group_member",
+            effects=Effects.ADDS,
             description=(
                 "Add a member to a group. member_id is the object id of a user, "
                 "group, device, or service principal. Note: dynamic groups manage "
@@ -424,6 +432,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="remove_entra_group_member",
+            effects=Effects.REMOVES,
             description="Remove a member from a group by the member's object id.",
             input_schema={
                 "type": "object",
@@ -438,6 +447,7 @@ def register(client: EntraClient, executor: CallableToolExecutor) -> list[ToolDe
         ),
         ToolDefinition(
             name="manage_entra_group",
+            effects=Effects.CHANGES,
             description=(
                 "Consolidated group sub-operations. action is one of: 'list_owners', "
                 "'add_owner' (needs principal_id), 'remove_owner' (needs "

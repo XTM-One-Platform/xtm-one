@@ -27,6 +27,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import _coerce_str
@@ -265,6 +266,7 @@ def register(
     return [
         ToolDefinition(
             name="get_github_enterprise",
+            effects=Effects.READ,
             description=(
                 "Get a GitHub Enterprise account's profile: name, URL, and total organization + member counts. "
                 "Start here for an enterprise governance/RBAC review, then enumerate the roster with the other "
@@ -276,6 +278,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_enterprise_organizations",
+            effects=Effects.READ,
             description=(
                 "List the organizations that belong to a GitHub Enterprise account (login, name, description). "
                 "Use this to map the enterprise's org structure before drilling into per-org members/teams."
@@ -286,6 +289,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_enterprise_members",
+            effects=Effects.READ,
             description=(
                 "List the members of a GitHub Enterprise account - the full people roster across all its "
                 "organizations. Optionally filter with 'query' (login/name/email). Pair with "
@@ -308,6 +312,7 @@ def register(
         ),
         ToolDefinition(
             name="list_github_enterprise_owners",
+            effects=Effects.READ,
             description=(
                 "List a GitHub Enterprise account's administrators WITH their role (owner or billing manager) - "
                 "the enterprise-level RBAC roster. Requires you to be an enterprise owner; otherwise it reports "

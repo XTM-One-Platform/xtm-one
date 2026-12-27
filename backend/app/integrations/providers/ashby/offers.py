@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR_SCHEMA,
@@ -280,6 +281,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             [],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "get_ashby_offer",
@@ -295,6 +297,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["offer_id"],
             0,
+            effects=Effects.READ,
         ),
         definition(
             "start_ashby_offer",
@@ -304,6 +307,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             {"application_id": id_schema("application")},
             ["application_id"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "create_ashby_offer",
@@ -317,6 +321,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["offer_process_id", "offer_form_id", "field_values"],
             1,
+            effects=Effects.ADDS,
         ),
         definition(
             "manage_ashby_offer",
@@ -335,5 +340,6 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["action", "offer_id"],
             1,
+            effects=Effects.CHANGES,
         ),
     ]

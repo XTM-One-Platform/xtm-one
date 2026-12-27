@@ -50,6 +50,7 @@ from typing import Any
 
 from app.core.egress import egress_client
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from . import _common, checks
 from ._common import _coerce_int, one_line, parse_repo
@@ -421,6 +422,7 @@ def register(
     return [
         ToolDefinition(
             name="list_github_pr_states",
+            effects=Effects.READ,
             description=(
                 "Read the merge state of up to 30 pull requests of one repository in one call, one line each: "
                 "state, draft, head SHA, merge state (clean, dirty, blocked, unstable, behind), the checks "

@@ -17,6 +17,7 @@ from app.tools.base import (
     ToolDefinition,
     ToolResult,
 )
+from app.tools.effects import Effects
 
 from . import _common
 from ._common import (
@@ -800,6 +801,7 @@ def register(
     return [
         ToolDefinition(
             name="download_drata_file",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -838,6 +840,7 @@ def register(
         ),
         ToolDefinition(
             name="list_drata_evidence",
+            effects=Effects.READ,
             description=(
                 "List the evidence items of a Drata workspace, one row each with status, "
                 "renewal date and schedule, owners and artifact types. Every page is read: "
@@ -874,6 +877,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_evidence",
+            effects=Effects.READ,
             description=(
                 "Get details of a specific evidence library item, including its "
                 "artifact versions (each with a version_id) and last-updated "
@@ -893,6 +897,7 @@ def register(
         ),
         ToolDefinition(
             name="get_drata_evidence_version",
+            effects=Effects.READ,
             description=(
                 "Get one evidence artifact version by its version_id (from the "
                 "Artifacts list in get_drata_evidence), returning the stored "
@@ -920,6 +925,7 @@ def register(
         ),
         ToolDefinition(
             name="create_drata_evidence",
+            effects=Effects.ADDS,
             description=(
                 "Create an evidence library item and optionally attach a REAL "
                 "artifact. To file a file the user uploaded to this conversation "
@@ -1013,6 +1019,7 @@ def register(
         ),
         ToolDefinition(
             name="update_drata_evidence",
+            effects=Effects.CHANGES,
             description=(
                 "Update an evidence library item. Only provided fields change. "
                 "Attach source_file_id (a file the user uploaded — forwarded "
@@ -1101,6 +1108,7 @@ def register(
         ),
         ToolDefinition(
             name="delete_drata_evidence",
+            effects=Effects.DELETES,
             description="Delete an evidence library item. This is unrecoverable.",
             input_schema={
                 "type": "object",
