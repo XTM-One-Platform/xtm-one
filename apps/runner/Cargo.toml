@@ -175,7 +175,7 @@ keyring = { version = "3", features = ["windows-native"] }
 # would drop (`capabilities::input`), and create the pipes the browser the
 # runner launches speaks DevTools over and wait for it to exit
 # (`capabilities::managed_browser`).
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Pipes",
