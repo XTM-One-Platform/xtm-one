@@ -17,8 +17,8 @@
     "@filigran/chatbot": "15.0.0",
     "@filigran/design-system": "1.17.0",
     "lucide-react": "0.577.0",
-    "react": "19.2.6",
-    "react-dom": "19.2.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "remark-breaks": "4.0.0",
     "remark-gfm": "4.0.1"
