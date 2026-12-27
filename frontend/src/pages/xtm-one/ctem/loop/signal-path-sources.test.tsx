@@ -7,11 +7,14 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { SignalPathSettings } from "./SignalPathSettings";
-import { canExclude, connectTarget, connectedProviders, pathStatus, profilePassPaths, sourceState, withExclusion } from "./signal-sources";
+import { canExclude, connectTarget, connectedProviders, pathStatus, profilePassPaths, sourceState } from "./signal-sources";
 
 const state = vi.hoisted(() => ({
   admin: true,
   saved: [] as unknown[],
+  /** What the "Use on this path" switch asked (#6987), and what the server answers: the state read back, or a refusal. */
+  used: [] as unknown[],
+  useAnswer: null as null | { used: boolean } | Error,
   created: [] as unknown[],
   hooksOf: {} as Record<string, { repo: string; target: string }[]>,
   /** The integrations the attack surface pass declares (#3934): Shodan prod by default. */
@@ -54,6 +57,18 @@ vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
     },
   }),
   usePatchOrganizationContext: () => ({ isPending: false, mutate: (body: unknown) => state.saved.push(body) }),
+}));
+
+vi.mock("@/hooks/api/useCtemSignalsApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useCtemSignalsApi")>()),
+  useSetCtemSourceUse: () => ({
+    isPending: false,
+    mutate: (body: { used: boolean }, opts: { onSuccess: (answer: { used: boolean }) => void; onError: (err: Error) => void }) => {
+      state.used.push(body);
+      if (state.useAnswer instanceof Error) opts.onError(state.useAnswer);
+      else opts.onSuccess(state.useAnswer ?? { used: body.used });
+    },
+  }),
 }));
 
 const EXPOSURE: CtemSignalPath = {
@@ -102,20 +117,12 @@ function configOf(provider: string): HTMLElement {
 beforeEach(() => {
   state.admin = true;
   state.saved = [];
+  state.used = [];
+  state.useAnswer = null;
   state.passIntegration = "i-shodan";
 });
 
 describe("per path exclusion rules (#1445)", () => {
-  it("adds and removes one source of one path, keeping the others", () => {
-    const start = { excluded: { new_exposure: ["gti:pass"], control_decay: ["opencrq:pass"] } };
-    expect(withExclusion(start, "new_exposure", "shodan:pass", true).excluded).toEqual({
-      new_exposure: ["gti:pass", "shodan:pass"],
-      control_decay: ["opencrq:pass"],
-    });
-    expect(withExclusion(start, "new_exposure", "gti:pass", false).excluded).toEqual({ control_decay: ["opencrq:pass"] });
-    expect(withExclusion(undefined, "code_flaw", "aikido:listener", true).excluded).toEqual({ code_flaw: ["aikido:listener"] });
-  });
-
   it("reads an excluded source as excluded, its provider still connected, and never offers to connect it", () => {
     const only = { sources: [{ provider: "gti", kind: "pass" as const, event: "", bound: false, excluded: true, available: true }] };
     expect(pathStatus(only)).toBe("not_connected");
@@ -167,25 +174,38 @@ describe("the sources side panel (#1445)", () => {
     expect(within(configOf("shodan")).getByTestId("ctem-path-source-settings")).toBeTruthy();
   });
 
-  it("puts an excluded source back on the path through the organization profile", () => {
+  it("puts an excluded source back on the path, and says so once it is read back (#6987)", async () => {
     open();
-    const gti = configOf("gti");
-    fireEvent.click(within(gti).getByTestId("ctem-path-source-use"));
-    expect(state.saved).toHaveLength(1);
-    const body = state.saved[0] as { fields: Record<string, unknown> };
-    expect(body.fields.signal_sources).toEqual({ excluded: {} });
-    // #1752: the changed field alone travels, never the rest of the profile or the asset rows.
-    expect(Object.keys(body.fields)).toEqual(["signal_sources"]);
+    fireEvent.click(within(configOf("gti")).getByTestId("ctem-path-source-use"));
+    expect(state.used).toEqual([{ trigger_path: "new_exposure", source_key: "gti:pass", used: true }]);
+    // The server decides where the choice is stored: the panel no longer writes the profile lists.
+    expect(state.saved).toHaveLength(0);
+    expect(await screen.findByText("Source used on this path")).toBeTruthy();
+  });
+
+  it("never reports success when the state read back did not change (#6987)", async () => {
+    state.useAnswer = { used: true };
+    open();
+    fireEvent.click(within(configOf("shodan")).getByTestId("ctem-path-source-use"));
+    expect(await screen.findByText("The source was not changed on this path")).toBeTruthy();
+    expect(screen.queryByText("Source taken off this path")).toBeNull();
+  });
+
+  it("shows why the server refused the switch (#6987)", async () => {
+    state.useAnswer = new Error("No integration of this source is connected");
+    open();
+    fireEvent.click(within(configOf("gti")).getByTestId("ctem-path-source-use"));
+    expect(await screen.findByText("The source was not changed on this path")).toBeTruthy();
+    expect(screen.getByText("No integration of this source is connected")).toBeTruthy();
   });
 
   it("takes one source off this path without turning its pass off", () => {
     open();
     const shodan = configOf("shodan");
     fireEvent.click(within(shodan).getByTestId("ctem-path-source-use"));
-    const body = state.saved[0] as { fields: { signal_sources: { excluded: Record<string, string[]> }; attack_surface?: unknown } };
-    expect(body.fields.signal_sources.excluded.new_exposure).toEqual(["gti:pass", "shodan:pass"]);
+    expect(state.used).toEqual([{ trigger_path: "new_exposure", source_key: "shodan:pass", used: false }]);
     // The pass stays on: its field is not sent at all.
-    expect(body.fields.attack_surface).toBeUndefined();
+    expect(state.saved).toHaveLength(0);
   });
 
   it("turns the evidence health pass off on the single connected OpenCRQ, naming it so the off holds (#1937)", () => {
@@ -233,7 +253,7 @@ describe("the sources side panel (#1445)", () => {
     open();
     fireEvent.click(within(configOf("shodan")).getByTestId("ctem-path-source-use"));
     expect(screen.queryByTestId("ctem-confirm-paths-off-list")).toBeNull();
-    expect(state.saved).toHaveLength(1);
+    expect(state.used).toHaveLength(1);
   });
 
   it("opens another path from its chip with the same source opened; the current chip is no button (#2784)", () => {
@@ -261,7 +281,7 @@ describe("the sources side panel (#1445)", () => {
       expect(control.hasAttribute("disabled")).toBe(true);
     }
     fireEvent.click(screen.getAllByTestId("ctem-path-source-use")[0]);
-    expect(state.saved).toHaveLength(0);
+    expect(state.used).toHaveLength(0);
   });
 
   it("gives a reader Connect on an integration source only, never on a profile pass (UX r1 #1461 B1)", () => {

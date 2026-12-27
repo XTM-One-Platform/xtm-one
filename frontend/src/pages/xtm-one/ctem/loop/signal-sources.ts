@@ -462,24 +462,6 @@ export function withIntegrationUse(current: SignalSourcesSettings | undefined, k
   );
 }
 
-/**
- * The `signal_sources` of the profile with one source taken off (`excluded` true) or put back on one
- * path (#1445): the other paths and sources are kept, an empty path list is dropped, keys sorted
- * like the backend stores them. A source off by default (`default_on` false, #2436) is switched
- * through `included` instead; `included` and `pirs` always travel whole.
- */
-export function withExclusion(
-  current: SignalSourcesSettings | undefined,
-  path: string,
-  key: string,
-  excluded: boolean,
-  defaultOn = true,
-): SignalSourcesSettings {
-  const included = defaultOn ? { ...(current?.included ?? {}) } : withPathKey(current?.included, path, key, !excluded);
-  const excl = defaultOn ? withPathKey(current?.excluded, path, key, excluded) : withPathKey(current?.excluded, path, key, false);
-  return settings(excl, included, current?.pirs, current?.excluded_integrations);
-}
-
 /** The OpenCTI `pir_type` values a path takes by default, as the backend's `PIR_PATH_TYPES` (#2436). */
 const PIR_PATH_TYPES: Record<string, readonly string[]> = {
   new_vulnerability: ["VULNERABILITY"],

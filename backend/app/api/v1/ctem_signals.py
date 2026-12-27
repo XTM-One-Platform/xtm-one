@@ -651,6 +651,57 @@ async def remove_ctem_signal_routes(
     return {"removed": removed, "routes": await store.list_rows(db, organization_id)}
 
 
+class SourceUseIn(BaseModel):
+    """Use one source on one trigger path, or take it off (#6987)."""
+
+    trigger_path: TriggerPath
+    source_key: str = Field(min_length=3, max_length=140)
+    used: bool
+
+
+@router.post("/routes/use")
+async def set_ctem_signal_source_use(
+    body: SourceUseIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Use a source on a path or take it off (#6987); ``used`` is the state read back after the write.
+
+    422 when the source cannot feed the path or has no connected integration, 409 when the
+    organization profile was saved at the same time.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_path_use as path_use
+    from app.services.audit import log_audit
+    from app.services.organization.profile import StaleRevisionError
+
+    organization_id = await _organization_id(db)
+    try:
+        result = await path_use.set_source_use(
+            db, organization_id, body.trigger_path, body.source_key, body.used, author_user_id=user.id
+        )
+    except path_use.SourceUseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except StaleRevisionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result.added_sources:
+        await _audit_sources(
+            db, user, "create", f"Added {len(result.added_sources)} signal source(s)", result.added_sources
+        )
+    changed = result.added_routes or result.removed_routes
+    if changed:
+        await log_audit(
+            db,
+            user=user,
+            action="create" if result.added_routes else "delete",
+            entity_type="ctem_signal_route",
+            summary=f"{'Added' if result.added_routes else 'Removed'} {len(changed)} signal route(s)",
+            details={"routes": [[r.trigger_path, r.source_key, r.integration_id] for r in changed]},
+        )
+    await db.commit()
+    return {"trigger_path": body.trigger_path, "source_key": body.source_key, "used": result.used}
+
+
 class AddedSourceIn(BaseModel):
     """One added source (#4686): an integration of *provider*, ``oauth_default``, a webhook source id, or ``""``."""
 

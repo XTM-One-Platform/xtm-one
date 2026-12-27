@@ -50,7 +50,6 @@ import {
   sourceKey,
   sourceReturnPath,
   sourceState,
-  withExclusion,
   withIntegrationUse,
 } from "./signal-sources";
 
@@ -306,6 +305,7 @@ export function SourceConfig({
   isAdmin,
   saving,
   onSave,
+  onUse,
   platformSources,
   onEnable,
   onOpenPath,
@@ -318,6 +318,8 @@ export function SourceConfig({
   isAdmin: boolean;
   saving: boolean;
   onSave: (next: Partial<OrganizationProfile>, done: string) => void;
+  /** Uses this source on the path, or takes it off (#6987). */
+  onUse: (sourceKey: string, use: boolean) => void;
   platformSources: readonly CtemPlatformSource[];
   onEnable: (source: CtemPlatformSource) => void;
   /** Opens another path of the panel with this source's row opened (#2784). */
@@ -391,11 +393,6 @@ export function SourceConfig({
         t_i18n("Scheduled pass saved"),
       );
   };
-  const toggleUse = (use: boolean) =>
-    onSave(
-      { signal_sources: withExclusion(profile?.signal_sources, path.id, key, !use, source.default_on !== false) },
-      use ? t_i18n("Source used on this path") : t_i18n("Source taken off this path"),
-    );
 
   // The row's header (name, kind, state, counts) is the table's: this is the source's configuration, its opened row.
   return (
@@ -547,7 +544,7 @@ export function SourceConfig({
               note={feeds.length > 1 ? t_i18n("Off here, it still feeds the other paths.") : t_i18n("It feeds this path only.")}
               checked={!source.excluded}
               disabled={!isAdmin || saving}
-              onCheckedChange={toggleUse}
+              onCheckedChange={(use) => onUse(key, use)}
               testId="ctem-path-source-use"
             />
           )}
