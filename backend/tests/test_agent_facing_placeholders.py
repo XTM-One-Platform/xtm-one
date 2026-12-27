@@ -37,7 +37,7 @@ import pytest
 from tests import app_sources
 
 _BACKEND = Path(__file__).resolve().parents[1]
-_ROOTS = ("app/services", "app/tools", "app/agents", "app/integrations", "app/channels/profiles")
+_ROOTS = ("app/services", "app/tools", "app/agents", "app/integrations")
 _SEED_ROOTS = (
     "app/agents/seed_data/agent_persona",
     "app/agents/seed_data/skill_content",
@@ -145,7 +145,7 @@ _LITERAL: dict[str, dict[str, str]] = {
         "<redacted-apikey>": "written in place of a secret",
         "<redacted-token>": "written in place of a secret",
     },
-    "app/services/kb_sync.py": {
+    "app/services/kb_source_microsoft_drive.py": {
         "<sharepoint host>": "a sync error shown to the source owner, never to a model",
         "The configured site_id appears to be a SharePoint sharing link (https://{}/:\u2026:/s/\u2026, link redacted), not a canonical site URL. SharePoint sharing links (the /:f:/s/\u2026, /:u:/s/\u2026, /:b:/s/\u2026 and similar /:<type>:/ formats) cannot be used as site identifiers. Provide the full SharePoint site URL (e.g. https://tenant.sharepoint.com/sites/my-site) or the full site ID (hostname,collection-id,site-id) instead.": "the SharePoint sharing-link format, in a sync error shown to the source owner, never to a model",
     },
@@ -155,15 +155,8 @@ _LITERAL: dict[str, dict[str, str]] = {
     "app/services/skill_source.py": {
         "A GitHub credential can only be attached to a GitHub repository file URL (github.com/<owner>/<repo>/blob/\u2026, raw.githubusercontent.com/\u2026, or the contents API). Remove the credential, or point the URL at a SKILL.md inside a GitHub repository.": "a skill-write refusal shown to the skill's author; only the REST routes bind a credential, never the agent builder",
     },
-    "app/channels/profiles/slack.py": {
+    "app/services/output_format.py": {
         "You are responding in Slack. Use Slack mrkdwn formatting:\n- Bold: *bold* (NOT **bold**)\n- Italic: _italic_ (NOT *italic*)\n- Strikethrough: ~text~\n- Code: `code` for inline, ```code``` for blocks\n- Links: <url|display text>\n- Lists: use simple bullet points with \u2022 or -\n- Blockquotes: > text\n- No headings (# is not supported in Slack)": "Slack's mrkdwn link syntax, angle brackets included",
-    },
-    "app/channels/profiles/teams.py": {
-        '{\n  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",\n  "manifestVersion": "1.29",\n  "version": "1.0.0",\n  "id": "<YOUR_APP_ID>",\n  "developer": {\n    "name": "Your Company",\n    "websiteUrl": "https://example.com",\n    "privacyUrl": "https://example.com/privacy",\n    "termsOfUseUrl": "https://example.com/terms"\n  },\n  "name": {\n    "short": "My {APP_NAME} Bot",\n    "full": "My {APP_NAME} Bot for Teams"\n  },\n  "description": {\n    "short": "AI assistant bot",\n    "full": "AI assistant bot powered by {APP_NAME}"\n  },\n  "icons": {\n    "outline": "outline.png",\n    "color": "color.png"\n  },\n  "accentColor": "#FFFFFF",\n  "supportsChannelFeatures": "tier1",\n  "bots": [\n    {\n      "botId": "<YOUR_APP_ID>",\n      "scopes": ["personal", "team", "groupChat"],\n      "supportsFiles": true,\n      "isNotificationOnly": false\n    }\n  ],\n  "composeExtensions": [\n    {\n      "botId": "<YOUR_APP_ID>",\n      "messageHandlers": [\n        {\n          "type": "link",\n          "value": {\n            "domains": ["your-domain.com"]\n          }\n        }\n      ]\n    }\n  ],\n  "permissions": ["identity", "messageTeamMembers"],\n  "validDomains": ["your-domain.com"],\n  "webApplicationInfo": {\n    "id": "<YOUR_APP_ID>",\n    "resource": "api://botid-<YOUR_APP_ID>"\n  },\n  "authorization": {\n    "permissions": {\n      "resourceSpecific": [\n        {\n          "name": "ChannelMessage.Read.Group",\n          "type": "Application"\n        },\n        {\n          "name": "ChatMessage.Read.Chat",\n          "type": "Application"\n        },\n        {\n          "name": "ChannelMember.Read.Group",\n          "type": "Application"\n        }\n      ]\n    }\n  }\n}': "an administrator's setup guide: the slot of the app manifest they fill in, never sent to a model",
-        "Create the Teams app package in the Teams Developer Portal: https://dev.teams.microsoft.com/apps. Start from the example app manifest below: replace `<YOUR_APP_ID>` with the Application ID from step 1, `your-domain.com` with your platform's domain and the `developer` block (`Your Company`, the `example.com` URLs) with your organization's name, website, privacy and terms pages, and keep the RSC permissions listed below (`ChannelMessage.Read.Group`, `ChatMessage.Read.Chat`, `ChannelMember.Read.Group`) under `authorization.permissions.resourceSpecific`.": "an administrator's setup guide: the slot of the app manifest they fill in, never sent to a model",
-    },
-    "app/channels/profiles/telegram.py": {
-        "Set the webhook by running: curl -X POST 'https://api.telegram.org/bot<YOUR_TOKEN>/setWebhook' -d 'url={base_url}/api/channels/telegram/webhook'": "an administrator's setup guide: the slot of the command they run, never sent to a model",
     },
     "app/tools/agent_loop.py": {
         "<unavailable>": "written in place of a schema that cannot be serialised",
@@ -495,7 +488,7 @@ def test_a_literal_exception_does_not_spare_a_new_string_with_the_same_token():
     """Occurrence scoping: an exception is pinned to its exact
     containing literal, not the bare token, so a NEW agent-facing string in the
     same module reusing that token is still flagged."""
-    allowed = _LITERAL["app/services/kb_sync.py"]
+    allowed = _LITERAL["app/services/kb_source_microsoft_drive.py"]
     assert any("<type>" in literal for literal in allowed)  # the token is excepted in one literal
     intruder = "Pass the widget as <type> to the tool."
     assert intruder not in allowed  # a different literal carrying the same token is not spared

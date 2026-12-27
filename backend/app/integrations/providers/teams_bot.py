@@ -77,12 +77,13 @@ from app.integrations.providers.microsoft._common import (
     _strip_html,
 )
 from app.llm.base import FileRef
-from app.services.teams_chat_posts import record_teams_channel_post
+from app.services.agent_posts import record_teams_channel_post
 from app.services.teams_format import (
     ensure_full_width_card as _ensure_full_width_card,
 )
 from app.services.teams_format import markdown_to_teams_html, teams_bot_text_fields
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteCoalescing
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1299,7 +1300,7 @@ def build_tools(
         in place. The answer is the error text when neither resolves.
         """
         if decision and decision.strip():
-            from app.channels.teams_decision_delivery import decision_card_for_tool
+            from app.services.decision_card_delivery import decision_card_for_tool
 
             rendered = await decision_card_for_tool(decision.strip())
             if isinstance(rendered, str):
@@ -2056,6 +2057,7 @@ def build_tools(
         # Read
         ToolDefinition(
             name="list_teams_bot_teams_and_channels",
+            effects=Effects.READ,
             description="List all Microsoft Teams teams and their channels visible to the bot. Returns team names, IDs, and channels with descriptions.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
@@ -2063,6 +2065,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_teams_bot_channel_messages",
+            effects=Effects.READ,
             description=(
                 "Read top-level messages from a Microsoft Teams channel, newest first, "
                 "across Graph pages, with sender, timestamp, message ID (msg_id) and content. "
@@ -2107,6 +2110,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_teams_bot_thread_replies",
+            effects=Effects.READ,
             description=(
                 "Read replies in a Microsoft Teams channel message thread. "
                 "Returns the root message and all replies with sender, timestamp, "
@@ -2137,6 +2141,7 @@ def build_tools(
         # Write
         ToolDefinition(
             name="send_teams_bot_channel_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a message to a Microsoft Teams channel as the bot. "
                 "If the allowed channels are listed in the system prompt, use those IDs directly. "
@@ -2190,6 +2195,7 @@ def build_tools(
         # Adaptive Card tools
         ToolDefinition(
             name="send_teams_bot_channel_card",
+            effects=Effects.ADDS,
             description=(
                 "Send an Adaptive Card to a Microsoft Teams channel as the bot. "
                 "Use this for rich messages with structured layouts, buttons, links, "
@@ -2265,6 +2271,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_teams_bot_chat_card",
+            effects=Effects.ADDS,
             description=(
                 "Send an Adaptive Card as a 1:1 chat message to a user by email. "
                 "Creates a new chat if needed. Use for interactive messages sent "
@@ -2305,6 +2312,7 @@ def build_tools(
         # Chat tools
         ToolDefinition(
             name="send_teams_bot_chat_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a proactive 1:1 chat message to a user by email address, "
                 "as the bot (via Bot Framework — creates the conversation if "
@@ -2333,6 +2341,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_teams_bot_group_chat_message",
+            effects=Effects.ADDS,
             description=(
                 "Send a message into a Microsoft Teams group chat or meeting "
                 "chat (multi-person conversation, not a team channel) the bot "
@@ -2369,6 +2378,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="send_teams_bot_group_chat_card",
+            effects=Effects.ADDS,
             description=(
                 "Send an Adaptive Card into a Microsoft Teams group chat OR "
                 "meeting chat the bot has been added to (same chat_id "
@@ -2409,6 +2419,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_teams_bot_chat_messages",
+            effects=Effects.READ,
             description=(
                 "Read recent messages from a Microsoft Teams 1:1 or group chat "
                 "by chat ID (via Microsoft Graph; requires the Chat.Read.All or "
@@ -2436,6 +2447,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_teams_bot_chats",
+            effects=Effects.READ,
             description=(
                 "List a user's recent Microsoft Teams chats (1:1 and group) by "
                 "their email. Returns chat type, topic, members, last update, "
@@ -2466,6 +2478,7 @@ def build_tools(
         # File tools
         ToolDefinition(
             name="download_teams_bot_file",
+            effects=Effects.READ,
             # ``filename`` only names the saved copy: a rename is the same download.
             cosmetic_arguments=("filename",),
             workspace_ingest=True,
@@ -2499,6 +2512,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_teams_bot_file_to_channel",
+            effects=Effects.ADDS,
             description=(
                 "Upload a REAL file (attached to or generated in this "
                 "conversation/run — pass its file_id) into a Microsoft Teams "
@@ -2531,6 +2545,7 @@ def build_tools(
         # Delete
         ToolDefinition(
             name="delete_teams_bot_channel_message",
+            effects=Effects.DELETES,
             description=(
                 "Delete a message sent by the bot from a Microsoft Teams channel. "
                 "The bot can only delete its own messages. To find the activity_id: "
@@ -2556,6 +2571,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="edit_teams_bot_channel_message",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a message the bot already sent in a Microsoft Teams "
                 "channel. Replaces the body in place - do not post a "
@@ -2601,6 +2617,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="edit_teams_bot_group_chat_message",
+            effects=Effects.CHANGES,
             description=(
                 "Edit a message the bot already sent in a Microsoft Teams "
                 "group chat or meeting chat. Replaces the body in place - do "

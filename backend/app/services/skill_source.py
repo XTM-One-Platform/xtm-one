@@ -43,8 +43,9 @@ never implicit.
 
 **Failure classification.** GitHub overloads its status codes: 403 means both
 "forbidden" and "rate limit exhausted", and 404 means both "path is gone" and
-"your credential cannot see this repository".  :func:`classify_github_failure`
-and :func:`diagnose_not_found` separate these so the refresh scheduler can tell
+"your credential cannot see this repository".
+``repository_host_base.classify_failure`` and the file's own
+``diagnose_not_found`` separate these so the refresh scheduler can tell
 an expired token (recoverable by rotating the credential — must never be
 quarantined as a permanently broken URL) apart from a genuinely dead path
 (quarantine) apart from a provider outage.
@@ -61,10 +62,8 @@ import asyncio
 import ipaddress
 import socket
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -73,70 +72,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.security import decrypt_value
-from app.integrations.providers.github import GITHUB_API
 from app.models.integration import Integration
+from app.services import repository_hosts
 from app.services.integration_user_credentials import is_per_user
+from app.services.repository_host_base import classify_failure
 from app.services.vault import SecretUnavailableError, reveal_field
 
 __all__ = [
-    "GITHUB_SKILL_PROVIDER",
     "SKILL_CONTENT_MAX_BYTES",
-    "GitHubSkillSource",
     "SkillCredential",
     "SkillCredentialError",
-    "classify_github_failure",
-    "contents_api_url",
-    "diagnose_not_found",
     "fetch_skill_content",
     "frontmatter_bounds",
-    "github_auth_headers",
-    "parse_github_skill_url",
     "parse_skill_frontmatter",
-    "repo_api_url",
     "resolve_skill_credential",
     "split_skill_frontmatter",
 ]
-
-#: Only GitHub is supported as an authenticated skill source (GitLab / Bitbucket are
-#: explicitly out of scope).
-GITHUB_SKILL_PROVIDER = "github"
-
-#: Pinned REST API version, mirroring ``providers/github/_common._API_VERSION``
-#: so a future default bump cannot silently change payload shapes.
-_API_VERSION = "2022-11-28"
-
-_GITHUB_WEB_HOSTS = frozenset({"github.com", "www.github.com"})
-_GITHUB_RAW_HOST = "raw.githubusercontent.com"
-_GITHUB_API_HOST = "api.github.com"
-
-#: Segment inserted by GitHub's web UI between ``owner/repo`` and ``ref/path``.
-#: ``tree`` is deliberately absent — it addresses a *directory*, and the
-#: contents endpoint answers a directory with a JSON listing rather than file
-#: bytes, which would cache a listing as the skill body.
-_WEB_REF_MARKERS = frozenset({"blob", "raw", "blame"})
-
-#: Fully-qualified ref prefixes that ``raw.githubusercontent.com`` accepts
-#: (``/refs/heads/main/…``).  Consumed as a unit so a branch whose name
-#: contains a ``/`` still resolves when written in the fully-qualified form.
-_REF_NAMESPACES: tuple[tuple[str, ...], ...] = (
-    ("refs", "heads"),
-    ("refs", "tags"),
-    ("refs", "remotes"),
-)
-
-
-@dataclass(frozen=True, slots=True)
-class GitHubSkillSource:
-    """A ``SKILL.md`` file located inside a GitHub repository.
-
-    ``ref`` is ``None`` when the source URL did not name one — the fetch then
-    tracks the repository's default-branch HEAD (see the module docstring).
-    """
-
-    owner: str
-    repo: str
-    path: str
-    ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,226 +114,6 @@ class SkillCredentialError(Exception):
     connected, or holds no token — i.e. every case an operator must fix before
     the fetch can possibly succeed.
     """
-
-
-# ---------------------------------------------------------------------------
-# URL parsing
-# ---------------------------------------------------------------------------
-
-
-def _split_ref_and_path(segments: list[str], *, known_ref: str | None = None) -> tuple[str | None, str]:
-    """Split ``[ref..., path...]`` segments into ``(ref, path)``.
-
-    GitHub URLs are inherently ambiguous here: in
-    ``/blob/release/v2/docs/SKILL.md`` the ref could be ``release`` (path
-    ``v2/docs/SKILL.md``) or ``release/v2`` (path ``docs/SKILL.md``).  Three
-    rules resolve it, in order:
-
-    1. *known_ref* (an explicit ``AgentSkill.source_ref``) wins when the
-       segments actually start with it — the only way to be certain about a
-       branch name containing a ``/``.
-    2. A fully-qualified ``refs/heads/<name>`` prefix is consumed as a unit.
-    3. Otherwise the first segment is the ref — the same assumption GitHub's
-       own web UI makes when it generates these links.
-    """
-    if known_ref:
-        ref_segments = known_ref.split("/")
-        for namespace in ((), *_REF_NAMESPACES):
-            end = len(namespace) + len(ref_segments)
-            if (
-                len(segments) > end
-                and tuple(segments[: len(namespace)]) == namespace
-                and segments[len(namespace) : end] == ref_segments
-            ):
-                return known_ref, "/".join(segments[end:])
-
-    for namespace in _REF_NAMESPACES:
-        end = len(namespace) + 1
-        if len(segments) > end and tuple(segments[: len(namespace)]) == namespace:
-            return segments[len(namespace)], "/".join(segments[end:])
-
-    if len(segments) < 2:
-        return None, "/".join(segments)
-    return segments[0], "/".join(segments[1:])
-
-
-def parse_github_skill_url(url: str | None, *, ref_override: str | None = None) -> GitHubSkillSource | None:
-    """Parse *url* into a :class:`GitHubSkillSource`, or ``None``.
-
-    Recognises every shape a user realistically pastes into the skill URL
-    field:
-
-    - ``https://github.com/{owner}/{repo}/blob/{ref}/{path}`` (web UI link,
-      also ``/raw/`` and ``/blame/``)
-    - ``https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}``
-      (including the ``refs/heads/{branch}`` form)
-    - ``https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={ref}``
-
-    Returns ``None`` for anything else (a non-GitHub host, a repository root,
-    a Gist, GitHub Enterprise Server) so callers can fall back to the plain
-    unauthenticated ``GET`` and public skills keep working unchanged.
-
-    *ref_override* only disambiguates the ref/path split; the returned ``ref``
-    still reflects what the URL itself carries when no override matched, and
-    callers decide which one wins (see :func:`contents_api_url`).
-    """
-    if not url:
-        return None
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return None
-    if parsed.scheme not in ("http", "https"):
-        return None
-
-    host = (parsed.hostname or "").lower()
-    segments = [seg for seg in parsed.path.split("/") if seg]
-
-    if host in _GITHUB_WEB_HOSTS:
-        # /{owner}/{repo}/{blob|raw|blame|tree}/{ref}/{path...}
-        if len(segments) < 5 or segments[2] not in _WEB_REF_MARKERS:
-            return None
-        owner, repo = segments[0], segments[1]
-        ref, path = _split_ref_and_path(segments[3:], known_ref=ref_override)
-    elif host == _GITHUB_RAW_HOST:
-        # /{owner}/{repo}/{ref}/{path...}
-        if len(segments) < 4:
-            return None
-        owner, repo = segments[0], segments[1]
-        ref, path = _split_ref_and_path(segments[2:], known_ref=ref_override)
-    elif host == _GITHUB_API_HOST:
-        # /repos/{owner}/{repo}/contents/{path...}?ref={ref}
-        if len(segments) < 5 or segments[0] != "repos" or segments[3] != "contents":
-            return None
-        owner, repo = segments[1], segments[2]
-        path = "/".join(segments[4:])
-        ref_values = parse_qs(parsed.query).get("ref") or []
-        ref = ref_values[0] or None if ref_values else None
-    else:
-        return None
-
-    # ``.git`` suffixes appear in clone URLs pasted by mistake; strip so the
-    # API path is valid instead of failing with a confusing 404.
-    if repo.endswith(".git"):
-        repo = repo[: -len(".git")]
-    if not owner or not repo or not path:
-        return None
-    return GitHubSkillSource(owner=owner, repo=repo, path=path, ref=ref)
-
-
-def contents_api_url(source: GitHubSkillSource, *, ref: str | None = None) -> str:
-    """Build the GitHub contents-API URL for *source*.
-
-    An explicit *ref* (from ``AgentSkill.source_ref``) wins over the one parsed
-    from the URL.  When neither is present the ``ref`` parameter is omitted so
-    GitHub serves the repository's **default-branch HEAD** — the
-    "latest merged version" contract.
-    """
-    effective_ref = ref or source.ref
-    # ``owner``/``repo``/``path`` are interpolated into a request URL: encode
-    # them so a crafted value cannot inject a new path segment or query.
-    base = (
-        f"{GITHUB_API}/repos/{quote(source.owner, safe='')}"
-        f"/{quote(source.repo, safe='')}/contents/{quote(source.path, safe='/')}"
-    )
-    if effective_ref:
-        return f"{base}?ref={quote(effective_ref, safe='')}"
-    return base
-
-
-def repo_api_url(source: GitHubSkillSource) -> str:
-    """Build the GitHub repository-metadata URL for *source*."""
-    return f"{GITHUB_API}/repos/{quote(source.owner, safe='')}/{quote(source.repo, safe='')}"
-
-
-def skill_source_label() -> str:
-    """The product name of the repository host a skill's bound credential reads."""
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG
-
-    catalog: Mapping[str, Any] = PROVIDER_CATALOG
-    return str(catalog[GITHUB_SKILL_PROVIDER]["name"])
-
-
-def github_auth_headers(token: str) -> dict[str, str]:
-    """Headers for an authenticated raw-content read of a repository file.
-
-    ``application/vnd.github.v3.raw`` makes the contents endpoint return the
-    file bytes directly instead of a base64-wrapped JSON envelope, so the
-    response body can feed straight into ``parse_skill_frontmatter``.
-    """
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github.v3.raw",
-        "X-GitHub-Api-Version": _API_VERSION,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Failure classification
-# ---------------------------------------------------------------------------
-
-#: Outcome labels shared by the refresh scheduler's logging and back-off logic.
-#:   ``auth``       – credential is missing, expired, revoked or under-scoped
-#:   ``rate_limit`` – throttled / quota exhausted (transient, provider-side)
-#:   ``not_found``  – the path itself is gone (permanent without reconfiguration)
-#:   ``client``     – any other 4xx (permanent without reconfiguration)
-#:   ``transient``  – 5xx / timeout (retry soon)
-FailureKind = str
-
-
-def classify_github_failure(status_code: int, headers: Mapping[str, str] | None = None) -> FailureKind:
-    """Classify an HTTP failure status from a skill fetch.
-
-    GitHub answers a spent rate limit with **403** (not only 429), and marks it
-    with ``x-ratelimit-remaining: 0`` or a ``retry-after`` header.  Treating
-    that as an auth failure would blame the operator's token for a throttle,
-    so the headers are inspected before 401/403 is called an auth problem.
-    """
-    hdrs = headers or {}
-    # httpx response headers are case-insensitive, but a plain dict from a test
-    # or another caller is not — normalise so both work.
-    remaining = hdrs.get("x-ratelimit-remaining", hdrs.get("X-RateLimit-Remaining"))
-    retry_after = hdrs.get("retry-after", hdrs.get("Retry-After"))
-
-    if status_code in (401, 403):
-        if remaining == "0" or retry_after:
-            return "rate_limit"
-        return "auth"
-    if status_code in (408, 429):
-        return "rate_limit"
-    if status_code == 404:
-        return "not_found"
-    if status_code >= 500:
-        return "transient"
-    return "client"
-
-
-async def diagnose_not_found(client: Any, source: GitHubSkillSource, headers: Mapping[str, str]) -> FailureKind:
-    """Decide whether a 404 on an authenticated fetch is auth- or path-related.
-
-    GitHub hides resources a credential cannot see behind 404 rather than 403,
-    so "file renamed" and "token lost access to the repository" are
-    indistinguishable from the file request alone.  One extra probe of the
-    repository endpoint separates them:
-
-    - repository readable  → the *file path* is genuinely gone (``not_found``,
-      so the quarantine still protects the daily HTTP budget)
-    - 401/403              → the credential itself is rejected (``auth``)
-    - anything else        → ``not_found``, keeping today's behaviour rather
-      than inventing a diagnosis (the caller's log names the ambiguity)
-
-    Never raises: a failed probe degrades to ``not_found``.
-    """
-    try:
-        resp = await client.get(repo_api_url(source), headers=dict(headers))
-    except Exception:
-        return "not_found"
-    status = getattr(resp, "status_code", None)
-    if status == 200:
-        return "not_found"
-    if status in (401, 403):
-        return classify_github_failure(status, getattr(resp, "headers", None))
-    return "not_found"
 
 
 # ---------------------------------------------------------------------------
@@ -431,7 +162,7 @@ async def resolve_skill_credential(
         raise SkillCredentialError(
             f"The GitHub integration bound to this {subject} no longer exists. Attach another one {rebind_hint}."
         )
-    if integration.provider != GITHUB_SKILL_PROVIDER:
+    if not repository_hosts.reads_urls(integration.provider):
         raise SkillCredentialError(
             f"Integration '{integration.name}' is a {integration.provider} "
             f"integration; {subject} sources can only authenticate against GitHub."
@@ -683,7 +414,7 @@ async def fetch_skill_content(
     request_url = safe_url
 
     if credential is not None:
-        source = parse_github_skill_url(safe_url, ref_override=source_ref)
+        source = repository_hosts.file_at(safe_url, ref_override=source_ref)
         if source is None:
             raise HTTPException(
                 status_code=422,
@@ -695,14 +426,14 @@ async def fetch_skill_content(
                     "inside a GitHub repository."
                 ),
             )
-        request_url = contents_api_url(source, ref=source_ref)
-        headers = github_auth_headers(credential.token)
+        request_url = source.api_url(ref=source_ref)
+        headers = source.headers(credential.token)
 
     async with egress_client(timeout=30, follow_redirects=True) as client:
         with egress_route(credential.route if credential is not None else None):
             resp = await client.get(request_url, headers=headers)
         if headers is not None and resp.status_code >= 400:
-            _raise_github_fetch_error(resp, credential)
+            _raise_fetch_error(resp, credential)
         resp.raise_for_status()
         if len(resp.content) > SKILL_CONTENT_MAX_BYTES:
             raise HTTPException(
@@ -714,7 +445,7 @@ async def fetch_skill_content(
     return raw, meta
 
 
-def _raise_github_fetch_error(resp: httpx.Response, credential: SkillCredential | None) -> None:
+def _raise_fetch_error(resp: httpx.Response, credential: SkillCredential | None) -> None:
     """Turn a failed authenticated GitHub read into an actionable 4xx.
 
     The point of validating at create/update time is that the operator learns
@@ -723,7 +454,7 @@ def _raise_github_fetch_error(resp: httpx.Response, credential: SkillCredential 
     path each get their own message.  The token is never echoed.
     """
     name = credential.integration_name if credential else "unknown"
-    kind = classify_github_failure(resp.status_code, resp.headers)
+    kind = classify_failure(resp.status_code, resp.headers)
     if kind == "auth":
         raise HTTPException(
             status_code=422,

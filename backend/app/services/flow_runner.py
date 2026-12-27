@@ -74,7 +74,6 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.channels.profile import channel_profile
 from app.core.egress import egress_client, egress_route
 from app.core.redaction import restore_known_secrets
 from app.core.scopes import (
@@ -116,6 +115,7 @@ from app.services.workspaces import (
     resolve_workspace_scope,
     workspace_namespace,
 )
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -2911,8 +2911,7 @@ class FlowWalker:
                 return _NodeResult(error="Email delivery failed or is not configured.")
             return _NodeResult(outputs={"result": "sent", "_tainted": tainted})
 
-        profile = channel_profile(channel)
-        if profile is not None and profile.flow_delivery:
+        if channel in ("slack", "teams"):
             from app.services.sub_agent import _send_proactive_channel_message
 
             await _send_proactive_channel_message(
@@ -5778,6 +5777,7 @@ def flow_builtin_tools() -> list[tuple[Any, Any]]:
         (
             ToolDefinition(
                 name="web_fetch",
+                effects=Effects.READ,
                 description=("Fetch a URL and extract its readable text content."),
                 input_schema={
                     "type": "object",

@@ -49,13 +49,15 @@ from app.integrations.providers.social_media import (
     MediaLimits,
     MediaRule,
     PostMedia,
+    fetch_public_media,
+    https_origin,
     media_kinds,
     media_type,
     read_post_media,
     with_summaries,
 )
-from app.integrations.public_media import fetch_public_media, https_origin
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "Bluesky"
 _BASE_URL = "https://bsky.social"
@@ -874,6 +876,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="get_bluesky_profile",
+            effects=Effects.READ,
             description="Get the authenticated Bluesky user's profile — display name, handle, DID, followers, posts count.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -881,6 +884,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_bluesky_user_profile",
+            effects=Effects.READ,
             description="Get a Bluesky user's profile by handle (e.g. user.bsky.social) or DID.",
             input_schema={
                 "type": "object",
@@ -897,6 +901,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_bluesky_post",
+            effects=Effects.ADDS,
             description=(
                 "Create a Bluesky post (skeet). Max 300 characters. Optionally reply to another "
                 "post (requires both URI and CID of parent), and attach files of this "
@@ -939,6 +944,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_bluesky_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download the original file of a Bluesky post's image or video (by the post's AT "
@@ -964,6 +970,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_bluesky_post",
+            effects=Effects.DELETES,
             description="Delete a Bluesky post by its AT URI.",
             input_schema={
                 "type": "object",
@@ -980,6 +987,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_bluesky_post_thread",
+            effects=Effects.READ,
             description="Get a full Bluesky post thread — the post plus parent and child replies.",
             input_schema={
                 "type": "object",
@@ -998,6 +1006,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_bluesky_timeline",
+            effects=Effects.READ,
             description="Get the authenticated user's Bluesky home timeline.",
             input_schema={
                 "type": "object",
@@ -1015,6 +1024,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_bluesky_author_feed",
+            effects=Effects.READ,
             description="Get posts by a specific Bluesky user (or the authenticated user).",
             input_schema={
                 "type": "object",
@@ -1036,6 +1046,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_bluesky_posts",
+            effects=Effects.READ,
             description="Search Bluesky posts by keyword.",
             input_schema={
                 "type": "object",
@@ -1054,6 +1065,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_bluesky_users",
+            effects=Effects.READ,
             description="Search Bluesky users by keyword.",
             input_schema={
                 "type": "object",
@@ -1072,6 +1084,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="like_bluesky_post",
+            effects=Effects.MARKS,
             description="Like a Bluesky post (requires both AT URI and CID).",
             input_schema={
                 "type": "object",
@@ -1086,6 +1099,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="unlike_bluesky_post",
+            effects=Effects.CHANGES,
             description="Unlike a Bluesky post by deleting the like record.",
             input_schema={
                 "type": "object",
@@ -1102,6 +1116,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="repost_bluesky_post",
+            effects=Effects.CHANGES,
             description="Repost a Bluesky post (requires both AT URI and CID).",
             input_schema={
                 "type": "object",
@@ -1116,6 +1131,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="follow_bluesky_user",
+            effects=Effects.CHANGES,
             description="Follow a Bluesky user by their DID.",
             input_schema={
                 "type": "object",
@@ -1132,6 +1148,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="unfollow_bluesky_user",
+            effects=Effects.CHANGES,
             description="Unfollow a Bluesky user by deleting the follow record.",
             input_schema={
                 "type": "object",
@@ -1148,6 +1165,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_bluesky_followers",
+            effects=Effects.READ,
             description="Get followers of a Bluesky user.",
             input_schema={
                 "type": "object",
@@ -1169,6 +1187,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_bluesky_following",
+            effects=Effects.READ,
             description="Get accounts a Bluesky user follows.",
             input_schema={
                 "type": "object",
@@ -1190,6 +1209,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_bluesky_notifications",
+            effects=Effects.READ,
             description="Get recent Bluesky notifications — likes, reposts, follows, replies, and mentions.",
             input_schema={
                 "type": "object",

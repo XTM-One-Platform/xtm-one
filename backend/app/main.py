@@ -83,6 +83,7 @@ from app.api.v1 import (
     dashboard_public,
     dashboard_widget_packs,
     datasets,
+    datasets_github,
     decision_model,
     decisions,
     desktop_login,
@@ -109,13 +110,16 @@ from app.api.v1 import (
     integration_exposure,
     integration_github_webhooks,
     integration_notifications,
-    integration_notion_webhook,
     integration_openapi,
     integrations,
     intents,
     investigation_packs,
     investigations,
     invitations,
+    kb_import_github,
+    kb_import_google_drive,
+    kb_import_microsoft_drive,
+    kb_import_notion,
     knowledge_bases,
     learning,
     llm_proxy,
@@ -4373,11 +4377,6 @@ application.include_router(
     tags=["integrations"],
 )
 application.include_router(
-    integration_notion_webhook.notion_webhook_router,
-    prefix="/api/v1/integrations",
-    tags=["integrations"],
-)
-application.include_router(
     integration_exposure.exposure_router,
     prefix="/api/v1/integrations",
     tags=["integrations"],
@@ -4401,7 +4400,14 @@ for _health_router in (
     application.include_router(_health_router, prefix=HEALTH_API_PREFIX, tags=["health"])
 
 application.include_router(assignments.router, prefix="/api/v1/assignments", tags=["assignments"])
-application.include_router(knowledge_bases.router, prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"])
+for _knowledge_bases_router in (
+    kb_import_notion.router,
+    kb_import_microsoft_drive.router,
+    kb_import_google_drive.router,
+    kb_import_github.router,
+    knowledge_bases.router,
+):
+    application.include_router(_knowledge_bases_router, prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"])
 application.include_router(tasks.router, prefix="/api/v1/tasks", tags=["tasks"])
 application.include_router(annotations.router, prefix="/api/v1/annotations", tags=["annotations"])
 application.include_router(feedback_criteria.router, prefix="/api/v1/feedback-criteria", tags=["annotations"])
@@ -4440,13 +4446,14 @@ application.include_router(
     prefix="/api/v1/custom-tool-sources",
     tags=["custom-tool-sources"],
 )
-application.include_router(
-    datasets.router,
-    prefix="/api/v1/datasets",
-    tags=["datasets"],
-    dependencies=[Depends(require_evaluation)],
-    include_in_schema=evaluation_enabled(),
-)
+for _datasets_router in (datasets_github.router, datasets.router):
+    application.include_router(
+        _datasets_router,
+        prefix="/api/v1/datasets",
+        tags=["datasets"],
+        dependencies=[Depends(require_evaluation)],
+        include_in_schema=evaluation_enabled(),
+    )
 application.include_router(
     evaluations.router,
     prefix="/api/v1/evaluations",

@@ -44,10 +44,11 @@ from app.integrations.providers.slack_files import (
     upload_file_bytes,
 )
 from app.services import chat_reply_guard
+from app.services.agent_posts import record_slack_file_shares, record_slack_post
 from app.services.content_safety import single_line
 from app.services.slack_conversations import claim_reply as claim_slack_reply
-from app.services.slack_posts import record_slack_file_shares, record_slack_post
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -580,6 +581,7 @@ def build_tools(
         # Read
         ToolDefinition(
             name="list_slack_bot_channels",
+            effects=Effects.READ,
             description="List Slack channels the bot is a member of (both public and private). Returns channel name, ID, private/public indicator, and purpose. The bot must be invited to private channels to see them. Uses cursor-based pagination.",
             input_schema={
                 "type": "object",
@@ -597,6 +599,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_slack_bot_messages",
+            effects=Effects.READ,
             description="Read recent messages from a Slack channel. Returns timestamp, sender, thread info, and message text.",
             input_schema={
                 "type": "object",
@@ -615,6 +618,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_slack_bot_thread",
+            effects=Effects.READ,
             description="Read all replies in a Slack message thread. Use read_slack_bot_messages first to find threads, then use the thread_ts to read replies.",
             input_schema={
                 "type": "object",
@@ -637,6 +641,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_slack_bot_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a file shared in a Slack channel (the file IDs are listed "
@@ -656,6 +661,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_slack_bot_file",
+            effects=Effects.ADDS,
             description=(
                 "Share a file in a Slack channel as the bot: file_id (any file attached, "
                 "generated or downloaded in this conversation, sent byte-for-byte) or "
@@ -685,6 +691,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_slack_bot_user",
+            effects=Effects.READ,
             description="Get information about a Slack user (name, email, title, status). Use this to look up details about message senders.",
             input_schema={
                 "type": "object",
@@ -701,6 +708,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_slack_bot_users",
+            effects=Effects.READ,
             description="List users in the Slack workspace with name, email, title, and status.",
             input_schema={
                 "type": "object",
@@ -719,6 +727,7 @@ def build_tools(
         # Write
         ToolDefinition(
             name="send_slack_bot_message",
+            effects=Effects.ADDS,
             description="Send a message to a Slack channel as the bot. Use list_slack_bot_channels to discover available channels first.",
             input_schema={
                 "type": "object",
@@ -738,6 +747,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="reply_slack_bot_thread",
+            effects=Effects.CHANGES,
             description="Reply to a message thread in a Slack channel as the bot. The reply appears in the thread, not as a new channel message.",
             input_schema={
                 "type": "object",
@@ -758,6 +768,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_slack_bot_reaction",
+            effects=Effects.ADDS,
             description="Add an emoji reaction to a Slack message as the bot.",
             input_schema={
                 "type": "object",
@@ -779,6 +790,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="set_slack_bot_channel_topic",
+            effects=Effects.CHANGES,
             description="Set the topic of a Slack channel as the bot.",
             input_schema={
                 "type": "object",
@@ -796,6 +808,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="remove_slack_bot_reaction",
+            effects=Effects.REMOVES,
             description="Remove an emoji reaction from a Slack message as the bot.",
             input_schema={
                 "type": "object",
@@ -817,6 +830,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="pin_slack_bot_message",
+            effects=Effects.CHANGES,
             description="Pin a message in a Slack channel. Pinned messages are highlighted for easy access by all channel members.",
             input_schema={
                 "type": "object",
@@ -834,6 +848,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unpin_slack_bot_message",
+            effects=Effects.CHANGES,
             description="Unpin a previously pinned message in a Slack channel.",
             input_schema={
                 "type": "object",
@@ -851,6 +866,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_slack_bot_message",
+            effects=Effects.DELETES,
             description="Delete a message from a Slack channel. The bot can only delete its own messages or messages in channels where it has appropriate permissions. Use read_slack_bot_messages to get the timestamp of the message to delete.",
             input_schema={
                 "type": "object",

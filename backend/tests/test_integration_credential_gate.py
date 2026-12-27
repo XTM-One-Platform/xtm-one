@@ -36,7 +36,7 @@ HELPER_MODULES = frozenset({HELPER_MODULE, "app.services.integration_user_creden
 
 #: Reads made after the rule was applied (``module:function`` -> how).
 GATED_READS: dict[str, str] = {
-    "services/event_poller.py:_poll_credential.access_token": (
+    "services/event_poller.py:_poll_credential": (
         "handed only the integration of poll_integration_events' query gated on the "
         "agent's owner (reader_clause) and the holder resolved for them"
     ),
@@ -89,10 +89,8 @@ BOUND_READS: dict[str, str] = {
         "same as _try_inline_refresh: the back-off digest of that row's ciphertext; never decrypted"
     ),
     "services/integration_tools.py:_needs_proactive_refresh": ("predicate over the build's rows"),
-    "integrations/providers/entra_delegated_tokens.py:acquire_sharepoint_token": (
-        "closure the build creates for a binding it resolves"
-    ),
-    "integrations/providers/entra_delegated_tokens.py:acquire_delegated_token": (
+    "services/integration_tools.py:_acquire_sharepoint_token": ("closure the build creates for a binding it resolves"),
+    "services/integration_tools.py:_acquire_azure_delegated_token": (
         "closure the build creates for a binding it resolves"
     ),
     "services/skill_source.py:resolve_skill_credential": (
@@ -161,7 +159,7 @@ EXEMPT_READS: dict[str, str] = {
         "is, to route the delivery; only those ids are kept, no run acts "
         "with the token"
     ),
-    "integrations/providers/github/app_installations.py:_installer_integrations": (
+    "api/oauth_callbacks.py:_installer_integrations": (
         "GET /user with the row's own token: which GitHub account it is, compared "
         "with the installer's for a state-less GitHub App install; only "
         "the account id is kept, no run acts with the token"
@@ -173,10 +171,10 @@ EXEMPT_READS: dict[str, str] = {
         "already found usable by the agent's owner; only installation ids and a "
         "keyed digest of the ciphertexts are kept, no run acts with the token"
     ),
-    "integrations/providers/github/app_installations.py:_record_on_proven": (
+    "api/oauth_callbacks.py:_record_on_proven": (
         "ciphertext compared with the one the proof was made with; never decrypted"
     ),
-    "integrations/providers/github/app_installations.py:_record_after_token_change": (
+    "api/oauth_callbacks.py:_record_after_token_change": (
         "GET /user with the row's own new token after a refresh during the "
         "proof, like _installer_integrations; only the account id is "
         "kept, no run acts with the token"
@@ -222,9 +220,8 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     # a token minted for that administrator.
     "_get_token": {
         "services/ctem_metrics_collector.py",
-        # The credential an event poll shares with the provider's tools: read for the
-        # assignment's acting user (#8991 S2d), by event_poller._poll_credential.
-        "integrations/poll_adapter.py",
+        # OpenCRQ job-run events: polled for the assignment's acting user (#8991 S2d).
+        "services/event_poller.py",
         "services/investigation_opencti_querier.py",
         # The sender's directory profile: the company directory bound to the
         # agent of the turn, for the turn's acting user; the lookup requests the
@@ -313,10 +310,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/openaev_trigger_provisioning.py",
         "services/opencti_trigger_provisioning.py",
         "services/inventory/opencrq_primary_assets.py",
-        # The scanner inventory sources (#3928 S2): the scanner integration visible to the administrator
-        # who runs the sync (organization_context_microsoft._integration), a token minted for that
-        # administrator; it only reads the asset export (read_assets, read_groups).
-        "services/inventory/connectors/scanners.py",
+        # The endpoint, CMDB and scanner inventory sources (#1556, #3928 S2): the integration of the source
+        # visible to the administrator who runs the sync (connectors.microsoft._integration), a token minted
+        # for that administrator (SourceAccess.credential); its readers only read assets and groups.
+        "services/inventory/connectors/source_access.py",
         # The Kubernetes inventory source (#3928 S3): the Kubernetes integration visible to the
         # administrator who runs the sync (organization_context_microsoft._integration), a token minted
         # for that administrator; it only lists nodes, namespaces, services and workloads (read_cluster).
@@ -363,21 +360,14 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     "_refresh_inline": set(),
     "_do_inline_refresh": set(),
     "_make_refresh_fn": set(),
-    # The options of one provider's builder, for a binding the build resolved.
-    "sharepoint_token_fn": {"integrations/tool_build_adapters/microsoft.py"},
+    "_make_sharepoint_token_fn": set(),
     # The post-quantum data context (#3879): the Data Map audience of the same Purview
     # integration ctem_data_context_loop already resolved with _get_token for the caller (#6760: the
     # provider's own opener builds the callback, the loop names no provider).
-    "delegated_token_fn": {
-        "integrations/providers/purview/data_context.py",
-        "integrations/tool_build_adapters/defender.py",
-        "integrations/tool_build_adapters/purview.py",
-        "integrations/tool_build_adapters/sentinel.py",
-    },
+    "_make_azure_delegated_token_fn": {"integrations/providers/purview/data_context.py"},
     "_parallel_refresh_expiring_tokens": set(),
-    "acquire_sharepoint_token": set(),
-    # The Defender integration a sync or a findings read is bound to (#5219).
-    "acquire_delegated_token": {"services/inventory/connectors/microsoft.py"},
+    "_acquire_sharepoint_token": set(),
+    "_acquire_azure_delegated_token": set(),
 }
 
 

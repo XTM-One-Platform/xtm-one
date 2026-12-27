@@ -41,13 +41,14 @@ from app.integrations.providers.social_media import (
     MediaLimits,
     MediaRule,
     PostMedia,
+    fetch_public_media,
     media_kinds,
     media_type,
     read_post_media,
     with_summaries,
 )
-from app.integrations.public_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "X"
 _BASE_URL = "https://api.x.com/2"
@@ -1054,6 +1055,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="get_x_profile",
+            effects=Effects.READ,
             description="Get the authenticated X (Twitter) user's profile — name, username, bio, follower/following counts, tweet count.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -1061,6 +1063,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_x_user_profile",
+            effects=Effects.READ,
             description="Get an X (Twitter) user's profile by username.",
             input_schema={
                 "type": "object",
@@ -1077,6 +1080,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_x_tweet",
+            effects=Effects.ADDS,
             description=(
                 "Post a tweet on X. Optionally reply to or quote another tweet, and attach files "
                 "of this conversation by file_id (attached, generated or downloaded): up to 4 "
@@ -1120,6 +1124,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_x_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a photo, video or animated GIF of a tweet into the conversation: a "
@@ -1144,6 +1149,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_x_tweet",
+            effects=Effects.DELETES,
             description="Delete a tweet by ID.",
             input_schema={
                 "type": "object",
@@ -1160,6 +1166,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_x_tweet",
+            effects=Effects.READ,
             description="Get a tweet by ID with full text, author, creation date, engagement metrics, URL, and its media (media_key, download link, preview, alt text).",
             input_schema={
                 "type": "object",
@@ -1176,6 +1183,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="search_x_tweets",
+            effects=Effects.READ,
             description="Search recent tweets (past 7 days) by keyword, hashtag, or advanced query. Supports operators like from:, to:, #hashtag, is:reply, is:retweet, lang:.",
             input_schema={
                 "type": "object",
@@ -1203,6 +1211,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_x_user_tweets",
+            effects=Effects.READ,
             description="Get recent tweets from a user's timeline.",
             input_schema={
                 "type": "object",
@@ -1228,6 +1237,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_x_mentions",
+            effects=Effects.READ,
             description="Get recent tweets mentioning the authenticated user.",
             input_schema={
                 "type": "object",
@@ -1245,6 +1255,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="like_x_tweet",
+            effects=Effects.MARKS,
             description="Like a tweet.",
             input_schema={
                 "type": "object",
@@ -1256,6 +1267,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="unlike_x_tweet",
+            effects=Effects.CHANGES,
             description="Unlike a previously liked tweet.",
             input_schema={
                 "type": "object",
@@ -1267,6 +1279,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="retweet_x",
+            effects=Effects.CHANGES,
             description="Retweet a tweet.",
             input_schema={
                 "type": "object",
@@ -1278,6 +1291,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="unretweet_x",
+            effects=Effects.CHANGES,
             description="Undo a retweet.",
             input_schema={
                 "type": "object",
@@ -1294,6 +1308,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="follow_x_user",
+            effects=Effects.CHANGES,
             description="Follow a user on X.",
             input_schema={
                 "type": "object",
@@ -1310,6 +1325,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="unfollow_x_user",
+            effects=Effects.CHANGES,
             description="Unfollow a user on X.",
             input_schema={
                 "type": "object",
@@ -1326,6 +1342,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_x_bookmarks",
+            effects=Effects.READ,
             description="Get the authenticated user's bookmarked tweets.",
             input_schema={
                 "type": "object",
@@ -1343,6 +1360,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="add_x_bookmark",
+            effects=Effects.ADDS,
             description="Bookmark a tweet.",
             input_schema={
                 "type": "object",
@@ -1359,6 +1377,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="remove_x_bookmark",
+            effects=Effects.REMOVES,
             description="Remove a tweet from bookmarks.",
             input_schema={
                 "type": "object",
@@ -1375,6 +1394,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="send_x_dm",
+            effects=Effects.ADDS,
             description=(
                 "Send a direct message to a user on X, optionally with one file of this "
                 "conversation by file_id: an image (JPG, PNG, WEBP or GIF, 5 MB), an animated "
@@ -1405,6 +1425,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_x_followers",
+            effects=Effects.READ,
             description="Get followers of the authenticated user or a specific user.",
             input_schema={
                 "type": "object",
@@ -1426,6 +1447,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_x_following",
+            effects=Effects.READ,
             description="Get accounts followed by the authenticated user or a specific user.",
             input_schema={
                 "type": "object",

@@ -19,7 +19,7 @@ result so the model reads it:
 
 The ``x-apikey`` header goes to Google TI's host alone: a request carrying it
 never follows a redirect, and a signed storage URL is fetched without it,
-every hop under the outbound URL policy (``public_media.fetch_public_media``).
+every hop under the outbound URL policy (``social_media.fetch_public_media``).
 """
 
 from __future__ import annotations
@@ -42,8 +42,9 @@ from app.integrations.file_delivery import (
     uploaded_file_answer,
 )
 from app.integrations.http import safe_request
-from app.integrations.public_media import fetch_public_media
+from app.integrations.providers.social_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import _PROVIDER, _SOURCE, client, data_of, gui_link, trunc
 
@@ -350,6 +351,7 @@ def register(
     return [
         ToolDefinition(
             name="download_gti_file_sample",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a Google TI sample (by MD5, SHA-1 or SHA-256) as a file of "
@@ -371,6 +373,7 @@ def register(
         ),
         ToolDefinition(
             name="download_gti_report",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store the PDF of a Google TI report (a report--... id from "
@@ -388,6 +391,7 @@ def register(
         ),
         ToolDefinition(
             name="export_gti_collection_iocs",
+            effects=Effects.READ,
             description=(
                 "Store the IoCs of a Google TI report, threat actor, malware "
                 "family, campaign or vulnerability as a JSON, CSV or STIX file of "
@@ -410,6 +414,7 @@ def register(
         ),
         ToolDefinition(
             name="list_gti_dtm_alert_attachments",
+            effects=Effects.READ,
             description=(
                 "List the files attached to a Digital Threat Monitoring alert's "
                 "analysis with their id, type, size and download URL."
@@ -424,6 +429,7 @@ def register(
         ),
         ToolDefinition(
             name="download_gti_dtm_alert_attachment",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a file attached to a DTM alert's analysis as a file of "
@@ -443,6 +449,7 @@ def register(
         ),
         ToolDefinition(
             name="upload_gti_dtm_alert_attachment",
+            effects=Effects.ADDS,
             description=(
                 "Attach a file of the conversation (attached, generated or "
                 "downloaded - by file_id) to a DTM alert's analysis. DTM accepts "

@@ -6,8 +6,9 @@ import asyncio
 from datetime import UTC, datetime
 
 from app.integrations.http import format_entity_list
-from app.services.microsoft_posts import record_todo_write
+from app.services.agent_posts import record_todo_write
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -390,6 +391,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Tasks / To Do ──
         ToolDefinition(
             name="list_microsoft_task_lists",
+            effects=Effects.READ,
             description="List all Microsoft To Do task lists.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source="integration:microsoft",
@@ -397,6 +399,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_tasks",
+            effects=Effects.READ,
             description=(
                 "List tasks from a Microsoft To Do list. Uses default list if no "
                 "list_id provided. By default returns only incomplete tasks; pass "
@@ -432,6 +435,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_all_microsoft_tasks",
+            effects=Effects.READ,
             description=(
                 "List incomplete tasks from all Microsoft To Do lists (up to 100 "
                 "lists) in a single call. Fetches the task lists and their "
@@ -460,6 +464,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_task",
+            effects=Effects.ADDS,
             description="Create a task in Microsoft To Do.",
             input_schema={
                 "type": "object",
@@ -493,6 +498,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="complete_microsoft_task",
+            effects=Effects.CHANGES,
             description="Mark a Microsoft To Do task as completed.",
             input_schema={
                 "type": "object",
@@ -507,6 +513,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="update_microsoft_task",
+            effects=Effects.CHANGES,
             description=(
                 "Update a task in Microsoft To Do. Only provided fields are updated. status sets "
                 "notStarted, inProgress, waitingOnOthers or deferred (complete_microsoft_task "
@@ -557,6 +564,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_task",
+            effects=Effects.DELETES,
             description="Delete a task from Microsoft To Do.",
             input_schema={
                 "type": "object",

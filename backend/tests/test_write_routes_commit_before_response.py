@@ -104,18 +104,6 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
         "unresolved_owners executes the facet and page queries as with_only_columns() of the SELECT "
         "_unresolved_query builds (the analysis does not track that value); the table writes nothing",
     ),
-    # The import filter picker (#11886) lists the platform's values with the same read.
-    "GET /api/v1/inventory/import/options": (
-        frozenset(
-            {
-                "app.integrations.providers.opencti._common._drop_dead_draft",
-                "app.integrations.providers.opencti.draft_scope.count_draft_write",
-            }
-        ),
-        "the import filter options' OpenCTI read: _drop_dead_draft and "
-        "count_draft_write (#5450) mark the plain headers dict _user_creds "
-        "builds, never a row of the request session",
-    ),
     # The Disable dialog's cascade preview (#122) counts what a deactivation would touch.
     "GET /api/v1/users/{user_id}/deactivation-preview": (
         frozenset({"app.services.user_deactivation.preview_deactivation.<count>"}),
@@ -152,6 +140,12 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
 # pattern of an escape site -> why the session cannot hold a write past the
 # response there.
 REVIEWED_ESCAPES: dict[str, str] = {
+    r"passes the session to reader_of\(source\)\.(status|read|options)\(\) in "
+    r"app\.services\.inventory\.platform_import\.(source_statuses|read_source|filter_options)": (
+        "#6761: the reader of one inventory source (connectors/*.py). It hands the session to SELECTs and to the "
+        "credential helpers (integration_tools._get_token, _user_creds) this analysis followed when each source was "
+        "called by name: the only writers it reported there mark a plain headers dict (#5450), never a row"
+    ),
     r"depth limit at member_of_disabled_group in "
     r"app\.services\.group_ai_access\.member_of_disabled_group_isolated": (
         "member_of_disabled_group only reads (the AI-disabled groups and one membership "
@@ -232,11 +226,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "through it; its only route caller, GET /roi/declarations/backfill-preview, runs "
         "the pass with dry_run=True and rolls back before answering"
     ),
-    r"passes the session to profile\.notify_run\(\) in app\.services\.notify\.deliver_notification": (
-        "each channel's run notice reads the owner and the open decision through it; the one "
-        "write, the notified event of a Google Chat decision card, is committed where it is "
-        "added (google_chat_decision_cards.send_decision_card)"
-    ),
     r"passes the session to llm_factory\(\) in app\.services\.health\.analysis\.analyse_module": (
         "Platform Health analysis (#101 S9): the factory only resolves the routing model "
         "and its provider (reads); analyse_module commits every write it makes (the "
@@ -272,16 +261,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"session captured by ProbeContext\(\) in app\.api\.v1\.integration_testing\.test_provider_connectivity": (
         "connectivity probes read the integration's own state and never write"
     ),
-    r"passes the session to module\.deprovision\(\) in "
+    r"passes the session to _module\(provider\)\.deprovision\(\) in "
     r"app\.services\.trigger_provisioning\.deprovision_assignment": (
         "a provider's deprovision (#8991) reads the agent and integration rows and "
         "removes objects in the source platform; its only caller, delete_assignment, "
         "deletes the assignment and commits right after it"
-    ),
-    r"passes the session to directory\.resolve_group_names\(\) in "
-    r"app\.services\.sign_in_directory\.resolve_group_names": (
-        "the group names of a sign-in directory (#6761; Microsoft Entra's today): one SELECT of the integrations "
-        "whose credentials it may borrow, then requests to the directory; nothing written through the session"
     ),
     r"passes the session to trace_store\.\w+\(\) in app\.api\.v1\.traces\.\w+": (
         "the trace store's reads; its two writes, create_trace_score and "
@@ -324,26 +308,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"passes the session to opener\.open_data_context\(\) in app\.services\.ctem_data_context_loop\.providers_for": (
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "
         "its only route caller, POST /ctem-cases/{case_id}/data-context/suggest, commits after it before answering"
-    ),
-    r"passes the session to adapter\.app_installed\(\) in app\.api\.oauth_callbacks\.oauth_callback": (
-        "an app installed from the provider's own pages (GitHub's today, handle_app_install): it commits the "
-        "installations it records before the redirect; its other answers write nothing or roll back"
-    ),
-    r"passes the session to adapter\.read_on_connect\(\) in app\.api\.oauth_callbacks\._complete_integration_callback": (
-        "what a connect asks the provider before anything is stored (GitHub's installations): it reads, and the "
-        "callback commits the tokens and what record_on_connect stored before the redirect"
-    ),
-    r"passes the session to adapter\.client_edited\(\) in app\.api\.v1\.integrations\.update_integration": (
-        "an edited partner client (clear_on_credential_edit) writes in the caller's transaction, which "
-        "update_integration commits before answering"
-    ),
-    r"passes the session to issue_credential\(\) in app\.api\.v1\.integrations\.regenerate_a2a_credential": (
-        "the partner credential (mint_credential) is flushed in the caller's transaction, which the route "
-        "commits with its audit entry before answering"
-    ),
-    r"session captured by ToolBuild\(\) in app\.services\.integration_tools\._build_integration_tools_inner": (
-        "what a provider's builder_options reads to build its tools: the OpenAPI document, the OpenCRQ manifest "
-        "(in a savepoint), a field of the configuration; no adapter writes through it"
     ),
     r"passes the session to count_legacy\(\) in app\.api\.v1\.ctem_signals\.list_ctem_signal_sources": (
         "legacy_pending of a provisioning module (#6761; OpenCTI's today): SELECTs of the enabled signal sources and of "

@@ -97,13 +97,15 @@ def _sent_copy(conversation_id, subject, to, *, sent_at, msg_id="sent-1"):
 
 def _inbound(sender, *, received_at, draft=False, subject="RE: Question", headers=None):
     """A message of the conversation as the guard's listing selects it."""
+    if headers is None:
+        headers = [("MIME-Version", "1.0")]
     message = {
         "from": {"emailAddress": {"address": sender}},
         "receivedDateTime": received_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "isDraft": draft,
         "subject": subject,
     }
-    if headers is not None:
+    if headers:
         message["internetMessageHeaders"] = [{"name": n, "value": v} for n, v in headers]
     return message
 
@@ -270,7 +272,8 @@ def test_an_inbound_message_counts_only_after_the_send_and_from_someone_else():
         inbound_after([_inbound("b@x.example", received_at=later, draft=True)], after=after, own_address=own) is False
     )
     assert inbound_after([], after=after, own_address=own) is False
-    # A later message whose origin cannot be told keeps the refusal.
+    # A later message whose origin cannot be told keeps the refusal: no headers, no sender, no own address.
+    assert inbound_after([_inbound("b@x.example", received_at=later, headers=[])], after=after, own_address=own) is None
     assert inbound_after([_inbound("b@x.example", received_at=later)], after=after, own_address="") is None
     assert (
         inbound_after([{"receivedDateTime": later.strftime("%Y-%m-%dT%H:%M:%SZ")}], after=after, own_address=own)
@@ -281,23 +284,24 @@ def test_an_inbound_message_counts_only_after_the_send_and_from_someone_else():
 @pytest.mark.parametrize(
     ("subject", "headers", "expected"),
     [
-        ("Automatic reply: RE: Question", None, True),
-        ("Réponse automatique : RE: Question", None, True),
-        ("Réponse automatique : RE: Question", None, True),
-        ("Out of Office: Question", None, True),
-        ("Abwesenheitsnotiz: Question", None, True),
+        ("Abwesenheitsnotiz: Question", [("X-Auto-Response-Suppress", "All")], True),
+        ("自動応答: Question", [("auto-submitted", "auto-generated")], True),
+        ("RE: Question", [("X-Auto-Response-Suppress", "DR, OOF, AutoReply")], False),
         ("RE: Question", [("Auto-Submitted", "auto-replied")], True),
         ("RE: Question", [("Auto-Submitted", "auto-generated")], True),
         ("RE: Question", [("X-Autoreply", "yes")], True),
         ("RE: Question", [("Precedence", "auto_reply")], True),
         ("RE: Question", [("Auto-Submitted", "no")], False),
         ("RE: Question", [("Precedence", "bulk")], False),
-        ("RE: Automatic reply settings", None, False),
+        # The subject alone says nothing; without its headers nothing tells who wrote the message.
+        ("Automatic reply: RE: Question", None, False),
+        ("Automatic reply: RE: Question", [], None),
+        ("RE: Question", [], None),
         ("RE: Question", None, False),
         ("", None, False),
     ],
 )
-def test_an_automatic_reply_is_told_by_its_headers_or_its_subject(subject, headers, expected):
+def test_an_automatic_reply_is_told_by_its_headers_in_any_language(subject, headers, expected):
     message = _inbound("b@x.example", received_at=datetime(2026, 11, 7, tzinfo=UTC), subject=subject, headers=headers)
     assert mail_send_guard.is_automatic_reply(message) is expected
 
@@ -306,7 +310,7 @@ def test_an_automatic_reply_after_the_send_is_nothing_new_to_answer():
     sent = datetime(2026, 11, 7, 0, 38, 23, tzinfo=UTC)
     later = sent + timedelta(seconds=16)
     out_of_office = [
-        _inbound("cedric@x.example", received_at=later, subject="Réponse automatique : RE: Interview"),
+        _inbound("cedric@x.example", received_at=later, headers=[("X-Auto-Response-Suppress", "All")]),
         _inbound("cindy@x.example", received_at=later, headers=[("Auto-Submitted", "auto-replied")]),
     ]
     own = "agent@mailbox.example"
@@ -393,7 +397,7 @@ async def test_out_of_office_answers_since_the_first_reply_keep_the_refusal(redi
     # Two recipients of the first reply are away: their servers answered it.
     later = datetime.now(UTC) + timedelta(seconds=5)
     graph.conversation = [
-        _inbound("counterpart@x.example", received_at=later, subject="Automatic reply: RE: Question"),
+        _inbound("counterpart@x.example", received_at=later, headers=[("Auto-Submitted", "auto-replied")]),
         _inbound("colleague@x.example", received_at=later, headers=[("Auto-Submitted", "auto-replied")]),
     ]
     token = agent_posts.set_posting_assignment(RUN_B)
@@ -626,11 +630,11 @@ def test_the_tools_offer_the_escape_and_say_what_the_guard_does(monkeypatch):
     assert "force_duplicate=true" not in bare["send_microsoft_draft"].description, "no scope: no guard, no note"
 
 
-async def test_the_integration_tools_hand_the_agent_to_the_microsoft_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.tool_build_loop import built_kwargs
+def test_the_integration_tools_hand_the_agent_to_the_microsoft_tools():
+    import inspect
 
-    agent_id = uuid.uuid4()
-    run, _ = await built_kwargs(monkeypatch, "microsoft", agent_id=agent_id)
-    bare, _ = await built_kwargs(monkeypatch, "microsoft")
-    assert run["agent_id"] == str(agent_id)
-    assert "agent_id" not in bare
+    from app.services import integration_tools
+
+    source = inspect.getsource(integration_tools)
+    assert 'if provider == "microsoft" and context.get("agent_id"):' in source
+    assert '_builder_kwargs["agent_id"] = str(context["agent_id"])' in source

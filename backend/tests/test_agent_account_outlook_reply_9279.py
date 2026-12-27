@@ -120,7 +120,7 @@ def _isolated(monkeypatch):
     async def _fetch(url: str, **_kwargs):
         return FetchedFile(data=b"png", content_type="image/png", filename="")
 
-    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _fetch)
+    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _fetch)
     return store
 
 
@@ -249,7 +249,8 @@ async def test_a_send_found_in_sent_items_refuses_the_reply_when_no_record_exist
 async def test_a_newer_message_from_someone_else_releases_the_guard(monkeypatch, _isolated):
     now = time.time()
     sent = _sent(now - 60)
-    newer = {"value": [{"from": _person(COUNTERPART), "receivedDateTime": _iso(now - 5), "isDraft": False}]}
+    received = {"receivedDateTime": _iso(now - 5), "internetMessageHeaders": [{"name": "MIME-Version", "value": "1.0"}]}
+    newer = {"value": [{"from": _person(COUNTERPART), "isDraft": False, **received}]}
     provider, fake = _provider(monkeypatch, extra={SENT_ITEMS: sent, MESSAGES: newer})
     assert await provider.send_reply(_session(), ROUTE_ALL, "Thanks.") == DRAFT_ID
     assert fake.made("POST", f"{DRAFT_URL}/send")

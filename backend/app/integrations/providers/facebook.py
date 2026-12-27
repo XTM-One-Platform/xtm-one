@@ -47,13 +47,14 @@ from app.integrations.providers.social_media import (
     MediaLimits,
     MediaRule,
     PostMedia,
+    fetch_public_media,
     media_kinds,
     media_type,
     read_post_media,
     with_summaries,
 )
-from app.integrations.public_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "Facebook"
 _BASE_URL = "https://graph.facebook.com/v21.0"
@@ -830,6 +831,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="get_facebook_profile",
+            effects=Effects.READ,
             description="Get the authenticated Facebook user's profile — name, email, picture.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -837,6 +839,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_facebook_pages",
+            effects=Effects.READ,
             description="List Facebook Pages managed by the authenticated user. Returns page IDs, names, categories, and fan counts.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -844,6 +847,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_facebook_page_info",
+            effects=Effects.READ,
             description="Get details about a Facebook Page — name, category, fans, followers, description, website.",
             input_schema={
                 "type": "object",
@@ -860,6 +864,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_facebook_post",
+            effects=Effects.ADDS,
             description=(
                 "Create a Facebook post on a personal timeline or a Page. Optionally attach a "
                 "link URL, or - on a Page only (the Graph API publishes media to Pages, never to "
@@ -903,6 +908,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_facebook_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download a photo or video of a Facebook post (by post_id and its 1-based media "
@@ -929,6 +935,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_facebook_post",
+            effects=Effects.DELETES,
             description="Delete a Facebook post by ID.",
             input_schema={
                 "type": "object",
@@ -940,6 +947,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_facebook_post",
+            effects=Effects.READ,
             description="Get a Facebook post by ID with message, story, creation time, permalink, and its photos and videos (file and page links).",
             input_schema={
                 "type": "object",
@@ -951,6 +959,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_facebook_posts",
+            effects=Effects.READ,
             description="List recent posts from a Facebook Page or the user's feed, with each post's photos and videos (file and page links).",
             input_schema={
                 "type": "object",
@@ -972,6 +981,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_facebook_comment",
+            effects=Effects.ADDS,
             description=(
                 "Comment on a Facebook post, optionally with one photo of this conversation by "
                 "file_id (JPEG, BMP, PNG, GIF or TIFF, 10 MB)."
@@ -996,6 +1006,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_facebook_comments",
+            effects=Effects.READ,
             description="Get comments on a Facebook post with comment ID, author, text, timestamp, like count, and the photo a comment carries.",
             input_schema={
                 "type": "object",
@@ -1014,6 +1025,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="reply_to_facebook_comment",
+            effects=Effects.CHANGES,
             description=(
                 "Reply to a specific comment on a Facebook post, optionally with one photo of "
                 "this conversation by file_id (JPEG, BMP, PNG, GIF or TIFF, 10 MB)."
@@ -1038,6 +1050,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_facebook_page_insights",
+            effects=Effects.READ,
             description="Get Facebook Page analytics — impressions, engagement, fan growth, page views. Periods: day, week, days_28.",
             input_schema={
                 "type": "object",
@@ -1065,6 +1078,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_facebook_post_insights",
+            effects=Effects.READ,
             description="Get engagement metrics for a Facebook post — impressions, engaged users, clicks, reactions.",
             input_schema={
                 "type": "object",
@@ -1076,6 +1090,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="like_facebook_post",
+            effects=Effects.MARKS,
             description="Like a Facebook post.",
             input_schema={
                 "type": "object",

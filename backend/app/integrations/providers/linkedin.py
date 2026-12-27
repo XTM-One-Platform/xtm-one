@@ -43,7 +43,6 @@ from urllib.parse import quote
 import httpx
 
 from app.core.egress import egress_client
-from app.integrations import public_media
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.file_delivery import FetchError, deliver_file, with_extension
 from app.integrations.http import (
@@ -58,15 +57,17 @@ from app.integrations.providers.social_media import (
     MediaLimits,
     MediaRule,
     PostMedia,
+    fetch_public_media,
     host_is,
+    is_https,
     media_kinds,
     media_type,
     read_post_media,
     with_summaries,
 )
-from app.integrations.public_media import fetch_public_media, is_https
 from app.services.web_fetch import guarded_client_options
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "LinkedIn"
 _BASE_URL = "https://api.linkedin.com"
@@ -475,7 +476,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if not is_https(url):
             return None, f"Error: LinkedIn returned no HTTPS upload URL to {action}."
         try:
-            url = await public_media.check_public_url(url)
+            url = await social_media.check_public_url(url)
         except ValueError as exc:
             return None, f"Error: the LinkedIn URL to {action} was refused: {exc}"
         headers = {"Content-Type": "application/octet-stream"}
@@ -1151,6 +1152,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     return [
         ToolDefinition(
             name="get_linkedin_profile",
+            effects=Effects.READ,
             description=(
                 "Get the authenticated LinkedIn member's profile (name, email, picture). "
                 "Personal accounts only: an integration connected as a LinkedIn Page has "
@@ -1162,6 +1164,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_linkedin_organizations",
+            effects=Effects.READ,
             description="List LinkedIn Pages (organizations) where the authenticated user is an administrator. Returns organization IDs needed for page-level operations.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=source,
@@ -1169,6 +1172,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_linkedin_organization",
+            effects=Effects.READ,
             description="Get details about a LinkedIn Page (organization) — name, description, industry, size, website.",
             input_schema={
                 "type": "object",
@@ -1188,6 +1192,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_linkedin_post",
+            effects=Effects.ADDS,
             description=(
                 "Create a LinkedIn post on either a personal profile or a LinkedIn Page. "
                 "Supports text posts, article shares (URL with title/description) and media "
@@ -1250,6 +1255,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="delete_linkedin_post",
+            effects=Effects.DELETES,
             description="Delete a LinkedIn post by its URN (e.g. urn:li:share:12345).",
             input_schema={
                 "type": "object",
@@ -1266,6 +1272,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="create_linkedin_comment",
+            effects=Effects.ADDS,
             description=(
                 "Post a comment on a LinkedIn post, optionally with one image of this "
                 "conversation by file_id (JPG, PNG or GIF, under 36,152,320 pixels). Can "
@@ -1295,6 +1302,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_linkedin_post",
+            effects=Effects.READ,
             description=(
                 "Get a LinkedIn post by URN: author, text, visibility, web URL, article, and "
                 "every image, video or document it carries with its media URN and download "
@@ -1316,6 +1324,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="list_linkedin_posts",
+            effects=Effects.READ,
             description=(
                 "List the latest posts of a LinkedIn Page (page mode or org_id) - or of the "
                 "member, for apps approved for r_member_social - with each post's URN, text, "
@@ -1341,6 +1350,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="download_linkedin_media",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Download an image, video or document of a LinkedIn post or comment by its "
@@ -1365,6 +1375,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_linkedin_comments",
+            effects=Effects.READ,
             description="Get comments on a LinkedIn post, with the image each comment carries (URN + download link).",
             input_schema={
                 "type": "object",
@@ -1383,6 +1394,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="react_linkedin_post",
+            effects=Effects.MARKS,
             description="React to a LinkedIn post (like, celebrate, support, love, insightful, funny).",
             input_schema={
                 "type": "object",
@@ -1412,6 +1424,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_linkedin_organization_followers",
+            effects=Effects.READ,
             description="Get the follower count for a LinkedIn Page.",
             priority=2,
             input_schema={
@@ -1428,6 +1441,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_linkedin_post_statistics",
+            effects=Effects.READ,
             description="Get engagement statistics (likes, comments, shares) for a LinkedIn post.",
             priority=0,
             input_schema={
@@ -1441,6 +1455,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         ToolDefinition(
             name="get_linkedin_page_statistics",
+            effects=Effects.READ,
             description="Get page-level statistics for a LinkedIn Page — share statistics, engagement, impressions.",
             priority=2,
             input_schema={

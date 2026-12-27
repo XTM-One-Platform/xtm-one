@@ -58,7 +58,6 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstanceState
 
-from app.channels.profile import channel_profiles
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.egress import egress_client, egress_route
@@ -180,15 +179,16 @@ _trace_purge_tick_counter = _TRACE_PURGE_INTERVAL
 _DAILY_STATS_INTERVAL = 30
 _daily_stats_tick_counter = _DAILY_STATS_INTERVAL
 
-# ── Channel upkeep (``ChannelProfile.upkeep``) ──────────────────────────────
+# ── Teams private-channel subscription maintenance ──────────────────────────
 # Hourly, and SEEDED AT its interval so the first tick a process wins after a
-# restart runs it: a platform subscription to recreate (its record
+# restart runs it: a channel whose subscription must be recreated (its record
 # lost, or unreadable after a SECRET_KEY change) is repaired within minutes
 # instead of after the first hour - later still with several web processes,
-# each counting only the ticks it wins. An upkeep holds its own locks, so
-# passes run by several processes after a restart never overlap.
-_CHANNEL_UPKEEP_INTERVAL = 60
-_channel_upkeep_tick_counter = _CHANNEL_UPKEEP_INTERVAL
+# each counting only the ticks it wins. Each channel is maintained by one
+# worker at a time (the channel lock in ``app.channels.teams``), so passes run
+# by several processes after a restart never overlap on a channel.
+_TEAMS_SUBSCRIPTION_INTERVAL = 60
+_teams_subscription_tick_counter = _TEAMS_SUBSCRIPTION_INTERVAL
 
 # ── Blocked references polling fallback ─────────────────────────────
 # Starts at 0: the first tick after a restart reads the references of the items
@@ -518,9 +518,9 @@ async def _flag_assignment_cron_misconfiguration(
 __all__ = [
     "_apikey_stats_tick_counter",
     "_blocked_refs_poll_tick_counter",
-    "_channel_upkeep_tick_counter",
     "_daily_stats_tick_counter",
     "_quota_flush_tick_counter",
+    "_teams_subscription_tick_counter",
     "_trace_purge_tick_counter",
 ]
 
@@ -2330,11 +2330,11 @@ async def _run_autonomous_tick_inner() -> int:
         try:
             from app.services.nova_rule_sync import process_scheduled_nova_syncs
 
-            rule_syncs = await process_scheduled_nova_syncs(db) if _ai_on else 0
-            if rule_syncs:
-                logger.info("Rule repository sync triggered %d sync(s)", rule_syncs)
+            nova_synced = await process_scheduled_nova_syncs(db) if _ai_on else 0
+            if nova_synced:
+                logger.info("Nova rule sync triggered %d sync(s)", nova_synced)
         except Exception as e:
-            logger.error("Rule repository sync error: %s", format_exception_message(e), exc_info=True)
+            logger.error("Nova rule sync error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
         _tick_clock.mark("custom-tool-syncs")
@@ -2805,8 +2805,8 @@ async def _run_autonomous_tick_inner() -> int:
         await _run_trace_storage_maintenance(db)
 
         _tick_clock.mark("6b")
-        # --- 6b. Channel upkeep (hourly + first tick) ---
-        await _run_channel_upkeep()
+        # --- 6b. Graph subscriptions of private Teams channels (hourly + first tick) ---
+        await _run_teams_subscription_maintenance()
 
         _tick_clock.mark("6c")
         # --- 6c. Agent accounts: subscriptions, chat polls, grace periods ---
@@ -3422,22 +3422,28 @@ async def _run_autonomous_tick_inner() -> int:
     return triggered
 
 
-async def _run_channel_upkeep() -> None:
-    """Repair, when due, what each channel keeps open at its platform."""
-    global _channel_upkeep_tick_counter
-    _channel_upkeep_tick_counter += 1
-    if _channel_upkeep_tick_counter < _CHANNEL_UPKEEP_INTERVAL:
+async def _run_teams_subscription_maintenance() -> None:
+    """Renew / repair the Graph subscriptions of private Teams channels when due."""
+    global _teams_subscription_tick_counter
+    _teams_subscription_tick_counter += 1
+    if _teams_subscription_tick_counter < _TEAMS_SUBSCRIPTION_INTERVAL:
         return
-    _channel_upkeep_tick_counter = 0
-    for profile in channel_profiles().values():
-        if profile.upkeep is None:
-            continue
-        try:
-            actions = await profile.upkeep()
-            if actions:
-                logger.info("%s channel upkeep: %d action(s)", profile.label, actions)
-        except Exception as e:
-            logger.error("%s channel upkeep error: %s", profile.label, format_exception_message(e), exc_info=True)
+    _teams_subscription_tick_counter = 0
+    try:
+        from app.channels.teams import renew_private_channel_subscriptions
+
+        actions = await renew_private_channel_subscriptions()
+        if actions:
+            logger.info(
+                "Teams private channel subscription maintenance: %d action(s)",
+                actions,
+            )
+    except Exception as e:
+        logger.error(
+            "Teams subscription renewal error: %s",
+            format_exception_message(e),
+            exc_info=True,
+        )
 
 
 async def _run_agent_account_maintenance() -> None:
@@ -4865,14 +4871,8 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
     one repository typically hosts several skills, so the common case resolves
     (and decrypts) each credential once instead of once per skill.
     """
-    from app.services.skill_source import (
-        SkillCredentialError,
-        contents_api_url,
-        github_auth_headers,
-        parse_github_skill_url,
-        resolve_skill_credential,
-        skill_source_label,
-    )
+    from app.services import repository_hosts
+    from app.services.skill_source import SkillCredentialError, resolve_skill_credential
 
     # integration id -> resolved credential, or the error that resolving raised.
     resolved: dict[str, object] = {}
@@ -4896,7 +4896,7 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
             continue
 
         source_ref = getattr(skill, "source_ref", None)
-        source = parse_github_skill_url(skill.url, ref_override=source_ref)
+        source = repository_hosts.file_at(skill.url, ref_override=source_ref)
         if source is None:
             # A credential is bound but the URL is not a GitHub repository file
             # URL.  Refuse rather than attaching the token to an arbitrary host
@@ -4906,8 +4906,7 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
                     skill=skill,
                     url=skill.url,
                     config_error=(
-                        f"the skill URL is not a {skill_source_label()} repository file URL, "
-                        "so the bound credential cannot be used"
+                        "the skill URL is not a GitHub repository file URL, so the bound credential cannot be used"
                     ),
                 )
             )
@@ -4932,8 +4931,8 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
         plans.append(
             _SkillFetchPlan(
                 skill=skill,
-                url=contents_api_url(source, ref=source_ref),
-                headers=github_auth_headers(credential.token),
+                url=source.api_url(ref=source_ref),
+                headers=source.headers(credential.token),
                 source=source,
                 integration_name=credential.integration_name,
                 route=credential.route,
@@ -4953,21 +4952,17 @@ def _record_skill_auth_failure(plan: _SkillFetchPlan, now: datetime, detail: str
     stays on the daily cycle instead of every hour — a rotated credential then
     heals the skill on its own with no action on the skill itself.
     """
-    from app.services.skill_source import skill_source_label
-
-    source_label = skill_source_label()
     skill = plan.skill
     skill.fetched_at = now
     new_count = (skill.auth_failure_count or 0) + 1
     skill.auth_failure_count = new_count
 
     logger.warning(
-        "Authentication failure auto-refreshing skill '%s' (%s) via %s "
+        "Authentication failure auto-refreshing skill '%s' (%s) via GitHub "
         "integration '%s': %s. The skill is NOT quarantined — rotate or "
         "re-authorize the credential and the next daily refresh recovers.",
         skill.name,
         redacted_url,
-        source_label,
         plan.integration_name or "unknown",
         detail,
     )
@@ -4976,13 +4971,12 @@ def _record_skill_auth_failure(plan: _SkillFetchPlan, now: datetime, detail: str
     if alert_threshold > 0 and new_count >= alert_threshold:
         logger.error(
             "Skill '%s' (%s) has failed authentication %d times in a row via "
-            "%s integration '%s' — its content is now stale and will stay "
+            "GitHub integration '%s' — its content is now stale and will stay "
             "stale until the credential is fixed. Auto-refresh keeps retrying "
             "daily; the skill is still enabled.",
             skill.name,
             redacted_url,
             new_count,
-            source_label,
             plan.integration_name or "unknown",
         )
 
@@ -5041,7 +5035,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
     # the tick session. Skill mutations below are committed
     # explicitly at the end of this function.
     from app.core.database import release_db_connection_before_loop
-    from app.services.skill_source import classify_github_failure, diagnose_not_found
+    from app.services.repository_host_base import classify_failure
     from app.services.web_fetch import _redact_url_for_log, _redact_urls_in_text
 
     await release_db_connection_before_loop(db)
@@ -5118,10 +5112,10 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     # GitHub overloads its status codes: 403 doubles as "rate
                     # limit spent" and 404 hides "your credential cannot see
                     # this repository".  Classify before deciding the back-off.
-                    kind = classify_github_failure(status, e.response.headers)
+                    kind = classify_failure(status, e.response.headers)
                     if kind == "not_found" and plan.source is not None:
                         with egress_route(plan.route):
-                            kind = await diagnose_not_found(client, plan.source, plan.headers or {})
+                            kind = await plan.source.diagnose_not_found(client, plan.headers or {})
                 else:
                     # Unauthenticated URLs are classified by status alone:
                     # everything under 500 that is not 408/429 is a

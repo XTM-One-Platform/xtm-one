@@ -69,8 +69,9 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
-from app.integrations.public_media import fetch_public_media
+from app.integrations.providers.social_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 _PROVIDER = "Doppel"
 _DEFAULT_TIMEOUT = 30
@@ -1424,6 +1425,7 @@ def build_tools(
         # ── Alerts ────────────────────────────────────────────────────────
         ToolDefinition(
             name="list_doppel_alerts",
+            effects=Effects.READ,
             description=(
                 "List Doppel digital-risk-protection alerts (phishing "
                 "domains, fake social accounts, rogue mobile apps, scam ads, "
@@ -1498,6 +1500,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_doppel_alert",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one Doppel alert by its ID (format "
                 "ORG-1234) OR by entity value (the alerted URL, phone "
@@ -1527,6 +1530,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_doppel_alert_screenshot",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store the screenshot of a Doppel alert (by ID or entity - "
@@ -1555,6 +1559,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_doppel_alert",
+            effects=Effects.ADDS,
             description=(
                 "Create a Doppel Brand Protection alert for a suspicious "
                 "entity (a URL or a phone number) so it enters Doppel's "
@@ -1595,6 +1600,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_doppel_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Doppel alert identified by alert_id (ORG-1234) OR "
                 "entity - provide exactly one, plus at least one change. Set "
@@ -1652,6 +1658,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_doppel_alert_files",
+            effects=Effects.CHANGES,
             description=(
                 "Upload or delete an evidence file on a Doppel alert "
                 "(identified by alert_id ORG-1234 OR entity - provide "
@@ -1711,6 +1718,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="submit_doppel_referrer_log",
+            effects=Effects.ADDS,
             description=(
                 "Submit a referrer log to Doppel for threat-discovery "
                 "processing: referrer_url is the URL that directed visitors "
@@ -1740,6 +1748,7 @@ def build_tools(
         # ── URL scanning ──────────────────────────────────────────────────
         ToolDefinition(
             name="scan_doppel_url",
+            effects=Effects.CHANGES,
             description=(
                 "Submit a URL to Doppel for phishing-suspiciousness "
                 "analysis. Doppel categorizes the URL as low, medium, or "
@@ -1768,6 +1777,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_doppel_scan_result",
+            effects=Effects.READ,
             description=(
                 "Get the verdict of a URL scan previously submitted with "
                 "scan_doppel_url. Returns the scan status (PENDING while "
@@ -1791,6 +1801,7 @@ def build_tools(
         # ── Brands ────────────────────────────────────────────────────────
         ToolDefinition(
             name="list_doppel_brands",
+            effects=Effects.READ,
             description=(
                 "List the organization's active Doppel brands (archived "
                 "brands are excluded). Filter by brand_type "
@@ -1830,6 +1841,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_doppel_brand",
+            effects=Effects.DELETES,
             description=(
                 "Delete (archive) a Doppel brand by its UUID (from "
                 "list_doppel_brands). This soft-deletes the brand and "
@@ -1854,6 +1866,7 @@ def build_tools(
         # ── Protected assets ──────────────────────────────────────────────
         ToolDefinition(
             name="list_doppel_protected_assets",
+            effects=Effects.READ,
             description=(
                 "List the organization's Doppel protected assets - the "
                 "URLs, social handles, and identifiers the organization "
@@ -1897,6 +1910,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_doppel_protected_asset",
+            effects=Effects.ADDS,
             description=(
                 "Create a Doppel protected asset - register a URL, handle, "
                 "or identifier the organization OWNS so Doppel stops "
@@ -1925,6 +1939,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_doppel_protected_asset",
+            effects=Effects.DELETES,
             description=(
                 "Delete a Doppel protected asset by its UUID (from "
                 "list_doppel_protected_assets). The asset stops suppressing "
@@ -1948,6 +1963,7 @@ def build_tools(
         # ── Human Risk Management ─────────────────────────────────────────
         ToolDefinition(
             name="list_doppel_hrm_campaigns",
+            effects=Effects.READ,
             description=(
                 "List Doppel Human Risk Management (HRM) phishing-simulation "
                 "campaigns. Filter by status (e.g. pending, in_progress, "
@@ -2010,6 +2026,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_doppel_hrm_campaign",
+            effects=Effects.READ,
             description=(
                 "Get one Doppel HRM phishing-simulation campaign by ID: "
                 "name, status, type, test flag, and launch/end/created "
@@ -2030,6 +2047,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_doppel_hrm_events",
+            effects=Effects.READ,
             description=(
                 "List Doppel HRM phishing-simulation user events - how "
                 "employees interacted with simulated phishing (action "
