@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.core.redis import redis_client
 from app.core.security import decrypt_value
 from app.core.utils import format_exception_message
+from app.integrations.connection_adapter import connection_adapter
 from app.integrations.token_endpoint import assert_token_endpoint_allowed
 from app.services.integration_oauth_registration import oauth_registration
 from app.services.mcp_oauth_discovery import generate_pkce_pair, oauth_redirect_uri
@@ -220,37 +221,23 @@ def substitute_tenant(url: str, tenant_id: str) -> str:
     return url.replace("/common/", f"/{quote(str(tenant_id).strip(), safe='')}/")
 
 
-_DOCUSIGN_HOSTS = {"production": "account.docusign.com", "demo": "account-d.docusign.com"}
-
-
-def docusign_environment_url(url: str | None, extra: dict) -> str | None:
-    """*url* on the DocuSign host of ``extra["environment"]`` (``demo`` or production).
-
-    The catalog ships the production hosts; a developer (demo) account signs
-    in and refreshes on ``account-d.docusign.com``. Applied to the authorize,
-    code-exchange and refresh requests alike.
-    """
-    if not url:
-        return url
-    environment = str(extra.get("environment") or "production").strip().lower()
-    wanted = _DOCUSIGN_HOSTS.get(environment, _DOCUSIGN_HOSTS["production"])
-    for host in _DOCUSIGN_HOSTS.values():
-        url = url.replace(f"://{host}/", f"://{wanted}/")
-    return url
-
-
 async def provider_token_url(integration, token_url: str | None) -> str | None:
-    """*token_url* adjusted to the integration's configuration: the DocuSign
-    environment host, a vault reference resolved (#6080). The Entra tenant
-    substitution stays with its callers."""
-    if integration.provider != "docusign" or not token_url or not integration.extra_config_enc:
+    """*token_url* on the host of the integration's configured environment, a
+    vault reference resolved (#6080). The Entra tenant substitution stays with
+    its callers."""
+    environment_url = connection_adapter(integration.provider).environment_url
+    if environment_url is None or not token_url or not integration.extra_config_enc:
         return token_url
     try:
         extra = await reveal_json_field(integration, "extra_config_enc")
     except Exception as exc:
-        logger.warning("Failed to read the DocuSign environment: %s", format_exception_message(exc))
+        logger.warning(
+            "Failed to read the environment of a %s integration: %s",
+            integration.provider,
+            format_exception_message(exc),
+        )
         return token_url
-    return docusign_environment_url(token_url, extra if isinstance(extra, dict) else {})
+    return environment_url(token_url, extra if isinstance(extra, dict) else {})
 
 
 async def _resolve_tenant_urls(integration, authorize_url: str, token_url: str | None) -> tuple[str, str | None]:
@@ -258,10 +245,10 @@ async def _resolve_tenant_urls(integration, authorize_url: str, token_url: str |
 
     A custom bundle (``custom:``) is one when its OAuth URLs spell ``/common/``
     and it declares a ``tenant_id`` setting (SaaS Manager's Entra ID app).
-    DocuSign: the hosts of the configured environment. A tenant id or an
+    A provider with environments: the hosts of the configured one. A tenant id or an
     environment held as a vault reference is resolved (#6080).
     """
-    if integration.provider == "docusign":
+    if connection_adapter(integration.provider).environment_url is not None:
         return (
             await provider_token_url(integration, authorize_url) or authorize_url,
             await provider_token_url(integration, token_url),
@@ -336,11 +323,8 @@ async def build_authorize_url_for_integration(
         "state": state,
     }
 
-    # Slack OAuth v2: user token scopes go in 'user_scope', not 'scope'
-    # (using 'scope' tells Slack to install a bot, which we don't want for user integrations)
-    if integration.provider == "slack":
-        params["user_scope"] = scopes
-    elif integration.provider in _ENTRA_ID_PROVIDERS:
+    adapter = connection_adapter(integration.provider)
+    if integration.provider in _ENTRA_ID_PROVIDERS:
         params["scope"] = scopes
         # Microsoft Entra: admin consent is granted tenant-wide via Entra ID.
         # Using prompt=consent would force re-consent and fail when user
@@ -351,18 +335,9 @@ async def build_authorize_url_for_integration(
         # then redeemed per-audience at runtime (e.g. Graph + Defender for
         # Endpoint, or Azure Resource Manager + Log Analytics).
         params["prompt"] = "select_account"
-    elif integration.provider == "google":
-        params["scope"] = scopes
-        # Google requires access_type=offline + prompt=consent to return
-        # a refresh token on subsequent authorizations.
-        params["access_type"] = "offline"
-        params["prompt"] = "consent"
-    elif integration.provider == "jira":
-        params["scope"] = scopes
-        # Atlassian 3LO requires audience + prompt=consent for refresh tokens.
-        # The audience tells Atlassian which API the token will be used for.
-        params["audience"] = "api.atlassian.com"
-        params["prompt"] = "consent"
+    elif adapter.authorize_params or adapter.scope_param != "scope":
+        params[adapter.scope_param] = scopes
+        params.update(adapter.authorize_params)
     elif (integration.provider in _PKCE_PROVIDERS or registration is not None) and not implicit:
         params["scope"] = scopes
         # X/Twitter and Planhat public clients require OAuth 2.0 with PKCE;
@@ -581,11 +556,9 @@ async def exchange_code_for_tokens_with_integration(
 
     await assert_token_endpoint_allowed(token_url)
     client_options: dict[str, Any] = {}
-    if integration.provider == "openapi":
-        # A user-supplied token URL: pinned connection, client certificate.
-        from app.integrations.providers.openapi import token_client_options
-
-        client_options = token_client_options(integration)
+    adapter = connection_adapter(integration.provider)
+    if adapter.token_client_options is not None:
+        client_options = adapter.token_client_options(integration)
     async with egress_client(**client_options) as client:
         response = await client.post(token_url, **request_kwargs)
         response.raise_for_status()

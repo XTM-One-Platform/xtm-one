@@ -143,8 +143,14 @@ from app.core.egress import egress_client, egress_route
 from app.core.security import decrypt_json, decrypt_stored_value, decrypt_value, encrypt_value
 from app.core.utils import build_content_disposition, format_exception_message, safe_uuid
 from app.integrations.base_url_policy import base_url_keys, probe_transport
+from app.integrations.connection_adapter import connection_adapter
 from app.integrations.connectivity import has_connectivity_probe
-from app.integrations.granted_scopes import missing_scopes, missing_tool_scopes, split_scopes
+from app.integrations.granted_scopes import (
+    catalog_oauth_scopes,
+    missing_scopes,
+    missing_tool_scopes,
+    split_scopes,
+)
 from app.integrations.http import PLATFORM_USER_AGENT
 from app.integrations.lifecycle import (
     IntegrationUpdate,
@@ -2824,12 +2830,9 @@ async def update_integration(
         await delete_user_credentials(db, integration.id)
     if body.client_secret is not None:
         integration.client_secret_enc = encrypt_value(body.client_secret) if body.client_secret else None
-    if (body.client_id is not None or body.client_secret) and integration.provider == "oauth_a2a":
-        # A new outbound A2A partner credential: its rejection no longer holds,
-        # the next mint is the test (#12346). An inbound row is left alone.
-        from app.a2a.client.credential_state import clear_on_credential_edit
-
-        await clear_on_credential_edit(db, integration)
+    adapter = connection_adapter(integration.provider)
+    if (body.client_id is not None or body.client_secret) and adapter.client_edited is not None:
+        await adapter.client_edited(db, integration)
     if body.api_key is not None:
         integration.api_key_enc = encrypt_value(body.api_key) if body.api_key else None
         if body.api_key and integration.auth_type in ("api_key", "bot_token"):
@@ -2914,14 +2917,12 @@ async def update_integration(
         # old configuration and is simply never looked up again (the cache
         # key covers every part of it).
         integration.status = _token_grant_status(integration)
-    if integration.provider in ("defender", "sentinel", "purview") and (
+    if adapter.forget_delegated_tokens is not None and (
         body.client_id is not None or body.client_secret is not None or body.scopes is not None
     ):
         # The delegated per-audience tokens are keyed by the integration alone,
         # not by its credentials: drop them with the old configuration (#2386).
-        from app.services.integration_tools import forget_azure_delegated_tokens
-
-        await forget_azure_delegated_tokens(str(integration.id))
+        await adapter.forget_delegated_tokens(str(integration.id))
 
     # Read before the auth-type switch and the share consent below, both of
     # which can reset the acknowledgement; compared again after them.
@@ -3240,10 +3241,7 @@ async def start_oauth(
     catalog_scopes: str | None = None
     if not integration_owns_oauth_scopes(integration.provider):
         catalog = PROVIDER_CATALOG.get(integration.provider, {})
-        if integration.provider == "linkedin":
-            catalog_scopes = _resolve_linkedin_scopes(catalog, integration.extra_config_enc)
-        else:
-            catalog_scopes = catalog.get("scopes", "")
+        catalog_scopes = catalog_oauth_scopes(catalog, integration.extra_config_enc)
 
     # An OpenAPI integration signs in the way its spec's option says: a
     # redirect returning a code or the token itself (implicit), or a code the
@@ -3559,9 +3557,6 @@ async def regenerate_a2a_credential(
 
     Requires management authority over the integration, like any other edit.
     """
-    from app.a2a.providers import OAUTH_A2A_PROVIDER
-    from app.integrations.providers.oauth_a2a import mint_credential
-
     await require_chat_enabled(db)
 
     user_group_ids = await get_user_group_ids(db, user.id)
@@ -3572,7 +3567,8 @@ async def regenerate_a2a_credential(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You don't have permission to edit this integration.",
         )
-    if integration.provider != OAUTH_A2A_PROVIDER:
+    issue_credential = connection_adapter(integration.provider).issue_credential
+    if issue_credential is None:
         raise HTTPException(
             status_code=422,
             detail="Only OAuth A2A integrations carry a partner credential.",
@@ -3581,7 +3577,7 @@ async def regenerate_a2a_credential(
     # Direction, not just provider. An OUTBOUND registration presents a
     # credential the PARTNER issued; minting here would be this platform
     # issuing itself one the partner has never heard of — and worse,
-    # ``mint_credential`` writes its client id into ``extra_config``, which is
+    # ``issue_credential`` writes its client id into ``extra_config``, which is
     # where the partner-issued one lives. One click would have silently
     # replaced a working outbound credential with a meaningless inbound one.
     from app.a2a.providers import get_settings
@@ -3599,7 +3595,7 @@ async def regenerate_a2a_credential(
         )
 
     previous_client_id = await _a2a_inbound_client_id(db, integration.id)
-    client_id, client_secret = await mint_credential(db, integration, rotate_client_id=rotate_client_id)
+    client_id, client_secret = await issue_credential(db, integration, rotate_client_id)
     if previous_client_id is None:
         what = "generated the A2A partner credential"
     elif client_id == previous_client_id:
@@ -4244,10 +4240,10 @@ async def _test_integration(
             }
         if integration.provider == "defender":
             # Each audience has its own admin consent: report both (#2386).
-            from app.api.v1.integration_testing import defender_audience_report
+            from app.integrations.connection_adapters.defender import audience_report
             from app.integrations.providers.defender import app_only_audience_check
 
-            return defender_audience_report(
+            return audience_report(
                 integration.name,
                 await app_only_audience_check(az_tenant, az_client_id, az_client_secret),
             )
@@ -4684,45 +4680,6 @@ async def _test_integration(
     }
 
 
-@router.get("/{integration_id}/notion-webhook")
-async def get_notion_webhook_setup(
-    integration_id: str,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> dict[str, object]:
-    """The Notion webhook setup of an integration: the URL to subscribe and the verification token.
-
-    Notion sends the token once, to the URL, when the admin creates the
-    subscription; the receiver keeps it (``notion_webhooks``) and the admin
-    pastes it in Notion's Verify form. Only a user who may edit the integration
-    reads the token.
-    """
-    from app.services import notion_webhooks
-
-    user_group_ids = await get_user_group_ids(db, user.id)
-    integration = await get_user_integration(db, user.id, integration_id, user_group_ids, is_admin=user.is_admin)
-    if integration.provider != notion_webhooks.PROVIDER:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not a Notion integration.")
-    if not can_manage(user, integration, user_group_ids):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You don't have permission to edit this integration.",
-        )
-    extra = decrypt_json(integration.extra_config_enc) if integration.extra_config_enc else {}
-    token = notion_webhooks.stored_token(extra if isinstance(extra, dict) else {})
-    return {
-        "webhook_url": f"{settings.base_url}/api/hooks/integrations/{integration.id}",
-        "verification_token": token,
-        "events": list(notion_webhooks.EVENTS),
-        "next_step": (
-            "Paste the token in the Verify form of the subscription in Notion."
-            if token
-            else "Create the subscription in the connection's Webhooks tab of Notion with this URL; "
-            "Notion then sends the verification token here."
-        ),
-    }
-
-
 @router.get("/{integration_id}/tools")
 async def list_integration_tools(
     integration_id: str,
@@ -4896,27 +4853,6 @@ async def test_integration_tool(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_linkedin_scopes(catalog: dict, extra_config_enc: str | None) -> str:
-    """Resolve LinkedIn scopes based on account_type in extra_config.
-
-    Personal accounts only need basic scopes (Sign In + Share on LinkedIn).
-    Page accounts additionally need organization-level scopes (Community Management API).
-    """
-    account_type = "personal"
-    if extra_config_enc:
-        try:
-            extra = decrypt_json(extra_config_enc) or {}
-            account_type = extra.get("account_type", "personal")
-        except Exception:
-            logger.debug(
-                "Failed to decrypt extra_config for LinkedIn scope resolution",
-                exc_info=True,
-            )
-    if account_type == "page":
-        return catalog.get("scopes_page", catalog.get("scopes", ""))
-    return catalog.get("scopes_personal", catalog.get("scopes", ""))
-
-
 async def _token_owner_name(db: AsyncSession, integration: Integration) -> str | None:
     """The name of whoever connected the stored token, when it is not the owner."""
     from app.services.integration_credentials import oauth_token_owner_differs
@@ -5017,11 +4953,7 @@ def _to_response(
     managed_by_platform = r.provider in platform_governed
     requires_approval = r.provider not in platform_exempt if managed_by_platform else bool(r.requires_approval)
 
-    # LinkedIn: required_scopes depend on the selected account type
-    if r.provider == "linkedin":
-        required_scopes = _resolve_linkedin_scopes(catalog, r.extra_config_enc)
-    else:
-        required_scopes = catalog.get("scopes") or None
+    required_scopes: str | None = catalog_oauth_scopes(catalog, r.extra_config_enc) or None
 
     # Someone acting with their own account sees its state, never the
     # holder's: its status and token, and no scopes (theirs are not recorded).
