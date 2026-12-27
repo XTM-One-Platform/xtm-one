@@ -13,12 +13,8 @@ parameter (GitHub redirects with ``code``, ``installation_id``, and
 
 import asyncio
 import contextlib
-import json
 import logging
-import re
-import time
 import uuid
-from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -36,9 +32,8 @@ from app.api.v1.integration_catalog import (
 )
 from app.core.config import settings
 from app.core.database import get_db, release_db_connection_before_loop
-from app.core.egress import egress_client, egress_route
-from app.core.rate_limit import enforce_rate_limit
-from app.core.security import decrypt_json, decrypt_value, encrypt_value
+from app.core.egress import egress_route
+from app.core.security import encrypt_value
 from app.core.utils import format_exception_message
 from app.integrations.connection_adapter import connection_adapter, connection_adapters
 from app.integrations.granted_scopes import catalog_oauth_scopes, missing_scopes, record_granted_scopes, split_scopes
@@ -52,27 +47,21 @@ from app.integrations.oauth import (
 from app.integrations.service_token_exchange import oauth_exchange_spec, redeem_code
 from app.models.integration import Integration
 from app.models.mcp_server import MCPServer
-from app.models.oauth_default import OAuthDefault
 from app.models.user import User
-from app.services.audit import log_audit, log_system_audit
+from app.services.audit import log_audit
 from app.services.integration_credentials import (
     is_shared_integration,
     normalize_acting_user_id,
 )
-from app.services.integration_state import INTEGRATION_CONNECTED
 from app.services.integration_user_credentials import (
     USER_CREDENTIAL_STATE,
-    account_extra,
     holder_ref,
     is_per_user,
-    is_user_credential,
     may_connect_own_account,
-    save_account_extra,
     store_tokens,
     upsert_user_credential,
 )
 from app.services.relays import integration_egress_route, mcp_server_egress_route
-from app.services.vault import SecretUnavailableError, reveal_field
 
 logger = logging.getLogger(__name__)
 
@@ -303,7 +292,7 @@ async def _complete_integration_callback(
 
     adapter = connection_adapter(provider)
     # Some answers nest the token of the person who signed in, with what they granted.
-    granted = tokens.get(adapter.user_token_key, tokens) if adapter.user_token_key else tokens
+    granted = tokens.get(adapter.signed_in_user_key, tokens) if adapter.signed_in_user_key else tokens
     access_token = granted.get("access_token", "")
     refresh_token = granted.get("refresh_token")
 
@@ -699,7 +688,6 @@ async def _discover_tools_after_authorization(db: AsyncSession, mcp_server: MCPS
         return
 
     from app.api.v1.helpers import build_mcp_runtime
-    from app.core.database import release_db_connection_before_loop
     from app.tools.mcp_client import MCPManager
 
     # The commit above already ended the transaction; hand the pooled

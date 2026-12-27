@@ -19,6 +19,7 @@ from app.channels.profile import ChannelProfile
 
 ADAPTER = ChannelProfile(
     label="Telegram",
+    hears_shared_channels=False,
     bot_provider="telegram_bot",
     max_chars=4096,
 )

@@ -21,7 +21,9 @@ read it. A behaviour is a callable that imports what it needs when it is called.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from app.channels.types import ChannelType
 from app.core.adapter_package import AdapterPackage
@@ -33,10 +35,14 @@ class ChannelProfile:
 
     #: The channel's name, as a person reads it.
     label: str
+    #: Its bot sits in shared channels and hears each of them, unless its receive channels say which.
+    hears_shared_channels: bool
     #: The ``ChannelBot.provider`` of the bot that serves it.
     bot_provider: str
     #: The longest message its platform takes, in characters.
     max_chars: int
+    #: The state of its real-time subscriptions, when its platform pushes messages through some.
+    subscription_health: Callable[[], Awaitable[Any]] | None = None
 
 
 _PROFILES = AdapterPackage("app.channels.profiles", ChannelProfile)

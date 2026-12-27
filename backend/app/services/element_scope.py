@@ -56,7 +56,7 @@ The stricter wins wherever two selections meet (:class:`RunScope`):
 from __future__ import annotations
 
 import functools
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -138,15 +138,22 @@ class ScopeEnforcementError(ValueError):
     """An ``integration_element_enforcement`` value a writer must not store."""
 
 
+def _element_types() -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every element type the catalog declares, with its provider."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    for provider, entry in PROVIDER_CATALOG.items():
+        element_types: Any = entry.get("element_types") or ()
+        for element in element_types:
+            yield provider, element
+
+
 @functools.cache
 def enforceable_scope_labels() -> dict[str, str]:
     """The element-binding keys a provider enforces, with how a person reads them."""
-    from app.api.v1.integration_catalog import PROVIDER_CATALOG
-
     return {
         f"{provider}:{element['type']}": element["enforceable_as"]
-        for provider, entry in PROVIDER_CATALOG.items()
-        for element in entry.get("element_types", [])
+        for provider, element in _element_types()
         if element.get("enforceable_as")
     }
 

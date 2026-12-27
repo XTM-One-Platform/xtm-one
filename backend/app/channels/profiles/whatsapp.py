@@ -19,6 +19,7 @@ from app.channels.profile import ChannelProfile
 
 ADAPTER = ChannelProfile(
     label="WhatsApp",
+    hears_shared_channels=False,
     bot_provider="whatsapp_bot",
     max_chars=4096,
 )

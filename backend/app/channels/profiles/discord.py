@@ -19,6 +19,7 @@ from app.channels.profile import ChannelProfile
 
 ADAPTER = ChannelProfile(
     label="Discord",
+    hears_shared_channels=True,
     bot_provider="discord_bot",
     max_chars=2000,
 )

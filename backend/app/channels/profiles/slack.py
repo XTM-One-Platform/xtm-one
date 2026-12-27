@@ -19,6 +19,7 @@ from app.channels.profile import ChannelProfile
 
 ADAPTER = ChannelProfile(
     label="Slack",
+    hears_shared_channels=True,
     bot_provider="slack_bot",
     max_chars=39000,
 )

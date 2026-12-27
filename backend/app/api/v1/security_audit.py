@@ -47,10 +47,11 @@ import asyncio
 import dataclasses
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -64,10 +65,11 @@ from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.api.v1.webhooks import (
     UnreadableWebhookConfigError,
     decrypt_webhook_config,
-    hubspot_webhook_secret,
     provider_webhook_unverified_reason,
     reveal_webhook_client_secret,
 )
+from app.channels.profile import channel_profiles
+from app.channels.types import ChannelType
 from app.core.config import settings
 from app.core.csp import permissive_frame_ancestor_sources
 from app.core.database import get_db
@@ -110,6 +112,7 @@ from app.core.undeclared_proxy import (
     undeclared_proxy_seen,
 )
 from app.core.utils import format_exception_message
+from app.integrations.connection_adapter import connection_adapter, connection_adapters
 from app.models.a2a import A2AClientTarget, A2AExposure
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
@@ -140,7 +143,7 @@ from app.models.template_container import TemplateContainer
 from app.models.tool_approval import HitlWhitelistOverride
 from app.models.user import User
 from app.models.variable import Variable
-from app.services import api_key_access
+from app.services import api_key_access, slack_events
 from app.services import security_audit_finding_states as finding_states
 from app.services._sandbox_utils import ALWAYS_BLOCKED_MODULES
 from app.services.assignment_pause import owner_not_deactivated
@@ -327,10 +330,14 @@ class _StoredWebhookConfig:
     #: How a finding names it.
     label: str
     extra_config_enc: str | None
-    #: A HubSpot integration: verified with the app's client secret first.
-    hubspot: bool = False
-    #: The client secret the provider route decrypts too (LinkedIn), if any.
+    #: Reads the secret a delivery is verified with, raising on an unusable one.
+    read_secret: Callable[[dict[str, Any]], Any]
+    #: The client secret the provider route decrypts too, if any.
     client_secret_enc: str | None = None
+
+
+def _webhook_secret(extra: dict[str, Any]) -> Any:
+    return configured_secret(extra.get("webhook_secret"))
 
 
 def _provider_name(provider: str) -> str:
@@ -340,11 +347,9 @@ def _provider_name(provider: str) -> str:
 async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig]:
     """Every stored configuration a webhook gate reads, OAuth defaults first.
 
-    The provider route reads an OAuth default's ``extra_config`` and, for
-    LinkedIn, the client secret LinkedIn signs with
-    (``_verify_linkedin_provider_signature``). The integration routes read an
-    integration's ``extra_config``, HubSpot's client secret first
-    (``_hubspot_secret``).
+    The provider route reads an OAuth default's ``extra_config`` and, for a
+    provider that signs with it, the client secret. The integration routes read
+    an integration's ``extra_config`` the way its provider's adapter says.
     """
     defaults = (
         await db.execute(
@@ -365,7 +370,10 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{_provider_name(row.provider)} OAuth default",
                 extra_config_enc=row.extra_config_enc,
-                client_secret_enc=row.client_secret_enc if row.provider == "linkedin" else None,
+                read_secret=_webhook_secret,
+                client_secret_enc=(
+                    row.client_secret_enc if connection_adapter(row.provider).signs_with_client_secret else None
+                ),
             )
             for row in defaults
         ),
@@ -373,7 +381,7 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{row.name} ({_provider_name(row.provider)}, {row.id})",
                 extra_config_enc=row.extra_config_enc,
-                hubspot=row.provider == "hubspot",
+                read_secret=connection_adapter(row.provider).webhook_secret or _webhook_secret,
             )
             for row in integrations
         ),
@@ -412,10 +420,7 @@ def _refused_webhook_configs(configs: list[_StoredWebhookConfig]) -> tuple[list[
                 if holds_secret_reference(stored):
                     referenced.append(config.label)
         try:
-            if config.hubspot:
-                hubspot_webhook_secret(extra)
-            else:
-                configured_secret(extra.get("webhook_secret"))
+            config.read_secret(extra)
         except UnusableSecretError:
             unusable.append(config.label)
     return unreadable, unusable, referenced
@@ -3340,9 +3345,8 @@ async def _check_channel_bots(db: AsyncSession, findings: list[AuditFinding]) ->
             )
         )
 
-    no_receive_restriction = [
-        b for b in bots if not b.allowed_receive_channels and b.provider in ("slack_bot", "teams_bot", "discord_bot")
-    ]
+    hearing = {profile.bot_provider for profile in channel_profiles().values() if profile.hears_shared_channels}
+    no_receive_restriction = [b for b in bots if not b.allowed_receive_channels and b.provider in hearing]
     if no_receive_restriction:
         findings.append(
             AuditFinding(
@@ -3388,16 +3392,16 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
     switch is the one of the integration notification endpoints.
     """
     strict = bool(security_option("integration_notifications_require_verification"))
+    teams = channel_profiles()[ChannelType.TEAMS.value]
     teams_bots = (
-        await db.execute(select(func.count(ChannelBot.id)).where(ChannelBot.provider == "teams_bot"))
+        await db.execute(select(func.count(ChannelBot.id)).where(ChannelBot.provider == teams.bot_provider))
     ).scalar() or 0
     if not teams_bots and not strict:
         return
     health = None
     try:
-        from app.channels.teams import graph_notification_health
-
-        health = await asyncio.wait_for(graph_notification_health(), timeout=_REDIS_PING_TIMEOUT_SECONDS)
+        if teams.subscription_health is not None:
+            health = await asyncio.wait_for(teams.subscription_health(), timeout=_REDIS_PING_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.warning("Security audit: cannot read the Teams Graph subscriptions: %s", format_exception_message(exc))
     if strict:
@@ -3873,8 +3877,8 @@ async def _check_integration_notifications(db: AsyncSession, findings: list[Audi
                 Assignment.trigger_type == "integration_event",
                 _sql_can_parse(
                     and_(
-                        Assignment.trigger_config["provider"].as_string() == "slack",
-                        Assignment.trigger_config["event"].as_string() == "new_slack_message",
+                        Assignment.trigger_config["provider"].as_string() == slack_events.PROVIDER,
+                        Assignment.trigger_config["event"].as_string() == slack_events.MESSAGE_EVENT,
                     )
                 ),
             )
@@ -3882,7 +3886,9 @@ async def _check_integration_notifications(db: AsyncSession, findings: list[Audi
     ).scalar() or 0
     unparsed = await _unparsed_trigger_configs(db, "integration_event")
     slack_assignments += sum(
-        1 for config in unparsed if config.get("provider") == "slack" and config.get("event") == "new_slack_message"
+        1
+        for config in unparsed
+        if config.get("provider") == slack_events.PROVIDER and config.get("event") == slack_events.MESSAGE_EVENT
     )
     state = await load_slack_signing_secrets(db)
     strict = security_option("integration_notifications_require_verification")
@@ -4011,18 +4017,20 @@ async def _check_unscoped_admin_app_deliveries(
                 control="integrations.notifications_require_verification",
             )
         )
+    # The shared notification URL whose deliveries the OAuth default's client secret signs.
+    signed = [provider for provider, adapter in connection_adapters() if adapter.signs_with_client_secret]
     linkedin_assignments = (
         await db.execute(
             select(func.count(Assignment.id)).where(
                 Assignment.enabled.is_(True),
                 Assignment.trigger_type == "integration_event",
-                _sql_can_parse(Assignment.trigger_config["provider"].as_string() == "linkedin"),
+                _sql_can_parse(Assignment.trigger_config["provider"].as_string().in_(signed)),
             )
         )
     ).scalar() or 0
-    linkedin_assignments += sum(1 for config in unparsed if config.get("provider") == "linkedin")
+    linkedin_assignments += sum(1 for config in unparsed if config.get("provider") in signed)
     linkedin_secret = (
-        await db.execute(select(OAuthDefault.client_secret_enc).where(OAuthDefault.provider == "linkedin"))
+        await db.execute(select(OAuthDefault.client_secret_enc).where(OAuthDefault.provider.in_(signed)))
     ).scalar_one_or_none()
     if linkedin_assignments > 0 and not linkedin_secret and strict:
         findings.append(

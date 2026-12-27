@@ -19,7 +19,7 @@ is then reported missing.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import Any
 
 from app.core.security import decrypt_json
@@ -32,23 +32,25 @@ logger = logging.getLogger(__name__)
 _IDENTITY_SCOPES = frozenset({"openid", "email", "profile", "offline_access"})
 
 
-def catalog_oauth_scopes(catalog: Mapping[str, Any], extra_config_enc: str | None) -> str:
+def catalog_oauth_scopes(catalog: Any, extra_config_enc: str | None) -> str:
     """The OAuth scopes a catalog entry asks for.
 
     One entry covers a person's account and an organization's page: a catalog
     with ``scopes_page`` answers them when ``extra_config`` says ``account_type``
     ``page``, and ``scopes_personal`` otherwise, unreadable configuration included.
     """
-    standard = catalog.get("scopes", "")
+    standard: str = catalog.get("scopes", "")
     if "scopes_page" not in catalog:
         return standard
     account_type = "personal"
     if extra_config_enc:
         try:
-            account_type = (decrypt_json(extra_config_enc) or {}).get("account_type", "personal")
+            extra = decrypt_json(extra_config_enc)
+            account_type = extra.get("account_type", "personal") if isinstance(extra, dict) else "personal"
         except Exception:
             logger.debug("Failed to decrypt extra_config for the OAuth scopes of an account type", exc_info=True)
-    return catalog["scopes_page"] if account_type == "page" else catalog.get("scopes_personal", standard)
+    asked: str = catalog["scopes_page"] if account_type == "page" else catalog.get("scopes_personal", standard)
+    return asked
 
 
 def split_scopes(value: Any) -> list[str]:

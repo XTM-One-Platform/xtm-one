@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.integrations.connection_adapter import ConnectionAdapter
 
 _HOSTS = {"production": "account.docusign.com", "demo": "account-d.docusign.com"}
 
 
-def environment_url(url: str | None, extra: dict) -> str | None:
+def environment_url(url: str | None, extra: dict[str, Any]) -> str | None:
     """*url* on the DocuSign host of ``extra["environment"]`` (``demo`` or production).
 
     The catalog ships the production hosts; a developer (demo) account signs

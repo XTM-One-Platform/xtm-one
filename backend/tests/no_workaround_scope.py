@@ -123,6 +123,8 @@ DECLARED: dict[str, tuple[str, ...]] = {
     "adapter: one vendor's console, pairing or credentials": (
         "a2a/google_federation.py",
         "api/v1/abliteration.py",
+        # The routes of an integration described by an OpenAPI document: its import, operations and sign-in.
+        "api/v1/integration_openapi.py",
         "api/v1/lmstudio.py",
         "api/v1/meragpt.py",
         "api/v1/nova_rules.py",
@@ -325,6 +327,30 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "main.py": frozenset({"/api/openapi.json"}),
     "services/work_item_blocked_refs.py": frozenset({"/api/openapi.json"}),
     "api/v1/settings.py": frozenset({"refresh_openapi_branding"}),
+    # The part of an audit entry that describes the imported OpenAPI document.
+    "api/v1/integrations.py": frozenset({"openapi"}),
+    # Published finding ids: an administrator's dismissal is stored under one, and the finding id
+    # contract wants each literal. The URL a published finding names. Redis Sentinel.
+    "api/v1/security_audit.py": frozenset(
+        {
+            "/api/channels/teams/graph-notifications",
+            "agents.nova_semantic_override_ignored",
+            "agents.nova_semantics_calibrated",
+            "agents.nova_semantics_uncalibrated",
+            "agents.nova_semantics_uncalibrated_block_rules",
+            "channels.teams_graph_notifications_unverified",
+            "channels.teams_graph_notifications_verified",
+            "integrations.linkedin_notifications_dropped",
+            "integrations.linkedin_notifications_unverified",
+            "integrations.linkedin_notifications_verified",
+            "integrations.slack_events_unverified",
+            "integrations.slack_events_verified",
+            "integrations.slack_integrations_polled",
+            "integrations.slack_integrations_unverified",
+            "integrations.slack_signing_secret_unusable",
+            "sentinel",
+        }
+    ),
     # The slack left at a scene's held end.
     "services/video_studio/compositor_page.py": frozenset({"__HELD_END_SLACK__"}),
     # Registered media types and a Kubernetes label key.

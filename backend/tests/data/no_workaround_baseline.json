@@ -255,29 +255,6 @@
         "new_teams_message": 1
       }
     },
-    "api/v1/integration_openapi.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/openapi/oauth/implicit": 1,
-        "/openapi/preview": 1,
-        "/{integration_id}/openapi": 2,
-        "/{integration_id}/openapi/client-certificate": 2,
-        "/{integration_id}/openapi/device/poll": 1,
-        "/{integration_id}/openapi/device/{flow_id}": 1,
-        "/{integration_id}/openapi/operations": 1,
-        "/{integration_id}/openapi/refresh": 1,
-        "openapi": 1,
-        "openapi-spec-fetch": 1,
-        "openapi_operations_added": 1,
-        "openapi_operations_new": 1,
-        "openapi_operations_removed": 2,
-        "openapi_tools_renamed": 1,
-        "preview_openapi_spec": 2
-      },
-      "imports": [
-        "app.integrations.providers.openapi"
-      ]
-    },
     "api/v1/investigation_packs.py": {
       "family": "suite_products",
       "literals": {
@@ -411,47 +388,10 @@
         "onepassword": 1
       }
     },
-    "api/v1/security_audit.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/api/channels/teams/graph-notifications": 1,
-        "agents.nova_semantic_override_ignored": 1,
-        "agents.nova_semantics_calibrated": 1,
-        "agents.nova_semantics_uncalibrated": 1,
-        "agents.nova_semantics_uncalibrated_block_rules": 1,
-        "channels.teams_graph_notifications_unverified": 1,
-        "channels.teams_graph_notifications_verified": 1,
-        "discord_bot": 1,
-        "hubspot": 1,
-        "integrations.linkedin_notifications_dropped": 1,
-        "integrations.linkedin_notifications_unverified": 1,
-        "integrations.linkedin_notifications_verified": 1,
-        "integrations.slack_events_unverified": 1,
-        "integrations.slack_events_verified": 1,
-        "integrations.slack_integrations_polled": 1,
-        "integrations.slack_integrations_unverified": 1,
-        "integrations.slack_signing_secret_unusable": 1,
-        "linkedin": 4,
-        "new_slack_message": 2,
-        "sentinel": 1,
-        "slack": 2,
-        "slack_bot": 1,
-        "teams_bot": 2
-      },
-      "imports": [
-        "app.channels.teams"
-      ]
-    },
     "api/v1/settings_sso.py": {
       "family": "single_sign_on",
       "literals": {
         "Microsoft": 2
-      }
-    },
-    "api/v1/users.py": {
-      "family": "integration_connection",
-      "literals": {
-        "linkedin": 1
       }
     },
     "api/v1/webhooks.py": {

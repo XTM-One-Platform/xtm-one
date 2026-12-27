@@ -81,7 +81,7 @@ async def _element_token(integration: Any, token: str) -> str:
     return f"{cloud_id}||{token}"
 
 
-async def _list_projects(token: str) -> list[dict]:
+async def _list_projects(token: str) -> list[dict[str, Any]]:
     """The projects of the site a ``cloud_id||access_token`` credential reads."""
     cloud_id, jira_token = parse_compound_token(token, 2)
     # Normalize both halves once and use the stripped values consistently
@@ -104,7 +104,7 @@ async def _list_projects(token: str) -> list[dict]:
     # header - keeping the guard inseparable from header construction
     # everywhere, which is the whole point of this change.
     jira_headers = bearer_auth_headers(jira_token, extra={"Accept": "application/json"})
-    elements: list[dict] = []
+    elements: list[dict[str, Any]] = []
     start_at = 0
     async with egress_client(timeout=20) as client:
         while True:

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from app.core.egress import egress_client
 from app.integrations.connection_adapter import ConnectionAdapter
@@ -13,13 +14,13 @@ from app.integrations.http import bearer_auth_headers
 logger = logging.getLogger(__name__)
 
 
-async def _list_teams_channels(token: str) -> list[dict]:
+async def _list_teams_channels(token: str) -> list[dict[str, Any]]:
     """The channels of every team the signed-in person joined."""
     from app.api.v1.graph_pagination import paginate_graph_collection
     from app.integrations.providers.microsoft import GRAPH_API
 
     headers = bearer_auth_headers(token)
-    elements: list[dict] = []
+    elements: list[dict[str, Any]] = []
     async with egress_client(timeout=30) as client:
         teams = await paginate_graph_collection(
             client,

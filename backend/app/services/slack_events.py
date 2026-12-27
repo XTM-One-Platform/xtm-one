@@ -89,6 +89,10 @@ from app.services.trigger_integration_access import (
 
 logger = logging.getLogger(__name__)
 
+#: The provider, and the trigger event a message starts an assignment through.
+PROVIDER = "slack"
+MESSAGE_EVENT = "new_slack_message"
+
 # ---------------------------------------------------------------------------
 # The seen set shared with the event poller
 # ---------------------------------------------------------------------------
@@ -412,7 +416,7 @@ async def _receiving_integrations(
             await db.execute(
                 select(Integration).where(
                     Integration.id.in_(ids),
-                    Integration.provider == "slack",
+                    Integration.provider == PROVIDER,
                     Integration.status == "connected",
                 )
             )
@@ -448,7 +452,7 @@ async def _receiving_integrations(
 async def _slack_integration_ids(db: AsyncSession, cache: dict[str, list[str]]) -> list[str]:
     """Every Slack integration id, read once per delivery."""
     if "ids" not in cache:
-        rows = await db.execute(select(Integration.id).where(Integration.provider == "slack"))
+        rows = await db.execute(select(Integration.id).where(Integration.provider == PROVIDER))
         cache["ids"] = [str(row[0]) for row in rows.all()]
     return cache["ids"]
 
@@ -504,8 +508,8 @@ async def dispatch_slack_message(
             )
             .scalars()
             .all()
-            if (wf.trigger_config or {}).get("provider") == "slack"
-            and (wf.trigger_config or {}).get("event") == "new_slack_message"
+            if (wf.trigger_config or {}).get("provider") == PROVIDER
+            and (wf.trigger_config or {}).get("event") == MESSAGE_EVENT
         ]
         agent_ids = {wf.agent_id for wf in assignments if wf.agent_id}
         agents = {}
@@ -591,15 +595,15 @@ async def dispatch_slack_message(
                 "channel_id": channel_id,
                 "message_id": ts,
                 "trigger_type": "integration_event",
-                "event": "new_slack_message",
-                "provider": "slack",
+                "event": MESSAGE_EVENT,
+                "provider": PROVIDER,
                 # One turn per conversation: a DM, a channel or a thread.
                 CONVERSATION_KEY_FIELD: slack_conversation_key(channel_id, ts, event.get("thread_ts")),
             }
             trigger_context = {
                 "type": "integration_event",
-                "provider": "slack",
-                "event": "new_slack_message",
+                "provider": PROVIDER,
+                "event": MESSAGE_EVENT,
                 "integration_id": integration_id,
                 "channel_id": channel_id,
                 "message_id": ts,

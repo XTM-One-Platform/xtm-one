@@ -33,23 +33,9 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import Text, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Import provider bootstraps for their registration side-effects (lifecycle
-# hooks, connectivity probes). Nova, the A2A providers and OpenAPI ship no
-# agent tools, so they are never reached through PROVIDER_TOOLS — they register
-# here, where the integrations router is always loaded.
-#
-# DO NOT "clean up" these imports. They bind no name anyone reads, so every
-# static measure calls them unused and an auto-fix will offer to delete them
-# — which silently unregisters every hook and probe. There is no error, just
-# a Nova integration whose connect / disconnect hooks never run and a Test
-# Connection that verifies nothing.
-# ``tests/test_a2a_implicit_exposure.py`` pins them.
-import app.integrations.providers.entra_a2a
-import app.integrations.providers.google_a2a
-import app.integrations.providers.lmstudio
-import app.integrations.providers.nova
-import app.integrations.providers.oauth_a2a
-import app.integrations.providers.openapi
+# These register their lifecycle hooks on import; nothing reads the names, and
+# removing one unregisters its hooks without an error. The integration providers
+# of the same kind declare it (``ConnectionAdapter.register``): see below.
 import app.services.abliteration_llm_provider
 import app.services.lmstudio_llm_provider
 import app.services.meragpt_llm_provider
@@ -143,7 +129,7 @@ from app.core.egress import egress_client, egress_route
 from app.core.security import decrypt_json, decrypt_stored_value, decrypt_value, encrypt_value
 from app.core.utils import build_content_disposition, format_exception_message, safe_uuid
 from app.integrations.base_url_policy import base_url_keys, probe_transport
-from app.integrations.connection_adapter import connection_adapter
+from app.integrations.connection_adapter import connection_adapter, register_providers
 from app.integrations.connectivity import has_connectivity_probe
 from app.integrations.granted_scopes import (
     catalog_oauth_scopes,
@@ -241,6 +227,10 @@ from app.services.vault.store import principal_from, vault_principal
 _TOKEN_GRANT_AUTH_TYPES = frozenset({AUTH_TYPE_CLIENT_CREDENTIALS, AUTH_TYPE_OAUTH_PASSWORD})
 
 logger = logging.getLogger(__name__)
+
+# The integrations router is always loaded, so the hooks and probes of the providers
+# without agent tools (never reached through PROVIDER_TOOLS) are registered with it.
+register_providers()
 
 router = APIRouter()
 

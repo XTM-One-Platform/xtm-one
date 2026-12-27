@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services.integration_tools import _SHAREPOINT_HOST_RE
+from app.integrations.providers.entra_delegated_tokens import _SHAREPOINT_HOST_RE
 
 
 @pytest.mark.parametrize(

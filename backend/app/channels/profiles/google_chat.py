@@ -19,6 +19,7 @@ from app.channels.profile import ChannelProfile
 
 ADAPTER = ChannelProfile(
     label="Google Chat",
+    hears_shared_channels=False,
     bot_provider="googlechat_bot",
     max_chars=4096,
 )
