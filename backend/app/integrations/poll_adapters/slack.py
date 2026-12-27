@@ -24,7 +24,6 @@ from redis.asyncio import Redis
 from app.core.egress import egress_client
 from app.integrations.poll_adapter import PollAdapter, PollRequest
 from app.models.assignment import Assignment
-from app.services.agent_posts import is_agent_slack_post
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.event_poll_pages import (
     CHANNEL_MESSAGE_PAGE,
@@ -37,6 +36,7 @@ from app.services.event_poll_pages import (
 )
 from app.services.slack_conversations import conversation_key as slack_conversation_key
 from app.services.slack_events import assignment_slack_channels, slack_message_key, slack_message_skipped
+from app.services.slack_posts import is_agent_slack_post
 
 logger = logging.getLogger(__name__)
 

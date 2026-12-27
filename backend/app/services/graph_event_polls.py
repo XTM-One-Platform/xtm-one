@@ -35,7 +35,6 @@ from app.core.egress import egress_client
 from app.integrations.providers.microsoft import GRAPH_API
 from app.integrations.providers.microsoft._message_type import message_type
 from app.models.assignment import Assignment
-from app.services.agent_posts import is_agent_mail, is_agent_teams_post
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.event_poll_pages import (
     CHANNEL_MESSAGE_PAGE,
@@ -54,9 +53,11 @@ from app.services.integration_event_filters import (
     strings_of,
     trigger_filter,
 )
+from app.services.microsoft_posts import is_agent_mail
 from app.services.teams_chat_posts import (
     chat_conversation_key,
     is_agent_teams_chat_post,
+    is_agent_teams_post,
     thread_conversation_key,
 )
 
@@ -1085,7 +1086,7 @@ def _todo_list_selected(todo_list: dict, filter_config: dict) -> bool:
 
 async def is_own_todo_change(redis: Redis, wf: Assignment, task: dict) -> bool:
     """A change the assignment's own run made, or (``exclude_self``) any platform write."""
-    from app.services.agent_posts import is_own_todo_write
+    from app.services.microsoft_posts import is_own_todo_write
 
     exclude_self = bool(trigger_filter(getattr(wf, "trigger_config", None)).get("exclude_self"))
     return await is_own_todo_write(

@@ -30,8 +30,8 @@ from sqlalchemy.sql import operators
 from sqlalchemy.sql.elements import BinaryExpression, BindParameter, False_, Null, True_
 
 import app.api.oauth_callbacks as callbacks
-import app.integrations.providers.github.app_installations as installs
 import app.core.rate_limit as rate_limit_module
+import app.integrations.providers.github.app_installations as installs
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit as real_enforce_rate_limit
 from app.core.security import decrypt_value, encrypt_value
