@@ -6375,16 +6375,19 @@ async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
     return bool(role == "admin")
 
 
-def accepts_risk_option(correlation_key: object, option: dict[str, Any]) -> bool:
+def accepts_risk_option(correlation_key: object, option: dict[str, Any], ask: dict[str, Any] | None = None) -> bool:
     """Whether *option* accepts the risk of a CTEM gate decision keyed *correlation_key* (#5174, #5298, #6001). Pure.
 
     Any CTEM gate since #6001 (``ctem_gate_answer.option_accepts``): on the dedicated ``ctem.accept_risk`` gate
-    every option but a decline, a park or a close is the accept (#5445); elsewhere the option names the risk.
+    the option of the card's *ask* that carries ``accepted_until`` is the accept (#6752); elsewhere the option
+    names the risk.
     """
     from app.services import ctem_gate_answer
 
     found = ctem_gate_answer.gate_key(correlation_key)
-    return found is not None and ctem_gate_answer.option_accepts(found[0], option.get("key"), option.get("label"))
+    return found is not None and ctem_gate_answer.option_accepts(
+        found[0], option.get("key"), option.get("label"), ask=ask
+    )
 
 
 def answered_as_person(uid: object, acting_as: str | None) -> bool:
@@ -6465,8 +6468,8 @@ async def answer_work_item(
     the review date, and moves the case to ``accepted_risk`` (#5174,
     ``ctem_gate_answer.apply_answer``); either missing refuses the answer, nothing written. On the
     dedicated ``ctem.accept_risk`` gate what the person did not send is what the option carries
-    (``ctem_gate_answer.option_acceptance``, #5298): its effect or label, the days it names; there
-    any option but a decline, a park or a close accepts, given by a person on any channel (#5445).
+    (``ctem_gate_answer.option_acceptance``, #5298): its date, its label; there the option
+    that carries ``accepted_until`` accepts (#6752), given by a person on any channel (#5445).
 
     *held_since*: when the person gave the answer, set by the platform alone when it applies a not-relevant
     close held for joined signals after a re-check found nothing changed (#6580,
@@ -6533,7 +6536,7 @@ async def answer_work_item(
         accepting = accepts_as_person(
             item.correlation_key, from_card=from_card, by_person=answered_as_person(uid, acting_as)
         ) and (
-            accepts_risk_option(item.correlation_key, chosen)
+            accepts_risk_option(item.correlation_key, chosen, ask)
             if chosen is not None
             else accepts_risk_text(item.correlation_key, words)
         )
@@ -6921,6 +6924,7 @@ async def answer_work_item(
                     from_card=accepting,
                     pending=case_events,
                     text=words or None,
+                    ask=ask,
                 )
             unapplied = False
             # Why the answer waits (#5996): the owner agent disabled or its account deactivated, by name.
