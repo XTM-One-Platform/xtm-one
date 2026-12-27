@@ -66,8 +66,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/agent_accounts/providers/microsoft_graph.py",
         "services/agent_accounts/providers/microsoft_outlook.py",
         "services/agent_accounts/providers/microsoft_teams.py",
-        # The Graph mentions of a Teams reply, read by microsoft_teams alone.
-        "services/agent_accounts/providers/teams_mentions.py",
         "services/agent_accounts/providers/whatsapp.py",
     ),
     "adapter: one inventory source's reader, reached through inventory.connectors": (
@@ -87,12 +85,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/snyk.py",
         "services/inventory/connectors/wiz.py",
     ),
-    "adapter: how one vendor names a message, a mail or a task a run wrote, kept by agent_posts": (
-        "services/microsoft_posts.py",
-        "services/slack_posts.py",
-    ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
+        "integrations/webhook_adapters/*.py",
         "services/dealhub_events.py",
         "services/defender_stream.py",
         "services/docusign_connect.py",
@@ -379,12 +374,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "llm/provider_errors.py": frozenset({"google.rpc.QuotaFailure", "google.rpc.RetryInfo"}),
     "services/flow_import.py": frozenset({"n8n"}),
     "services/dashboard_interop/__init__.py": frozenset({"openCTI_version"}),
-    # The value stored on every notice of a work item message that could not be
-    # sent, whichever channel it was for: rows already hold it.
-    "services/work_item_notify.py": frozenset({"work_item_teams_not_sent"}),
-    # Words a person types in the flow builder to find the node that calls an
-    # integration or that a platform starts: examples, compared with nothing.
-    "services/flow_catalog.py": frozenset({"github", "jira", "opencti"}),
     # The loggers of the model SDKs, by the name each library logs under.
     "core/logging.py": frozenset({"anthropic", "google", "openai"}),
     # The kinds of profile a contact slide links to.

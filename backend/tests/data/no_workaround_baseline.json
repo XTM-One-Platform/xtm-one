@@ -128,19 +128,6 @@
         "app.integrations.providers.github"
       ]
     },
-    "api/v1/activity.py": {
-      "family": "integration_events",
-      "literals": {
-        "github": 1,
-        "google": 1,
-        "microsoft": 1,
-        "notion": 1,
-        "opencti": 1,
-        "slack": 1,
-        "teams": 1,
-        "whatsapp": 1
-      }
-    },
     "api/v1/assignments.py": {
       "family": "integration_events",
       "literals": {
@@ -575,6 +562,12 @@
         "app.integrations.providers.workramp"
       ]
     },
+    "channels/base.py": {
+      "family": "messaging_channels",
+      "imports": [
+        "app.integrations.providers.social_media"
+      ]
+    },
     "channels/router.py": {
       "family": "messaging_channels",
       "literals": {
@@ -815,17 +808,25 @@
         "_ACTION_REGISTER_RE"
       ]
     },
+    "services/agent_accounts/teams_mentions.py": {
+      "family": "messaging_channels",
+      "imports": [
+        "app.integrations.providers.microsoft"
+      ]
+    },
     "services/agent_chat.py": {
       "family": "suite_products",
       "literals": {
         "openaev": 1
       }
     },
-    "services/assignment_dispatch.py": {
-      "family": "integration_events",
+    "services/agent_posts.py": {
+      "family": "messaging_channels",
       "literals": {
-        "google": 1,
-        "microsoft": 1
+        "microsoft_mail_draft": 2,
+        "microsoft_mail_sent": 1,
+        "slack": 4,
+        "teams": 2
       }
     },
     "services/assignment_helpers.py": {
@@ -1152,6 +1153,14 @@
         "opencti-widget": 1
       }
     },
+    "services/decision_answer_links.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "google_chat": 1,
+        "teams_channel": 1,
+        "teams_chat": 1
+      }
+    },
     "services/decision_ask.py": {
       "family": "free_text_words",
       "literals": {
@@ -1179,6 +1188,25 @@
         "app.channels.teams"
       ]
     },
+    "services/decision_cards.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "application/vnd.microsoft.card.adaptive": 1,
+        "teams_card": 1
+      }
+    },
+    "services/decision_router.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "google_chat": 1,
+        "google_chat_card": 1,
+        "slack_card": 1,
+        "teams_card": 1,
+        "teams_channel": 1,
+        "teams_chat": 1,
+        "whatsapp_card": 1
+      }
+    },
     "services/element_scope.py": {
       "family": "integration_connection",
       "imports": [
@@ -1193,13 +1221,6 @@
       "phrase_lists": [
         "_CHOICE_CUES"
       ]
-    },
-    "services/event_coalescing.py": {
-      "family": "integration_events",
-      "literals": {
-        "openaev": 1,
-        "opencti": 2
-      }
     },
     "services/event_poller.py": {
       "family": "integration_events",
@@ -1241,12 +1262,6 @@
         "app.integrations.providers.odoo",
         "app.integrations.providers.quotapath"
       ]
-    },
-    "services/event_run_dedup.py": {
-      "family": "integration_events",
-      "literals": {
-        "microsoft": 2
-      }
     },
     "services/fleet_about.py": {
       "family": "free_text_words",
@@ -1322,6 +1337,31 @@
         "openaev": 2,
         "opencrq": 2,
         "opencti": 2
+      }
+    },
+    "services/flow_catalog.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "Discord": 1,
+        "Slack": 1,
+        "Telegram": 1,
+        "WhatsApp": 1,
+        "discord": 1,
+        "github": 1,
+        "google_chat": 1,
+        "jira": 1,
+        "opencti": 2,
+        "slack": 2,
+        "teams": 1,
+        "telegram": 1,
+        "whatsapp": 1
+      }
+    },
+    "services/flow_runner.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "slack": 1,
+        "teams": 1
       }
     },
     "services/frictions.py": {
@@ -1935,6 +1975,12 @@
         "opencti": 2
       }
     },
+    "services/notification_feed.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "work_item_teams_not_sent": 1
+      }
+    },
     "services/notify.py": {
       "family": "messaging_channels",
       "literals": {
@@ -2096,6 +2142,12 @@
       "family": "builtin_tool_names",
       "literals": {
         "nova": 1
+      }
+    },
+    "services/reaction_feedback.py": {
+      "family": "messaging_channels",
+      "literals": {
+        "teams_agent_account": 1
       }
     },
     "services/readable_ids.py": {
@@ -2281,13 +2333,6 @@
         "openai": 3
       }
     },
-    "services/webhook_refusals.py": {
-      "family": "integration_events",
-      "literals": {
-        "x-opencti-token": 1,
-        "x-slack-signature": 1
-      }
-    },
     "services/work_item.py": {
       "family": "free_text_words",
       "word_lists": [
@@ -2332,7 +2377,8 @@
         "teams_channel": 9,
         "teams_dm": 6,
         "update_microsoft_channel_message": 1,
-        "update_microsoft_chat_message": 1
+        "update_microsoft_chat_message": 1,
+        "work_item_teams_not_sent": 1
       }
     },
     "services/xtm_license.py": {
