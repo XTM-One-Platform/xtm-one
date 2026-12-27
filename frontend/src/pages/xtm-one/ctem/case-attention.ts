@@ -23,6 +23,7 @@
  */
 import { isOpenCaseState, type CtemAdvisorySeverity, type CtemCasePriority, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import type { CaseAttentionProfile } from "@/lib/organization-profile";
+import { caseDeadline } from "./cases-due";
 
 export interface CaseAttentionWeights {
   priority: Record<CtemCasePriority, number>;
@@ -121,7 +122,7 @@ type AttentionInput = Pick<
   | "created_at"
   | "first_seen_at"
 > &
-  Partial<Pick<CtemCaseSummary, "max_cvss" | "max_cvss_version" | "max_severity" | "development_only" | "waiting_on" | "owner_group_id">>;
+  Partial<Pick<CtemCaseSummary, "due_source" | "max_cvss" | "max_cvss_version" | "max_severity" | "development_only" | "waiting_on" | "owner_group_id">>;
 
 function isOpenCase(c: Pick<CtemCaseSummary, "state">): boolean {
   return isOpenCaseState(c.state);
@@ -157,10 +158,10 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
   if (cvss !== null || severity !== null) reasons.push({ kind: "severity", cvss, severity, ...(version ? { version } : {}) });
   if (c.development_only === true) reasons.push({ kind: "development_only" });
   if (c.state === "waiting_decision") reasons.push({ kind: "decision", gate: c.waiting_on?.gate ?? null });
-  // An unproven case's SLA is indicative (#4312): it never makes the case overdue or due soon.
-  const due = (c.sla_provisional ? null : c.sla_due_at) ?? c.due_at;
+  // The one deadline rule of the lists and pages (#6869); an indicative SLA never counts (#4312).
+  const due = caseDeadline(c);
   const dueMs = due ? Date.parse(due) : Number.NaN;
-  const overdue = (!c.sla_provisional && Boolean(c.sla_breached_at)) || (!Number.isNaN(dueMs) && dueMs < now);
+  const overdue = !Number.isNaN(dueMs) && dueMs <= now;
   if (overdue) {
     if (weights.overdue > 0) {
       score += weights.overdue;
@@ -185,7 +186,7 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
     score += agePoints;
     reasons.push({ kind: "age", days });
   }
-  const next: CaseNextAction = !owned ? "assign" : !due ? "set_due" : "open_case";
+  const next: CaseNextAction = !owned ? "assign" : !c.due_at && !due ? "set_due" : "open_case";
   return { score, reasons, next };
 }
 

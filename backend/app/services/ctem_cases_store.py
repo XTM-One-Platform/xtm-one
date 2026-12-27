@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services import ctem_case_due as case_due
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions
 from app.services import ctem_cases as rules
@@ -102,7 +103,7 @@ def _rank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> bo
     due = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
     sla = rules.as_utc(case.sla_due_at)
     if sla is None or sla > due:
-        case.sla_due_at = due
+        case_due.move_sla(case, due)
     return True
 
 
@@ -120,8 +121,22 @@ def _rerank(case: CtemCase, members: list[rules.SourceIssue], now: datetime) -> 
     from app.services import ctem_case_loop as loop
 
     case.severity = severity
-    case.sla_due_at = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
+    case_due.move_sla(case, now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity]))
     return True
+
+
+def _reprioritize(
+    db: AsyncSession,
+    case: CtemCase,
+    rule: Callable[[CtemCase, list[rules.SourceIssue], datetime], bool],
+    members: list[rules.SourceIssue],
+    now: datetime,
+) -> None:
+    """Apply *rule* (:func:`_rank` or :func:`_rerank`) and record the SLA it moved in the history (#6869)."""
+    before = case_due.urgency_of(case)
+    rule(case, members, now)
+    if (moved := case_due.moved_event(case, before, now)) is not None:
+        db.add(moved)
 
 
 def _most_urgent(cases: Iterable[CtemCase]) -> str | None:
@@ -138,6 +153,18 @@ def _earliest(values: Iterable[datetime | None]) -> datetime | None:
     return min(found) if found else None
 
 
+def _split_due(origins: Iterable[CtemCase], at: datetime) -> CtemCase | None:
+    """The origin whose due date a split takes: the earliest still ahead at *at* that is not just its SLA (#6869)."""
+    dated = [
+        (due, c)
+        for c in origins
+        if (due := rules.as_utc(c.due_at)) is not None
+        and due >= at
+        and (case_due.is_chosen(c) or due != rules.as_utc(c.sla_due_at))
+    ]
+    return min(dated, key=lambda pair: pair[0])[1] if dated else None
+
+
 def _split_priority(
     origins: list[CtemCase], moved: list[str], issues: Mapping[str, rules.SourceIssue] | None, now: datetime
 ) -> tuple[str | None, datetime | None, datetime | None]:
@@ -145,12 +172,11 @@ def _split_priority(
 
     The priority of the *moved* members when the splitter's read holds them (``rules.default_priority``),
     else the most urgent severity of the *origins*. The SLA is the earliest origin SLA of that severity,
-    else ``now`` plus the severity's default SLA hours; the due date the earliest origin due date, else
-    that SLA. Nothing when neither the members nor the origins give a severity.
+    else ``now`` plus the severity's default SLA hours; the due date the one chosen on an origin
+    (:func:`_split_due`), else that SLA. Nothing when neither the members nor the origins give a severity.
 
-    #6024: a case is never born overdue on a date before its creation: an origin due date already
-    past at *now* is not copied, the due date is then the SLA, and an SLA already past too gives
-    ``now`` plus the severity's default SLA hours.
+    #6024: a case is never born overdue on a date before its creation: an origin due date or SLA already
+    past at *now* is not copied, and the case takes ``now`` plus the severity's default SLA hours.
     """
     from app.services import ctem_case_loop as loop
 
@@ -159,10 +185,11 @@ def _split_priority(
     if severity is None:
         return None, None, None
     own = now + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
-    sla = _earliest(c.sla_due_at for c in origins if c.severity == severity) or own
     at = rules.as_utc(now) or now
-    due = _earliest(d for c in origins if (d := rules.as_utc(c.due_at)) is not None and d >= at)
-    return severity, sla, due or (sla if (rules.as_utc(sla) or sla) >= at else own)
+    held = (rules.as_utc(c.sla_due_at) for c in origins if c.severity == severity)
+    sla = _earliest(d for d in held if d is not None and d >= at) or own
+    dated = _split_due(origins, at)
+    return severity, sla, rules.as_utc(dated.due_at) if dated is not None else sla
 
 
 def _split_trigger_path(signals: Iterable[Any], origins: Iterable[CtemCase]) -> str:
@@ -181,31 +208,44 @@ def _split_trigger_path(signals: Iterable[Any], origins: Iterable[CtemCase]) -> 
     return paths.pop()[:30] if len(paths) == 1 else "new_vulnerability"
 
 
-def _take_priority(target: CtemCase, merged: list[CtemCase]) -> str | None:
+def _take_priority(target: CtemCase, merged: list[CtemCase], *, born: datetime | None = None) -> str | None:
     """#5690: the survivor of a merge takes the most urgent severity and its earliest SLA; never relaxes.
 
     *merged* leaves out the cases scoped ``proven not affected`` (#6450): their urgency is settled.
 
     The severity is the most urgent of the survivor and the *merged* cases; the SLA the earliest
-    ``sla_due_at`` among the cases holding that severity; the due date, when the survivor has none,
-    the earliest due date of the merged cases. Answers the line the merge's note records, else ``None``.
+    ``sla_due_at`` among the cases holding that severity, the survivor's due date with it unless someone
+    chose one (#6869); a survivor with no due date takes the earliest one chosen on a merged case, else its
+    SLA. Answers the line the merge's note records, else ``None``.
+
+    *born* is the creation of a split case its emptied source folds into: an SLA that ran out before is
+    not taken (#6024), the severity it goes with then gives its default SLA hours from *born*.
     """
     from app.services import ctem_case_loop as loop
 
+    undated = target.due_at is None
     severity = _most_urgent([target, *merged])
     changed: list[str] = []
     if severity is not None:
-        holders = [c for c in [target, *merged] if c.severity == severity]
-        sla = _earliest(c.sla_due_at for c in holders)
+        held = [rules.as_utc(c.sla_due_at) for c in [target, *merged] if c.severity == severity]
+        dates = [d for d in held if d is not None]
+        sla = _earliest(d for d in dates if born is None or d >= born)
+        if sla is None and dates and born is not None:
+            sla = born + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
         if loop.severity_rank(severity) < loop.severity_rank(target.severity):
             changed.append(f"priority {target.severity or 'none'} -> {severity}")
             target.severity = severity
         current = rules.as_utc(target.sla_due_at)
         if sla is not None and (current is None or sla < current):
             changed.append(f"SLA {current.isoformat() if current else 'none'} -> {sla.isoformat()}")
-            target.sla_due_at = sla
-    if target.due_at is None:
-        due = _earliest(c.due_at for c in merged)
+            case_due.move_sla(target, sla)
+    if undated:
+        chosen = [c for c in merged if case_due.is_chosen(c)]
+        due = _earliest(c.due_at for c in chosen)
+        if due is not None:
+            target.due_set_by = next(c.due_set_by for c in chosen if rules.as_utc(c.due_at) == due)
+        else:
+            due = rules.as_utc(target.sla_due_at) or _earliest(c.due_at for c in merged)
         if due is not None:
             changed.append(f"due date none -> {due.isoformat()}")
             target.due_at = due
@@ -426,7 +466,7 @@ async def apply_recompute(
                     opened.add(case.id)
                     counts["created"] += 1
                 # The case takes the severity of the most urgent issue this read sees; never relaxes.
-                _rank(case, [issue], now)
+                _reprioritize(db, case, _rank, [issue], now)
                 done = joined.setdefault(case.id, {f"{r.source}:{r.external_id}" for r in members.get(case.id, [])})
                 if member_id not in done:
                     done.add(member_id)
@@ -548,9 +588,9 @@ async def apply_recompute(
             still_open = [issue for issue in still_open if flaws[case.id].covers(issue)]
         if settled:
             # #2047: the CVEs that left the case no longer drive it; its priority is the one of those left.
-            _rerank(case, still_open, now)
+            _reprioritize(db, case, _rerank, still_open, now)
         else:
-            _rank(case, still_open, now)
+            _reprioritize(db, case, _rank, still_open, now)
         if checkpoint:
             await checkpoint()
     grouping = rules.group_issues(issues)
@@ -1113,18 +1153,21 @@ async def update_case(
         # No flush here: the routing savepoint (begin_nested) flushes the new owner first, and a
         # failure there is logged, never raised, so the owner change cannot fail on routing.
         await decision_routing.move_pending_cards(db, case, now=now)
-    if due_at is not None and due_at != case.due_at:
+    shown_due = case_due.due_of(case)
+    # #6869: confirming the date shown (the SLA) chooses it too: it no longer moves with the SLA.
+    if due_at is not None and (due_at != shown_due or not case_due.is_chosen(case)):
         db.add(
             _event(
                 case.id,
                 actor,
                 "due",
-                from_value=case.due_at.isoformat() if case.due_at else None,
+                from_value=shown_due.isoformat() if shown_due and shown_due != due_at else None,
                 to_value=due_at.isoformat(),
                 at=now,
             )
         )
         case.due_at = due_at
+        case.due_set_by = actor[:64]
     if note and note.strip():
         text_ = note.strip()
         if actor_kind == "agent":
@@ -1668,6 +1711,7 @@ async def create_manual_case(
     signals, signal_rows = await _moved_signals(db, moved, members)
     keys = await _split_keys(db, origins, signals)
     severity, sla_due_at, due_at = _split_priority(origins, wanted, issues, now)
+    dated = _split_due(origins, rules.as_utc(now) or now) if due_at is not None else None
     case = CtemCase(
         id=uuid.uuid4(),
         organization_id=organization_id,
@@ -1683,6 +1727,8 @@ async def create_manual_case(
         severity=severity,
         sla_due_at=sla_due_at,
         due_at=due_at,
+        # #6869: a date chosen on an origin stays chosen on the case it is split to.
+        due_set_by=dated.due_set_by if dated is not None else None,
     )
     db.add(case)
     await db.flush()
@@ -1726,7 +1772,7 @@ async def create_manual_case(
                 for r in members.get(source_id, [])
                 if r.open and id(r) not in gone and (m := f"{r.source}:{r.external_id}") in issues
             ]
-            _rerank(source, kept, now)
+            _reprioritize(db, source, _rerank, kept, now)
     if emptied:
         # #5672: an emptied source folds into the new case now: keys, signals, events and tickets move.
         await db.flush()
@@ -1739,6 +1785,7 @@ async def create_manual_case(
             actor=actor,
             reason=SPLIT_FOLD_REASON,
             now=now,
+            born=now,
         )
     # #6683: a source keeps fewer devices, so the count its title ends with goes down.
     from app.services.ctem_case_title_count import follow_devices
@@ -1887,6 +1934,7 @@ async def merge_cases(
     audit_user: Any = None,
     actor_kind: str = "system",
     not_covered: list[dict[str, Any]] | None = None,
+    born: datetime | None = None,
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
 
@@ -1900,13 +1948,13 @@ async def merge_cases(
     merge leaves a held item to its run.
 
     #5690: the survivor takes the most urgent severity of itself and the merged cases with the earliest
-    SLA of that severity, and the earliest due date of the merged cases when it has none
-    (:func:`_take_priority`); never relaxes. One ``note`` event records what it took. #6450: a merged case
+    SLA of that severity, its due date with it unless someone chose one (:func:`_take_priority`); never
+    relaxes. *born* is given when the survivor is a split case taking its emptied source. One ``note`` event records what it took. #6450: a merged case
     whose scoping verdict is ``proven not affected`` gives none of them, and the scoping events of every
     merged case are marked with their case, so the survivor's own verdict stays the current one
     (``ctem_case_scoping_origin``).
 
-    The surviving case keeps its state, owner and due date; it takes every key,
+    The surviving case keeps its state, owner and chosen due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
     maps all of their keys to it. The merged cases are removed; the survivor
     records one ``merge`` event per merged case (its id as ``from``, its keys as
@@ -1940,7 +1988,7 @@ async def merge_cases(
         leaving = [s for s in brought if not await ledger.takes(db, target, s, now=now)]
         # #6726: only a case the acceptance covers whole gives it a priority.
         settled = {*settled, *(set(wanted) - {s.case_id for s in brought}), *(s.case_id for s in leaving)}
-    taken = _take_priority(target, [cases[s] for s in wanted if s not in settled])
+    taken = _take_priority(target, [cases[s] for s in wanted if s not in settled], born=rules.as_utc(born))
     if taken:
         db.add(_event(target_id, actor, "note", reason=f"Priority {MERGE_PRIORITY_REASON}: {taken}", at=now))
     await mark_merged_scoping(db, wanted)
@@ -2163,6 +2211,7 @@ async def fold_emptied_split_sources(db: AsyncSession, *, now: datetime | None =
             actor=rules.SYSTEM_ACTOR,
             reason=SPLIT_FOLD_REASON,
             now=now,
+            born=target.created_at,
         )
         out["cases"] += 1
     return out
@@ -2319,10 +2368,10 @@ async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None
         created = rules.as_utc(case.created_at) or now
         due = sla or created + timedelta(hours=loop.DEFAULT_SLA_HOURS[severity])
         case.severity = severity
-        case.sla_due_at = due
+        undated = case.due_at is None
+        case_due.move_sla(case, due)
         line = f"priority none -> {severity}; SLA none -> {due.isoformat()}"
-        if case.due_at is None:
-            case.due_at = due
+        if undated:
             line += "; due date set to the SLA"
         db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", reason=f"Priority {PRIORITY_FILL_REASON}: {line}", at=now))
         out["cases"] += 1

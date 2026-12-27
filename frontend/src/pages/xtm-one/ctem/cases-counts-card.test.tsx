@@ -211,6 +211,16 @@ describe("caseDueFlags", () => {
     expect(caseDueFlags({ state: "remediating", due_at: "2026-11-12T00:00:00Z", accepted_until: null }, now)).toEqual(["overdue"]);
     expect(caseDueFlags({ state: "resolved", due_at: "2026-11-12T00:00:00Z", accepted_until: null }, now)).toEqual([]);
   });
+  // #6869: the earlier of the running SLA and a chosen date decides; the backend `deadline_of` holds the same rule.
+  it("a chosen date never hides a passed SLA, and an indicative SLA never counts", () => {
+    const past = "2026-11-12T00:00:00Z";
+    const ahead = "2026-12-20T00:00:00Z";
+    const open = { state: "remediating", accepted_until: null } as const;
+    expect(caseDueFlags({ ...open, due_at: ahead, due_source: "chosen", sla_due_at: past }, now)).toEqual(["overdue"]);
+    expect(caseDueFlags({ ...open, due_at: past, due_source: "chosen", sla_due_at: ahead }, now)).toEqual(["overdue"]);
+    expect(caseDueFlags({ ...open, due_at: ahead, due_source: "sla", sla_due_at: ahead, sla_breached_at: past }, now)).toEqual([]);
+    expect(caseDueFlags({ ...open, due_at: past, due_source: "sla", sla_due_at: past, sla_provisional: true }, now)).toEqual([]);
+  });
   it("an accepted risk ending within 14 days is expiring; past or later is not", () => {
     expect(caseDueFlags({ state: "accepted_risk", due_at: null, accepted_until: "2026-11-27T11:00:00Z" }, now)).toEqual(["expiring"]);
     expect(caseDueFlags({ state: "accepted_risk", due_at: null, accepted_until: "2026-11-28T13:00:00Z" }, now)).toEqual([]);

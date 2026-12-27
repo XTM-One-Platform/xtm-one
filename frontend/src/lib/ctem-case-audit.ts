@@ -233,6 +233,7 @@ const CHANGE_KIND: Record<string, "word" | "owner" | "date" | "raw"> = {
   ticket: "word",
   owner: "owner",
   due: "date",
+  sla: "date",
   // Versions are values, not keys.
   retargeted: "raw",
 };
