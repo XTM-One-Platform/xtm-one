@@ -102,7 +102,8 @@ def test_a_code_scanning_403_keeps_the_dependabot_alerts() -> None:
 def test_an_unreadable_repository_is_an_access_gap_never_an_empty_list() -> None:
     read = _read({"/repos/acme/api/dependabot/alerts": _Resp(403, {})})
     assert read.error == ""
-    assert "acme/api" not in read.findings  # its stored findings stay as they are, never closed
+    # Only the code scanning list was read (a 404: no analysis): no stored Dependabot finding is ever closed.
+    assert read.findings == {"acme/api": []} and read.scopes == {"acme/api": {"4242:code_scanning"}}
     assert set(read.unread) == {"acme/api"} and "dependabot" in read.unread["acme/api"]
 
 
