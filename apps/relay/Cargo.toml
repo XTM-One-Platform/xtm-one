@@ -47,7 +47,7 @@ futures-util = "0.3"
 # byte (Content-Encoding included), never decompressed on the way. No HTTP/2
 # either: destinations are reached over HTTP/1.1. The TLS configuration is
 # built here (`tls.rs`), so reqwest brings no roots of its own.
-reqwest = { version = "0.12", default-features = false, features = [
+reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "stream",
     "rustls-tls-manual-roots",
