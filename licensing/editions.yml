@@ -661,6 +661,9 @@ ee:
   # By precaution (EE can still become CE, never the other way): the channel bots agents
   # speak through, and the post-processing of what an agent sends.
   - backend/app/integrations/providers/*_bot.py
+  - backend/app/integrations/providers/entra_delegated_tokens.py
+  - backend/app/integrations/tool_build_adapter.py  # what an agent's tools take
+  - backend/app/integrations/tool_build_adapters/**
   - backend/app/services/outbound_markers.py
   - backend/app/services/integration_invalid_notice.py
   # Added on main since the audit (2026-11-12)
@@ -762,6 +765,7 @@ mixed:
 ce:
   - backend/app/data
   - backend/app/enterprise
+  - backend/app/integrations/connection_adapters  # how each provider connects
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
   - backend/app/integrations/providers/carta  # a connector

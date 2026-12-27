@@ -84,6 +84,7 @@ ADAPTER_PACKAGES = (
     "app.channels.profiles",
     "app.integrations.connection_adapters",
     "app.integrations.poll_adapters",
+    "app.integrations.tool_build_adapters",
     "app.integrations.webhook_adapters",
 )
 

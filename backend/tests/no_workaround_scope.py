@@ -26,6 +26,8 @@ from fnmatch import fnmatchcase
 #: is named one by one unless its whole directory is adapters by construction.
 DECLARED: dict[str, tuple[str, ...]] = {
     "adapter: the provider's own package, reached through the integration registry": ("integrations/providers/*.py",),
+    "adapter: how one provider connects and what its tools take, reached through connection_adapter and "
+    "tool_build_adapter": ("integrations/connection_adapters/*.py", "integrations/tool_build_adapters/*.py"),
     "adapter: one messaging vendor's channel, reached through channels.router": (
         "channels/discord.py",
         "channels/google_chat.py",
@@ -87,6 +89,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
     ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
+        "api/v1/integration_notion_webhook.py",
         "services/dealhub_events.py",
         "services/defender_stream.py",
         "services/docusign_connect.py",
@@ -280,7 +283,6 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
         {
             "_BASIC_AUTH_FORM_PROVIDERS",
             "_BASIC_AUTH_TOKEN_PROVIDERS",
-            "_DOCUSIGN_HOSTS",
             "_ENTRA_ID_PROVIDERS",
             "_PKCE_PROVIDERS",
         }

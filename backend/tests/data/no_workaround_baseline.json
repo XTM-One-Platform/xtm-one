@@ -104,30 +104,6 @@
         "microsoft": 1
       }
     },
-    "api/oauth_callbacks.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/integrations?error=no_github_credentials": 1,
-        "LinkedIn-Version": 1,
-        "defender": 1,
-        "facebook": 1,
-        "github": 5,
-        "github-app-install": 1,
-        "github-app-install-installation": 1,
-        "github_app_install": 1,
-        "https://api.linkedin.com/rest/organizationAcls": 1,
-        "https://github.com/login/oauth/access_token": 1,
-        "https://graph.facebook.com/v21.0/me/accounts": 1,
-        "jira": 1,
-        "linkedin": 2,
-        "purview": 1,
-        "sentinel": 1,
-        "slack": 2
-      },
-      "imports": [
-        "app.integrations.providers.github"
-      ]
-    },
     "api/v1/activity.py": {
       "family": "integration_events",
       "literals": {
@@ -260,26 +236,6 @@
         "opencti": 1
       }
     },
-    "api/v1/integration_elements.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/teams/": 1,
-        "github": 2,
-        "https://api.atlassian.com/ex/jira/": 1,
-        "https://slack.com/api/conversations.list": 1,
-        "hubspot": 1,
-        "jira": 3,
-        "jira_project": 1,
-        "microsoft": 1,
-        "slack": 1,
-        "slack_channel": 1,
-        "teams_channel": 1
-      },
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.microsoft"
-      ]
-    },
     "api/v1/integration_notifications.py": {
       "family": "integration_events",
       "literals": {
@@ -319,32 +275,6 @@
         "preview_openapi_spec": 2
       },
       "imports": [
-        "app.integrations.providers.openapi"
-      ]
-    },
-    "api/v1/integration_testing.py": {
-      "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.defender"
-      ]
-    },
-    "api/v1/integrations.py": {
-      "family": "integration_connection",
-      "literals": {
-        "/{integration_id}/notion-webhook": 1,
-        "defender": 1,
-        "linkedin": 2,
-        "oauth_a2a": 1,
-        "openapi": 1,
-        "purview": 1,
-        "sentinel": 1
-      },
-      "imports": [
-        "app.integrations.providers.entra_a2a",
-        "app.integrations.providers.google_a2a",
-        "app.integrations.providers.lmstudio",
-        "app.integrations.providers.nova",
-        "app.integrations.providers.oauth_a2a",
         "app.integrations.providers.openapi"
       ]
     },
@@ -631,28 +561,6 @@
       "family": "free_text_words",
       "word_lists": [
         "_GENERIC_WORDS"
-      ]
-    },
-    "integrations/directory.py": {
-      "family": "integration_connection",
-      "literals": {
-        "hibob": 1
-      },
-      "imports": [
-        "app.integrations.providers.hibob"
-      ]
-    },
-    "integrations/oauth.py": {
-      "family": "integration_connection",
-      "literals": {
-        "docusign": 2,
-        "google": 1,
-        "jira": 1,
-        "openapi": 1,
-        "slack": 1
-      },
-      "imports": [
-        "app.integrations.providers.openapi"
       ]
     },
     "llm/base.py": {
@@ -1227,15 +1135,6 @@
         "whatsapp_card": 1
       }
     },
-    "services/element_scope.py": {
-      "family": "integration_connection",
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.hubspot_scope",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.slack_scope"
-      ]
-    },
     "services/evaluation/framing.py": {
       "family": "agent_loop_phrases",
       "phrase_lists": [
@@ -1533,46 +1432,6 @@
         "slack-unreadable": 2,
         "slack-unverified:": 1
       }
-    },
-    "services/integration_tools.py": {
-      "family": "integration_connection",
-      "literals": {
-        "apply_opencti_draft": 1,
-        "defender": 2,
-        "github": 3,
-        "github_account_logins": 2,
-        "github_account_types": 2,
-        "github_installation_ids": 2,
-        "https://api.securitycenter.microsoft.com/.default": 1,
-        "https://graph.microsoft.com/.default": 1,
-        "https://purview.azure.net/.default": 1,
-        "hubspot": 1,
-        "microsoft": 5,
-        "notion": 1,
-        "openaev": 1,
-        "openapi": 1,
-        "openapi_runtime": 1,
-        "opencrq": 1,
-        "opencrq_manifest": 1,
-        "opencti": 5,
-        "platform_email": 1,
-        "purview": 2,
-        "sentinel": 2,
-        "slack": 1,
-        "teams": 1,
-        "teams_bot": 1,
-        "teams_channel_scope": 1,
-        "whatsapp": 2,
-        "whatsapp_bot": 1
-      },
-      "imports": [
-        "app.integrations.providers.github",
-        "app.integrations.providers.hubspot_scope",
-        "app.integrations.providers.microsoft",
-        "app.integrations.providers.openapi",
-        "app.integrations.providers.opencrq",
-        "app.integrations.providers.slack_scope"
-      ]
     },
     "services/inventory/asset_identity.py": {
       "family": "inventory_sources",

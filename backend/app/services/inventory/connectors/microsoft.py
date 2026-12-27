@@ -606,11 +606,11 @@ async def mde_token(token: str, integration_id: str) -> tuple[str | None, str]:
     The credential is the delegated marker (an OAuth integration: its consent is exchanged for the ``.default``
     scope of the Defender for Endpoint API) or the app credentials (``tenant||client_id||secret``).
     """
-    from app.services import integration_tools as it
+    from app.integrations.providers.entra_delegated_tokens import acquire_delegated_token
 
     label = "Microsoft Defender"
     if token == "__oauth__":  # noqa: S105 - the delegated marker of integration_tools, not a secret
-        mde = await it._acquire_azure_delegated_token(integration_id, MDE_SCOPE)
+        mde = await acquire_delegated_token(integration_id, MDE_SCOPE)
         return (
             (mde, "")
             if mde

@@ -1425,6 +1425,8 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Microsoft Teams channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["team_id", "channel_id"],
+                #: Its tools hold a selection as a boundary; how the refusals name it.
+                "enforceable_as": "Microsoft Teams channels",
                 "multiple": True,
             },
         ],
@@ -1918,6 +1920,7 @@ PROVIDER_CATALOG = {
                 "description": "Select specific GitHub repositories to focus on (private repos listed, type public repo names manually)",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["full_name"],
+                "enforceable_as": "GitHub repositories",
                 "multiple": True,
                 "allow_manual_input": True,
             },
@@ -2112,6 +2115,7 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Slack channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["channel_id"],
+                "enforceable_as": "Slack channels",
                 "multiple": True,
             },
         ],
@@ -2449,6 +2453,7 @@ PROVIDER_CATALOG = {
                 "description": "Scope the trigger to specific HubSpot entity types (Contact, Company, Deal, Ticket, ...). Leave empty to react to every entity type.",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["object_type"],
+                "enforceable_as": "HubSpot CRM object types",
                 "multiple": True,
             },
         ],
