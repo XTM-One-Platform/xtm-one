@@ -187,4 +187,4 @@ async def test_every_writer_of_the_store_invalidates(monkeypatch: pytest.MonkeyP
         "detach_software",
     ):
         source = inspect.getsource(getattr(software_store, name))
-        assert "_invalidate_for_write(db, organization_id)" in source, name
+        assert "invalidate_for_write(db, organization_id)" in source, name
