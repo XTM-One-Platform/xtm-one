@@ -81,6 +81,15 @@ def test_a_case_on_a_system_takes_the_rows_of_its_releases() -> None:
     assert not versions.matches_case("macOS", "Apple", "macOS Server")
 
 
+def test_the_older_copy_that_decides_is_named_by_its_product() -> None:
+    copy = {"version": "2.3"}
+    state = {"seen": {"status": "below_fixed", "versions": ["2.3"], "second_copy": copy}, "shown": "D1", "reading": None}
+    merged: dict = {}
+    versions._fold_product_states(merged, {}, "Acme Portal", {"d1": state})
+    assert merged["d1"]["second_copy"] == {"version": "2.3", "product": "Acme Portal"}
+    assert merged["d1"]["versions"] == ["Acme Portal 2.3"]
+
+
 def test_only_what_a_product_is_built_on_leaves_its_name() -> None:
     assert versions.plain_name("Microsoft Edge (Chromium-based)") == "Microsoft Edge"
     assert versions.plain_name("Accessibility (WordPress plugin)") == "Accessibility (WordPress plugin)"

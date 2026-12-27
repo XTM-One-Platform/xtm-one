@@ -154,7 +154,9 @@ def test_the_gate_decides_a_family_only_reach_on_the_os_build() -> None:
         assert decided.record.get("reason_code") != "version_not_verified"
         settled = gate.decide(_profile(), facts, primary_assets=fixed, today=TODAY)
         hops = settled.record["reconcile"]["primary_assets"]
-        assert [(h["asset"], h["version_not_affected"], h["version_verified"]) for h in hops] == [("DC-02", True, False)]
+        assert [(h["asset"], h["version_not_affected"], h["version_verified"]) for h in hops] == [
+            ("DC-02", True, False)
+        ]
         assert (settled.outcome, settled.record["reason_code"]) == ("discarded", gate.VERSION_NOT_AFFECTED_CODE)
     held = gate.decide(_profile(), facts, primary_assets=unknown, today=TODAY)
     assert held.outcome == "to_validate"

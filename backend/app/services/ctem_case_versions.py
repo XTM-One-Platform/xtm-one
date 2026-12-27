@@ -3290,7 +3290,7 @@ def _fold_product_states(
             entry["status"], entry["defers"] = status, defers
             # #6720: the older copy that decides, named by its product.
             copy = seen.get("second_copy")
-            entry["second_copy"] = {**copy, "product": named_as} if copy else None
+            entry["second_copy"] = {**copy, "product": product} if copy else None
         if seen.get("status_reason") and entry.get("status") == status and (not defers or entry["defers"]):
             entry["status_reason"] = seen["status_reason"]
         if seen.get("affected_no_fix"):

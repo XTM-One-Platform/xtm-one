@@ -1223,7 +1223,9 @@ def _validated_by_asset(
             continue
         build = _device_build(read["version"], product)
         # A build a retest names no product for is the one of the system the case is about.
-        about = product or (only.pop() if len(only := {f for p in products if (f := systems.family_of(p))}) == 1 else "")
+        about = product or (
+            only.pop() if len(only := {f for p in products if (f := systems.family_of(p))}) == 1 else ""
+        )
         named = f"{about} {build}" if build and about else product
         own = fix_of_reading(named, fix_keys) if fix_keys and named else None
         status, reason, _line = _status_of(product if own else fix_product, [read["version"]], own or fix, flaw)
@@ -1352,7 +1354,6 @@ def fold(
     """
     from app.services import ctem_case_check_evidence as evidence
     from app.services import ctem_case_versions as case_versions
-    from app.services import ctem_fixed_version as fixed_versions
     from app.services import ctem_version_verdict as verdicts
     from app.services.ctem_case_assets import PROVENANCE_ISSUE
 

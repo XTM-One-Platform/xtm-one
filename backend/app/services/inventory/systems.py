@@ -282,5 +282,9 @@ def every_name(family: str) -> frozenset[str]:
         name
         for system in SYSTEMS
         if system.family == family
-        for name in (*_names(system), *system.platform_words, *(f"{p} {n}" for p in system.publishers for n in system.names))
+        for name in (
+            *_names(system),
+            *system.platform_words,
+            *(f"{p} {n}" for p in system.publishers for n in system.names),
+        )
     )

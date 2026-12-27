@@ -1558,7 +1558,7 @@ def signal_fixes_of(evidence: Any, runs: Iterable[str] = ()) -> list[dict[str, A
         logger.info(
             "CTEM fixes: %d products past the %d kept: %s", len(left), MAX_FIXED_PLATFORMS, ", ".join(left[:20])
         )
-    for product_key, entries in kept_products:
+    for _key, entries in kept_products:
         versions = [e["fixed_version"] for e in entries]
         lines = release_lines(versions)
         if systems.bare(entries[0]["product"]):

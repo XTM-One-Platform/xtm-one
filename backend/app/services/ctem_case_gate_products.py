@@ -184,9 +184,7 @@ def member_states(
 
     matching = [r for r in rows if versions.row_matches(label, r)]
     packaged = {
-        _key(r.get("name"))
-        for r in versions.newest_readings(matching)
-        if is_distribution_build(r.get("version"))
+        _key(r.get("name")) for r in versions.newest_readings(matching) if is_distribution_build(r.get("version"))
     }
     states = versions.patch_product_states(label, fixed, matching, flaw or versions.NO_FLAW)
     for name, state in states.items():
