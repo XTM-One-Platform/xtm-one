@@ -117,6 +117,13 @@ class ExposureFinding(Base):
             postgresql_using="gin",
             postgresql_where=text("other_issues IS NOT NULL"),
         ),
+        # #6858: and by the issues that left it, to find the finding of one that opens again (``reopen_issues``).
+        Index(
+            "ix_exposure_findings_ended_issues",
+            "ended_issues",
+            postgresql_using="gin",
+            postgresql_where=text("ended_issues IS NOT NULL"),
+        ),
         # #6303: the running versions the open endpoint findings recorded, per asset, answered from the index alone
         # (``ctem_primary_assets._endpoint_finding_versions``).
         Index(

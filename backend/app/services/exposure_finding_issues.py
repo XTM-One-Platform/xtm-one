@@ -372,7 +372,8 @@ async def reopen_issues(
     """Put the issue *issue_id*, open again at its source, back on the findings it left; how many (#6858).
 
     A finding that kept another issue takes it back beside it. Its facts are those of the finding until its source
-    reports it again: the flaw and the asset are the same.
+    reports it again: the flaw and the asset are the same. Each side of the lookup has its index:
+    ``ix_exposure_findings_org_external`` and ``ix_exposure_findings_ended_issues``.
     """
     from app.models.exposure_finding import ExposureFinding as F
 

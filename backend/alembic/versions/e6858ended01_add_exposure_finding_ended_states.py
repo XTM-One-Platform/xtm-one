@@ -5,7 +5,8 @@ A finding left the open state as ``fixed`` only, so one its source ignored or de
 behind (id -> state), so one that opens again is found. Nullable, no default, no backfill.
 
 Lock profile: one metadata-only ``ADD COLUMN`` and the check constraint swapped ``NOT VALID`` (no scan) in one short
-transaction, then validated on its own (``SHARE UPDATE EXCLUSIVE``: reads and writes go on).
+transaction, then validated on its own (``SHARE UPDATE EXCLUSIVE``: reads and writes go on). The partial index is built
+in place on a column every row holds null, so it indexes nothing yet.
 
 Revision ID: e6858ended01
 Revises: r6869duesetby1
@@ -17,7 +18,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 
 from alembic import op
-from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
+from app.core.migration_ddl import create_index_in_place, set_lock_timeout, terminate_lock_holders
 
 revision: str = "e6858ended01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
@@ -46,6 +47,12 @@ def upgrade() -> None:
     )
     with op.get_context().autocommit_block():
         op.execute("ALTER TABLE exposure_findings VALIDATE CONSTRAINT ck_exposure_findings_state_valid")
+        create_index_in_place(
+            conn,
+            "ix_exposure_findings_ended_issues",
+            "exposure_findings",
+            "USING gin (ended_issues) WHERE ended_issues IS NOT NULL",
+        )
 
 
 def downgrade() -> None:
