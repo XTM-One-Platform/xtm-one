@@ -308,7 +308,39 @@ VALIDATION_SOURCE = "validation"
 """The source of a running version a conclusive validation read (#2980), as the case page lists it."""
 
 
-def with_validated_versions(running: Mapping[str, Any] | None, validations: Any) -> dict[str, Any] | None:
+def _without_removed(
+    read: list[dict[str, str]], validations: Any, table: Mapping[str, Any] | None
+) -> list[dict[str, str]]:
+    """*read* without the versions of a device a newer check proved clean with no version to give (pure, #6839).
+
+    The rule is the one of the case's asset *table* (``ctem_case_check_evidence.clearing_check``). With no table the
+    size of the case is not known, and only a check that names the device counts. A mitigation removes no version.
+    """
+    from app.services import ctem_case_check_evidence as evidence
+
+    rows = list((table or {}).get("rows") or [])
+    by_name: dict[str, Mapping[str, Any]] = {}
+    for row in rows:
+        for name in (row.get("name"), *(row.get("aliases") or ())):
+            by_name.setdefault(evidence.name_key(name), row)
+    total = evidence.assets_of_table(table) if table else None
+    gone: dict[str, bool] = {"": False}
+    for name in {evidence.name_key(r["asset"]) for r in read} - set(gone):
+        row = by_name.get(name)
+        check = evidence.clearing_check(
+            validations, row or {"name": name}, total=total if row else None, case_names=by_name
+        )
+        gone[name] = check is not None and check["result"] != evidence.MITIGATED
+    return [r for r in read if not gone[evidence.name_key(r["asset"])]]
+
+
+def with_validated_versions(
+    running: Mapping[str, Any] | None,
+    validations: Any,
+    *,
+    remediation_kind: str | None = None,
+    table: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """*running* (``ctem_case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
 
     The inventory's answer is kept as is; the validated rows are served under ``validated``
@@ -317,8 +349,16 @@ def with_validated_versions(running: Mapping[str, Any] | None, validations: Any)
     running side. Those rows and the totals keep the shape ``ctem_case_versions.for_case``
     serves (``sources`` a list, ``version_count``, ``more_versions``): the case page reads
     every row's ``sources`` (#3316). ``None`` stays ``None`` when no validation read a version.
+
+    #6839: on a patch or upgrade case (*remediation_kind*), a version a newer check proved gone from its device is not
+    running any more; *table* is the case's asset table, which says which devices the case holds
+    (:func:`_without_removed`).
     """
+    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
+
     read = validated_versions(validations)
+    if read and str(remediation_kind or "") in VERSION_REMEDIATIONS:
+        read = _without_removed(read, validations, table)
     if not read:
         return dict(running) if running is not None else None
     out: dict[str, Any] = dict(running or {})
@@ -735,7 +775,7 @@ async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     # #3485: a dependency case opened with no product label is named by the package its signals name.
     label = (running or {}).get("product_label") or case.product_label
     # The running versions a conclusive check read on the hosts complete the inventory's (#2980, #3245).
-    running = with_validated_versions(running, validations)
+    running = with_validated_versions(running, validations, remediation_kind=case.remediation_kind)
     # No OpenCTI range here: the gate is written without a viewer's OpenCTI read; the comparison
     # with the fixed version and the exposure validations decide instead (#3245). A package case
     # whose signals name their vulnerable ranges (Dependabot, GitHub advisory, GitLab) states them (#4360).

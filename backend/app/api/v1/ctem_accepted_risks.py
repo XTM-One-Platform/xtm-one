@@ -9,6 +9,7 @@ of a case is changed by whoever may change that case; any other, and one that co
 from __future__ import annotations
 
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -219,9 +220,14 @@ async def _found(db: AsyncSession, risk_id: uuid.UUID, user: User, *, lock: bool
 
 async def _answer(db: AsyncSession, entry: CtemAcceptedRisk, user: User) -> dict[str, Any]:
     view = await cases_api.list_view(db, str(user.id), entry.vertical) if entry.case_id else None
+    facts = view
+    if facts is None:
+        # An entry of no case reads its flaws there too; it answers without them while the view builds.
+        with suppress(view_of.ViewRebuildingError):
+            facts = await view_of.viewer_view(db, str(user.id), entry.vertical, stale_ok=True)
     now, everyone = datetime.now(UTC), lambda _rows: True
     rows, _ = await views.read_rows(
-        db, entry.organization_id, entry.vertical, now=now, sees=everyone, only=entry.id, view=view
+        db, entry.organization_id, entry.vertical, now=now, sees=everyone, only=entry.id, view=facts
     )
     refused = await edits.refusal(db, user, entry)
     detail = views.detail_of(entry, rows[0], await views.names_in(db, entry))
@@ -256,7 +262,7 @@ async def list_accepted_risks(
     accepted: Annotated[list[Literal["7", "30", "90", "older", "unknown"]] | None, Query()] = None,
     product: Annotated[list[str] | None, Query()] = None,
     primary_asset: Annotated[list[Literal["yes", "no", "unknown"]] | None, Query()] = None,
-    known_exploited: Annotated[list[Literal["yes", "no"]] | None, Query()] = None,
+    known_exploited: Annotated[list[Literal["yes", "no", "unknown"]] | None, Query()] = None,
     held: Annotated[list[Literal["yes", "no"]] | None, Query()] = None,
     scope: Literal["active", "ending_soon", "ended", "all"] = "all",
     group: Literal["accepted_by", "origin", "product", "month"] | None = None,
@@ -273,7 +279,8 @@ async def list_accepted_risks(
 ) -> dict[str, Any]:
     """The accepted risks: the page, the counts of each scope, the choices of each filter, and how many are hidden.
 
-    ``known_exploited`` and ``held`` take ``yes`` or ``no``, as every filter takes its values.
+    ``known_exploited`` and ``held`` take ``yes`` or ``no``, as every filter takes its values; ``known_exploited`` is
+    ``unknown`` when the facts of a flaw were not read.
     """
     organization_id, vertical = await _scope(db, user)
     now = datetime.now(UTC)

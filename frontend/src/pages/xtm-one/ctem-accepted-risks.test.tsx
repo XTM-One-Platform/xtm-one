@@ -16,7 +16,7 @@ import CtemAcceptedRiskDetail from "./CtemAcceptedRiskDetail";
 import CtemAcceptedRisks from "./CtemAcceptedRisks";
 import CtemCasesConfiguration, { RetiredRiskRedirect } from "./CtemCasesConfiguration";
 import { remediationCaseId } from "./ctem/case-acceptance";
-import { daysLeft, readRiskGroup, readRiskScope, riskViewParam } from "./ctem/accepted-risks-model";
+import { RISK_VALUE_LABEL, daysLeft, flagValue, readRiskGroup, readRiskScope, riskViewParam } from "./ctem/accepted-risks-model";
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true, isLoading: false }) }));
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -137,6 +137,10 @@ describe("the state of the list", () => {
     );
   });
 
+  it("files a flag nobody read under Not known", () => {
+    expect([true, false, null].map((flag) => RISK_VALUE_LABEL.known_exploited[flagValue(flag)])).toEqual(["Yes", "No", "Not known"]);
+  });
+
   it("counts whole days left, never below zero", () => {
     const now = Date.parse("2026-12-27T00:00:00Z");
     expect([daysLeft("2026-12-29T23:59:59Z", now), daysLeft("2026-12-01T00:00:00Z", now)]).toEqual([2, 0]);
@@ -193,6 +197,13 @@ describe("one accepted risk", () => {
     expect(await screen.findByText(/Accepted by: Ada\. Where: 2 devices\. On .* the case reopens as New/)).toBeTruthy();
     expect(within(screen.getByTestId("ctem-accepted-risk-item")).getByText("Not known")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Patch the library" }).getAttribute("href")).toBe(`/ctem/cases/${CASE}`);
+  });
+
+  it.each([[true, "Yes"], [false, "No"], [null, "Not known"]] as const)("says whether the flaw is known exploited, never no when it was not read: %s", async (known_exploited, said) => {
+    detail = { ...DETAIL, known_exploited };
+    open(`${ACCEPTED_RISKS_PATH}/${ID}`);
+    const label = await within(await screen.findByTestId("ctem-accepted-risk-decision")).findByText("Known exploited");
+    expect(label.closest('[data-slot="settings-read-field"]')?.textContent).toBe(`Known exploited${said}`);
   });
 
   it("shows what ending it does before it is confirmed, and sends the revision that was read", async () => {

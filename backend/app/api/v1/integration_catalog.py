@@ -6929,6 +6929,13 @@ PROVIDER_CATALOG = {
         # OpenCRQ has no outbound webhook.
         "available_events": [
             {
+                "event": "risk_register_changed",
+                "label": "Risk register changed",
+                "description": "Triggers when OpenCRQ re-prices risk scenarios, recomputes finding scores or ingests control validations. The jobs of one update start one run. Uses polling (every minute).",
+                "mechanism": "polling",
+                "filter_keys": _OPENCRQ_FILTER_KEYS,
+            },
+            {
                 "event": "risk_scenario_recomputed",
                 "label": "Risk scenarios recomputed",
                 "description": "Triggers when a CRQ simulation or the re-pricing of risk scenarios finishes in OpenCRQ. Uses polling (every minute).",

@@ -41,7 +41,9 @@ API `/api/v1/ctem-accepted-risks`: list (scopes, filters, groups, search, sort, 
 
 CTEM > Cases > Accepted risks, `/ctem/cases/accepted-risks` and `/{id}`, opened from the header of Cases, from the case, from Governance and from the confirmation of an acceptance. No menu entry of its own.
 
-- **Still reported** is read item by item: `2 of 5 open` from the reader's own read of the sources, with its time, else from what the case last recorded. "Not known" when no source issue names the item, never "no".
+- **Known exploited** (#6840) is read when the page, the list, the filter, the export or an agent asks, from the CVE facts the case page counts (`exploited_flags`). A flag nobody read is "Not known" (`unknown` in the filter), never "no". `facts.kev` is not that answer: it keeps what was known at the acceptance, and its `False` also means "not read". No pass raises it, so a signal that announces the flag is still a new fact, also when the flaw was already flagged at an old acceptance: one question too many, never a hidden exploitation.
+- **What it covers** is shown by line (`lines_of`): a row whose flaws and devices are all in another row is not shown apart. `covers` keeps both, and a change acts on both.
+- **Still reported** is read line by line, with the rule of the entry (`source_issues`): `2 of 5 open` from the reader's own read of the sources, with its time, else from what the case last recorded. On a case that has no source issue, a line reads the signals about it. "Not known" when nothing names the line, never "no".
 - Every dialog shows the figures `impact` read for that change before it is confirmed. The signals of the entries changed are read whole, whatever the rest of the organization holds; 500 at most are compared with what other entries cover (`COMPARED_MAX`), and past that the figure is a minimum (`more`, `reaches_more`), written "At least N".
 - **Signals held now** pages, searches and sorts on the server (`GET /{id}/signals`), and counts as `signals_held` does: a signal several entries hold is listed on the first to end.
 - The whole state is in the URL (`ar_`): saved views, links and the notice open the same list.
@@ -66,8 +68,9 @@ CTEM > Cases > Accepted risks, `/ctem/cases/accepted-risks` and `/{id}`, opened 
 
 ## Background work
 
-In the case expiry pass (`ctem_background_passes`): `settle` closes the entries past their date, `complete_facts` records the scores an entry moved from the policy never had, and two fills run.
+In the case expiry pass (`ctem_background_passes`): `settle` closes the entries past their date, `complete_facts` records the scores an entry moved from the policy never had, two fills run, and `correct_reason_sources` corrects whose words a reason is (#6840).
 
 - `fill_cases` writes one entry per accepted case that has none, from the case history: only what the case held at the decision. It is the only reader of an acceptance from the history. A signal waits, undecided, while an acceptance of its organization has no entry yet (`fill_owed`). It opens, reopens and asks nothing.
 - Its doubts: `merged_later` (came with a case merged after the acceptance), `device_count` (the title says another number), `not_accepted` (the option the person chose was no accept, #6752: nobody is named as its acceptor), `unread`.
+- `correct_reason_sources` says `card` on the entry of a case whose reason the platform put back from the card (`REASON_CORRECTED_NOTE`) when no person edited it since. It changes that field alone, never `recheck_at`, and a second pass changes nothing. A correction made after the entry was written updates the entry with the case (`_correct_accepted_reason`).
 - `fill_policy` moves a list an instance not yet updated saved in the exposure policy. The migration `a6744ledger01` moved the others. A save that still sends the list answers 409.

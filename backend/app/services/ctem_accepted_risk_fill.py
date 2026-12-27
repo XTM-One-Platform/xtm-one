@@ -7,6 +7,7 @@
   was not accepted, and a signal that left the case, or whose devices a sighting changed, is read as recorded then
   (``covered_devices``, #6703). A case that has an entry is never read again, so a second run changes nothing.
 - :func:`fill_policy`: the list an instance not yet updated saved in the exposure policy after the migration moved it.
+- :func:`correct_reason_sources`: whose words the reason is, on the entries written before #6840.
 
 What the history does not say (who accepted, whose words the reason is) stays unknown and is counted. What it cannot
 establish (:data:`MERGED_LATER`, :data:`DEVICE_COUNT`) is not covered and is listed on the entry for a person. Nothing
@@ -21,7 +22,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import (
@@ -70,6 +71,8 @@ async def _acceptance(
     from app.services.ctem_cases_store import ACCEPTED_REASON_KIND
     from app.services.ctem_gate_answer import accepted_evidence, says_no_reason
 
+    corrected = _card_reason(case, events)
+
     moves = [e for e in events if e.kind == "state" and e.to_value == "accepted_risk"]
     if not moves:
         return ledger.Acceptance(), None
@@ -94,11 +97,74 @@ async def _acceptance(
             source = REASON_PERSON if str(answer.get("text") or "").strip() else REASON_CARD
     elif by is not None:
         source = REASON_PERSON  # The case page asks for the person's words.
-    if edited:
+    if corrected:
+        source = REASON_CARD
+    elif edited:
         source = REASON_PERSON
     elif says_no_reason(case.accepted_reason):
         source = REASON_NONE
     return ledger.Acceptance(by=by, at=move.at, via=via, item=item, reason_source=source), None
+
+
+def _card_reason(case: Any, events: Sequence[Any]) -> bool:
+    """Whether the reason of *case* is the text its card proposed, put back by the platform after the acceptance (pure).
+
+    The platform's note says so (``ctem_gate_answer.REASON_CORRECTED_NOTE``), and no person edited the reason since.
+    """
+    from app.services.ctem_cases_store import ACCEPTED_REASON_KIND
+    from app.services.ctem_gate_answer import corrected_reason
+
+    moves = [e.at for e in events if e.kind == "state" and e.to_value == "accepted_risk"]
+    notes = [e for e in events if e.kind == "note" and corrected_reason(e.reason) and moves and e.at >= max(moves)]
+    if not notes:
+        return False
+    note = max(notes, key=lambda e: e.at)
+    if any(e.kind == ACCEPTED_REASON_KIND and e.at >= note.at for e in events):
+        return False
+    return str(case.accepted_reason or "").startswith(corrected_reason(note.reason))
+
+
+async def correct_reason_sources(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Say on the entries written before #6840 that their reason is the card's; how many changed.
+
+    Only whose words the reason is changes: nothing the entry holds is read again. An entry whose reason was edited
+    since, or is not the text of its case, is left as it is. The entries read are those of a corrected case alone.
+    """
+    from app.models.ctem_case import CtemCase, CtemCaseEvent
+    from app.services import ctem_cases as rules
+    from app.services.ctem_cases_store import ACCEPTED_REASON_KIND
+    from app.services.ctem_gate_answer import CORRECTED_HEAD
+
+    risk, event = CtemAcceptedRisk, CtemCaseEvent
+    noted = select(event.id).where(
+        event.case_id == risk.case_id, event.kind == "note", event.reason.startswith(CORRECTED_HEAD, autoescape=True)
+    )
+    query = (
+        select(risk, CtemCase)
+        .join(CtemCase, CtemCase.id == risk.case_id)
+        .where(
+            risk.ended_at.is_(None),
+            CtemCase.state == "accepted_risk",
+            or_(risk.reason_source.is_(None), risk.reason_source == REASON_PERSON),
+            noted.exists(),
+        )
+        .with_for_update(of=risk, skip_locked=True)
+    )
+    changed = 0
+    for entry, case in (await db.execute(query)).tuples().all():
+        edited = any(
+            line.get("change") == "edited" and {"reason", "reason_source"} & set(line.get("after") or {})
+            for line in entry.history or []
+        )
+        if edited or entry.reason != str(case.accepted_reason or "")[:2000]:
+            continue
+        said = event.kind.in_(("state", "note", ACCEPTED_REASON_KIND))
+        events = list((await db.execute(select(event).where(event.case_id == case.id, said))).scalars())
+        if _card_reason(case, events):
+            changed += ledger.amend(
+                db, entry, actor=rules.SYSTEM_ACTOR, at=now or datetime.now(UTC), reason_source=REASON_CARD
+            )
+    return changed
 
 
 def _chosen(answer: Any, events: Sequence[Any], at: datetime) -> tuple[str, str]:

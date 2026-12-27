@@ -2175,6 +2175,21 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   only by a dated reading, a higher Windows build or a source's later fixed
   finding. `ctem_case_consistency.rests_on_old_check` flags a row whose state
   rests on a check that a newer reading of the same product contradicts.
+- A check with no version to give (#6839, `ctem_case_check_evidence.clearing_check`):
+  on a patch or upgrade case, a conclusive pass that proves the software was removed
+  reads no version. It counts as a retest at the fix on the devices it proves: the
+  ones it names, or every device of the case when it ran on the whole case and its
+  `asset_count` covers it (on a case of one device, a check of `case_assets` that
+  names nothing needs no count). `conclusive` must be true, so a source that closed
+  its finding changes no row, and a detection or behaviour test never counts, passed
+  or failed. The observation date (`observed_at`, else `at`) orders it against the
+  versions the checks read; a later failed check, a later inventory reading below the
+  fix or a finding still open at a source wins, and an undated inventory reading
+  below the fix gives `not_proven`. The row then carries `check` and `by_check`, as
+  below; a pass on a mitigation reads `mitigated` and `closing.checks` counts it. A
+  row already settled is never changed by it. `running_versions` no longer lists the
+  versions such a pass proved gone. `validated_versions` itself is unchanged: the
+  "To validate" marks and the close hold still read every version a check read.
 - One program, several spellings (#6720): an installed program's name is compared
   without its separators (`services/ctem_program_names.py`: a space, `_`, `-`,
   `.`), so `nodejs` is Node.js and `visual_studio_code` Visual Studio Code. A dot
@@ -2239,9 +2254,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   table says so in `led_by_checks`. `patch`, `upgrade` and a case of unknown
   kind keep the rules above. The row carries `check` (`result`, `provider`,
   `ref`, `at`, `recorded_at`, `source_mode`, `test`) and `by_check` (its state
-  rests on it), and three states exist only there: `to_check` (no check
-  settles the asset), `mitigated` (a pass with `mitigation_only`) and
-  `not_exposed`. What counts is what moved the case: a pass counts unless
+  rests on it), and `to_check` (no check settles the asset) exists only there;
+  `mitigated` (a pass with `mitigation_only`) and `not_exposed` come from a check
+  alone. What counts is what moved the case: a pass counts unless
   `conclusive` is false, a missing value included; pending and inconclusive
   entries never do; a failed detection or behaviour test proves the exposure
   only on `restore_control` and `restore_coverage`, elsewhere the row is
@@ -2290,11 +2305,13 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (#6581: a row that contradicts the newest check of the case, read again from
   its `validations`); per case
   `open_count_mismatch`, `state_counts_mismatch`,
-  `closing_says_fixed_over_open` and `resolved_over_open` (a resolved case a
-  source still reports open). `GET /ctem/cases/consistency` (administrators,
+  `closing_says_fixed_over_open`, `resolved_over_open` (a resolved case a
+  source still reports open) and `fixed_over_exposed` (#6839: a patch or upgrade
+  case resolved as fixed whose own device reads exposed on evidence no newer than
+  its last pass). `GET /ctem/cases/consistency` (administrators,
   read only, `limit` up to 2000 newest cases, of every remediation kind since
-  #6581; a case that is not `patch` or `upgrade` is read with the assets its
-  signals name) answers the counts
+  #6581; a case that is not `patch` or `upgrade`, or one resolved as fixed
+  (#6839), is read with the assets its signals name) answers the counts
   per contradiction, the resolved-over-open breakdown by `resolution_kind` and
   up to 5 case ids each; a case whose read fails is counted `cases_unread`.
   Run it before and after a deploy. The end-to-end scenarios of

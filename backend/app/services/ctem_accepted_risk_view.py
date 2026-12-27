@@ -12,7 +12,7 @@ import uuid
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.services import ctem_accepted_risks as ledger
 from app.services.ctem_case_devices import SIGNAL_SOURCE
+
+if TYPE_CHECKING:
+    from app.services.ctem_decision_devices import Member
 
 #: An entry that ends within this many days is ending soon.
 SOON_DAYS = 14
@@ -44,7 +47,7 @@ LISTED: Mapping[str, str] = {
     "subject": "subject_kinds",
     "product": "products",
 }
-#: The yes or no filters: the field each reads.
+#: The yes or no filters: the field each reads; ``None`` is ``unknown``, never ``no``.
 FLAGS: Mapping[str, str] = {"known_exploited": "known_exploited", "soon": "ending_soon", "held": "signals_held"}
 #: The filters on a date, each with its choices in order: within so many days.
 ENDS: tuple[str, ...] = ("14", "30", "90", "later", "none")
@@ -82,6 +85,42 @@ def products_of(items: Sequence[ledger.Item], case: Any) -> list[str]:
     if label := getattr(case, "product_label", None):
         return [str(label)]
     return sorted({ref for item in items for kind, ref in item.subjects if kind == ledger.NAMED})
+
+
+def exploited_flags(issues: Iterable[Any], cves: Collection[str]) -> dict[str, bool]:
+    """Which of *cves* are known exploited, from the facts the case page counts; one not read is left out (#6840, pure).
+
+    *issues* are those the reader's view holds (``ctem_cases_view.kev_count``, ``facts_unread``). A source issue that
+    carries no score of its flaw did not read its facts: its flag is not a "no".
+    """
+    read: dict[str, bool] = {}
+    for issue in issues:
+        if issue.source == SIGNAL_SOURCE:
+            named = {cve.upper() for cve in issue.cves} - {cve.upper() for cve in issue.unknown_cves}
+            flagged = {cve.upper() for cve in issue.kev_cves}
+        else:
+            named = {issue.cve.upper()} if issue.cve else set()
+            flagged = named if issue.kev else set()
+            if issue.cvss is None and issue.epss is None:
+                named = flagged
+        for cve in (named | flagged) & set(cves):
+            read[cve] = read.get(cve, False) or cve in flagged
+    return read
+
+
+def known_exploited(row: CtemAcceptedRisk, items: Sequence[ledger.Item], flags: Mapping[str, bool]) -> bool | None:
+    """Whether a flaw *row* covers is known exploited now, ``None`` when it was not read (#6840, pure).
+
+    For the page alone. What the entry holds follows ``facts``, what was known when it was accepted, whose ``kev`` is
+    ``False`` also when nobody read it: only its ``True`` is shown.
+    """
+    cves = {cve for item in items for cve in item.cves}
+    if (row.facts or {}).get("kev") or any(flags.get(cve) for cve in cves):
+        return True
+    # A product or a finding covers flaws nobody listed.
+    if any(kind == ledger.NAMED for item in items for kind, _ in item.subjects):
+        return None
+    return False if cves and cves <= flags.keys() else None
 
 
 def _changed_by(line: Mapping[str, Any], agents: Collection[uuid.UUID]) -> str:
@@ -190,10 +229,12 @@ def row_of(
     now: datetime,
     agents: Collection[uuid.UUID] = (),
     primary_asset: str = "unknown",
+    flags: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
     """One entry, with every name it covers; *case* is the row of its case and *open_items* its open and total items.
 
-    *primary_asset*: whether an item of its case reaches a primary asset, ``yes``, ``no`` or ``unknown``.
+    *primary_asset*: whether an item of its case reaches a primary asset, ``yes``, ``no`` or ``unknown``. *flags*: what
+    :func:`exploited_flags` read.
     """
     items = [ledger.item_of(raw) for raw in row.covers or []]
     facts = row.facts or {}
@@ -216,7 +257,7 @@ def row_of(
         "covers": covers,
         "covers_kind": covers["kind"],
         "priority": getattr(case, "severity", None),
-        "known_exploited": facts.get("kev"),
+        "known_exploited": known_exploited(row, items, flags or {}),
         "cvss": facts.get("cvss"),
         "epss": facts.get("epss"),
         "accepted_by": _party(row.accepted_by_user_id, names),
@@ -260,7 +301,8 @@ async def read_rows(
 ) -> tuple[list[dict[str, Any]], int]:
     """The entries as rows, and how many are of a case the reader does not see (*sees* takes its member rows).
 
-    *view*, the reader's own read of the sources, says what is still open there and what reaches a primary asset.
+    *view*, the reader's own read of the sources, says what is still open there, what reaches a primary asset and which
+    flaws are known exploited.
     """
     from app.models.ctem_case import CtemCase, CtemCaseIssue
 
@@ -273,6 +315,8 @@ async def read_rows(
             members.setdefault(member.case_id, []).append(member)
     shown = [e for e in entries if e.case_id is None or sees(members.get(e.case_id, []))]
     (names, agents), counts = await _names(db, shown), await signals_held(db, organization_id)
+    cves = {cve for entry in shown for raw in entry.covers or [] for cve in ledger.item_of(raw).cves}
+    flags = exploited_flags(view.issues.values(), cves) if view is not None else {}
     out = []
     for entry in shown:
         case = cases.get(entry.case_id) if entry.case_id else None
@@ -290,6 +334,7 @@ async def read_rows(
                 now=now,
                 agents=agents,
                 primary_asset=_primary_asset(rows, view),
+                flags=flags,
             )
         )
     return out, len(entries) - len(shown)
@@ -314,24 +359,88 @@ def _primary_asset(members: Sequence[Any], view: Any) -> str:
 
 
 async def reported_items(db: AsyncSession, entry: CtemAcceptedRisk, view: Any) -> list[tuple[int, int] | None]:
-    """For each row of ``covers``, how many of its source issues are still open and how many there are.
+    """For each line of :func:`lines_of`, how many of its source issues are still open and how many there are.
 
-    ``None`` for a row no source issue names: whether it is still reported is not known.
+    The rule of the entry (:func:`source_issues`): on a case that has no source issue, a line reads the signals that
+    name its flaw there. ``None`` for a line nothing names: whether it is still reported is not known.
     """
     from app.models.ctem_case import CtemCaseIssue
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_decision_devices import member_of
 
     query = select(CtemCaseIssue).where(CtemCaseIssue.case_id == entry.case_id)
     members = list((await db.execute(query)).scalars()) if entry.case_id else []
-    states = {f"{m.source}:{m.external_id}": is_open(m, view) for m in members}
+    issues = source_issues(members)
+    states = {f"{m.source}:{m.external_id}": is_open(m, view) for m in issues}
+    alone = [key for m in issues if m.source == SIGNAL_SOURCE and (key := ledger.person_id(m.external_id))]
+    found = (await db.execute(select(CtemSignal).where(CtemSignal.id.in_(alone)))).scalars() if alone else ()
+    signals = [(f"{SIGNAL_SOURCE}:{signal.id}", member_of(signal)) for signal in found]
+    covers = entry.covers or []
     out: list[tuple[int, int] | None] = []
-    for raw in entry.covers or []:
-        known = [states[issue] for issue in raw.get("issues") or [] if issue in states]
+    for line in lines_of(covers):
+        named = {issue for index in line for issue in covers[index].get("issues") or []}
+        items = [ledger.item_of(covers[index]) for index in line]
+        named |= {key for key, member in signals if any(_is_about(member, item) for item in items)}
+        known = [states[issue] for issue in named if issue in states]
         out.append((sum(known), len(known)) if known else None)
     return out
 
 
+def _is_about(member: Member, item: ledger.Item) -> bool:
+    """Whether the signal *member* is about something *item* covers, on one of its devices (pure)."""
+    if not (member.cves & item.cves if member.cves else member.about in item.subjects):
+        return False
+    here, there = ({ledger.fold(name) for name in devices.names} for devices in (item.devices, member.devices))
+    return item.where == ledger.EVERYWHERE or bool(here & there) or not (here or there)
+
+
+def _within_line(item: ledger.Item, other: ledger.Item) -> bool:
+    """Whether the line of *other* already says all of *item*: its flaws, its subjects and its devices (pure)."""
+    names = {ledger.fold(name) for name in other.devices.names}
+    if item.where != other.where or not {ledger.fold(name) for name in item.devices.names} <= names:
+        return False
+    if not (set(item.devices.ids) <= set(other.devices.ids) and item.cves <= other.cves):
+        return False
+    if not set(item.devices.addresses) <= set(other.devices.addresses) or bool(item.cves) != bool(other.cves):
+        return False
+    left = item.subjects - other.subjects
+    if not item.cves:
+        # A subject with no flaw is an acceptance of its own.
+        return bool(item.subjects) and not left
+    return all(ref.upper() in other.cves or (kind == "asset" and ledger.fold(ref) in names) for kind, ref in left)
+
+
+def lines_of(covers: Sequence[Mapping[str, Any]]) -> list[list[int]]:
+    """The lines *covers* is shown as, each the indexes of its rows, the one that says all first (#6840, pure).
+
+    A row whose flaws and devices are all in another row is not shown apart. It stays stored: what is accepted, and
+    what a change removes (``ctem_accepted_risk_edit.without``), are read on every row.
+    """
+    items = [ledger.item_of(raw) for raw in covers]
+    named = [{ledger.fold(name) for name in item.devices.names} or {""} for item in items]
+    by_name: dict[str, list[int]] = {}
+    for index, names in enumerate(named):
+        for name in names:
+            by_name.setdefault(name, []).append(index)
+    # Another row that says all of this one names each of its devices: the rarest one finds it.
+    holders = [
+        [
+            other
+            for other in min((by_name[name] for name in names), key=len)
+            if other != index and _within_line(items[index], items[other])
+        ]
+        for index, names in enumerate(named)
+    ]
+    kept = [i for i, others in enumerate(holders) if all(i in holders[o] and i < o for o in others)]
+    lines = {index: [index] for index in kept}
+    for index, others in enumerate(holders):
+        if index not in lines:
+            lines[next(other for other in others if other in lines)].append(index)
+    return list(lines.values())
+
+
 def detail_of(entry: CtemAcceptedRisk, row: Mapping[str, Any], names: Mapping[uuid.UUID, str]) -> dict[str, Any]:
-    """*row* with everything the entry covers, item by item, and its history with the names of who changed it."""
+    """*row* with what the entry covers, by line (:func:`lines_of`), and its history with the names of who changed it."""
 
     def named(value: Any) -> str:
         return names.get(who, "") if (who := ledger.person_id(value)) else ""
@@ -344,7 +453,12 @@ def detail_of(entry: CtemAcceptedRisk, row: Mapping[str, Any], names: Mapping[uu
         }
         for line in entry.history or []
     ]
-    return {**row, "items": entry.covers or [], "history": history, "revision": entry.updated_at.isoformat()}
+    covers = entry.covers or []
+    items = []
+    for line in lines_of(covers):
+        issues = sorted({issue for index in line for issue in covers[index].get("issues") or []})
+        items.append({**covers[line[0]], **({"issues": issues} if issues else {})})
+    return {**row, "items": items, "history": history, "revision": entry.updated_at.isoformat()}
 
 
 async def names_in(db: AsyncSession, entry: CtemAcceptedRisk) -> dict[uuid.UUID, str]:
@@ -359,7 +473,8 @@ def _keys_of(row: Mapping[str, Any], name: str) -> set[str]:
     if name in CHOICES:
         return {str(row[CHOICES[name]] or "unknown")}
     if name in FLAGS:
-        return {"yes" if row[FLAGS[name]] else "no"}
+        said = row[FLAGS[name]]
+        return {"unknown" if said is None else "yes" if said else "no"}
     value = row[LISTED[name]]
     if isinstance(value, list):
         return {str(v) for v in value} or {"unknown"}

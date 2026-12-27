@@ -51,6 +51,7 @@ from app.agents.builtin_agents import (
 from app.agents.builtin_roi_units import with_builtin_roi_unit
 from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
+from app.agents.seed_renames import RENAMED_FROM_KEY, carry_over_renamed
 from app.agents.templates import BUILTIN_TEMPLATES
 from app.core.config import settings
 from app.core.feature_flags import is_feature_enabled
@@ -757,7 +758,16 @@ async def seed_builtin_assignments(db: AsyncSession, *, platform_mode: str = "co
     for data in assignments:
         desired_by_slug.setdefault(data["agent_slug"], set()).add(data["name"])
 
-    # Phase 1: remove stale seeded assignments (e.g. renamed ones) on these
+    # A renamed entry keeps its row, and the runs of the rows it replaces (#6825):
+    # before the stale pass, which would delete them with their runs.
+    for data in assignments:
+        if data.get(RENAMED_FROM_KEY):
+            res = await db.execute(select(Agent).where(Agent.slug == data["agent_slug"]))
+            renamed_agent = res.scalar_one_or_none()
+            if renamed_agent:
+                desired_by_slug[data["agent_slug"]] |= await carry_over_renamed(db, renamed_agent, data)
+
+    # Phase 1: remove stale seeded assignments (dropped ones) on these
     # built-in agents so we don't accumulate orphans across releases. Scoped to
     # agents we seed assignments for; built-in agents are read-only for
     # non-admins, so this won't touch user-authored automations elsewhere.

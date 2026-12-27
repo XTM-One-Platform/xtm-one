@@ -18,7 +18,7 @@ UI rows and its ``data_changed`` channel is an internal Postgres LISTEN. What
 it does expose is the run of every background job, through the tRPC procedure
 ``jobs.listAllRuns`` (filtered by kind, status and ``finishedFrom``, sorted by
 ``finishedAt``), the read the ``list_opencrq_jobs`` tool already makes. The
-three CTEM events are the successful end of the jobs that produce them, so
+CTEM events are the successful end of the jobs that produce them, so
 OpenCRQ needs no change and XTM One polls (``event_poller``, every 60 s):
 
 * ``risk_scenario_recomputed``: ``crq-simulation`` or ``crq-price-recompute``
@@ -26,7 +26,10 @@ OpenCRQ needs no change and XTM One polls (``event_poller``, every 60 s):
 * ``finding_score_changed``: ``finding-score-recompute`` succeeded;
 * ``control_validation_ingested``: ``openaev-findings-sync`` or
   ``proven-posture-record`` succeeded (OpenAEV results ingested, proven
-  posture recorded).
+  posture recorded);
+* ``risk_register_changed``: any of them succeeded. One OpenCRQ update usually
+  ends several kinds of job; an assignment that re-reads the whole register
+  listens to this one, so the update is one run instead of one per kind (#6825).
 
 Each run becomes one event payload whose ``message_id`` is the run id, so the
 assignment's seen set runs it once, and whose ``entity`` describes the run
@@ -70,12 +73,16 @@ from app.services import event_coalescing
 
 PROVIDER = "opencrq"
 
+#: Any change of the risk register, whichever job kind made it (#6825).
+RISK_REGISTER_CHANGED = "risk_register_changed"
+
 #: Event -> the job kinds whose successful run is that event.
 EVENT_KINDS: dict[str, tuple[str, ...]] = {
     "risk_scenario_recomputed": ("crq-simulation", "crq-price-recompute"),
     "finding_score_changed": ("finding-score-recompute",),
     "control_validation_ingested": ("openaev-findings-sync", "proven-posture-record"),
 }
+EVENT_KINDS[RISK_REGISTER_CHANGED] = tuple(kind for kinds in EVENT_KINDS.values() for kind in kinds)
 EVENTS = frozenset(EVENT_KINDS)
 
 #: The poll interval of these events: a recompute is minutes apart at most.
