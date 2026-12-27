@@ -22,7 +22,6 @@ from app.integrations.connection_adapter import connection_adapter, connection_a
 from app.integrations.directory import directory_providers
 from app.integrations.granted_scopes import requested_scopes
 from app.integrations.tool_build_adapter import ToolBuild, tool_build_adapter, tool_build_log_fields
-from app.integrations.webhook_adapter import webhook_adapters
 from app.services.element_scope import enforceable_scope_labels
 
 
@@ -46,17 +45,13 @@ def _declaring(fact: str) -> set[str]:
         ("issue_credential", {"oauth_a2a"}),
         ("directory_lookup", {"hibob"}),
         ("element_token", {"jira"}),
+        ("signs_with_client_secret", {"linkedin"}),
+        ("webhook_secret", {"hubspot"}),
         ("register", {"entra_a2a", "google_a2a", "lmstudio", "nova", "oauth_a2a", "openapi"}),
     ],
 )
 def test_each_connection_fact_belongs_to_the_providers_it_was_written_for(fact, providers):
     assert _declaring(fact) == providers
-
-
-def test_who_signs_a_delivery_with_a_secret_of_its_own() -> None:
-    # The security audit reads the declaration the signature check uses.
-    assert [p for p, adapter in webhook_adapters() if adapter.client_secret_signature is not None] == ["linkedin"]
-    assert [p for p, adapter in webhook_adapters() if adapter.webhook_secret is not None] == ["hubspot"]
 
 
 def test_a_provider_without_a_module_connects_the_standard_way():
@@ -250,3 +245,28 @@ async def test_live_writes_follow_the_setting_and_never_a_read_only_binding(read
 
     options = await tool_build_adapter("opencti").builder_options(_build(read_only=read_only, extra_value=_on))
     assert options.get("live_writes", False) is live
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "option", "key"),
+    [
+        ("github", "repo_scope", "github:repository"),
+        ("slack", "channel_scope", "slack:slack_channel"),
+        ("microsoft", "teams_channel_scope", "microsoft:teams_channel"),
+        ("hubspot", "object_type_scope", "hubspot:crm_object_type"),
+    ],
+)
+async def test_every_run_builds_the_tools_under_its_scope(provider, option, key):
+    builder_options = tool_build_adapter(provider).builder_options
+    assert option not in await builder_options(_build())
+    # A selection narrowed to nothing is a boundary that allows nothing, never no boundary.
+    narrowed = await builder_options(_build(element_scope={key: []}))
+    assert option in narrowed
+    assert narrowed[option] is not None
+
+
+@pytest.mark.asyncio
+async def test_the_mail_send_guard_is_given_the_agent_of_the_run():
+    options = await tool_build_adapter("microsoft").builder_options(_build(context={"agent_id": "agent-1"}))
+    assert options["agent_id"] == "agent-1"
