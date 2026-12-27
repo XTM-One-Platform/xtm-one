@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services import ctem_signals
 from tests.test_ctem_signal_resync_credentials_3157 import GH, NOW, _github, _Session
 
@@ -39,7 +39,7 @@ async def _resync(note: Any = None) -> dict[str, Any]:
     async def _ok(*_a: Any, **_k: Any) -> bool:
         return True
 
-    return await resync.resync_github(
+    return await github_resync.resync_signals(
         lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW, note=note or _ok
     )
 
@@ -50,7 +50,7 @@ async def test_an_organization_webhook_reads_that_organization_only(monkeypatch:
     out = await _resync()
     assert out["errors"] == [] and out["read"] == 1
     assert asked == ["/orgs/org-a/dependabot/alerts"]
-    assert out["scope"] == resync.SCOPE_WEBHOOKS and out["targets"] == ["org-a"]
+    assert out["scope"] == github_resync.SCOPE_WEBHOOKS and out["targets"] == ["org-a"]
 
 
 async def test_a_repository_webhook_reads_that_repository_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,7 +69,7 @@ async def test_webhooks_win_over_recorded_installations(monkeypatch: pytest.Monk
     async def _recorded(_holder: Any) -> list[str]:
         return ["org-b"]
 
-    monkeypatch.setattr(resync, "github_organizations", _recorded)
+    monkeypatch.setattr(github_resync, "organizations", _recorded)
     out = await _resync()
     assert asked == ["/orgs/org-a/dependabot/alerts"] and out["targets"] == ["org-a"]
 
@@ -80,10 +80,10 @@ async def test_recorded_installations_come_before_the_token(monkeypatch: pytest.
     async def _recorded(_holder: Any) -> list[str]:
         return ["zeta"]
 
-    monkeypatch.setattr(resync, "github_organizations", _recorded)
+    monkeypatch.setattr(github_resync, "organizations", _recorded)
     out = await _resync()
     assert asked == ["/orgs/zeta/dependabot/alerts"]
-    assert out["scope"] == resync.SCOPE_INSTALLATIONS and out["targets"] == ["zeta"]
+    assert out["scope"] == github_resync.SCOPE_INSTALLATIONS and out["targets"] == ["zeta"]
 
 
 async def test_no_webhook_and_no_installation_falls_back_to_the_token(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,7 +94,7 @@ async def test_no_webhook_and_no_installation_falls_back_to_the_token(monkeypatc
     out = await _resync()
     assert out["errors"] == []
     assert "/orgs/org-a/dependabot/alerts" in asked and "/orgs/org-b/dependabot/alerts" in asked
-    assert out["scope"] == resync.SCOPE_TOKEN and out["targets"] == ["org-a", "org-b"]
+    assert out["scope"] == github_resync.SCOPE_TOKEN and out["targets"] == ["org-a", "org-b"]
 
 
 async def test_an_unreadable_webhook_list_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -104,8 +104,8 @@ async def test_an_unreadable_webhook_list_falls_back(monkeypatch: pytest.MonkeyP
         raise ValueError("vault down")
 
     monkeypatch.setattr("app.services.vault.reveal_json_field", _broken)
-    assert await resync.github_webhook_targets(integration) == []
-    assert await resync.github_webhook_targets(SimpleNamespace(extra_config_enc=None)) == []
+    assert await github_resync.webhook_targets(integration) == []
+    assert await github_resync.webhook_targets(SimpleNamespace(extra_config_enc=None)) == []
 
 
 async def test_a_replayed_delivery_is_marked_a_replay(monkeypatch: pytest.MonkeyPatch) -> None:

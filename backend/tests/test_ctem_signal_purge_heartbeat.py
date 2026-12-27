@@ -366,6 +366,6 @@ async def test_clearing_is_refused_while_a_live_job_holds_its_liveness_key(
 def test_the_route_count_matches_the_progress_reports_of_one_resync() -> None:
     from app.services import ctem_signal_resync as resync
 
-    world = sum(1 for w in resync.WINDOWS if w.entity_type)
+    world = sum(1 for w in resync.ENTITY_WINDOWS)
     # world routes, then pir, third_party, aikido, github, openaev_findings, then the three passes.
-    assert world + 5 + 3 == resync.ROUTE_COUNT
+    assert world + 5 + 3 == len(resync.route_keys())

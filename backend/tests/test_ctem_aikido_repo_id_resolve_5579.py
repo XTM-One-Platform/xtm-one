@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.services import ctem_aikido_repo_names as names
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
@@ -152,7 +153,7 @@ def test_the_repository_name_is_the_code_inventory_s_owner_name(detail: dict[str
 
 
 async def test_the_resync_replay_resolves_the_same_assets_as_a_live_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``resync_aikido`` delivers each exported issue through ``note_event`` with its integration."""
+    """``providers/aikido/signal_resync.py`` delivers each exported issue through ``note_event`` with its integration."""
     from app.services import ctem_signal_resync as resync
 
     issue = {"id": 99, "type": "open_source", "affected_package": "lodash", "code_repo_id": 4242}
@@ -184,10 +185,10 @@ async def test_the_resync_replay_resolves_the_same_assets_as_a_live_delivery(mon
 
     import app.integrations.providers.aikido._client as client_module
 
-    monkeypatch.setattr(resync, "_integrations", integrations)
-    monkeypatch.setattr(resync, "_token", token)
+    monkeypatch.setattr(resync, "visible_integrations", integrations)
+    monkeypatch.setattr(resync, "starter_token", token)
     monkeypatch.setattr(client_module, "AikidoClient", _Client)
-    await resync.resync_aikido(None, actor_id="admin", windows={"aikido": None}, now=NOW, note=note)
+    await aikido_resync.resync_signals(None, actor_id="admin", windows={"aikido": None}, now=NOW, note=note)
     [(event_key, payload, integration_id)] = seen
     assert event_key == "issue_open_created" and integration_id == "int-1"
     reader = _Reader({"/repositories/code/4242": {"url": "https://github.com/Org/repo"}})

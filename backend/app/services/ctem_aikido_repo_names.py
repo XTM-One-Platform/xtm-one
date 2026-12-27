@@ -15,7 +15,7 @@ lookup that fails keeps the signal: the id stays the only asset and the evidence
 :data:`UNRESOLVED_IDS_EVIDENCE`, which the scope gate cites in its ``subject_unresolved`` reason.
 Never raises.
 
-The purge resync (``ctem_signal_resync.resync_aikido``) delivers each exported issue through
+The purge resync (``providers/aikido/signal_resync.py``) delivers each exported issue through
 ``note_event`` with its integration, so a replay is resolved the same way as a live delivery.
 """
 

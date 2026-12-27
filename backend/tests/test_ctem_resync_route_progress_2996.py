@@ -10,12 +10,14 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
 from tests.test_ctem_signal_resync import NOW, _one_source, _Session
 
-WORLD = [w.key for w in resync.WINDOWS if w.entity_type]
+WORLD = [w.key for w in resync.ENTITY_WINDOWS]
 
 
 async def test_the_world_step_reports_each_route_before_it_returns(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -49,7 +51,7 @@ async def test_three_world_routes_move_the_progress_one_by_one(
     async def _world(sessions: Any, *, windows: Any, on_route: Any = None, **_kw: Any) -> dict[str, Any]:
         routes: dict[str, Any] = {}
         for n, key in enumerate(keys, start=1):
-            routes[key] = {**resync._route(key, windows), "read": n, "recorded": n}
+            routes[key] = {**resync.route_counts(key, windows), "read": n, "recorded": n}
             await on_route(key, routes[key])
             progress = status["steps"]["resync"]["counts"]["progress"]
             seen.append((key, progress["routes_done"], progress["eta_seconds"]))
@@ -65,8 +67,10 @@ async def test_three_world_routes_move_the_progress_one_by_one(
         return {"read": 0, "recorded": 0, "errors": []}
 
     monkeypatch.setattr(resync, "resync_world", _world)
-    for name in ("resync_pir", "resync_third_party", "resync_aikido", "resync_github", "resync_openaev_findings"):
+    for name in ("resync_pir", "resync_third_party", "resync_openaev_findings"):
         monkeypatch.setattr(resync, name, _nothing_read)
+    for source in (aikido_resync, github_resync):
+        monkeypatch.setattr(source, "resync_signals", _nothing_read)
     monkeypatch.setattr(resync, "resync_passes", _empty)
     monkeypatch.setattr(resync, "by_trigger_path", _empty)
     monkeypatch.setattr(resync, "reraise_held", _held)
@@ -107,7 +111,7 @@ async def test_a_job_cut_after_two_routes_keeps_them_and_names_the_restart(
         first: {"read": 10, "recorded": 1, "errors": []},
         second: {"read": 20, "recorded": 2, "errors": ["OpenCTI slow"]},
     }
-    missing = [key for key in resync.ROUTE_KEYS if key not in (first, second)]
+    missing = [key for key in resync.route_keys() if key not in (first, second)]
     assert counts["not_reached"] == missing
     assert status["state"] == "failed" and status["steps"]["resync"]["state"] == "failed"
     assert status["error"] == (
@@ -124,5 +128,5 @@ def test_a_cut_that_is_no_cancellation_keeps_the_plain_reason() -> None:
 
 
 def test_the_route_keys_are_every_progress_report() -> None:
-    assert len(resync.ROUTE_KEYS) == resync.ROUTE_COUNT == len(set(resync.ROUTE_KEYS))
-    assert set(resync.ROUTE_KEYS) >= set(WORLD)
+    assert len(resync.route_keys()) == len(set(resync.route_keys()))
+    assert set(resync.route_keys()) >= set(WORLD)

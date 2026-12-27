@@ -14,7 +14,7 @@ from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
 
-WORLD = [w.key for w in resync.WINDOWS if w.entity_type]
+WORLD = [w.key for w in resync.ENTITY_WINDOWS]
 NINE_DAYS = {"window": 9, "unit": "days"}
 
 
@@ -31,7 +31,7 @@ class _Source:
     ) -> dict[str, Any]:
         self.calls.append({"spans": dict(spans or {}), "skip": sorted(skip or ())})
         routes: dict[str, Any] = {}
-        for key in resync.ROUTE_KEYS:
+        for key in resync.route_keys():
             if key in set(skip or ()):
                 continue
             if key in self.skipped:
