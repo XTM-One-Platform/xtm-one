@@ -163,7 +163,8 @@ def test_a_source_issue_reads_as_the_view_or_the_case_says() -> None:
         assert views.is_open(member(False, "signal"), view, by_source) is False
 
 
-async def test_the_list_reads_the_closes_once_whatever_its_size(world: Any) -> None:
+@pytest.mark.parametrize("note", [None, "alert fixed at GitHub: acme/portal alert 4"], ids=["usual", "own evidence"])
+async def test_the_list_reads_the_closes_once_whatever_its_size(world: Any, note: str | None) -> None:
     statements: list[str] = []
 
     async def cost() -> tuple[int, int]:
@@ -185,7 +186,7 @@ async def test_the_list_reads_the_closes_once_whatever_its_size(world: Any) -> N
     async def one(number: int) -> None:
         held = fixes._Risk(world)
         await held.accept((f"f{number}", f"srv-{number}"))
-        await held.close(f"f{number}")
+        await held.close(f"f{number}", note=note)
 
     await one(0)
     first = await cost()

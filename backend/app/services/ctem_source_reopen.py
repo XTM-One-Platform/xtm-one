@@ -18,14 +18,14 @@ from collections.abc import Collection, Iterable
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, literal, or_, select
+from sqlalchemy import String, and_, cast, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 
-#: Cases one statement of :func:`source_closed` binds at most.
+#: Cases or signals one statement of :func:`source_closed` binds at most.
 CASES_PER_STATEMENT = 1000
 #: How the reason of a source close starts (``ctem_case_loop.close_signal_members``).
 SOURCE_CLOSE = "closed at source"
@@ -55,11 +55,9 @@ def is_source_close(
 
 async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, str]]) -> set[tuple[uuid.UUID, str]]:
     """Which ``(case id, member ref)`` of *members* a source close closed last."""
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, SIGNAL_SOURCE
-
-    refs = {ref for _case, ref in members}
-    cases = sorted({case for case, _ref in members})
-    out: set[tuple[uuid.UUID, str]] = set()
+    wanted = set(members)
+    cases = sorted({case for case, _ref in wanted})
+    newest: dict[tuple[uuid.UUID, str], tuple[Any, ...]] = {}
     for start in range(0, len(cases), CASES_PER_STATEMENT):
         found = await db.execute(
             select(
@@ -69,14 +67,6 @@ async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, s
                 CtemCaseEvent.actor,
                 CtemCaseEvent.reason,
                 CtemCaseEvent.at,
-                CtemSignal.decision[CLOSED_AT_SOURCE].astext,
-            )
-            .outerjoin(
-                CtemSignal,
-                and_(
-                    CtemSignal.case_id == CtemCaseEvent.case_id,
-                    CtemCaseEvent.issue == func.concat(f"{SIGNAL_SOURCE}:", cast(CtemSignal.id, String)),
-                ),
             )
             .where(
                 CtemCaseEvent.case_id.in_(cases[start : start + CASES_PER_STATEMENT]),
@@ -86,11 +76,28 @@ async def source_closed(db: AsyncSession, members: Collection[tuple[uuid.UUID, s
             .distinct(CtemCaseEvent.case_id, CtemCaseEvent.issue)
             .order_by(CtemCaseEvent.case_id, CtemCaseEvent.issue, CtemCaseEvent.at.desc())
         )
-        out |= {
-            (case, ref)
-            for case, ref, kind, actor, reason, at, mark in found.all()
-            if ref in refs and is_source_close(kind, actor, reason, at=at, mark=mark)
-        }
+        newest |= {(case, ref): tuple(said) for case, ref, *said in found.all() if (case, ref) in wanted}
+    out = {key for key, (kind, actor, reason, _at) in newest.items() if is_source_close(kind, actor, reason)}
+    marks = await _marks(db, {ref for _case, ref in newest.keys() - out})
+    return out | {
+        key
+        for key, (kind, actor, reason, at) in newest.items()
+        if is_source_close(kind, actor, reason, at=at, mark=marks.get(key[1]))
+    }
+
+
+async def _marks(db: AsyncSession, refs: Collection[str]) -> dict[str, str]:
+    """The ``closed_at_source`` mark of the signals among the member *refs*, read by primary key."""
+    from app.services.ctem_accepted_risks import person_id
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, SIGNAL_SOURCE
+
+    ids = sorted({key for ref in refs if ref.startswith(f"{SIGNAL_SOURCE}:") and (key := person_id(ref[7:]))})
+    out: dict[str, str] = {}
+    for start in range(0, len(ids), CASES_PER_STATEMENT):
+        mark = CtemSignal.decision[CLOSED_AT_SOURCE].astext
+        wanted = CtemSignal.id.in_(ids[start : start + CASES_PER_STATEMENT])
+        found = await db.execute(select(CtemSignal.id, mark).where(wanted, mark.is_not(None)))
+        out |= {f"{SIGNAL_SOURCE}:{key}": said for key, said in found.all()}
     return out
 
 
