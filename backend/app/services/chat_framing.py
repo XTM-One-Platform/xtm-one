@@ -33,11 +33,12 @@ Four framings are supported, each with a clear, narrow purpose:
   the conversation history is long enough that earlier instructions
   could overshadow the new user message.
 * :func:`interrupted_turn_framing` — used when the user's current
-  message is an explicit "continue / resume / go on" instruction after
+  message is short enough to be a bare "continue / resume / go on" after
   a turn was cut short (output truncation, hit max iterations, etc.).
-  Asks the LLM to produce a concise checkpoint of completed / pending
-  work before resuming, so the user sees a coherent recap instead of
-  the LLM silently restarting from scratch or repeating itself.
+  If the LLM reads it as that request, it produces a concise checkpoint of
+  completed / pending work before resuming, so the user sees a coherent
+  recap instead of the LLM silently restarting from scratch or repeating
+  itself.
 
 The :func:`build_turn_framings` helper centralises the gating logic so
 ``general_chat`` and ``agent_chat`` always agree on which framings fire
@@ -46,8 +47,6 @@ in one place.
 """
 
 from __future__ import annotations
-
-import re
 
 from app.llm.base import ChatMessage
 
@@ -63,44 +62,13 @@ _HISTORY_LEN_GENERIC_THRESHOLD = 2
 # stricter (≥ 2) than the generic one above.
 _HISTORY_LEN_ATTACHMENT_THRESHOLD = 2
 
-# ── Continuation-request matcher ────────────────────────────────────
-# Exact-phrase matching after normalisation.  Intentionally conservative
-# (the docstring on ``is_continue_request`` spells out the rationale): a
-# scoped instruction like "continue with the deployment checklist" must
-# NOT be misclassified as a pure resume signal, because the
-# ``interrupted_turn_framing`` would prepend a checkpoint demand that
-# would actively damage a fresh-scoped request.  Localisation /
-# language-aware matching is a deliberate post-MVP follow-up — see the
-# round-3 follow-up that explicitly defers a HITL-button approach so
-# users can pick "continue / stop" directly instead of typing.
-_CONTINUE_PHRASES = frozenset(
-    {
-        "continue",
-        "please continue",
-        "can you continue",
-        "yes continue",
-        "pls continue",
-        "go on",
-        "yes go on",
-        "go ahead",
-        "resume",
-        "carry on",
-        "proceed",
-        "keep going",
-        "continue please",
-        "keep going please",
-    }
-)
-# Strip common invisible markers often copied from chat apps/editors
-# before matching (zero-width space, ZWNJ, ZWJ, BOM).  Without this,
-# pasted whitespace from Slack / Notion / Teams would defeat the exact
-# phrase match below — the user clearly typed "continue" but their app
-# silently inserted a zero-width joiner.
-_CONTINUE_TRANSLATION_TABLE = str.maketrans(
-    "",
-    "",
-    "\u200b\u200c\u200d\ufeff",
-)
+# ── Longest message that may be a bare "continue" ────────────────
+# A request to go on, politeness included, is a few words in any language.
+# Its length is all the platform reads: whether a message this short asks for
+# that, or answers a question, approves or asks for something else, is the
+# model's to decide (``interrupted_turn_framing``). A longer message has its
+# own scope and gets no reminder.
+CONTINUE_REQUEST_MAX_CHARS = 48
 
 
 def channel_thread_framing() -> ChatMessage:
@@ -180,10 +148,12 @@ def current_turn_framing() -> ChatMessage:
 
 
 def interrupted_turn_framing() -> ChatMessage:
-    """Framing for explicit continuation requests after an interrupted turn.
+    """Framing for a message that may only ask to go on with cut work.
 
-    Injected when :func:`is_continue_request` matches the current user
-    message.  Forces the LLM to start with a structured checkpoint
+    Injected before a short message (:data:`CONTINUE_REQUEST_MAX_CHARS`);
+    the model, which reads the message and the turn before it, decides
+    whether the message is that request, in whatever language it is
+    written.  When it is, the answer starts with a structured checkpoint
     (done / pending / errors) before resuming, which prevents three
     failure modes operators saw before this framing existed:
 
@@ -198,40 +168,16 @@ def interrupted_turn_framing() -> ChatMessage:
     return ChatMessage(
         role="system",
         content=(
-            "[Continuation Request] The user asked you to continue. "
-            "Before doing any new tool calls, start with a concise checkpoint "
+            "[Continuation] Only if the user's CURRENT message does nothing but "
+            "ask you, in any language, to go on with work you left unfinished: "
+            "before doing any new tool calls, start with a concise checkpoint "
             "covering: (1) what was completed so far, (2) what is still pending, "
             "and (3) any errors. Then continue the remaining work and end with a "
-            "structured completion summary."
+            "structured completion summary. For any other message (an answer, an "
+            "approval, a new or narrower request), ignore this reminder and do "
+            "not mention it."
         ),
     )
-
-
-def is_continue_request(user_message: str) -> bool:
-    """Return True when *user_message* is an explicit continuation instruction.
-
-    Conservative by design: we normalise spacing / punctuation /
-    invisible markers but still require an exact phrase match against
-    :data:`_CONTINUE_PHRASES`.  Substring / prefix matching would
-    misclassify scoped requests like ``"continue with the deployment
-    checklist"`` as pure resume signals — and the checkpoint demand the
-    ``interrupted_turn_framing`` injects on a false positive actively
-    damages the response shape for those fresh-scoped requests.
-
-    Localisation is a deliberate post-MVP follow-up: a HITL
-    Continue/Stop button in the chat UI removes the keyword-matching
-    fragility entirely.  Until that lands, this matcher covers the English
-    phrasings users actually type after a truncated turn.
-    """
-    normalized = (user_message or "").lower()
-    normalized = normalized.translate(_CONTINUE_TRANSLATION_TABLE)
-    # Two-stage normalization: (1) punctuation → spaces (so "yes,
-    # continue" / "continue?" match), (2) collapse all whitespace runs
-    # (NBSP, double spaces, tabs) into single spaces so exact-phrase
-    # comparison is deterministic across platforms.
-    normalized = re.sub(r"[^\w\s]+", " ", normalized)
-    normalized = " ".join(normalized.split())
-    return normalized in _CONTINUE_PHRASES
 
 
 def message_with_briefs(user_message: str, *briefs: str | None) -> str:
@@ -271,11 +217,11 @@ def build_turn_framings(
       a screenshot into a thread).
     * Otherwise, if the history is long enough → emit the generic
       :func:`current_turn_framing` recency reminder.
-    * If ``current_user_message`` is provided AND it is an explicit
-      continuation request (:func:`is_continue_request`) → append
-      :func:`interrupted_turn_framing` at the end so the checkpoint
-      demand is the LAST system reminder the LLM sees before the user
-      message.  Stacks on top of any of the above — a user can hit
+    * If ``current_user_message`` is short enough to be a bare "continue"
+      (:data:`CONTINUE_REQUEST_MAX_CHARS`) and there is a conversation to
+      continue → append :func:`interrupted_turn_framing` at the end so the
+      checkpoint demand is the LAST system reminder the LLM sees before the
+      user message.  Stacks on top of any of the above — a user can say
       "continue" inside a channel thread or right after attaching a
       screenshot, and we want both signals.
 
@@ -293,6 +239,6 @@ def build_turn_framings(
         framings.append(current_turn_attachment_framing())
     if history_len > _HISTORY_LEN_GENERIC_THRESHOLD and not has_channel_thread_context:
         framings.append(current_turn_framing())
-    if current_user_message is not None and is_continue_request(current_user_message):
+    if history_len > 0 and 0 < len((current_user_message or "").strip()) <= CONTINUE_REQUEST_MAX_CHARS:
         framings.append(interrupted_turn_framing())
     return framings

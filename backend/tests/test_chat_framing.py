@@ -9,12 +9,12 @@ delegate to ``build_turn_framings`` so any divergence is caught here.
 import pytest
 
 from app.services.chat_framing import (
+    CONTINUE_REQUEST_MAX_CHARS,
     build_turn_framings,
     channel_thread_framing,
     current_turn_attachment_framing,
     current_turn_framing,
     interrupted_turn_framing,
-    is_continue_request,
     message_with_briefs,
 )
 
@@ -179,13 +179,13 @@ def test_channel_thread_and_attachment_framing_can_stack():
     assert "[Current Turn — New Attachment(s)]" in framings[1].content
 
 
-# ── Continuation-request matcher ────────────────────────────────────
+# ── Continuation reminder ───────────────────────────────────────────
 
 
 def test_interrupted_turn_framing_contents():
     msg = interrupted_turn_framing()
     assert msg.role == "system"
-    assert "[Continuation Request]" in msg.content
+    assert "[Continuation]" in msg.content
     # The checkpoint demand is the whole reason this framing exists —
     # without it, the LLM either silently restarts from scratch or
     # repeats large chunks of the previous turn.
@@ -195,71 +195,62 @@ def test_interrupted_turn_framing_contents():
     assert "(1)" in msg.content
     assert "(2)" in msg.content
     assert "(3)" in msg.content
+    # The model decides, whatever the language, and leaves the reminder alone
+    # for a message that is not that request: a checkpoint demand on an answer
+    # or an approval damages the reply.
+    assert "Only if" in msg.content
+    assert "in any language" in msg.content
+    assert "ignore this reminder" in msg.content
 
 
-def test_is_continue_request_detects_short_variants():
-    """Pin every phrase the matcher must recognise — these came from
-    real chat traffic where users typed "continue" / "pls continue" /
-    "yes go on" / etc. after a turn was cut short.
-    """
-    assert is_continue_request("continue")
-    assert is_continue_request(" Please   Continue ")
-    assert is_continue_request("yes, continue")
-    assert is_continue_request("can you continue?")
-    assert is_continue_request("pls continue")
-    assert is_continue_request("go on")
-    assert is_continue_request("go ahead")
-    assert is_continue_request("resume")
-    assert is_continue_request("keep going please")
-    # NBSP / zero-width markers from chat-app paste buffers must be
-    # stripped before the exact-phrase match runs — otherwise users
-    # whose Slack/Notion/Teams autocomplete injected invisible chars
-    # would see their explicit "continue" silently ignored.
-    assert is_continue_request("please\u00a0continue")
-    assert is_continue_request("please\u200b continue")
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Every phrase the former English list matched.
+        "continue",
+        " Please   Continue ",
+        "can you continue?",
+        "yes, continue",
+        "pls continue",
+        "go on",
+        "yes go on",
+        "go ahead",
+        "resume",
+        "carry on",
+        "proceed",
+        "keep going please",
+        "please\u00a0continue",
+        "please\u200b continue",
+        # What the list missed.
+        "continue where you stopped",
+        "continue stp",
+        "Peux-tu continuer, s'il te plaît ?",
+        "mach bitte weiter",
+        "continúa por favor",
+        "続けてください",
+        "تابع من فضلك",
+    ],
+)
+def test_a_message_that_may_be_a_bare_continue_carries_the_reminder(message):
+    framings = build_turn_framings(history_len=2, has_current_attachments=False, current_user_message=message)
+    assert [m.content for m in framings] == [interrupted_turn_framing().content]
 
 
-def test_is_continue_request_ignores_non_continuation_messages():
-    """The conservative-by-design contract: scoped instructions that
-    HAPPEN to start with ``continue`` (or other phrase tokens) are
-    NOT continuation requests.  Misclassifying them would prepend the
-    ``interrupted_turn_framing`` checkpoint demand to a fresh-scoped
-    request, actively damaging the response shape.
-    """
-    assert not is_continue_request("continue with the deployment checklist")
-    assert not is_continue_request("what did you finish?")
-    assert not is_continue_request("")
-    assert not is_continue_request("go ahead and create the PR")
+@pytest.mark.parametrize(
+    "message",
+    [
+        "",
+        "   \n",
+        "continue with the deployment checklist, then open the pull request",
+        "x" * (CONTINUE_REQUEST_MAX_CHARS + 1),
+    ],
+)
+def test_a_message_with_a_scope_of_its_own_carries_no_reminder(message):
+    assert build_turn_framings(history_len=2, has_current_attachments=False, current_user_message=message) == []
 
 
-# ── Gating logic — continuation framing (centralised in build_turn_framings) ──
-
-
-def test_continuation_framing_fires_only_when_message_is_continue_request():
-    """The centralisation contract: ``build_turn_framings`` injects
-    ``interrupted_turn_framing`` ONLY when ``current_user_message`` is
-    an explicit continuation request.  This is the regression test for
-    duplicated continuation-framing logic in ``agent_chat`` /
-    ``general_chat``: once the decision lives here, neither caller can
-    drift.
-    """
-    # Empty history, no attachments — only the continuation framing
-    # should fire when the message is a continue request.
-    cont = build_turn_framings(
-        history_len=1,
-        has_current_attachments=False,
-        current_user_message="continue",
-    )
-    assert len(cont) == 1
-    assert "[Continuation Request]" in cont[0].content
-
-    # Non-continue message → no continuation framing.
-    not_cont = build_turn_framings(
-        history_len=1,
-        has_current_attachments=False,
-        current_user_message="hello, what's up?",
-    )
-    assert not_cont == []
+def test_the_first_message_of_a_conversation_has_nothing_to_continue():
+    assert build_turn_framings(history_len=0, has_current_attachments=False, current_user_message="continue") == []
 
 
 def test_continuation_framing_can_stack_with_other_framings():
@@ -281,7 +272,7 @@ def test_continuation_framing_can_stack_with_other_framings():
     assert len(framings) == 3
     assert "[Channel Thread]" in framings[0].content
     assert "[Current Turn — New Attachment(s)]" in framings[1].content
-    assert "[Continuation Request]" in framings[2].content
+    assert "[Continuation]" in framings[2].content
 
 
 def test_continuation_framing_omitted_when_current_user_message_is_none():
@@ -298,7 +289,7 @@ def test_continuation_framing_omitted_when_current_user_message_is_none():
     # Only the generic current-turn reminder fires (history_len > 2).
     assert len(framings) == 1
     assert "[Current Turn]" in framings[0].content
-    assert "[Continuation Request]" not in framings[0].content
+    assert "[Continuation]" not in framings[0].content
 
 
 # ── All framings are role=system ────────────────────────────────────
