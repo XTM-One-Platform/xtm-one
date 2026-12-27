@@ -144,8 +144,10 @@ async def _source_lists(db: AsyncSession, case: CtemCase, asset_ids: Iterable[st
     return await asyncio.to_thread(build)
 
 
-async def _case_products(db: AsyncSession, case: CtemCase, asset_ids: Sequence[str]) -> dict[str, dict[Ref, str]]:
-    """Per asset id, the ``(product key, version)`` of each product of *case* the inventory lists, with its name.
+async def _case_products(
+    db: AsyncSession, case: CtemCase, asset_ids: Sequence[str]
+) -> dict[str, dict[Ref, tuple[str, set[str]]]]:
+    """Per asset id, the ``(product key, version)`` of each product of *case* listed, with its name and its sources.
 
     The products are those the case's own read looks for: its fix map, and what the scope gate verified. An operating
     system is no installed product.
@@ -168,11 +170,12 @@ async def _case_products(db: AsyncSession, case: CtemCase, asset_ids: Sequence[s
     rows = await versions._read_asset_rows(
         db, case.organization_id, (), [], None, case.id, stored=stored, asset_ids=asset_ids
     )
-    out: dict[str, dict[Ref, str]] = {}
+    out: dict[str, dict[Ref, tuple[str, set[str]]]] = {}
     for row in rows:
         if any(versions.row_matches(label, row) for label in labels):
             key = (_fold(row["product"]), str(row["version"]).casefold())
-            out.setdefault(str(row["asset_id"]), {})[key] = str(row["product"])
+            _name, sources = out.setdefault(str(row["asset_id"]), {}).setdefault(key, (str(row["product"]), set()))
+            sources.update(row["sources"] or ())
     return out
 
 
@@ -193,20 +196,24 @@ async def recorded(db: AsyncSession, case_id: uuid.UUID) -> list[Listed]:
 async def _record(
     db: AsyncSession, case: CtemCase, asset_ids: Sequence[str], known: Sequence[Listed], *, now: datetime
 ) -> None:
-    """Write on *case* the products its devices list that no earlier sweep read there."""
+    """Write on *case* the products its devices list that no earlier sweep read there from the same source."""
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
 
     present = await _case_products(db, case, asset_ids)
     have = {entry.key for entry in known}
-    seen = {(entry.asset_id, _fold(entry.product), entry.version.casefold()) for entry in known}
-    # A record is read again only for a device that lists something new.
-    fresh = [a for a, products in present.items() if any((a, *key) not in seen for key in products)]
+    seen = {(entry.asset_id, entry.source, _fold(entry.product), entry.version.casefold()) for entry in known}
+    # A record is read again only for a device on which a source lists something new.
+    fresh = [
+        asset_id
+        for asset_id, products in present.items()
+        if any((asset_id, source, *key) not in seen for key, (_name, sources) in products.items() for source in sources)
+    ]
     new: dict[tuple[str, ...], Listed] = {}
     for asset_id, lists in (await _source_lists(db, case, fresh)).items():
         for one in lists:
             for key in one.software & present[asset_id].keys():
-                entry = Listed(asset_id, *one.ref, present[asset_id][key], key[1], now)
+                entry = Listed(asset_id, *one.ref, present[asset_id][key][0], key[1], now)
                 if entry.key not in have:
                     new.setdefault(entry.key, entry)
     if new:

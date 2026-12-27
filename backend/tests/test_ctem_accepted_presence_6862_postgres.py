@@ -162,7 +162,7 @@ async def test_a_product_listed_then_gone_from_the_same_source_ends_it(world: _W
     assert await world.sweep(0)
     closed = (await world.events("state"))[-1]
     said = "Widget Library 5.3.13 listed by defender on 2026-12-23, gone from its read of 2026-12-24"
-    assert said in closed.evidence
+    assert said in str(closed.evidence)
     history = view._served_history(await world.events(presence.KIND))
     assert history == []
     # A second pass finds nothing to do.
@@ -244,6 +244,20 @@ async def test_every_source_that_listed_it_must_say_it_is_gone(world: _World) ->
     assert not await world.sweep(-0.9)
     await world.read(-0.5, SHELL, source=OTHER_SOURCE, ref="t-1")
     assert await world.sweep(0)
+
+
+async def test_a_source_that_lists_it_later_must_say_it_is_gone_too(world: _World) -> None:
+    """The same version, already recorded from the first source: the second one, then removed, still counts."""
+    await _listed(world)
+    await world.read(-1.5, SHELL, LIBRARY, source=OTHER_SOURCE, ref="t-1")
+    assert not await world.sweep(-1.4)
+    assert {entry.source for entry in await presence.recorded(world.session, world.case.id)} == {
+        "defender",
+        OTHER_SOURCE,
+    }
+    await world.read(-1, SHELL)
+    await world.remove(OTHER_SOURCE)
+    assert not await world.sweep(0)
 
 
 async def test_another_version_the_fix_does_not_settle_keeps_it(world: _World) -> None:
