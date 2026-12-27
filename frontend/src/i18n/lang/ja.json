@@ -25590,5 +25590,6 @@
   "An intelligence requirement has no {fields}: its score is less reliable.": "インテリジェンス要件に{fields}がないため、スコアの信頼性が下がります。",
   "The organization context has no {fields}: the source is not provisioned without it.": "組織コンテキストに{fields}がありません。これがないとソースはプロビジョニングされません。",
   "Fill the missing fields of the organization context.": "組織コンテキストの不足している項目を入力してください。",
-  "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "同じ指標を組織コンテキスト(主要資産、ソフトウェア、業種、地域、PIR)に照らして評価します。入力が多いほど、スコアの信頼性が高まります。"
+  "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "同じ指標を組織コンテキスト(主要資産、ソフトウェア、業種、地域、PIR)に照らして評価します。入力が多いほど、スコアの信頼性が高まります。",
+  "{sentence}.": "{sentence}。"
 }
