@@ -13,6 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -196,7 +197,7 @@ async def test_open_from_signal_parks_the_service_side_fix_to_validate() -> None
 
 
 def test_issues_without_assets_list_the_assets_running_the_product() -> None:
-    issues = [
+    issues: list[dict[str, Any]] = [
         {"cve": "CVE-2019-1", "assets": [], "open": True},
         {"cve": "CVE-2019-2", "assets": ["mac-07"], "open": True},
         {"restricted": True},
