@@ -147,6 +147,19 @@ def assets_csv(assets: Iterable[AssetFacts]) -> str:
     return buf.getvalue()
 
 
+def first_rows(csv_text: str, room: int) -> tuple[str, int]:
+    """The first whole rows of *csv_text* that hold in *room* characters, and how many rows are left out (pure, #6870)."""
+    rows = list(csv.reader(io.StringIO(csv_text, newline="")))
+    kept = ""
+    for at, row in enumerate(rows):
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerow(row)
+        if len(kept) + len(buf.getvalue()) > room:
+            return kept, len(rows) - at
+        kept += buf.getvalue()
+    return kept, 0
+
+
 def assets_block(
     assets: Sequence[AssetFacts], *, limit: int = INLINE_ASSET_LIMIT, base_url: str = ""
 ) -> tuple[list[str], str]:

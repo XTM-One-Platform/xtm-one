@@ -33,6 +33,8 @@ SHARED_FIX_CODES = ("check_integration", "relink_case", "fix_ticketing_project",
 TITLE_LIMIT = 250
 #: The longest ticket description, unless the system declares another (#4801).
 DESCRIPTION_LIMIT = 4000
+#: The longest comment, unless the system declares another (#6870).
+COMMENT_LIMIT = 4000
 
 
 # --- What the sync and an adapter exchange -------------------------------------
@@ -261,6 +263,8 @@ class TicketingProvider:
     name: ClassVar[str] = "ticketing"
     #: The description length the system takes (#4801); only the steps are cut to fit.
     description_limit: int = DESCRIPTION_LIMIT
+    #: The comment length the system takes (#6870).
+    comment_limit: int = COMMENT_LIMIT
     #: The longest title the system takes, cut before it is compared with the one last written (#6695).
     title_limit: int = TITLE_LIMIT
     #: Whether a ticket has a priority at all (#5645): without one there is nothing to report unsent.
