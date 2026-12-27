@@ -139,7 +139,7 @@ export function ScopedFindingsSection({
   const query = { q: page.search, sort: page.sort, order: page.order, state: page.states, kind: page.kinds, severity: page.severities };
   const findings = useAssetFindings(scope, id, { ...query, offset: page.index * page.size, limit: page.size });
   const counts = findings.data?.counts;
-  const all = (counts?.open ?? 0) + (counts?.fixed ?? 0);
+  const all = Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
   const narrowed = page.search.trim() !== "" || page.states.length > 0 || page.kinds.length > 0 || page.severities.length > 0;
   const columns: DataTableColumn<AssetFinding>[] = [
     {
@@ -245,7 +245,7 @@ export function ScopedFindingsSection({
           { key: "kind", label: "Kind", options: Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label: t_i18n(label) })) },
           { key: "severity", label: "Severity", options: SEVERITIES.map((value) => ({ value, label: t_i18n(severityLabelKey(value)) })), ordered: true },
         ]}
-        facetCounts={counts ? { state: { open: counts.open, fixed: counts.fixed } } : undefined}
+        facetCounts={counts ? { state: { ...counts } } : undefined}
         exportName={scope === "asset-groups" ? "ctem-asset-group-findings" : "ctem-asset-findings"}
         exportRows={() => (id ? readEveryAssetFinding(scope, id, query) : Promise.resolve([]))}
         isLoading={findings.isLoading && !findings.data}

@@ -118,6 +118,7 @@ def test_no_time_based_close_moves_a_finding_to_fixed() -> None:
     assert len(fixed.findall(source)) == 3
 
 
-def test_the_source_table_sorts_its_state_open_first() -> None:
+def test_the_source_table_sorts_its_state_as_the_filter_lists_it() -> None:
     ascending = " ".join(_sql(c) for c in ef._source_order("state", "asc"))
-    assert "CASE WHEN (exposure_findings.state = 'open') THEN 0 ELSE 1 END ASC" in ascending
+    ranks = "WHEN 'open' THEN 0 WHEN 'ignored' THEN 1 WHEN 'deleted' THEN 2 WHEN 'fixed' THEN 3 ELSE 4"
+    assert f"CASE exposure_findings.state {ranks} END ASC" in ascending

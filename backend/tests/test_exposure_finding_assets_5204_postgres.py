@@ -262,6 +262,18 @@ async def test_the_asset_and_group_reads_page_sort_count_and_stay_in_the_organiz
             session.add(OrganizationAssetGroupMember(group_id=group, record_id=record_id, source="manual"))
         await session.commit()
         grouped = await links.list_for_assets(session, org, store.assets_in_groups(org, [group]), limit=25)
+        # #6858: one finding in each state sorts in the order the filter lists them.
+        for key, ended in (("CVE-2026-0001", "ignored"), ("CVE-2026-0002", "deleted")):
+            await session.execute(
+                update(ExposureFinding).where(ExposureFinding.finding_key == key).values(state=ended, fixed_at=AT)
+            )
+        await session.commit()
+        lifecycle = ["open", "ignored", "deleted", "fixed"]
+        for order, expected in (("asc", lifecycle), ("desc", lifecycle[::-1])):
+            assets = store.assets_in_groups(org, [group])
+            by_state = await links.list_for_assets(session, org, assets, sort="state", order=order)
+            assert [f["state"] for f in by_state["items"]] == expected
+            assert by_state["counts"] == dict.fromkeys(lifecycle, 1)
     assert grouped["total"] == 4 and grouped["counts"] == {"open": 3, "fixed": 1, "ignored": 0, "deleted": 0}
     assert {f["asset_name"] for f in grouped["items"]} == {"srv-1", "srv-2"}
 

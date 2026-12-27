@@ -1812,6 +1812,18 @@ def software_sort_column() -> Any:
     )
 
 
+def state_sort_column() -> Any:
+    """The Finding state column's sort (#5287, #6858): the order of ``FINDING_STATES``, open first when ascending."""
+    from sqlalchemy import case as sql_case
+
+    from app.models.exposure_finding import FINDING_STATES
+    from app.models.exposure_finding import ExposureFinding as F
+
+    return sql_case(
+        {state: rank for rank, state in enumerate(FINDING_STATES)}, value=F.state, else_=len(FINDING_STATES)
+    )
+
+
 def _source_order(sort: str, direction: str) -> list[Any]:
     """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
     from sqlalchemy import case as sql_case
@@ -1832,8 +1844,7 @@ def _source_order(sort: str, direction: str) -> list[Any]:
         # Ascending reads most severe first: the rank, never the word.
         "severity": severity_rank,
         "asset": func.lower(F.asset_key),
-        # #5287: open first when ascending (the lifecycle order), as every findings table sorts its state.
-        "state": sql_case((F.state == "open", 0), else_=1),
+        "state": state_sort_column(),
         "first_seen": F.first_seen_at,
         "last_seen": F.last_seen_at,
     }.get(sort, F.last_seen_at)

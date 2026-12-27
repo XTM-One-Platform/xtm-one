@@ -72,7 +72,10 @@ each other open one to its facts. Null, the usual case: one issue only.
 
 The findings an older build overwrote come back at the next whole read of their
 source; for a source that only delivers, `exposure_finding_issue_repair` rebuilds
-them once from the signals still kept.
+them once from the signals still kept. It reads which sources deliver once, then
+their signals alone, by id: never a question asked per signal, which read every
+finding of a source read whole each time. A run cut midway goes on from the last
+signal it read.
 
 ## Close and cut reads
 
@@ -110,7 +113,10 @@ read whole by no reader and declares nothing.
 - **Ignored and deleted** are states of their own: they prove no fix. The finding
   leaves `open`, destinations withdraw it, but its case is resolved
   `closed_at_source` with no passed validation, an accepted risk stays, and the case's
-  asset table reads `no_data`. A snoozed issue stays open.
+  asset table reads `no_data`. Once the case is closed such a device is not counted as
+  still to act on: `closing.case_dropped` counts it, and the sentence says no fix is
+  proven. Every findings table sorts its state as `FINDING_STATES` lists it. A snoozed
+  issue stays open.
 - **Deliveries** go first when they come: Aikido `issue.ignored.manual`,
   `issue.unignored` and `issue.unignored.manual`; OpenAEV `finding_updated` and
   `finding_deleted`, written as OpenAEV reads the finding then.

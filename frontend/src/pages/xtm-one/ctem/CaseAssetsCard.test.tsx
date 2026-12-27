@@ -876,6 +876,19 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     });
 
     it.each([
+      [0, 1, 0, "The case is closed. The source ignored or deleted the finding on 1 device: nothing proves it fixed there."],
+      [
+        1,
+        2,
+        1,
+        "The case is closed, but 1 device of the case is still to act on. The source ignored or deleted the finding on 2 devices: nothing proves it fixed there. 1 device not on this case is still to act on.",
+      ],
+    ])("says a source dropped the finding, never that it is left to act on, %i left, %i dropped, %i beside it (#6858)", (case_left, case_dropped, added_left, said) => {
+      draw(two({ closing: closing({ closed: true, case_left, case_dropped, added_left }) }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(`What closes this case: ${said}`);
+    });
+
+    it.each([
       ["exposed" as const, "Closes when 1 device reaches 22.0.0 or later. Also: 7 devices are not listed here and were not read."],
       ["fixed" as const, "No device listed here is left to fix, but 7 devices are not listed here and were not read: the case stays open."],
     ])("names the devices past the read's cap in the closing line, over a row %s", (state, said) => {
