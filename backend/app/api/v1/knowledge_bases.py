@@ -31,7 +31,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal, cast
 
-import httpx
 import numpy as np
 from fastapi import (
     APIRouter,
@@ -108,11 +107,6 @@ from app.api.v1.schemas.knowledge_base import (
     KnowledgeDocumentDetailResponse,
     KnowledgeDocumentResponse,
     ManagingWorkspace,
-    SyncDriveRequest,
-    SyncGitHubRequest,
-    SyncGoogleDriveRequest,
-    SyncNotionRequest,
-    SyncResponse,
     SyncSourceResponse,
     TestSearchRequest,
     TestSearchResponse,
@@ -123,7 +117,6 @@ from app.api.v1.schemas.knowledge_base import (
 )
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
 from app.core.database import get_db
-from app.core.egress import egress_route
 from app.core.utils import build_content_disposition, format_exception_message, safe_uuid, slugify
 from app.models.embedding import Embedding
 from app.models.knowledge_base import (
@@ -162,6 +155,7 @@ from app.services.kb_helpers import (
     kb_sync_log_context,
     reset_changed_document,
 )
+from app.services.kb_source_registry import SOURCES
 from app.services.kb_sync_errors import (
     ACTIVITY_READER_RULES,
     LAST_SYNC_ERROR,
@@ -1503,7 +1497,7 @@ async def import_knowledge_base(
                 status_code=400,
                 detail=(f"Invalid sync_interval in manifest: '{source.sync_interval}'"),
             )
-        if source.source_type not in VALID_SYNC_SOURCE_TYPES:
+        if source.source_type not in SOURCES:
             raise HTTPException(
                 status_code=400,
                 detail=(f"Invalid source_type in manifest: '{source.source_type}'"),
@@ -1889,256 +1883,11 @@ async def upload_document(
 
 
 # ---------------------------------------------------------------------------
-# External source sync endpoints
+# External source sync endpoints (the import routes of single sources: kb_import)
 # ---------------------------------------------------------------------------
 
 # Sync source CRUD schemas
 VALID_SYNC_INTERVALS = {"manual", "6h", "12h", "daily", "weekly"}
-
-# Allowed KB sync source types — single source of truth shared by the
-# create-sync-source endpoint and the import-package validation so the two
-# can't drift as new source types are added.
-VALID_SYNC_SOURCE_TYPES = {
-    "notion",
-    "microsoft-drive",
-    "google-drive",
-    "github",
-    "github_public",
-    "website",
-    "drata",
-}
-
-
-@router.post(
-    "/{kb_id}/sync/notion",
-    response_model=SyncResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def sync_from_notion(
-    kb_id: str,
-    body: SyncNotionRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    _ai_gate: None = Depends(require_ai_enabled),
-):
-    """Import pages from Notion into the knowledge base."""
-    from app.services.kb_sync import (
-        NotionSyncTotalFailureError,
-        sync_egress_route,
-        sync_notion_pages,
-    )
-
-    kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
-    await assert_writable_knowledge_base(
-        db,
-        kb,
-        user,
-        action="sync content into",
-        content_action="import content into it",
-    )
-
-    # The context manager wraps the try/except (not just the sync call) so
-    # the HTTP-error warning below also carries the structured KB
-    # identifiers — an except handler runs after an inner ``with`` unwinds.
-    with (
-        kb_sync_log_context(kb_id=kb.id, kb_name=kb.name, source_type="notion"),
-        egress_route(await sync_egress_route(db, user.id, "notion")),
-    ):
-        try:
-            doc_ids = await sync_notion_pages(
-                db,
-                kb,
-                user.id,
-                page_ids=body.page_ids,
-                search_query=body.search_query,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "Notion sync HTTP error for KB '%s' (%s): %s",
-                kb.name,
-                kb.id,
-                format_exception_message(exc),
-            )
-            raise HTTPException(
-                status_code=502,
-                detail=f"Notion API error: {exc.response.status_code} — {exc.response.text[:200]}",
-            ) from exc
-        except NotionSyncTotalFailureError as exc:
-            # Raised by sync_notion_pages when EVERY queued page failed —
-            # surface the aggregated per-page errors as a
-            # clean upstream-failure response instead of a bare 500.
-            logger.warning(
-                "Notion sync total failure for KB '%s' (%s): %s",
-                kb.name,
-                kb.id,
-                format_exception_message(exc),
-            )
-            raise HTTPException(status_code=502, detail=str(exc)[:500]) from exc
-    return SyncResponse(documents_synced=len(doc_ids), document_ids=doc_ids)
-
-
-@router.post(
-    "/{kb_id}/sync/microsoft-drive",
-    response_model=SyncResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def sync_from_microsoft_drive(
-    kb_id: str,
-    body: SyncDriveRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    _ai_gate: None = Depends(require_ai_enabled),
-):
-    """Import files from OneDrive or SharePoint into the knowledge base."""
-    from app.services.kb_sync import sync_egress_route, sync_microsoft_drive
-
-    kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
-    await assert_writable_knowledge_base(
-        db,
-        kb,
-        user,
-        action="sync content into",
-        content_action="import content into it",
-    )
-
-    # Context manager outside the try/except so the HTTP-error warning also
-    # carries the structured KB identifiers (see the Notion endpoint above).
-    with (
-        kb_sync_log_context(kb_id=kb.id, kb_name=kb.name, source_type="microsoft-drive"),
-        egress_route(await sync_egress_route(db, user.id, "microsoft")),
-    ):
-        try:
-            doc_ids = await sync_microsoft_drive(
-                db,
-                kb,
-                user.id,
-                folder_path=body.folder_path,
-                site_id=body.site_id,
-                recursive=body.recursive,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "Microsoft Drive sync HTTP error for KB '%s' (%s): %s",
-                kb.name,
-                kb.id,
-                format_exception_message(exc),
-            )
-            raise HTTPException(
-                status_code=502,
-                detail=f"Microsoft API error: {exc.response.status_code} — {exc.response.text[:200]}",
-            ) from exc
-    return SyncResponse(documents_synced=len(doc_ids), document_ids=doc_ids)
-
-
-@router.post(
-    "/{kb_id}/sync/google-drive",
-    response_model=SyncResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def sync_from_google_drive(
-    kb_id: str,
-    body: SyncGoogleDriveRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    _ai_gate: None = Depends(require_ai_enabled),
-):
-    """Import files from Google Drive into the knowledge base."""
-    from app.services.kb_sync import sync_egress_route, sync_google_drive
-
-    kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
-    await assert_writable_knowledge_base(
-        db,
-        kb,
-        user,
-        action="sync content into",
-        content_action="import content into it",
-    )
-
-    # Context manager outside the try/except so the HTTP-error warning also
-    # carries the structured KB identifiers (see the Notion endpoint above).
-    with (
-        kb_sync_log_context(kb_id=kb.id, kb_name=kb.name, source_type="google-drive"),
-        egress_route(await sync_egress_route(db, user.id, "google")),
-    ):
-        try:
-            doc_ids = await sync_google_drive(db, kb, user.id, folder_id=body.folder_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "Google Drive sync HTTP error for KB '%s' (%s): %s",
-                kb.name,
-                kb.id,
-                format_exception_message(exc),
-            )
-            raise HTTPException(
-                status_code=502,
-                detail=f"Google API error: {exc.response.status_code} — {exc.response.text[:200]}",
-            ) from exc
-    return SyncResponse(documents_synced=len(doc_ids), document_ids=doc_ids)
-
-
-@router.post(
-    "/{kb_id}/sync/github",
-    response_model=SyncResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def sync_from_github(
-    kb_id: str,
-    body: SyncGitHubRequest,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    _ai_gate: None = Depends(require_ai_enabled),
-):
-    """Import files from a GitHub repository into the knowledge base."""
-    from app.services.kb_sync import sync_egress_route, sync_github_repo
-
-    kb = await get_user_knowledge_base(db, user.id, kb_id, is_admin=user.is_admin)
-    await assert_writable_knowledge_base(
-        db,
-        kb,
-        user,
-        action="sync content into",
-        content_action="import content into it",
-    )
-
-    # Context manager outside the try/except so the HTTP-error warning also
-    # carries the structured KB identifiers (see the Notion endpoint above).
-    with (
-        kb_sync_log_context(kb_id=kb.id, kb_name=kb.name, source_type="github"),
-        egress_route(await sync_egress_route(db, user.id, "github")),
-    ):
-        try:
-            doc_ids = await sync_github_repo(
-                db,
-                kb,
-                user.id,
-                repo=body.repo,
-                branch=body.branch,
-                path=body.path,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "GitHub sync HTTP error for KB '%s' (%s): %s",
-                kb.name,
-                kb.id,
-                format_exception_message(exc),
-            )
-            detail = f"GitHub API error: {exc.response.status_code}"
-            if exc.response.status_code == 404:
-                detail = f"Repository '{body.repo}' not found (branch: {body.branch}). Check the repo name, branch, and that your GitHub integration has access."
-            elif exc.response.status_code == 403:
-                detail = (
-                    "GitHub API rate limit exceeded or insufficient permissions. Check your GitHub integration token."
-                )
-            raise HTTPException(status_code=502, detail=detail) from exc
-    return SyncResponse(documents_synced=len(doc_ids), document_ids=doc_ids)
 
 
 @router.get("/{kb_id}/documents/{doc_id}/download")
@@ -3153,10 +2902,10 @@ async def create_sync_source(
             detail=f"Invalid sync_interval. Must be one of: {', '.join(sorted(VALID_SYNC_INTERVALS))}",
         )
 
-    if body.source_type not in VALID_SYNC_SOURCE_TYPES:
+    if body.source_type not in SOURCES:
         raise HTTPException(
             status_code=400,
-            detail=(f"Invalid source_type. Must be one of: {', '.join(sorted(VALID_SYNC_SOURCE_TYPES))}"),
+            detail=(f"Invalid source_type. Must be one of: {', '.join(sorted(SOURCES))}"),
         )
 
     # Validate integration_id if provided
@@ -3255,7 +3004,6 @@ async def update_sync_source(
                 CONFIG_ERROR_PREFIX,
                 PERM_FAIL_ERROR_PREFIX,
                 QUARANTINE_ERROR_PREFIX,
-                _reset_notion_stale_page_config,
             )
 
             error_msg = source.last_sync_error or ""
@@ -3265,10 +3013,10 @@ async def update_sync_source(
                 or error_msg.startswith(CONFIG_ERROR_PREFIX)
             ):
                 source.last_sync_error = None
-            # Also reset per-page stale quarantine so all Notion pages get a
+            # Also forget the pages quarantined one by one, so all of them get a
             # fresh start when the source is re-enabled.
-            if source.source_type == "notion":
-                _reset_notion_stale_page_config(source)
+            if (reader := SOURCES.get(source.source_type)) is not None:
+                reader.reset_missing_pages(source)
         source.enabled = body.enabled
 
     # Update integration binding
@@ -3510,7 +3258,6 @@ async def force_resync_source(
         CONFIG_ERROR_PREFIX,
         PERM_FAIL_ERROR_PREFIX,
         QUARANTINE_ERROR_PREFIX,
-        _reset_notion_stale_page_config,
     )
 
     error_msg = source.last_sync_error or ""
@@ -3528,10 +3275,10 @@ async def force_resync_source(
     source.sync_partial_fail_count = 0
     source.sync_failure_count = 0
     source.sync_next_retry_at = None
-    # Also reset any per-page stale-page quarantine so all Notion pages get
-    # a fresh start after a force re-sync.
-    if source.source_type == "notion":
-        _reset_notion_stale_page_config(source)
+    # Also forget the pages quarantined one by one, so all of them get a
+    # fresh start after a force re-sync.
+    if (reader := SOURCES.get(source.source_type)) is not None:
+        reader.reset_missing_pages(source)
     # Clear the stale Notion child-database tracking state — the counted 404
     # tracking dict (``stale_child_dbs``), the non-404 failure
     # counters (``stale_child_databases``), and the legacy one-shot
