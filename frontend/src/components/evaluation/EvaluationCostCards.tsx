@@ -24,6 +24,7 @@ import { Icon } from "@filigran/design-system";
 import { DiffBadge } from "@/components/ui/diff-badge";
 import { InfoLabel } from "@/components/ui/info-tip";
 import { StatCard } from "@/components/ui/stat-card";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useEvaluationCostSummary } from "@/hooks/api/useEvaluationApi";
 import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -86,6 +87,7 @@ function CostCards({ evaluationId }: { evaluationId: string }) {
     ) : null;
 
   const total = data.total;
+  const average = (total.total ?? 0) / data.runs;
   const last = data.last_batch;
   const previous = data.previous_batch;
   const change = last ? costChange(last.cost.total, previous?.cost.total) : null;
@@ -105,9 +107,11 @@ function CostCards({ evaluationId }: { evaluationId: string }) {
         footer={
           <div className="space-y-1">
             {total.total !== null && (
-              <p className="content-caption text-default-secondary">
-                {t_i18n("{cost} per run on average", { cost: formatCost(total.total / data.runs, intl.locale) })}
-              </p>
+              <TruncatedText
+                text={t_i18n("{cost} per run on average", { cost: formatCost(average, intl.locale) })}
+                full={t_i18n("{cost} per run on average", { cost: exactCost(average, intl.locale) ?? formatCost(average, intl.locale) })}
+                className="w-fit max-w-full content-caption text-default-secondary"
+              />
             )}
             {partialNote(total) ?? (total.total === null && (
               <p className="content-caption text-default-secondary">{t_i18n("No finished run has a recorded cost: its model may have no price.")}</p>

@@ -69,6 +69,13 @@ describe("EvaluationCostCards", () => {
     expect(tip).toContain("Was $2,000.25 in the previous batch");
   });
 
+  it("names the exact average behind a rounded cost per run (#6876)", async () => {
+    serve(summary({ total: { total: 12_345.6, priced_entries: 16, entries: 16 } }));
+    renderWithProviders(<EvaluationCostCards evaluationId="e-1" />);
+    const line = await screen.findByText("$2.1K per run on average");
+    expect(line.getAttribute("data-full-text")).toBe("$2,057.60 per run on average");
+  });
+
   it("reads a cheaper batch as a fall", async () => {
     serve(summary({ last_batch: batch(1.5), previous_batch: batch(3) }));
     renderWithProviders(<EvaluationCostCards evaluationId="e-1" />);
