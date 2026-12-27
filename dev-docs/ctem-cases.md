@@ -1174,8 +1174,7 @@ explained. A single-platform answer draws the card as before.
   it only on a changed issue (a new member, a member that closed and came
   back, a moved fixed version), with the history line "reopened: issues
   changed since the closure decision (<the closure evidence>)".
-- State, owner, a chosen due date and notes are never written by recompute. A
-  due date nobody chose follows the SLA (section 6, "Due date").
+- State, owner, due date, notes and history are never written by recompute.
 - Every case a recompute writes is worked by the loop (#1206): a new case
   raises `ctem_case.opened`, a reopen `ctem_case.reopened`, a resolve
   `ctem_case.resolved`, collected in `ctem_case_loop.PendingEvents` and
@@ -1358,34 +1357,8 @@ EPSS thresholds, internet exposure, primary asset criticality). Without a policy
 the priority is computed from KEV, max CVSS and max EPSS with the platform
 defaults, labelled "default policy" in the case.
 
-Due date (#6869, `ctem_case_due`): the date a person or an agent chose, else the
-SLA (`DEFAULT_SLA_HOURS`: P1 24 h, P2 72 h, P3 30 days, or the hours of the
-decision record). `due_set_by` holds who chose it, null while it follows the
-SLA: the history cannot say it, since a merge brings in the `due` events of
-another case and a split takes the date without its event. Confirming the date
-shown chooses it too.
-
-- `move_sla` is the only writer of an SLA that moves (a more urgent read, a
-  re-rank after issues leave, a split, a merge, a fold, a joining signal, more
-  ports read open, the boot repairs). The due date goes with it unless it was
-  chosen, a `sla_breached_at` older than the new SLA is cleared so the new SLA
-  can breach, and one `sla` history line holds the old and new dates (a merge
-  says it in its priority note). That line is not activity: a stalled case
-  stays stalled.
-- Every reader shows `due_at` as served (`due_of`), with `due_source` `chosen`
-  or `sla`. An open case is overdue once the earlier of its SLA and a chosen
-  date has passed (`deadline_of`, `caseDeadline` in the frontend): a later
-  chosen date is shown and never hides an SLA breach. A provisional SLA (#4312)
-  never counts.
-- A split never takes an SLA already past at its creation (#6024): it gets its
-  own, also when its emptied source folds into it.
-- One sweep raises at most `SLA_BREACHES_PER_SWEEP` (25) breaches, the most
-  urgent first, each with an event id of its SLA date.
-- `ctem_case_due_repair` runs once at upgrade: it records who chose the dates
-  held today, puts every other date back on the SLA, gives a case split past its
-  SLA the later date it was given as its SLA, and clears the marks of earlier
-  SLAs. It keeps `updated_at` and writes no ticket.
-
+Due date: set by the user, or suggested from the priority SLA of the policy
+(critical 7 d, high 30 d, medium 90 d, low none when no policy says otherwise).
 "Overdue" and "Accepted risk expiring in 14 days" are computed, never stored.
 
 ## 7. Screens
@@ -2404,7 +2377,7 @@ layouts load unchanged (test).
 
 Shipped in S5a (#11545): `frontend/src/pages/xtm-one/ctem/CasesCountsCard.tsx`
 (the row; counts from `GET /ctem-cases`), `ctem/cases-due.ts` (overdue: an
-open case past its deadline, section 6; expiring: an accepted risk ending within 14
+open case past its due date; expiring: an accepted risk ending within 14
 days; one definition for the row and the list's "Due" filter). The Cases list
 reads its tab from `?state=` and its Due filter from `c_f_due`. Not configured
 = no case, no organization context and no OpenAEV. The setup row closes for
@@ -2477,7 +2450,7 @@ block and the conversation goes on as an ordinary chat. No tool is added.
 
 | Tool | Does |
 |---|---|
-| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
+| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208; `asset` is a name, tried first, or an inventory id, matched as the REST list's `asset_id`; an id a visible case still holds is found once its asset has left the inventory, until the viewer's view is built again and reads the ids anew (the name finds the case after that); an id in neither, a malformed owner id and an unknown priority are refused, never answered as 0 cases or unfiltered, #6873), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092). With `history_offset`, `history_limit`, `history_kind` or `history_id` it answers the history alone (#6473, below) |
 | `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
 | `find_ctem_case_owner` | the teams (platform groups, by name, under `groups`) and active people (under `people`, by name or email) a case can be given to, 20 of each, for `query` of 2+ characters (#5399): the reach of the case page's owner picker (`GET /groups`, `GET /users/directory?q=`), which any signed-in operator reads, admin or not; answers `owner_group_id` / `owner_user_id` for the updates. |
