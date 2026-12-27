@@ -105,7 +105,7 @@ jobs:
       # The figure scene is drawn from the built frontend's figure page, served on loopback by the test.
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
 
       # An explicit heap, as in ci.yml (#9754, #9798).
       - name: Build the frontend

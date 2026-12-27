@@ -200,7 +200,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
       - name: Install dependencies
         id: deps
         run: corepack enable && yarn install --immutable
@@ -245,7 +245,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
       - run: npm ci
       - run: npm run check
 
@@ -422,7 +422,7 @@ jobs:
       # checked nothing.
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
 
       - name: Run unit tests
         working-directory: backend
@@ -657,7 +657,7 @@ jobs:
       # on loopback by its test (test_video_studio_figure_chromium.py).
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
 
       # tsc -b and vite build together sit at Node's default ~2 GB heap and
       # died on it (#9754): an explicit heap, well inside the runner's memory.
@@ -727,7 +727,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
 
       - name: Install dependencies
         working-directory: frontend
@@ -780,7 +780,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
 
       - name: Install dependencies
         working-directory: frontend
@@ -834,7 +834,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "26"
 
       - name: Install dependencies
         working-directory: frontend
