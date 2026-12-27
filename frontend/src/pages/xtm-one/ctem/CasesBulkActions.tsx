@@ -19,7 +19,6 @@
  * A person without the CTEM decide right (a CTEM viewer) gets none of them (#5130).
  */
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Icon, Textarea } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { TOOLBAR_CONTROL_HEIGHT } from "@/components/ui/data-table";
@@ -39,10 +38,10 @@ import {
   type CtemCaseBulkResult,
   type CtemCaseSummary,
   type CtemCaseUpdate,
+  type CtemMergeNotCovered,
 } from "@/hooks/api/useCtemCasesApi";
 import { useCtemRights } from "@/hooks/useCtemRights";
 import { useFormatter } from "@/i18n";
-import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
 import type { Group, UserDirectoryItem } from "@/types";
 import { acceptanceMaxDay } from "./case-acceptance";
 import { BULK_CASE_ACTIONS, caseActionDef, type CaseActionId } from "./case-actions";
@@ -51,6 +50,13 @@ type CaseActionDialog = "assign" | "due" | "accept" | "merge";
 type BulkDialog = CaseActionDialog | null;
 
 const REASON_MAX = 500;
+
+/** The first of *list*, then how many more: "a, b, c, +2". */
+const firstOf = (list: string[]) => [...list.slice(0, 3), ...(list.length > 3 ? [`+${list.length - 3}`] : [])].join(", ");
+
+/** What a merge left out of an accepted risk, each with its devices: "CVE-2026-1002 (srv-a), CVE-2026-1003" (#6726). */
+const notCoveredNames = (left: CtemMergeNotCovered[]) =>
+  firstOf(left.map((i) => (i.devices.length ? `${i.name} (${firstOf(i.devices)})` : i.name)));
 
 function inDays(days: number): string {
   return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -82,7 +88,7 @@ const OPTION_CLASS =
  * Teams come first, then people, each under its labelled group (UX r1 B1 on #5250: the few
  * teams stay visible above a long people list); every cut name carries its tooltip (B2).
  */
-export function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
+function OwnerPicker({ id, value, onChange }: { id: string; value: CaseOwnerChoice | null; onChange: (c: CaseOwnerChoice | null) => void }) {
   const { t_i18n } = useFormatter();
   const [query, setQuery] = useState("");
   const { data: people } = useUserDirectory(query);
@@ -188,7 +194,6 @@ export function useCaseActionDialogs({
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
-  const navigate = useNavigate();
   const { data: me } = useMe();
   const bulk = useBulkUpdateCtemCases();
   const merge = useMergeCtemCases();
@@ -215,12 +220,7 @@ export function useCaseActionDialogs({
   // none, so it gets the same lines as an error toast and keeps the selection.
   const report = (result: CtemCaseBulkResult, fromDialog = true) => {
     if (result.failed.length === 0) {
-      toast({
-        title: t_i18n("{count, plural, one {# case updated} other {# cases updated}}", { count: result.updated.length }),
-        // An acceptance is found again in the ledger (#6744).
-        action: fromDialog && dialog === "accept" ? { label: t_i18n("Open the accepted risks"), onClick: () => navigate(ACCEPTED_RISKS_PATH) } : undefined,
-        variant: "success",
-      });
+      toast({ title: t_i18n("{count, plural, one {# case updated} other {# cases updated}}", { count: result.updated.length }), variant: "success" });
       setDialog(null);
       onDone();
       return;
@@ -265,9 +265,21 @@ export function useCaseActionDialogs({
       merge.mutate(
         { target_id: target, case_ids: cases.filter((c) => c.id !== target).map((c) => c.id) },
         {
-          onSuccess: () => {
+          onSuccess: (survivor) => {
             const merged = mergeTargets ? count : count - 1;
-            toast({ title: t_i18n("{count, plural, one {# case merged} other {# cases merged}}", { count: merged }), variant: "success" });
+            const title = t_i18n("{count, plural, one {# case merged} other {# cases merged}}", { count: merged });
+            const left = survivor?.not_covered ?? [];
+            if (left.length === 0) toast({ title, variant: "success" });
+            else
+              toast({
+                title,
+                description: t_i18n(
+                  "{count, plural, one {# issue the accepted risk does not cover is decided on its own: {names}} other {# issues the accepted risk does not cover are decided on their own: {names}}}",
+                  { count: left.length, names: notCoveredNames(left) },
+                ),
+                variant: "info",
+                durationMs: 12_000,
+              });
             setDialog(null);
             if (mergeTargets) onMerged?.(target);
             else onDone();
@@ -369,7 +381,11 @@ export function useCaseActionDialogs({
             <SettingsField
               id="bulk-target"
               label={t_i18n("Case to keep")}
-              helper={t_i18n("It keeps its state, owner and history, and takes the issues and history of the others.")}
+              helper={
+                cases.find((c) => c.id === target)?.state === "accepted_risk"
+                  ? t_i18n("It stays an accepted risk and takes the history of the others. An issue the accepted risk does not cover is decided on its own.")
+                  : t_i18n("It keeps its state, owner and history, and takes the issues and history of the others.")
+              }
               required
             >
               <Select value={target} onValueChange={setTarget}>
