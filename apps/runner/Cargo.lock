@@ -24,7 +24,7 @@ name = "agent-core"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "hex",
  "keyring",
@@ -6945,7 +6945,7 @@ version = "0.0.0-dev"
 dependencies = [
  "agent-core",
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chromiumoxide",
  "chrono",
  "clap",
