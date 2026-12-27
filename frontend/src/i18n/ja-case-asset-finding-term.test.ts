@@ -15,7 +15,8 @@ describe("ja finding term on the case asset card", () => {
     "Press to open the finding.",
     "Finding on this device",
     "No source reports a finding on this device.",
-    "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}",
+    "Named by a finding",
+    "{shown} with a finding still open",
   ])("writes %s with 検出事項", (key) => {
     expect(catalog[key]).toContain("検出事項");
     expect(catalog[key]).not.toContain("検出結果");

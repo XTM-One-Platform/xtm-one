@@ -30,8 +30,8 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
-GROUP_A = f"{ctem_case_owner.FROM_GROUP}: All Windows x86_64 (10 of 11 affected assets)"
-GROUP_B = f"{ctem_case_owner.FROM_GROUP}: All MacOS x86_64 (1 of 1 affected assets)"
+GROUP_A = f"{ctem_case_owner.FROM_GROUP}: All Windows x86_64 (10 of 11 devices of the case)"
+GROUP_B = f"{ctem_case_owner.FROM_GROUP}: All MacOS x86_64 (1 of 1 devices of the case)"
 
 
 @asynccontextmanager

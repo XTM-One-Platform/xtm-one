@@ -31,13 +31,13 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
       if (team) {
         return [
           basis.affected
-            ? t("The team {team} owns the asset group {group}, which holds {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+            ? t("The team {team} owns the asset group {group}, which holds {assets} of the {affected, plural, one {# device} other {# devices}} of the case.", {
                 team: team.name,
                 group: basis.name,
                 assets: basis.assets,
                 affected: basis.affected,
               })
-            : t("The team {team} owns the asset group {group}, which holds {assets, plural, one {# affected asset} other {# affected assets}}.", {
+            : t("The team {team} owns the asset group {group}, which holds {assets, plural, one {# device} other {# devices}} of the case.", {
                 team: team.name,
                 group: basis.name,
                 assets: basis.assets,
@@ -46,12 +46,12 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
       }
       return [
         basis.affected
-          ? t("Owner of the asset group {group}, which holds {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+          ? t("Owner of the asset group {group}, which holds {assets} of the {affected, plural, one {# device} other {# devices}} of the case.", {
               group: basis.name,
               assets: basis.assets,
               affected: basis.affected,
             })
-          : t("Owner of the asset group {group}, which holds {assets, plural, one {# affected asset} other {# affected assets}}.", {
+          : t("Owner of the asset group {group}, which holds {assets, plural, one {# device} other {# devices}} of the case.", {
               group: basis.name,
               assets: basis.assets,
             }),
@@ -60,12 +60,12 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
       if (team) {
         return [
           basis.affected
-            ? t("The team {team} is set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+            ? t("The team {team} is set as the owner of {assets} of the {affected, plural, one {# device} other {# devices}} of the case.", {
                 team: team.name,
                 assets: basis.assets,
                 affected: basis.affected,
               })
-            : t("The team {team} is set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.", {
+            : t("The team {team} is set as the owner of {assets, plural, one {# device} other {# devices}} of the case.", {
                 team: team.name,
                 assets: basis.assets,
               }),
@@ -73,11 +73,11 @@ export function ownerBasisSentences(basis: CtemCaseOwnerBasis, t: Translate, tea
       }
       return [
         basis.affected
-          ? t("Set as the owner of {assets} of the {affected, plural, one {# affected asset} other {# affected assets}}.", {
+          ? t("Set as the owner of {assets} of the {affected, plural, one {# device} other {# devices}} of the case.", {
               assets: basis.assets,
               affected: basis.affected,
             })
-          : t("Set as the owner of {assets, plural, one {# affected asset} other {# affected assets}}.", { assets: basis.assets }),
+          : t("Set as the owner of {assets, plural, one {# device} other {# devices}} of the case.", { assets: basis.assets }),
       ];
     case "primary_asset":
       if (team) {

@@ -207,7 +207,7 @@ def _check_contradictions(answer: Mapping[str, Any], validations: Any, kind: str
         return set()
     rows = list(answer.get("rows") or [])
     # Every row but the joined ones, as the fold counts the assets a check must cover.
-    total = int(answer.get("total") or 0) - int(answer.get("joined_count") or 0)
+    total = sum(int(answer.get(c) or 0) for c in ("member_count", "finding_only_count", "validation_only_count"))
     total += int((answer.get("ids_only") or {}).get("count") or 0)
     names = {" ".join(str(n).split()).casefold() for r in rows for n in (r.get("name"), *(r.get("aliases") or ()))}
     return {
@@ -230,6 +230,8 @@ def table_contradictions(
     are then only checked when ``more`` is 0. *validations* and *remediation_kind* (the case's, #6581) add
     the rows that contradict the case's own checks.
     """
+    from app.services import ctem_case_asset_table as table
+
     rows = list(answer.get("rows") or [])
     against = _check_contradictions(answer, validations, remediation_kind)
     per_row = {
@@ -238,28 +240,32 @@ def table_contradictions(
         if (codes := [*row_contradictions(r), *(["contradicts_check"] if i in against else [])])
     }
     out: list[str] = []
-    whole = not answer.get("more")
+    whole = not answer.get("more") and not (answer.get("added") or {}).get("more")
     if whole and int(answer.get("open_at_source") or 0) != open_at_source_of(rows):
         out.append("open_count_mismatch")
     counts = answer.get("state_counts")
     if whole and isinstance(counts, Mapping):
         recount: dict[str, int] = {}
-        for r in rows:
+        # #6724: the counts are about the devices of the case, the others are counted in ``added``.
+        for r in filter(table.on_case, rows):
             recount[str(r.get("state"))] = recount.get(str(r.get("state")), 0) + 1
         if any(int(counts.get(s) or 0) != recount.get(s, 0) for s in set(counts) | set(recount)):
             out.append("state_counts_mismatch")
     text = str((answer.get("closing") or {}).get("text") or "")
     # #6723: "every other device" leaves out the devices no source can read again, and those alone.
     aside = text.startswith("Every other device is fixed")
+    # #6724: "every device of the case" says nothing of the devices listed beside it.
+    of_case = text.startswith("Every device of the case is fixed")
     left = [
         r
         for r in rows
         if r.get("state") not in _DONE
+        and not (of_case and not table.on_case(r))
         and not (
             aside and r.get("state") == "old_reading" and not (r.get("old_reading") or {}).get("holds_close", True)
         )
     ]
-    if (aside or text.startswith("Every device is fixed")) and left:
+    if (aside or of_case or text.startswith("Every device is fixed")) and left:
         out.append("closing_says_fixed_over_open")
     if case_state == "resolved" and int(answer.get("open_at_source") or 0) > 0:
         out.append("resolved_over_open")

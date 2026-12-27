@@ -34,7 +34,7 @@ A case has ONE owner (#5271): a team (``ctem_cases.owner_group_id``, #2577,
 NULL), never both (``ck_ctem_cases_one_owner``). No team lead is stored: the
 team's active managers and members act for it. A group with no active manager
 or member, or a deactivated user, never owns a case. The reason (``asset group: All MacOS x86_64 (12 of 15
-affected assets)``, ``asset owner (3 of 4 affected assets)``, ``fallback: CTEM
+devices of the case)``, ``asset owner (3 of 4 devices of the case)``, ``fallback: CTEM
 decider (administrator)``) is the ``reason`` of the ``owner`` case event, the
 contributors and the routing version its ``evidence`` (JSON), so a wrong
 routing is diagnosable from the case.
@@ -194,6 +194,21 @@ class Route:
         return not (self.reason or "").startswith((FROM_GROUP, FROM_ASSET, FROM_PRIMARY))
 
 
+#: What an owner reason counts: every device of the case, the fixed ones included. Before #6724 it called them all
+#: "affected assets", a wording the events written then still hold.
+_OLD_WORDING = " affected assets)"
+_WORDING = " devices of the case)"
+_COUNTED = "(?:devices of the case|affected assets)"
+
+
+def worded(reason: str | None) -> str | None:
+    """An owner *reason* as it is worded today (pure, #6724): the count of an older one is about the same devices."""
+    if not reason or basis_of(reason) is None:
+        return reason
+    text = reason.strip()
+    return text.removesuffix(_OLD_WORDING) + _WORDING if text.endswith(_OLD_WORDING) else reason
+
+
 def basis_of(reason: str | None) -> dict[str, Any] | None:
     """The basis of an owner *reason* this module wrote (pure, #2571); ``None`` for any other text.
 
@@ -203,7 +218,7 @@ def basis_of(reason: str | None) -> dict[str, Any] | None:
     text = (reason or "").strip()
     if not text:
         return None
-    group = re.fullmatch(rf"{re.escape(FROM_GROUP)}: (.+) \((\d+)(?: of (\d+))? affected assets\)", text, re.S)
+    group = re.fullmatch(rf"{re.escape(FROM_GROUP)}: (.+) \((\d+)(?: of (\d+))? {_COUNTED}\)", text, re.S)
     if group:
         return {
             "kind": "asset_group",
@@ -211,7 +226,7 @@ def basis_of(reason: str | None) -> dict[str, Any] | None:
             "assets": int(group.group(2)),
             "affected": int(group.group(3)) if group.group(3) else None,
         }
-    asset = re.fullmatch(rf"{re.escape(FROM_ASSET)} \((\d+)(?: of (\d+))? affected assets\)", text)
+    asset = re.fullmatch(rf"{re.escape(FROM_ASSET)} \((\d+)(?: of (\d+))? {_COUNTED}\)", text)
     if asset:
         return {
             "kind": "asset",
@@ -507,9 +522,9 @@ def _reason(holding: Holding, affected: int) -> str:
     assets = min(holding.assets, affected) if affected else holding.assets
     of = f" of {affected}" if affected else ""
     if holding.origin == ASSET_FROM_GROUP and holding.via:
-        return f"{FROM_GROUP}: {holding.via} ({assets}{of} affected assets)"
+        return f"{FROM_GROUP}: {holding.via} ({assets}{of}{_WORDING}"
     if holding.origin == ASSET_FROM_ASSET:
-        return f"{FROM_ASSET} ({assets}{of} affected assets)"
+        return f"{FROM_ASSET} ({assets}{of}{_WORDING}"
     return FROM_DEFAULT
 
 
@@ -1043,7 +1058,7 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
             "set_by": None if actor == system_actor or kind in ROUTED_BASES else actor,
         }
         return {
-            "owner_reason": reason,
+            "owner_reason": worded(reason),
             "owner_basis": basis,
             "owner_contributors": contributors,
             "owner_route": route,
@@ -1387,7 +1402,10 @@ async def _basis_changed(db: AsyncSession, case_id: Any, route: Route, actor: st
     if not rows or rows[0][0] is None:
         return False
     reason, evidence = rows[0]
-    return bool(reason != route.reason or _unreconciled_of(evidence) != _unreconciled_of(route.evidence()))
+    # #6724: an older wording of the same count is not another reason: no case gets an event for it.
+    return bool(
+        worded(reason) != worded(route.reason) or _unreconciled_of(evidence) != _unreconciled_of(route.evidence())
+    )
 
 
 def _unreconciled_of(evidence: object) -> tuple[list[str], str]:

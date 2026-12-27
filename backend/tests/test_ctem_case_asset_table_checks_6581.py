@@ -112,7 +112,7 @@ def test_a_pass_that_resolves_the_case_settles_the_row(result: str, state: str, 
     ]
     out = _fold(*entries, case_state="resolved")
     assert _states(out) == {"srv-01": state} and out["rows"][0]["affected"] is False
-    assert out["closing"]["text"] == "Every device is fixed, not exposed or accepted: the case is closed."
+    assert out["closing"]["text"] == ("Every device of the case is fixed, not exposed or accepted: the case is closed.")
     _consistent(out, *entries, state="resolved")
 
 

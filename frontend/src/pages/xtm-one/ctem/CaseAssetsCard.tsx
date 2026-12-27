@@ -18,8 +18,11 @@
  * left out, and the closing line asks for a new check, never for a version.
  *
  * #6693: the table opens on the assets still to act on; one switch adds the settled ones (accepted, fixed, not exposed,
- * not affected). A search and the State filter reach every asset, and a sentence says why the table lists more assets
- * than the header counts.
+ * not affected). A search and the State filter reach every asset.
+ *
+ * #6724: the table and its counts are the devices of the case, the number its title and header give. A device no issue
+ * of the case names (the inventory reads it below the fix, a finding or a validation names it) is listed in a group of
+ * its own under the table, open while one of its devices is still to act on, and the closing line names both groups.
  */
 import { useState } from "react";
 import { Icon } from "@filigran/design-system";
@@ -27,6 +30,7 @@ import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { DisclosureSummary } from "@/components/ui/disclosure";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { Switch } from "@/components/ui/switch";
 import { ToneBadge } from "@/components/ui/tone-badge";
@@ -39,6 +43,7 @@ import { exactCount, formatCount, formatPercent, isCompacted } from "@/lib/numbe
 import { signalProviderName } from "@/lib/signal-provider-name";
 import { CaseAssetFindingDrawer } from "./CaseAssetFindingDrawer";
 import {
+  ADDED_CONDITION,
   CHECK_CONDITION,
   CHECK_RESULT_LABEL,
   OTHER_PRODUCT_SOURCE_STATE,
@@ -46,7 +51,7 @@ import {
   ROW_STATE_RANK,
   ROW_STATE_TONE,
   STATE_REASON,
-  addedAssets,
+  addedReason,
   assetLine,
   assetRowsView,
   closingCounts,
@@ -56,7 +61,9 @@ import {
   shortReason,
   sourceStateLabel,
   sourcesByState,
+  splitByCase,
   stateReason,
+  toActOnCount,
   unprovenFinding,
 } from "./case-asset-rows";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
@@ -67,6 +74,9 @@ import { SourceLogo } from "./inventory-icons";
 
 /** The prefix of the table's URL keys. */
 const URL_PREFIX = "at_";
+
+/** The prefix of the URL keys of the devices that are not on the case. */
+const ADDED_URL_PREFIX = "aa_";
 
 /** The URL key of the switch that adds the settled assets: the name it had when it added the Not affected ones, so an old link still opens every row. */
 const SHOW_SETTLED_PARAM = `${URL_PREFIX}apart`;
@@ -219,6 +229,8 @@ function CountedText({ write }: { write: (figure: Figure) => string }) {
 /** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
 function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const { t_i18n, intl } = useFormatter();
+  /** The devices that are not on the case and are still to act on (#6724). */
+  const left = table.closing?.added_left ?? 0;
   // An accepted-risk case does not close: it reopens when the acceptance ends (#6338, point 6).
   if (table.closing?.accepted) {
     const until = table.closing.accepted_until;
@@ -227,26 +239,65 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           date: intl.formatDate(`${until}T00:00:00Z`, { dateStyle: "medium", timeZone: "UTC" }),
         })
       : t_i18n("The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.");
+    /** The case's own devices past the read's cap: they have no row, and the acceptance covers them like the others. */
+    const unlisted = table.closing.not_listed ?? 0;
+    const covered = (n: Figure): string =>
+      unlisted > 0
+        ? t_i18n(
+            "{count, plural, one {{closes} {shown} device is not listed here and was not read: the acceptance covers it too.} other {{closes} {shown} devices are not listed here and were not read: the acceptance covers them too.}}",
+            { count: unlisted, shown: n(unlisted), closes: text },
+          )
+        : text;
     return (
       <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable="false" data-accepted="true">
-        <p>{t_i18n("What closes this case: {text}", { text })}</p>
+        <p>
+          <CountedText
+            write={(n) =>
+              t_i18n("What closes this case: {text}", {
+                text:
+                  left > 0
+                    ? t_i18n(
+                        "{count, plural, one {{closes} The acceptance does not cover {shown} device not on this case, still to act on.} other {{closes} The acceptance does not cover {shown} devices not on this case, still to act on.}}",
+                        { count: left, shown: n(left), closes: covered(n) },
+                      )
+                    : covered(n),
+              })
+            }
+          />
+        </p>
       </div>
     );
   }
   const checks = table.closing?.checks ?? null;
-  if (checks?.closed) {
-    const { unproven } = checks;
-    const closed = (n: Figure): string =>
-      unproven > 0
+  // A closed case waits for nothing: it says so, and what it leaves to act on, on the case and beside it (#6724).
+  if (table.closing?.closed || checks?.closed) {
+    const own = checks ? checks.unproven : (table.closing?.case_left ?? 0);
+    const closed = (n: Figure): string => {
+      if (checks)
+        return own > 0
+          ? t_i18n(
+              "{count, plural, one {The case is closed, but no check proves it fixed on {shown} device.} other {The case is closed, but no check proves it fixed on {shown} devices.}}",
+              { count: own, shown: n(own) },
+            )
+          : t_i18n("Every device of the case is fixed, not exposed or accepted: the case is closed.");
+      return own > 0
         ? t_i18n(
-            "{count, plural, one {The case is closed, but no check proves it fixed on {shown} device.} other {The case is closed, but no check proves it fixed on {shown} devices.}}",
-            { count: unproven, shown: n(unproven) },
+            "{count, plural, one {The case is closed, but {shown} device of the case is still to act on.} other {The case is closed, but {shown} devices of the case are still to act on.}}",
+            { count: own, shown: n(own) },
           )
-        : t_i18n("Every device is fixed, not exposed or accepted: the case is closed.");
+        : t_i18n("Every device of the case is fixed, not affected or accepted: the case is closed.");
+    };
+    const withLeft = (n: Figure): string =>
+      left > 0
+        ? t_i18n(
+            "{count, plural, one {{closes} {shown} device not on this case is still to act on.} other {{closes} {shown} devices not on this case are still to act on.}}",
+            { count: left, shown: n(left), closes: closed(n) },
+          )
+        : closed(n);
     return (
       <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closed="true">
         <p>
-          <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: closed(n) })} />
+          <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: withLeft(n) })} />
         </p>
       </div>
     );
@@ -259,7 +310,33 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   // #6723: the old readings that hold the close, and the ones nothing can read again, which do not.
   const oldReading = table.closing?.old_reading?.holding ?? c.oldReading;
   const released = table.closing?.old_reading?.released ?? 0;
-  const holds = fixUnknown + noData + notProven + oldReading > 0;
+  /** The devices of the case past the read's cap: they have no row, and nothing read them (#6385). */
+  const notListed = table.closing?.not_listed ?? 0;
+  const holds = fixUnknown + noData + notProven + oldReading + notListed > 0;
+  // #6724: the devices that are not on the case, named after the case's own: the ones the close waits for, or not.
+  const waits = table.closing?.added_holding ?? 0;
+  const free = table.closing?.added_free ?? 0;
+  const addedUnsettled = table.closing?.added_unsettled ?? 0;
+  const addedNoFix = table.closing?.added_fix_unknown ?? 0;
+  const withAdded = (n: Figure, closes: string): string => {
+    let text = closes;
+    if (waits > 0) {
+      const why = (Object.keys(ADDED_CONDITION) as (keyof typeof ADDED_CONDITION)[]).flatMap((key) => {
+        const count = table.closing?.[key] ?? 0;
+        return count > 0 ? [t_i18n(ADDED_CONDITION[key], { shown: n(count) })] : [];
+      });
+      text = t_i18n(
+        "{count, plural, one {{closes} The close also waits for {shown} device not on this case: {why}.} other {{closes} The close also waits for {shown} devices not on this case: {why}.}}",
+        { count: waits, shown: n(waits), closes: text, why: formatList(why, intl.locale) },
+      );
+    }
+    if (free > 0)
+      text = t_i18n(
+        "{count, plural, one {{closes} {shown} device not on this case does not hold the close.} other {{closes} {shown} devices not on this case do not hold the close.}}",
+        { count: free, shown: n(free), closes: text },
+      );
+    return text;
+  };
   const closes = (n: Figure): string => {
     const conditions: string[] = [];
     if (c.below > 0)
@@ -291,21 +368,35 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           { count: oldReading, shown: n(oldReading) },
         ),
       );
+    // Nothing else is left on the rows: the devices past the read's cap alone keep the case open (#6385).
+    const unreadAlone = notListed > 0 && conditions.length === 0 && blockers.length === 0;
+    if (notListed > 0)
+      blockers.push(
+        t_i18n("{count, plural, one {{shown} device is not listed here and was not read} other {{shown} devices are not listed here and were not read}}", {
+          count: notListed,
+          shown: n(notListed),
+        }),
+      );
     let text: string;
     if (conditions.length === 0 && blockers.length === 0)
       text =
-        released > 0
-          ? t_i18n("Every other device is fixed, not affected or accepted: the case closes at its next check.")
-          : t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
+        waits > 0
+          ? t_i18n("Every device of the case is fixed, not affected or accepted.")
+          : left > 0
+            ? t_i18n("Every device of the case is fixed, not affected or accepted: the case closes at its next check.")
+            : released > 0
+              ? t_i18n("Every other device is fixed, not affected or accepted: the case closes at its next check.")
+              : t_i18n("Every device is fixed, not affected or accepted: the case closes at its next check.");
     else if (conditions.length > 0) {
       text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
       // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
       if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
-    } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+    } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: blockers[0] });
+    else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
-    if (released === 0) return text;
+    if (released === 0) return withAdded(n, text);
     // The reason is true of these devices alone: a device the case waits for can be missing from its source too.
-    return t_i18n(
+    text = t_i18n(
       "{count, plural, one {{closes} {shown} device last read below the fix does not hold the close: its source no longer returns it, only the inventory names it and no source has seen it for over {silence}.} other {{closes} {shown} devices last read below the fix do not hold the close: their source no longer returns them, only the inventory names them and no source has seen them for over {silence}.}}",
       {
         count: released,
@@ -314,6 +405,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
         silence: t_i18n("{count, plural, one {# day} other {# days}}", { count: table.closing?.old_reading?.stale_after_days ?? 0 }),
       },
     );
+    return withAdded(n, text);
   };
   // #6721: the Windows releases the case holds no fix for, named by their build line.
   const missingLines = table.closing?.missing_fix_lines ?? [];
@@ -333,7 +425,13 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
           : oldReading > 0
             ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
-            : null;
+            : addedUnsettled > 0
+              ? addedNoFix === 0
+                ? t_i18n("Read the devices that are not on this case again.")
+                : addedNoFix === addedUnsettled
+                  ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
+                  : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
+              : null;
   const decide = decision
     ? (n: Figure) =>
         withoutLine > 0
@@ -344,7 +442,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           : decision
     : null;
   return (
-    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={holds ? "false" : "true"}>
+    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={holds || addedUnsettled > 0 ? "false" : "true"}>
       <p>
         <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: closes(n) })} />
       </p>
@@ -357,19 +455,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   );
 }
 
-/**
- * `headerCount`: the number of assets the page's header shows, null when it shows none.
- * `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed.
- */
-export function CaseAssetsCard({
-  table,
-  headerCount = null,
-  titleGap = null,
-}: {
-  table: CtemCaseAssetTable;
-  headerCount?: number | null;
-  titleGap?: CtemCaseTitleVersionGap | null;
-}) {
+/** `titleGap`: the version the case's title names when it is not the recorded fix (#6694); the title itself is never changed. */
+export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAssetTable; titleGap?: CtemCaseTitleVersionGap | null }) {
   const { t_i18n, intl } = useFormatter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [drawerRow, setDrawerRow] = useState<CtemCaseAssetRow | null>(null);
@@ -385,7 +472,9 @@ export function CaseAssetsCard({
       },
       { replace: true },
     );
-  const view = assetRowsView(table, {
+  // The devices of the case, and the ones listed beside it in a group of their own (#6724).
+  const { own, added } = splitByCase(table);
+  const view = assetRowsView(own, {
     showSettled,
     search: searchParams.get(`${URL_PREFIX}q`) ?? "",
     states: searchParams.getAll(`${URL_PREFIX}f_state`).filter(Boolean),
@@ -402,18 +491,10 @@ export function CaseAssetsCard({
     ) : (
       text
     );
-  const added = addedAssets(table, headerCount);
-  const members = table.member_count ?? 0;
-  /** The sentence of the added assets, its numbers drawn by `draw`: compact on the page, exact in its tooltip. */
-  const addedText = (draw: typeof formatCount) =>
-    t_i18n("{count, plural, one {The issues of the case name {shown} asset; the table also lists {added}.} other {The issues of the case name {shown} assets; the table also lists {added}.}}", {
-      count: members,
-      shown: draw(intl.locale, members),
-      added: formatList(
-        added.map((a) => t_i18n(a.key, { count: a.count, shown: draw(intl.locale, a.count) })),
-        intl.locale,
-      ),
-    });
+  const toActOn = toActOnCount(own);
+  const notListed = Math.max(0, table.total - own.rows.length);
+  const addedTotal = table.added?.total ?? added.length;
+  const addedToActOn = table.added?.to_act_on ?? 0;
   const reasonText = (r: CtemCaseAssetRow): string => {
     const reason = stateReason(r, (p) => signalProviderName(p, t_i18n), (at) => intl.formatDate(at, { dateStyle: "medium" }), (items) => formatList(items, intl.locale));
     return t_i18n(reason.key, reason.values);
@@ -562,31 +643,56 @@ export function CaseAssetsCard({
     },
   ];
   const columns = allColumns.filter((c) => !empty.has(c.key));
+  // The group says what added each device; its scores step aside for it, still in the Columns pill and the file.
+  const addedColumns = columns.flatMap((c): DataTableColumn<CtemCaseAssetRow>[] => {
+    if (c.key === "state")
+      return [
+        c,
+        {
+          key: "added_by",
+          header: "Why it is listed",
+          cell: (r) => <span className="whitespace-nowrap">{t_i18n(addedReason(r) ?? "")}</span>,
+          sortValue: (r) => addedReason(r) ?? "",
+          csv: (r) => t_i18n(addedReason(r) ?? ""),
+          hideable: true,
+        },
+      ];
+    return c.key === "cvss" || c.key === "epss" ? [{ ...c, defaultHidden: true }] : [c];
+  });
 
   // Typed filters, as on the Running versions table beside it (UX r1 B4 on #6315): the row state and the source.
-  const states = (Object.keys(ROW_STATE_RANK) as CtemCaseAssetRowState[]).filter((s) => table.rows.some((r) => r.state === s));
-  const providers = [...new Set(table.rows.flatMap(rowProviders))];
-  const filters: DataTableFilter<CtemCaseAssetRow>[] = [
-    {
-      key: "state",
-      label: "State",
-      values: (r: CtemCaseAssetRow) => [r.state],
-      // Ordinal: worst first, the order the column sorts.
-      ordered: true,
-      options: states.sort((a, b) => ROW_STATE_RANK[a] - ROW_STATE_RANK[b]).map((s) => ({ value: s, label: t_i18n(ROW_STATE_LABEL[s]) })),
-    } satisfies DataTableFilter<CtemCaseAssetRow>,
-    // No source pill when no row carries a source: a case read before any source state (lab seed, UX r2 self-check).
-    ...(providers.length > 0
-      ? [
-          {
-            key: "source",
-            label: "Source",
-            values: rowProviders,
-            options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
-          } satisfies DataTableFilter<CtemCaseAssetRow>,
-        ]
-      : []),
-  ];
+  const filtersOf = (rows: CtemCaseAssetRow[]): DataTableFilter<CtemCaseAssetRow>[] => {
+    const states = (Object.keys(ROW_STATE_RANK) as CtemCaseAssetRowState[]).filter((s) => rows.some((r) => r.state === s));
+    const providers = [...new Set(rows.flatMap(rowProviders))];
+    return [
+      {
+        key: "state",
+        label: "State",
+        values: (r: CtemCaseAssetRow) => [r.state],
+        // Ordinal: worst first, the order the column sorts.
+        ordered: true,
+        options: states.sort((a, b) => ROW_STATE_RANK[a] - ROW_STATE_RANK[b]).map((s) => ({ value: s, label: t_i18n(ROW_STATE_LABEL[s]) })),
+      } satisfies DataTableFilter<CtemCaseAssetRow>,
+      // No source pill when no row carries a source: a case read before any source state (lab seed, UX r2 self-check).
+      ...(providers.length > 0
+        ? [
+            {
+              key: "source",
+              label: "Source",
+              values: rowProviders,
+              options: providers.map((p) => ({ value: p, label: signalProviderName(p, t_i18n), icon: <SourceLogo source={p} /> })),
+            } satisfies DataTableFilter<CtemCaseAssetRow>,
+          ]
+        : []),
+    ];
+  };
+  const notListedTip = (count: number) =>
+    count > 0 && (
+      <InfoTip
+        label={t_i18n("Assets not listed")}
+        content={t_i18n("{count, plural, one {# more asset not listed} other {# more assets not listed}}", { count })}
+      />
+    );
 
   return (
     <Card data-testid="ctem-case-asset-table" className="flex flex-col">
@@ -596,7 +702,7 @@ export function CaseAssetsCard({
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
-        {table.rows.length > 0 && <ClosingLine table={table} />}
+        {table.rows.length > 0 && <ClosingLine table={own} />}
         {titleGap && titleGap.fixes.length > 0 && (
           <p data-testid="ctem-case-title-version-gap">
             {t_i18n("The title names {named}; the {product} fix recorded on this case is {fixes}.", {
@@ -606,12 +712,17 @@ export function CaseAssetsCard({
             })}
           </p>
         )}
-        {added.length > 0 && (
-          <p data-testid="ctem-case-asset-table-added" className="content-compact text-default-secondary">
-            {addedText(formatCount)}
-            {[members, ...added.map((a) => a.count)].some(isCompacted) && (
-              <InfoTip label={t_i18n("Exact numbers")} content={addedText(exactCount)} className="ml-1 align-text-bottom" />
-            )}
+        {table.total > 0 && (
+          <p data-testid="ctem-case-asset-table-total">
+            <CountedText
+              write={(n) =>
+                t_i18n("{count, plural, one {{shown} device on this case, {left} to act on} other {{shown} devices on this case, {left} to act on}}", {
+                  count: table.total,
+                  shown: n(table.total),
+                  left: n(toActOn),
+                })
+              }
+            />
           </p>
         )}
         {table.ids_only && table.ids_only.count > 0 && (
@@ -634,7 +745,7 @@ export function CaseAssetsCard({
           framed={false}
           rows={view.rows}
           columns={columns}
-          filters={filters}
+          filters={filtersOf(own.rows)}
           rowKey={(r) => r.asset_id ?? r.name}
           rowHref={assetHref}
           searchFields={(r) => [r.name, ...line(r).running]}
@@ -644,9 +755,9 @@ export function CaseAssetsCard({
           defaultPageSize={10}
           exportName="ctem-case-assets"
           urlKey={URL_PREFIX}
-          totalAll={table.rows.length + table.more}
+          totalAll={table.total}
           toolbar={
-            view.settled > 0 || table.more > 0 ? (
+            view.settled > 0 || notListed > 0 ? (
               <span className="flex items-center gap-3">
                 {view.settled > 0 && (
                   <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
@@ -669,18 +780,57 @@ export function CaseAssetsCard({
                     )}
                   </span>
                 )}
-                {table.more > 0 && (
-                  <InfoTip
-                    label={t_i18n("Assets not listed")}
-                    content={t_i18n("{count, plural, one {# more asset not listed} other {# more assets not listed}}", { count: table.more })}
-                  />
-                )}
+                {notListedTip(notListed)}
               </span>
             ) : undefined
           }
           emptyLabel={t_i18n("No asset")}
           rowTestId="ctem-case-asset-row"
         />
+        {addedTotal > 0 && (
+          // Open while one of its devices is still to act on: a device below the fix is never one click away (#6724).
+          <details open={addedToActOn > 0} className="border-t border-elevation-subtle-soft pt-3" data-testid="ctem-case-asset-added">
+            <DisclosureSummary size="block" className="w-fit px-1 font-medium">
+              {t_i18n("Not on this case ({count})", { count: formatCount(intl.locale, addedTotal) })}
+            </DisclosureSummary>
+            <div className="flex flex-col gap-3 pt-2">
+              <p className="content-compact text-default-secondary" data-testid="ctem-case-asset-added-note">
+                <CountedText
+                  write={(n) =>
+                    t_i18n(
+                      "{count, plural, one {No issue of this case names this device: it is not on the case's ticket, and a risk accepted on the case does not cover it.} other {No issue of this case names these {shown} devices: they are not on the case's ticket, and a risk accepted on the case does not cover them.}}",
+                      { count: addedTotal, shown: n(addedTotal) },
+                    )
+                  }
+                />
+              </p>
+              <DataTable
+                framed={false}
+                rows={added}
+                columns={addedColumns}
+                filters={filtersOf(added)}
+                rowKey={(r) => r.asset_id ?? r.name}
+                rowHref={assetHref}
+                searchFields={(r) => [r.name, ...line(r).running]}
+                searchPlaceholder={t_i18n("Search asset")}
+                compactSearch
+                defaultSort={{ key: "state", direction: "asc" }}
+                defaultPageSize={10}
+                exportName="ctem-case-assets-not-on-case"
+                urlKey={ADDED_URL_PREFIX}
+                totalAll={addedTotal}
+                toolbar={addedTotal > added.length ? notListedTip(addedTotal - added.length) : undefined}
+                emptyLabel={t_i18n("No asset")}
+                rowTestId="ctem-case-asset-added-row"
+              />
+            </div>
+          </details>
+        )}
+        {table.added?.unread && (
+          <p className="content-compact text-default-secondary" data-testid="ctem-case-asset-added-unread">
+            {t_i18n("Devices not on this case were not looked for: the case names more devices than one read of the inventory holds.")}
+          </p>
+        )}
         <CaseAssetFindingDrawer row={drawerRow} onClose={() => setDrawerRow(null)} />
       </CardContent>
     </Card>

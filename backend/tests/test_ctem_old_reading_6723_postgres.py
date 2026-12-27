@@ -167,7 +167,10 @@ async def test_the_page_and_the_close_pass_judge_an_old_reading_alike() -> None:
         assert rows["lap-seen"]["old_reading"]["seen_since"]["source"] == "defender"
         assert rows["lap-quiet"]["old_reading"]["missing_since"] is None
         assert rows["lap-gone"]["reading_at"][:10] == _at(45).date().isoformat()
-        assert table["closing"]["closable"] is False and table["closing"]["old_reading"]["holding"] == 2
+        # #6724: the two the close waits for are not on the case, so the line counts them apart.
+        assert table["closing"]["closable"] is False and table["closing"]["added_holding"] == 2
+        assert table["closing"]["old_reading"] == {"holding": 0, "released": 1, "stale_after_days": 14}
+        assert (table["total"], table["added"]["total"]) == (1, 3)
         assert await _settle(session, case, NOW) is False and case.state == "waiting_decision"
 
         # Both that can still be read come back on the fix: the third holds nothing.

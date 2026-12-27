@@ -184,7 +184,7 @@ async def test_every_surface_gives_one_count(
             where = "host-x" if expected == 1 else f"{expected} devices"
             assert swept.title == f"Patch {CVE} on {where}"
             event = await owner_of.newest_owner_event(session, case_id)
-            assert event.reason == f"asset owner ({expected} of {expected} affected assets)"
+            assert event.reason == f"asset owner ({expected} of {expected} devices of the case)"
             basis = json.loads(event.evidence)["basis"]
             assert basis["unreconciled"] and basis["unreconciled_note"] == owner_of.UNRECONCILED_NOTE
             events = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "owner")
@@ -284,10 +284,17 @@ async def test_closed_members_count_and_rows_no_member_names_are_counted_apart()
     # One scope: every device the members name, the one closed at source included.
     assert page["title"] == f"Patch {CVE} on 3 devices"
     assert page["owner_basis"]["affected"] == 3
-    assert page["asset_count"] == table["member_count"] == 3
+    # #6724: the table's total is that count too, whatever it lists beside the case.
+    assert page["asset_count"] == table["total"] == table["member_count"] == 3
     assert page["open_asset_count"] == 2
-    # The table lists two more devices, and says why.
-    assert (table["joined_count"], table["finding_only_count"], table["total"]) == (1, 1, 5)
+    # The table lists two more devices beside it, and says why.
+    assert (table["joined_count"], table["finding_only_count"], table["added"]["total"]) == (1, 1, 2)
+    assert {r["name"] for r in table["rows"] if not r["on_case"]} == {"ws-joined", "ws-finding"}
+    # The title, the tile and the table count the case, and the closing line names both groups.
+    assert (
+        "The close also waits for 2 devices not on this case: 1 the inventory reads below the fix, "
+        in (table["closing"]["text"])
+    )
     assert table["count_note"] == (
         "3 named by the issues of the case (its device count), plus 1 the inventory runs below the fix, "
         "1 only a source's finding names, on an inventory record no issue of the case names"

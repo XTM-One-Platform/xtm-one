@@ -68,9 +68,10 @@ def test_a_case_wide_acceptance_covers_the_members_never_a_joined_device() -> No
     assert joined["state"] == "exposed"
     assert joined["affected"] is True
     assert joined["accepted"] is False
-    assert out["state_counts"]["accepted"] == 1
-    assert out["state_counts"]["exposed"] == 1
-    assert out["affected_count"] == 1
+    # #6724: the counts are about the devices of the case, the joined one is counted beside it.
+    assert out["state_counts"]["accepted"] == 1 and out["state_counts"]["exposed"] == 0
+    assert out["added"]["state_counts"]["exposed"] == 1
+    assert (out["affected_count"], out["added"]["affected_count"]) == (0, 1)
 
 
 def test_the_closing_line_names_the_devices_outside_the_accepted_risk() -> None:
@@ -86,7 +87,8 @@ def test_a_per_device_acceptance_that_names_the_joined_device_accepts_it() -> No
     out = _fold(["joined"])
     joined = _row(out, "joined")
     assert joined["state"] == "accepted" and joined["accepted"] is True and joined["affected"] is False
-    assert out["state_counts"]["accepted"] == 2 and out["affected_count"] == 0
+    assert out["state_counts"]["accepted"] == out["added"]["state_counts"]["accepted"] == 1
+    assert out["affected_count"] == out["added"]["affected_count"] == 0
     assert out["closing"]["blockers"] == []
 
 
