@@ -26,6 +26,7 @@ class LiteLLMProvider(OpenAICompatibleProvider):
 
     provider_name = "litellm"
     default_model = "gpt-4o"
+    embedding_validated_by_probe = True
     base_url = "http://localhost:4000/v1"  # Default self-hosted
 
     def __init__(self, api_key: str, **kwargs):

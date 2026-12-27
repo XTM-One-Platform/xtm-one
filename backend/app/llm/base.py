@@ -2317,6 +2317,25 @@ class BaseLLMProvider(ABC):
     # False for a provider serving typed ids no listing reports (OpenRouter).
     lists_decision_models: bool = False
 
+    # How this provider's own model ids start: a model no provider lists is
+    # taken to be of the one whose names it follows (``router.MODEL_ID_PREFIXES``).
+    # Empty for a provider that serves other vendors' models under their names.
+    model_id_prefixes: tuple[str, ...] = ()
+
+    # The model embeddings use here when an admin names none
+    # (``router.EMBEDDING_DEFAULTS``); ``None`` when the provider embeds nothing
+    # or only with a model its admin deployed.
+    default_embedding_model: str | None = None
+    # The same for image generation (``router.IMAGE_DEFAULTS``).
+    default_image_model: str | None = None
+
+    # An endpoint its admin runs, which may have no model listing: added for
+    # embeddings, it is validated by asking it for one when it lists nothing.
+    embedding_validated_by_probe: bool = False
+    # Whether the vector sizes an embedding model accepts are found by trying
+    # them (``CustomOpenAIProvider.probe_supported_dimensions``).
+    embedding_dimensions_probed: bool = False
+
     # Whether ``chat_stream()`` natively enforces the ``structured_output``
     # kwarg (OpenAI ``response_format``, Anthropic ``output_config.format``,
     # Gemini ``response_schema``, Bedrock ``outputConfig``).  The agentic
@@ -2852,6 +2871,15 @@ class BaseLLMProvider(ABC):
         raises ``NotImplementedError``.
         """
         raise NotImplementedError(f"{self.provider_name} does not draw from reference pictures.")
+
+    def structured_output_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        """The ``structured_output`` value asking this provider for an answer of *schema*, in its own API's shape.
+
+        ``None`` (the default) when its API has no such format: the schema is
+        then written in the prompt. Read through
+        ``structured_output.build_native_structured_output``.
+        """
+        return None
 
     #: The video model this provider starts with when an admin names none
     #: (``router.VIDEO_DEFAULTS``); ``None`` when its video models are the ones

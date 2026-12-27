@@ -122,6 +122,9 @@ class VertexAIProvider(GeminiProvider):
     provider_name = "vertex_ai"
     only_capability = "video"
     default_model = None
+    model_id_prefixes = ()
+    default_embedding_model = None
+    default_image_model = None
     default_speech_model = None
     default_music_model = None
     default_video_model = "veo-3.1-generate-001"

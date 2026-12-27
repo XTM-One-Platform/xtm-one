@@ -263,6 +263,9 @@ class BedrockProvider(BaseLLMProvider):
     # the FailoverLLMProvider can resolve per-model max_output_tokens
     # overrides for fallback calls that arrive with model=None.
     default_model = "anthropic.claude-sonnet-5"
+    # Bedrock names a model ``vendor.model``.
+    model_id_prefixes = ("anthropic.", "meta.", "mistral.", "amazon.", "cohere.")
+    default_embedding_model = "amazon.titan-embed-text-v2:0"
     context_window = 1_000_000
     max_output_tokens = 8_192
     # Bedrock hosts models from multiple vendors (Anthropic Claude, Amazon
@@ -873,9 +876,14 @@ class BedrockProvider(BaseLLMProvider):
             leaked_tool_markup_unrecovered=leaked_unrecovered,
         )
 
+    def structured_output_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        from app.services.structured_output import build_bedrock_structured_output
+
+        return build_bedrock_structured_output(schema)
+
     async def embed(self, text: str, model: str | None = None) -> list[float]:
         """Bedrock embeddings via Titan or Cohere models."""
-        model = model or "amazon.titan-embed-text-v2:0"
+        model = model or self.default_embedding_model
         client = await self._get_client()
 
         body = json.dumps({"inputText": text})

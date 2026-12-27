@@ -38,6 +38,8 @@ class CustomOpenAIProvider(OpenAICompatibleProvider):
 
     provider_name = "custom_openai"
     default_model = "default"
+    embedding_validated_by_probe = True
+    embedding_dimensions_probed = True
     # Taken on the administrator's word: an endpoint that serves OpenAI's
     # Decisions route (the Filigran AI Gateway) types its decision models as
     # such, any other lists none.

@@ -318,7 +318,7 @@ class MyProvider(BaseLLMProvider):
 
 Add to `PROVIDER_MAP` in `backend/app/llm/router.py`; `backend/app/api/v1/settings.py` copies it (`dict(ROUTER_PROVIDER_MAP)`).
 Validation in settings.py is dynamic (`if body.provider not in PROVIDER_MAP`) — no hardcoded list.
-A provider that serves embeddings implements `embed()` and, to be an implicit fallback, joins `_EMBEDDING_PROVIDERS` and `EMBEDDING_DEFAULTS` in `router.py`; images likewise `generate_image()`, `_IMAGE_PROVIDERS` and `IMAGE_DEFAULTS`. Speech, video and music defaults are class attributes (`default_speech_model` / `default_video_model` / `default_music_model`), read into `SPEECH_DEFAULTS` / `VIDEO_DEFAULTS` / `MUSIC_DEFAULTS`. A provider that serves no chat declares `only_capability`; `CHATLESS_PROVIDERS` and `EMBEDDING_ONLY_PROVIDERS` derive from it.
+A provider that serves embeddings implements `embed()` and, to be an implicit fallback, declares `default_embedding_model`; images likewise `generate_image()` and `default_image_model`. The router names no provider: how its model ids start (`model_id_prefixes`) and the schema format of its API (`structured_output_format()`) are the class's too, and `test_provider_declarations.py` holds the resulting tables. Speech, video and music defaults are class attributes (`default_speech_model` / `default_video_model` / `default_music_model`), read into `SPEECH_DEFAULTS` / `VIDEO_DEFAULTS` / `MUSIC_DEFAULTS`. A provider that serves no chat declares `only_capability`; `CHATLESS_PROVIDERS` and `EMBEDDING_ONLY_PROVIDERS` derive from it.
 
 ### Step 3: Update frontend
 

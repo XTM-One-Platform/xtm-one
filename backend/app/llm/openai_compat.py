@@ -1151,6 +1151,11 @@ class OpenAICompatibleProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProv
                 )
         return replay.messages, replay
 
+    def structured_output_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        from app.services.structured_output import build_openai_response_format
+
+        return build_openai_response_format(schema)
+
     # ------------------------------------------------------------------
     # chat (with tool support) — identical to OpenAI provider
     # ------------------------------------------------------------------
