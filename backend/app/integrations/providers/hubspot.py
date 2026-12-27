@@ -1090,7 +1090,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 )
 
             text = format_entity_list(results, _fmt, noun="deal")
-            paging = data.get("paging", {}).get("next", {}).get("after", "")
+            paging = ((data.get("paging") or {}).get("next") or {}).get("after", "")
             return text + format_pagination_hint(paging)
 
     async def get_hubspot_deal(
@@ -1294,7 +1294,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 noun="campaign",
                 empty_msg="No marketing campaigns found.",
             )
-            paging = data.get("paging", {}).get("next", {}).get("after", "")
+            paging = ((data.get("paging") or {}).get("next") or {}).get("after", "")
             return text + format_pagination_hint(paging)
 
     async def get_hubspot_campaign(campaign_id: str) -> str:
@@ -1468,7 +1468,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                         collected.append(owner)
                 if len(collected) >= want:
                     break
-                after = (data.get("paging", {}).get("next") or {}).get("after", "")
+                after = ((data.get("paging") or {}).get("next") or {}).get("after", "")
                 if not after:
                     break
 

@@ -65,7 +65,9 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
             events = resp.json().get("value", [])
 
-        online_events = [e for e in events if e.get("isOnlineMeeting") and e.get("onlineMeeting", {}).get("joinUrl")]
+        online_events = [
+            e for e in events if e.get("isOnlineMeeting") and (e.get("onlineMeeting") or {}).get("joinUrl")
+        ]
         online_events.reverse()
 
         if not online_events:

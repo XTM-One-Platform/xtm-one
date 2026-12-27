@@ -1286,7 +1286,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 tags += "[UNREAD] "
             if m.get("importance") == "high":
                 tags += "[IMPORTANT] "
-            flag_status = m.get("flag", {}).get("flagStatus", "")
+            flag_status = (m.get("flag") or {}).get("flagStatus", "")
             if flag_status == "flagged":
                 tags += "[FLAGGED] "
             # ``hasAttachments`` ignores inline attachments (a pasted
@@ -1846,7 +1846,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             attached_note += image_note
 
             to_recipients = draft.get("toRecipients", [])
-            to_str = ", ".join(r.get("emailAddress", {}).get("address", "") for r in to_recipients[:3])
+            to_str = ", ".join((r.get("emailAddress") or {}).get("address", "") for r in to_recipients[:3])
             literal_note = (
                 "\nWarning: body looks like HTML but content_type=text; its tags are sent "
                 "literally and show as text in the draft. Pass content_type='html' to render it."

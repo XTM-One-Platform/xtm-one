@@ -1125,7 +1125,7 @@ def build_tools(
             lines.append(
                 "\nCompliance mappings: "
                 + "; ".join(
-                    f"{(sc.get('category') or {}).get('framework', {}).get('name', '?')}"
+                    f"{((sc.get('category') or {}).get('framework') or {}).get('name', '?')}"
                     f" > {(sc.get('category') or {}).get('name', '?')}"
                     f" > {sc.get('title', '?')}"
                     for sc in subcategories[:5]
