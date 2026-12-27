@@ -89,7 +89,7 @@ def build_tools(
             return f"Access denied: space {space} is not in the publish channels list for this channel bot."
         headers = await _auth_headers()
         if headers is None:
-            return "Failed to acquire a Google Chat access token — check the service account key."
+            return "Error: failed to acquire a Google Chat access token — check the service account key."
 
         payload: dict[str, Any] = {"text": text}
         params: dict[str, str] = {}
@@ -117,7 +117,7 @@ def build_tools(
         """List the spaces the Google Chat app is a member of."""
         headers = await _auth_headers()
         if headers is None:
-            return "Failed to acquire a Google Chat access token — check the service account key."
+            return "Error: failed to acquire a Google Chat access token — check the service account key."
         async with egress_client(timeout=30) as client:
             resp, err = await safe_request(
                 client,
@@ -148,7 +148,7 @@ def build_tools(
             return f"Invalid space identifier: {space!r} (expected spaces/XXXX)."
         headers = await _auth_headers()
         if headers is None:
-            return "Failed to acquire a Google Chat access token — check the service account key."
+            return "Error: failed to acquire a Google Chat access token — check the service account key."
         async with egress_client(timeout=30) as client:
             resp, err = await safe_request(
                 client,
@@ -182,7 +182,7 @@ def build_tools(
             return f"Access denied: space {space_resource} is not in the publish channels list for this channel bot."
         headers = await _auth_headers()
         if headers is None:
-            return "Failed to acquire a Google Chat access token — check the service account key."
+            return "Error: failed to acquire a Google Chat access token — check the service account key."
         async with egress_client(timeout=30) as client:
             _, err = await safe_request(
                 client,

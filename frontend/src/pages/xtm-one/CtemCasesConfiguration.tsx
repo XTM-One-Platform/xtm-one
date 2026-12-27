@@ -5,9 +5,9 @@
  * - Exposure policy: the prioritization and intelligence policies, the outside lens and the evidence health pass,
  *   moved from CTEM > Inventory (#1511), each card's own Edit for administrators.
  * - Validation & Risk (Sam, 14 Dec 2026, #5511): the validation sample groups, moved from CTEM > Inventory > Sources,
- *   first and saved on their own; then the accepted risks, moved out of the Exposure policy's Prioritization policy
- *   card, each saved by its own Edit; then the risk appetite and costs and the reference rates, moved from Settings >
- *   Organization (#1975), edited with the whole profile form, its Edit in the Risk appetite and costs card header.
+ *   first and saved on their own; then the accepted risks in force, read from their ledger (#6744); then the risk
+ *   appetite and costs and the reference rates, moved from Settings > Organization (#1975), edited with the whole
+ *   profile form, its Edit in the Risk appetite and costs card header.
  * - Response (#5151, #5258): who owns a case (the owner routing and the default case owner), who decides it (the
  *   decision routing and its fallback) and how its tickets behave: "Tickets behaviors", one behaviour per team and
  *   the Default (TicketBehaviorsSection). No organization profile block on this tab.
@@ -22,7 +22,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
 import {
-  ACCEPTED_RISKS_CARDS,
   CASES_CONFIGURATION_PATH,
   CASES_RESPONSE_PATH,
   CASES_VALIDATION_RISK_PATH,
@@ -30,6 +29,7 @@ import {
   RISK_TAB_CARDS,
 } from "@/lib/organization-profile-tabs";
 import { OrganizationSection } from "@/pages/settings/OrganizationSection";
+import { AcceptedRisksCard } from "./ctem/AcceptedRisksCard";
 import { CaseRoutingCard } from "./ctem/CaseRoutingCard";
 import { DecisionRoutingCard } from "./ctem/DecisionRoutingCard";
 import { EXPOSURE_TAB_CARDS } from "./ctem/inventory-tabs";
@@ -86,8 +86,8 @@ export default function CtemCasesConfiguration() {
         <div className="space-y-4" data-testid="ctem-cases-configuration.panel-validation-risk">
           {/* First (#5511): the OpenAEV asset group a broad case's validation samples, saved on its own. */}
           <ValidationSampleCard />
-          {/* Second (#5511): the accepted risks, out of the Prioritization policy card, their Edit in the card header. */}
-          <OrganizationSection key="accepted-risks" embed={{ cards: ACCEPTED_RISKS_CARDS, readOnly: !isAdmin }} />
+          {/* Second (#5511, #6744): the accepted risks in force, read from their ledger. */}
+          <AcceptedRisksCard />
           {/* The profile form's cards (#5131), no page header: Edit sits in the Risk appetite and costs card header. */}
           <OrganizationSection key="validation-risk" embed={{ cards: RISK_TAB_CARDS, readOnly: !isAdmin, header: true }} />
         </div>

@@ -55,6 +55,7 @@ from app.integrations.reference_state import (
     register_workflow_run_reader,
 )
 from app.integrations.run_payload_shapers import register_run_payload_shaper
+from app.integrations.signal_resync import SignalResync, register_signal_resync
 from app.integrations.ticketing import register_ticketing
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -122,6 +123,8 @@ register_pull_request_ci_reader("github", read_pull_request_ci)
 register_full_ci_redispatcher("github", redispatch_full_ci)
 # The tickets of the CTEM cases, as issues.
 register_ticketing("github", f"{__name__}.ticketing")
+# The open Dependabot alerts a CTEM resync replays.
+register_signal_resync("github", SignalResync("GitHub Dependabot alerts", f"{__name__}.signal_resync"))
 
 __all__ = ["GITHUB_API", "GitHubIntegration", "build_tools", "gh_graphql"]
 

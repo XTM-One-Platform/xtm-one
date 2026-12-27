@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
 
@@ -67,8 +68,8 @@ def _github(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any], integratio
     import app.core.egress as egress
     import app.integrations.providers.github._common as gh_common
 
-    monkeypatch.setattr(resync, "_integrations", _integrations)
-    monkeypatch.setattr(resync, "_credential", _credential)
+    monkeypatch.setattr(resync, "visible_integrations", _integrations)
+    monkeypatch.setattr(resync, "starter_credential", _credential)
     monkeypatch.setattr(gh_common, "safe_request", _request)
     monkeypatch.setattr(egress, "egress_client", lambda **_k: _Client())
     return asked
@@ -96,7 +97,9 @@ async def test_no_recorded_installation_reads_the_organizations_the_token_reache
         seen.append(payload)
         return True
 
-    out = await resync.resync_github(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW, note=_note)
+    out = await github_resync.resync_signals(
+        lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW, note=_note
+    )
     assert out["errors"] == []
     assert out["read"] == 1 and out["recorded"] == 1
     assert "/orgs/corp/dependabot/alerts" in asked and "/orgs/alice/dependabot/alerts" not in asked
@@ -116,7 +119,9 @@ async def test_a_token_outside_a_github_app_reads_its_organizations(monkeypatch:
     async def _note(*_a: Any, **_k: Any) -> bool:
         return True
 
-    out = await resync.resync_github(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW, note=_note)
+    out = await github_resync.resync_signals(
+        lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW, note=_note
+    )
     assert out["errors"] == []
     assert asked == ["/user/installations", "/user/orgs", "/orgs/corp/dependabot/alerts"]
 
@@ -125,7 +130,7 @@ async def test_a_token_that_reaches_no_organization_is_one_error_naming_the_inte
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _github(monkeypatch, {"/user/installations": {"installations": []}, "/user/orgs": []})
-    out = await resync.resync_github(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW)
+    out = await github_resync.resync_signals(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW)
     (error,) = out["errors"]
     assert error.startswith("GitHub Corp GitHub: ")
     assert "token reaches no organization" in error and "the purge starter's credential" in error
@@ -138,15 +143,15 @@ async def test_a_recorded_installation_is_read_without_asking_github(monkeypatch
     async def _recorded(_holder: Any) -> list[str]:
         return ["zeta"]
 
-    monkeypatch.setattr(resync, "github_organizations", _recorded)
-    out = await resync.resync_github(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW)
+    monkeypatch.setattr(github_resync, "organizations", _recorded)
+    out = await github_resync.resync_signals(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW)
     assert out["errors"] == [] and asked == ["/orgs/zeta/dependabot/alerts"]
 
 
 async def test_an_integration_named_after_its_provider_is_named_once(monkeypatch: pytest.MonkeyPatch) -> None:
     plain = SimpleNamespace(id=GH.id, name="GitHub", extra_config_enc=None)
     _github(monkeypatch, {"/user/installations": {"installations": []}, "/user/orgs": []}, integration=plain)
-    out = await resync.resync_github(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW)
+    out = await github_resync.resync_signals(lambda: _Session(), actor_id="a", windows={"github": None}, now=NOW)
     assert out["errors"][0].startswith("GitHub: ") and "GitHub GitHub" not in out["errors"][0]
 
 
@@ -161,7 +166,7 @@ async def test_a_per_user_holder_reads_its_own_account_installations(monkeypatch
         raise AssertionError("the row's column is not read for a person's credential")
 
     monkeypatch.setattr("app.services.vault.reveal_json_field", _never)
-    assert await resync.github_organizations(holder) == ["mine"]
+    assert await github_resync.organizations(holder) == ["mine"]
 
 
 async def test_the_credential_is_the_holder_agents_use(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -177,7 +182,7 @@ async def test_the_credential_is_the_holder_agents_use(monkeypatch: pytest.Monke
 
     monkeypatch.setattr("app.services.integration_user_credentials.resolve_token_holder", _resolve)
     monkeypatch.setattr("app.services.integration_tools._get_token", _get_token)
-    holder, token = await resync._credential(lambda: _Session(), GH, "github", "admin")
+    holder, token = await resync.starter_credential(lambda: _Session(), GH, "github", "admin")
     assert holder is own and token == "own-token" and got["integ"] is own
 
 
@@ -219,7 +224,7 @@ async def test_the_preflight_names_each_route_and_never_raises(monkeypatch: pyte
     async def _no_aikido(_s: Any, provider: str, actor_id: Any) -> list[Any]:
         return [GH] if provider == "github" else []
 
-    monkeypatch.setattr(resync, "_integrations", _no_aikido)
+    monkeypatch.setattr(resync, "visible_integrations", _no_aikido)
 
     async def _connect(_iid: str) -> Any:
         return "https://aev.example", {}
@@ -245,7 +250,7 @@ def _ended_job(routes: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def test_a_route_that_failed_and_recorded_nothing_is_resumed() -> None:
-    routes = {key: {"read": 1, "recorded": 1, "errors": []} for key in resync.ROUTE_KEYS}
+    routes = {key: {"read": 1, "recorded": 1, "errors": []} for key in resync.route_keys()}
     routes["github"] = {"read": 0, "recorded": 0, "errors": ["GitHub: no credential"]}
     routes["openaev_findings"] = {"read": 0, "recorded": 0, "errors": ["OpenAEV x: refused"]}
     left, why = purge.resumable(_ended_job(routes))
@@ -254,7 +259,7 @@ def test_a_route_that_failed_and_recorded_nothing_is_resumed() -> None:
     routes["github"] = {"read": 5, "recorded": 3, "errors": ["GitHub corp: slow"]}
     left, _ = purge.resumable(_ended_job(routes))
     assert left == ["openaev_findings"]
-    clean = {key: {"read": 1, "recorded": 1, "errors": []} for key in resync.ROUTE_KEYS}
+    clean = {key: {"read": 1, "recorded": 1, "errors": []} for key in resync.route_keys()}
     assert purge.resumable(_ended_job(clean))[0] == []
 
 

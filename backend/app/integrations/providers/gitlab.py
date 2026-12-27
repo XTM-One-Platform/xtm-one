@@ -42,6 +42,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_resync import SignalResync, register_signal_resync
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "GitLab"
@@ -60,6 +61,16 @@ _LISTING_NOTE_CHARS = 2000
 _PROJECT_PATH_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]{0,254}")
 _ISSUE_STATES = ("opened", "closed", "all")
 _MR_STATES = ("opened", "closed", "merged", "locked", "all")
+
+# A CTEM resync cannot replay the dependency findings: the asset sync records them.
+register_signal_resync(
+    "gitlab",
+    SignalResync(
+        "GitLab dependency findings",
+        note="Recorded by the GitLab asset sync",
+        unlisted="GitLab dependency findings are recorded by the GitLab asset sync: run a sync of the GitLab source",
+    ),
+)
 
 
 def gitlab_api_base(base_url: str) -> str | None:

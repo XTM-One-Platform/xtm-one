@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_accepted_device as accepted_device
+from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_case_asset_table as table
 from app.services import ctem_case_assets as case_assets
 from app.services import ctem_case_check_evidence as checks
@@ -23,6 +23,7 @@ from app.services import ctem_object_references as references
 from app.services import ctem_scope_gate_store as gate_store
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem_case_devices import listed_assets
+from app.services.ctem_decision_devices import member_of
 from app.services.ctem_primary_assets import decision_unmatched_assets, decision_unmatched_assets_more
 
 ASSET_ID = "85ecc3c5-1e76-4bf2-82d5-7ccef29a4709"
@@ -221,8 +222,23 @@ def test_a_risk_accepted_per_device_covers_the_host_of_such_a_case() -> None:
     _, devices = table.with_subject_names([], [REF], [("asset", ASSET_ID, _listed(signal))])
     answer = _table([signal], accepted_assets=devices)
     assert [(r["name"], r["state"]) for r in answer["rows"]] == [(HOST, "accepted")]
-    # The key a later sighting is matched on stays the stored one: two machines may share a host name.
-    assert accepted_device.device_key(signal) == f"patch:asset/{REF}"
+
+
+async def test_an_accepted_risk_holds_its_own_asset_never_another_with_the_same_hostname() -> None:
+    """The subject a later sighting is matched on stays the stored one: two machines may share a host name."""
+    accepted = _signal(asset_hostname=HOST)
+    entry = ledger.Entry(
+        id=uuid.uuid4(), origin="case", case_id=None, title="Accepted", keys=frozenset({loop.fix_of(accepted).key}),
+        items=tuple(ledger.group_items([(member_of(accepted), "signal:1")])), facts=None, owner_user_id=None,
+        owner_group_id=None, owner_name="", expires_at=None,
+    )  # fmt: skip
+
+    async def held(signal: Any) -> tuple[ledger.Entry, ...]:
+        db: Any = None
+        return (await ledger.covering(db, signal, vertical="cyber", now=NOW, entries=[entry])).held
+
+    assert await held(_signal(asset_hostname=HOST)) == (entry,)
+    assert await held(_signal(asset_hostname=HOST, resource_id="11111111-1e76-4bf2-82d5-7ccef29a4709")) == ()
 
 
 def test_two_assets_that_share_a_hostname_stay_two_cases_and_a_new_sighting_joins_its_own() -> None:

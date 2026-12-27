@@ -528,7 +528,7 @@ async def test_update_agent_returns_friendly_error_when_commit_fails(monkeypatch
     )
 
     assert result.is_error
-    assert result.content == f"Failed to update agent `{agent_id}`. Please try again."
+    assert result.content == f"Error: failed to update agent `{agent_id}`. Please try again."
     assert len(created_sessions) == 1
     assert created_sessions[0].commits == 0
     assert created_sessions[0].rollbacks == 1
@@ -2832,7 +2832,7 @@ async def test_update_assignment_commit_failure_returns_friendly_error(monkeypat
     )
 
     assert result.is_error
-    assert result.content == f"Failed to update assignment `{assignment_id}`. Please try again."
+    assert result.content == f"Error: failed to update assignment `{assignment_id}`. Please try again."
     assert len(created_sessions) == 1
     assert created_sessions[0].commits == 0
     assert created_sessions[0].rollbacks == 1
@@ -2886,7 +2886,7 @@ async def test_delete_assignment_commit_failure_returns_friendly_error(monkeypat
     )
 
     assert result.is_error
-    assert result.content == f"Failed to delete assignment `{assignment_id}`. Please try again."
+    assert result.content == f"Error: failed to delete assignment `{assignment_id}`. Please try again."
     assert len(created_sessions) == 1
     session = created_sessions[0]
     assert session.commits == 0
@@ -2975,7 +2975,7 @@ async def test_delete_agent_commit_failure_returns_friendly_error(monkeypatch):
     )
 
     assert result.is_error
-    assert result.content == f"Failed to delete agent `{agent_id}`. Please try again."
+    assert result.content == f"Error: failed to delete agent `{agent_id}`. Please try again."
     assert len(created_sessions) == 1
     session = created_sessions[0]
     assert session.commits == 0
@@ -3390,7 +3390,7 @@ async def test_trigger_assignment_returns_generic_error_on_engine_failure(
     # assignment name so the LLM/operator knows WHICH assignment
     # failed, and a 'please retry' suggestion that mirrors the
     # sibling handlers.
-    assert "Failed to trigger assignment **Doomed Assignment**" in body, (
+    assert "Error: failed to trigger assignment **Doomed Assignment**" in body, (
         f"expected the structured friendly error; got {body!r}"
     )
     assert "retry" in body.lower(), f"the friendly error should suggest retrying; got {body!r}"
@@ -3693,7 +3693,7 @@ async def test_create_knowledge_base_rolls_back_on_generic_commit_error(monkeypa
         )
 
     assert result.is_error
-    assert result.content == "Failed to create knowledge base. Please try again."
+    assert result.content == "Error: failed to create knowledge base. Please try again."
     assert len(created_sessions) == 1
     assert created_sessions[0].commits == 0
     assert created_sessions[0].rollbacks == 1
@@ -3744,7 +3744,7 @@ async def test_create_knowledge_base_returns_friendly_error_when_pre_check_raise
         )
 
     assert result.is_error
-    assert result.content == "Failed to create knowledge base. Please try again."
+    assert result.content == "Error: failed to create knowledge base. Please try again."
     assert len(created_sessions) == 1
     # No commit happened, but the outer guard still attempted a
     # rollback and the session still closed cleanly.
@@ -3768,7 +3768,7 @@ async def test_create_knowledge_base_tolerates_pre_existing_duplicate_rows(
     :class:`sqlalchemy.exc.MultipleResultsFound` when the user already
     has multiple KBs with the same name, turning a usable
     "knowledge base already exists" response into the generic
-    ``"Failed to create knowledge base. Please try again."`` error.
+    ``"Error: failed to create knowledge base. Please try again."`` error.
     Switching to ``existing_result.scalars().first()`` returns one of
     the duplicates and lets the LLM continue.
     """
@@ -3815,13 +3815,13 @@ async def test_create_knowledge_base_tolerates_pre_existing_duplicate_rows(
     )
 
     # The tool must return the existing-KB message — *not* the generic
-    # "Failed to create knowledge base" string the previous
+    # "Error: failed to create knowledge base" string the previous
     # ``scalar_one_or_none``-based code would have produced via the
     # outer exception guard.
     assert not result.is_error
     assert "already exists" in result.content
     assert str(existing_kb.id) in result.content
-    assert "Failed to create knowledge base" not in result.content
+    assert "failed to create knowledge base" not in result.content
     assert len(created_sessions) == 1
     # Pre-check only — no insert, no commit, no rollback.
     assert created_sessions[0].commits == 0
@@ -3871,7 +3871,7 @@ async def test_create_knowledge_base_returns_friendly_error_on_session_acquisiti
     # Without the outer guard the raw ``_SessionAcquisitionError``
     # string would surface to the LLM via ``CallableToolExecutor``.
     assert result.is_error
-    assert result.content == "Failed to create knowledge base. Please try again."
+    assert result.content == "Error: failed to create knowledge base. Please try again."
     assert "simulated pool exhaustion" not in result.content
     # The dedicated outer log message helps operators tell session
     # acquisition failures apart from in-session DB errors.
@@ -3940,7 +3940,7 @@ async def test_create_knowledge_base_returns_friendly_error_on_session_teardown_
     # outer guard converts to the friendly failure message — the LLM
     # never sees the raw close-error string.
     assert result.is_error
-    assert result.content == "Failed to create knowledge base. Please try again."
+    assert result.content == "Error: failed to create knowledge base. Please try again."
     assert "simulated driver close failure" not in result.content
     assert len(created_sessions) == 1
     # The body did run: the pre-check filtered by (user_id, name) before

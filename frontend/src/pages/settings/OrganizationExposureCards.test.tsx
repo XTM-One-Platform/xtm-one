@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { api } from "@/lib/api";
 import type { ProfileForm } from "@/lib/organization-profile";
-import { ASSET_EDIT_WIDTHS, ASSET_READ_WIDTHS, EDIT_ACTIONS_WIDTH, type ExposureIssue, OrganizationExposureCards, RECOMMENDED_POLICY, expiryState, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
+import { ASSET_EDIT_WIDTHS, ASSET_READ_WIDTHS, EDIT_ACTIONS_WIDTH, type ExposureIssue, OrganizationExposureCards, RECOMMENDED_POLICY, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
@@ -77,17 +77,6 @@ function mockApi(links: { knowledge_base_id: string; label: string; kind: string
   });
 }
 
-describe("expiryState (#11543 S3 reminder before expiry)", () => {
-  const today = new Date(2026, 10, 13);
-  it("reads expired, soon within 30 days, ok after, unset on an empty day", () => {
-    expect(expiryState("2026-11-12", today)).toBe("expired");
-    expect(expiryState("2026-11-13", today)).toBe("soon");
-    expect(expiryState("2026-12-13", today)).toBe("soon");
-    expect(expiryState("2026-12-14", today)).toBe("ok");
-    expect(expiryState("", today)).toBe("unset");
-  });
-});
-
 describe("OrganizationExposureCards (#11543 S3)", () => {
   it("shows the three empty states in read mode, with the CSV import offered and nothing to edit", async () => {
     mockApi();
@@ -154,7 +143,7 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
 
   it("draws no PIR score minimum and counts a stored one as no policy: each PIR has its own on the Intelligence policy (#2435)", () => {
     mockApi();
-    const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [], accepted_risks: [] };
+    const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [] };
     const stored: ProfileForm = { ...BASE, prioritization_policy: { ...empty, pir_min_score_vulnerability: 60, pir_min_score_threat: 90 } };
     renderWithProviders(<Harness initial={stored} editing={false} />);
     const card = screen.getByTestId("settings.organization.prioritization-policy");
@@ -164,7 +153,7 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
 
   it("ignores the policy keys the backend adds with their defaults (scope, SLA) when telling a set policy", () => {
     mockApi();
-    const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [], accepted_risks: [] };
+    const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [] };
     const stored = { ...empty, scope_min_criticality: "high", require_risk_scenario: false, sla_hours: { p1: 24, p2: 72, p3: 720 }, pir_min_score_vulnerability: 70, pir_min_score_threat: 75 };
     const form = { ...BASE, prioritization_policy: stored } as ProfileForm;
     renderWithProviders(<Harness initial={form} editing={false} />);
@@ -173,7 +162,7 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
 
   it("reads the threat relevance minimum, 50 when the stored policy carries none, and never counts it as a set policy (#2798)", () => {
     mockApi();
-    const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [], accepted_risks: [] };
+    const empty = { cvss_min: null, epss_min: null, kev_always_in: true, internet_exposure_required: false, min_primary_asset_criticality: "", exclusions: [] };
     renderWithProviders(<Harness initial={{ ...BASE, prioritization_policy: empty } as ProfileForm} editing={false} />);
     const card = screen.getByTestId("settings.organization.prioritization-policy");
     expect(within(card).getByText("Threat relevance minimum")).toBeTruthy();
@@ -288,7 +277,7 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
     expect(tips.some((tip) => tip.textContent?.includes("Cloud resource > Database (asset subcategory)"))).toBe(true);
   });
 
-  it("marks an asset whose group is not an asset group, and an accepted risk without owner, on their row (UX B3)", async () => {
+  it("marks an asset whose group is not an asset group on its row (UX B3)", async () => {
     mockApi();
     const form: ProfileForm = {
       ...BASE,
@@ -296,21 +285,15 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
         { name: "web-1", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "yes", asset_owner: "", group: "web-2", products: [], tags: [], source: "manual", external_id: "" },
         { name: "", category: "host", subcategory: "", criticality: "unknown", environment: "", internet_facing: "unknown", asset_owner: "", group: "ghost", products: [], tags: [], source: "manual", external_id: "" },
       ],
-      prioritization_policy: { ...RECOMMENDED_POLICY, accepted_risks: [{ subject: "CVE-2024-3094", scope: "", owner: "", expires_on: "", reason: "" }] },
     };
     const issues = exposureIssues(form);
     // The blank row is dropped at save, so it is not checked.
-    expect(issues).toEqual([
-      expect.objectContaining({ section: "asset", index: 0, field: "group" }),
-      expect.objectContaining({ section: "risk", index: 0, field: "owner" }),
-    ]);
+    expect(issues).toEqual([expect.objectContaining({ section: "asset", index: 0, field: "group" })]);
     renderWithProviders(<Harness initial={form} editing issues={issues} />);
     const group = within(screen.getAllByTestId("settings.organization.asset-row")[0]).getByRole("combobox", { name: "Asset group" });
     expect(group.getAttribute("aria-invalid")).toBe("true");
-    const owner = within(screen.getByTestId("settings.organization.accepted-risk-row")).getByRole("textbox", { name: "Decision owner" });
-    expect(owner.getAttribute("aria-invalid")).toBe("true");
     const alerts = screen.getAllByRole("alert").map((alert) => alert.textContent);
-    expect(alerts).toEqual(["Not an asset group of this list: pick a group or None.", "A decision owner is required."]);
+    expect(alerts).toEqual(["Not an asset group of this list: pick a group or None."]);
   });
 
   it("maps the save's 422 to the row it names, in catalogued words (UX B3)", () => {
@@ -332,17 +315,6 @@ describe("OrganizationExposureCards (#11543 S3)", () => {
       expect.objectContaining({ section: "score", field: "cvss_min" }),
     );
     expect(exposureIssueFromRefusal(form, "currency 'EU' is not an ISO 4217 code")).toBeNull();
-  });
-
-  it("marks an accepted risk expired, and counts it in the reminder", async () => {
-    mockApi();
-    const initial: ProfileForm = {
-      ...BASE,
-      prioritization_policy: { ...RECOMMENDED_POLICY, accepted_risks: [{ subject: "CVE-2024-3094", scope: "", owner: "CISO", expires_on: "2020-01-01", reason: "" }] },
-    };
-    renderWithProviders(<Harness initial={initial} editing={false} />);
-    expect(screen.getByTestId("settings.organization.accepted-risk-expiry").dataset.state).toBe("expired");
-    expect(screen.getByTestId("settings.organization.accepted-risks-reminder").textContent).toMatch(/1/);
   });
 
   it("names a linked knowledge base the reader cannot read by its saved label, with the badge", async () => {

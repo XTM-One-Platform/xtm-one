@@ -1084,7 +1084,7 @@ async def _octi_kev_tailored(
 async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) -> dict[str, dict[str, Any]] | None:
     """The ``business_impact`` and ``policy`` scope of the primary organization (:func:`ctem_funnel.funnel_scope`).
 
-    Read in the DB phase: the profile (primary assets, prioritization policy)
+    Read in the DB phase: the profile (primary assets, prioritization policy), the risks accepted
     and the primary asset index the scope gate reads. ``None`` when the profile
     cannot be read (both layers then stay not configured).
     """
@@ -1093,6 +1093,7 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
     from datetime import UTC, datetime
 
     from app.services import ctem_primary_assets
+    from app.services.ctem_accepted_risks import cves_everywhere
     from app.services.ctem_funnel import funnel_scope
     from app.services.organization import profile as org_context
 
@@ -1101,14 +1102,13 @@ async def _funnel_scope(db: AsyncSession | None, stack: list[dict[str, Any]]) ->
         if row is None:
             return None
         index = await ctem_primary_assets.load_index(db, row.organization_id)
+        accepted = await cves_everywhere(db, row.organization_id, VERTICAL_CYBER, now=datetime.now(UTC))
     except Exception as exc:  # a bad stored profile never breaks the posture
         logger.info("CTEM funnel scope unreadable: %s", format_exception_message(exc))
         return None
     # Pure CPU work over the whole inventory: off the event loop, so a large
     # inventory never starves /api/health (#2032).
-    return await asyncio.to_thread(
-        funnel_scope, profile=profile, index=index, stack=stack, today=datetime.now(UTC).date()
-    )
+    return await asyncio.to_thread(funnel_scope, profile=profile, index=index, stack=stack, accepted=accepted)
 
 
 async def _octi_scope_counts(

@@ -821,7 +821,7 @@ async def test_update_says_the_source_is_saved_when_the_reembed_queue_is_down(mo
     assert session.commits == 1
     assert "Replaced 'baseline.md'" in out
     assert "could NOT be queued" in out
-    assert "Failed to update" not in out
+    assert "failed to update" not in out
 
 
 @pytest.mark.asyncio

@@ -1113,7 +1113,7 @@ async def _resync_step(
     what they recorded (``counts.paths``, ``counts.routes``) stays as it was. *reraise* False
     (a resync of chosen routes with no purge, #3217) leaves the held signals alone: nothing was deleted.
     """
-    from app.services.ctem_signal_resync import ROUTE_KEYS, reraise_held
+    from app.services.ctem_signal_resync import reraise_held, route_keys
     from app.services.ctem_signal_resync import resync as resync_all
 
     counts = status["steps"]["resync"]["counts"]
@@ -1121,7 +1121,7 @@ async def _resync_step(
     run_resync = resync or resync_all
     before = counts.get("routes") or {}
     # #4290: the progress counts the chosen routes alone (a resync of routes: its ``routes``).
-    chosen = set(_chosen_routes(status)) if status.get("kind") == RESYNC_KIND else set(ROUTE_KEYS)
+    chosen = set(_chosen_routes(status)) if status.get("kind") == RESYNC_KIND else set(route_keys())
     # #4290: a kept route that read nothing by design counts as skipped, never as done.
     kept_chosen = kept & chosen
     kept_skipped = {key for key in kept_chosen if _skipped_route(before.get(key))}
@@ -1214,12 +1214,12 @@ def _cut_reason(status: dict[str, Any], step: str) -> str:
     reason = f"{step}: stopped by a platform restart before its end"
     if step != "resync":
         return reason
-    from app.services.ctem_signal_resync import ROUTE_KEYS
+    from app.services.ctem_signal_resync import route_keys
 
     counts = status["steps"]["resync"]["counts"]
     done = set(counts.get("paths") or {})
     # #4290: a routes resync names only its chosen routes, never the ones it was not asked to read.
-    chosen = _chosen_routes(status) if status.get("kind") == RESYNC_KIND else list(ROUTE_KEYS)
+    chosen = _chosen_routes(status) if status.get("kind") == RESYNC_KIND else list(route_keys())
     missing = [key for key in chosen if key not in done]
     counts["not_reached"] = missing
     if not missing:
@@ -1335,7 +1335,7 @@ class ResyncProgress:
     def __init__(
         self, status: dict[str, Any], *, done: int = 0, read: int = 0, skipped: int = 0, total: int | None = None
     ) -> None:
-        from app.services.ctem_signal_resync import ROUTE_COUNT
+        from app.services.ctem_signal_resync import route_keys
 
         self.status = status
         self.started = time.monotonic()
@@ -1347,7 +1347,7 @@ class ResyncProgress:
         self.routes_done_count = done
         self.routes_done_before = done
         self.routes_skipped = skipped
-        self.routes_total = ROUTE_COUNT if total is None else total
+        self.routes_total = len(route_keys()) if total is None else total
         # #4290: what each route in flight read so far, until its own counts replace it.
         self.live: dict[str, int] = {}
         self._store()
@@ -1401,13 +1401,13 @@ class ResyncProgress:
 
 def _chosen_routes(status: dict[str, Any]) -> list[str]:
     """The routes *status*'s resync was asked to read (#4290): its ``routes``, else every route not unticked."""
-    from app.services.ctem_signal_resync import ROUTE_KEYS
+    from app.services.ctem_signal_resync import route_keys
 
     chosen = status.get("routes")
     if chosen:
-        return [key for key in ROUTE_KEYS if key in set(chosen)]
+        return [key for key in route_keys() if key in set(chosen)]
     unticked = set(status.get("skip") or [])
-    return [key for key in ROUTE_KEYS if key not in unticked]
+    return [key for key in route_keys() if key not in unticked]
 
 
 def _store_route_states(status: dict[str, Any], *, ended: bool) -> None:
@@ -1535,16 +1535,17 @@ class ResyncRefusedError(RuntimeError):
 def routes_plan(routes: Collection[str], sources: dict[str, Any] | None = None) -> dict[str, Any]:
     """The resync plan of *routes* alone (#3217): ``{windows, spans, skip, routes}``.
 
-    *routes* are ``ROUTE_KEYS`` entries (at least one); every other route and pass goes in
+    *routes* are ``ctem_signal_resync.route_keys`` entries (at least one); every other route and pass goes in
     ``skip``. *sources* sets a chosen route's window as the purge dialog does
     (``{route: {window, unit}}``). :class:`ctem_signal_resync.WindowError` on an unknown route or value.
     """
     from app.services import ctem_signal_resync as resync
 
+    known = resync.route_keys()
     chosen = list(dict.fromkeys(str(r).strip() for r in routes or () if str(r).strip()))
     if not chosen:
-        raise resync.WindowError(f"routes: one or more of {', '.join(resync.ROUTE_KEYS)}")
-    unknown = [key for key in chosen if key not in resync.ROUTE_KEYS]
+        raise resync.WindowError(f"routes: one or more of {', '.join(known)}")
+    unknown = [key for key in chosen if key not in known]
     if unknown:
         raise resync.WindowError(f"unknown resync route: {', '.join(unknown)}")
     extra = {key: value for key, value in (sources or {}).items() if key not in chosen}
@@ -1554,7 +1555,7 @@ def routes_plan(routes: Collection[str], sources: dict[str, Any] | None = None) 
         None,
         {
             **{key: dict(value) if isinstance(value, dict) else value for key, value in (sources or {}).items()},
-            **{key: {"enabled": False} for key in resync.ROUTE_KEYS if key not in chosen},
+            **{key: {"enabled": False} for key in known if key not in chosen},
         },
     )
     return {**planned, "routes": chosen}
@@ -1731,7 +1732,7 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     that ended with an error and recorded nothing is read again (#3157), so a source fixed
     after the job (a credential re-authorized) is replayed without a new purge.
     """
-    from app.services.ctem_signal_resync import ROUTE_KEYS
+    from app.services.ctem_signal_resync import route_keys
 
     if not job:
         return [], "No purge job ran yet: there is no resync to resume."
@@ -1753,7 +1754,7 @@ def resumable(job: dict[str, Any] | None) -> tuple[list[str], str]:
     counts = (steps.get("resync") or {}).get("counts") or {}
     done = _finished_routes(counts)
     unticked = set(job.get("skip") or [])
-    routes = [key for key in ROUTE_KEYS if key not in done and key not in unticked]
+    routes = [key for key in route_keys() if key not in done and key not in unticked]
     if not routes:
         return [], "Every route of the last resync already ended: there is nothing to resume."
     return routes, ""

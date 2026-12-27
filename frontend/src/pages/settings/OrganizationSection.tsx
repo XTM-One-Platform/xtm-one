@@ -132,7 +132,6 @@ const EXPOSURE_TITLES = {
   assets_exposure: "Assets and exposure",
   asset_groups: "Asset groups",
   prioritization_policy: "Prioritization policy",
-  accepted_risks: "Accepted risks",
   enterprise_knowledge: "Enterprise knowledge",
 } as const;
 type ListEdits = { [K in ListKey]?: { rows: EditRow<ProfileForm[K][number]>[]; open: string | null } };
@@ -395,11 +394,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   };
   /** The saved profile with the exposure card in edit alone changed (whole-profile PUT). */
   const exposureSaved = (edit: { card: ExposureCard; form: ProfileForm }, base: ProfileForm): ProfileForm =>
-    edit.card === "accepted_risks"
-      ? edit.form.prioritization_policy
-        ? { ...base, prioritization_policy: { ...(base.prioritization_policy ?? edit.form.prioritization_policy), accepted_risks: edit.form.prioritization_policy.accepted_risks } }
-        : base
-      : { ...base, [edit.card]: edit.form[edit.card] };
+    ({ ...base, [edit.card]: edit.form[edit.card] });
   const exposureDirty = (edit: { card: ExposureCard; form: ProfileForm }) =>
     saved !== null && JSON.stringify(exposureSaved(edit, saved)) !== JSON.stringify(saved);
   const saveExposure = () => {
@@ -414,7 +409,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     const live = Object.fromEntries((pirs.data?.pirs ?? []).map((pir) => [pir.id, pir.name]));
     const parsed = fromForm({ ...next, pir_names: { ...(next.pir_names ?? {}), ...live } });
     if ("invalid" in parsed) return;
-    const field = exposureEdit.card === "accepted_risks" ? "prioritization_policy" : exposureEdit.card;
+    const field = exposureEdit.card;
     const options = {
       onSuccess: () => {
         stopExposureEdit();
@@ -1311,9 +1306,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                 ? (data?.row_counts?.asset_groups ?? 0)
                 : section === "enterprise_knowledge"
                   ? (current.enterprise_knowledge ?? []).length
-                  : section === "accepted_risks"
-                    ? (current.prioritization_policy?.accepted_risks ?? []).length
-                    : null,
+                  : null,
           )
         }
       />
@@ -1741,8 +1734,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           <div role="tabpanel" aria-label={t_i18n(PROFILE_TAB_LABELS.exposure)} className="space-y-4" data-testid="settings.organization.panel-exposure">
             {missingIn("exposure")}
             {/* The asset and group tables are CTEM > Inventory's, on the row APIs (#1752 slice 3b). */}
-            {/* Accepted risks is its own card (#5511): CTEM > Cases > Configuration > Validation & Risk mounts it alone. */}
-            {exposureCards((["prioritization_policy", "accepted_risks"] as const).filter(show))}
+            {exposureCards((["prioritization_policy"] as const).filter(show))}
             {/* The OpenCTI PIRs, each with its own minimum score and signals switch (#2435). */}
             {show("intelligence_policy") && (
               <OrganizationIntelligencePolicyCard id={`${fieldId}-intelligence_policy`} fold={cardFold("intelligence_policy", null)} />

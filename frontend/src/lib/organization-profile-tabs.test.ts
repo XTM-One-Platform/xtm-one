@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { FIELD_LABELS } from "./organization-profile";
 import {
+  ACCEPTED_RISKS_PATH,
   PROFILE_CARD_TAB,
   PROFILE_FIELD_CARD,
   PROFILE_TABS,
@@ -69,8 +70,7 @@ describe("organization profile tabs", () => {
     // The PIRs are the Intelligence policy's of CTEM > Inventory (#2435).
     expect(tabOfField("pir_ids")).toBe("exposure");
     expect(profileFieldHref("pir_ids")).toBe("/ctem/cases/configuration?card=intelligence_policy");
-    expect(tabOfField("accepted_risks")).toBe("exposure");
-    expect(PROFILE_FIELD_CARD.accepted_risks).toBe("accepted_risks");
+    expect(tabOfField("accepted_risks")).toBeNull();
     expect(tabOfField("enterprise_knowledge")).toBe("organization");
     expect(tabOfField("unknown_field")).toBeNull();
   });
@@ -99,8 +99,8 @@ describe("organization profile tabs", () => {
     expect(profileFieldHref("primary_assets")).toBe("/ctem/inventory/business?card=primary_assets");
     // The technology and exposure cards live on CTEM > Inventory (#1178).
     expect(profileFieldHref("prioritization_policy")).toBe("/ctem/cases/configuration?card=prioritization_policy");
-    // Accepted risks is its own card on Validation & Risk (#5511): CTEM Governance's action lands on it.
-    expect(profileFieldHref("accepted_risks")).toBe("/ctem/cases/configuration/validation-risk?card=accepted_risks");
+    // The accepted risks are no profile field (#6744): their card keeps its link.
+    expect(ACCEPTED_RISKS_PATH).toBe("/ctem/cases/configuration/validation-risk?card=accepted_risks");
     expect(profileFieldHref("assets_exposure")).toBe("/ctem/inventory?card=assets_exposure");
     expect(profileFieldHref("software")).toBe("/ctem/inventory/software?card=software");
     expect(profileFieldHref("tracked_organizations")).toBe("/ctem/inventory/business?card=tracked_organizations");

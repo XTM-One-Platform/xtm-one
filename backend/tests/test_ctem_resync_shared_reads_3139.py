@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
+from app.integrations.providers.github import signal_resync as github_resync
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_resync as resync
 
@@ -133,8 +135,10 @@ async def test_the_resync_runs_its_routes_inside_the_shared_reads(monkeypatch: p
         return None
 
     monkeypatch.setattr(resync, "resync_world", _world)
-    for name in ("resync_pir", "resync_third_party", "resync_aikido", "resync_github", "resync_openaev_findings"):
+    for name in ("resync_pir", "resync_third_party", "resync_openaev_findings"):
         monkeypatch.setattr(resync, name, _step)
+    for source in (aikido_resync, github_resync):
+        monkeypatch.setattr(source, "resync_signals", _step)
     monkeypatch.setattr(resync, "resync_passes", _empty)
     monkeypatch.setattr(resync, "by_trigger_path", _empty)
 

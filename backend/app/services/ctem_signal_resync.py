@@ -11,7 +11,7 @@ dedupe keys and scope gate apply, with the current threshold, and the
 case-opening switch stays as the administrator left it.
 
 Every route has its own read window, in days or hours, chosen in the purge dialog
-(:data:`WINDOWS`, defaults in one place, validated by :func:`validate_windows` for the
+(:func:`all_windows`, defaults in one place, validated by :func:`validate_windows` for the
 days-only payload and :func:`plan` for the per-source one, #2745), can be unticked
 there so it is not read at all, and has its own cap, so no type starves another (#2578: one query over every type
 with one shared cap let vulnerabilities, enriched daily, fill it before any
@@ -26,9 +26,9 @@ threat actor was read):
   them, so the relevance floor is computed as live.
 - **Third-party events** (path 11): the reports naming a tracked organization's
   OpenCTI identity, through ``note_tracked_organizations``.
-- **Inside state** (paths 3, 10): the open Aikido issues and the open Dependabot
-  alerts of the connected GitHub organizations, listed by API whatever their age
-  unless the administrator set a window.
+- **Inside state** (paths 3, 10): the open findings of each source that declares a
+  route (``app.integrations.signal_resync``, #6760), read by the source's own module,
+  whatever their age unless the administrator set a window.
 - **OpenAEV findings** (path 5, #2641, #2643): the open findings of every enabled
   OpenAEV listener source, read through ``POST /api/findings/search`` with the
   purge starter's credential (#3196), each fed to ``note_event`` as the provisioned
@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Collection
@@ -57,6 +58,8 @@ from types import SimpleNamespace, TracebackType
 from typing import Any
 
 from sqlalchemy import func, select
+
+from app.integrations.signal_resync import SignalResync, signal_resyncs
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +83,7 @@ def current_route() -> str | None:
     return _ROUTE.get()
 
 
-async def _tick() -> None:
+async def tick() -> None:
     """One entity read: tell the job's progress, when it listens; never raises."""
     hook = _ON_READ.get()
     if hook is None:
@@ -143,7 +146,7 @@ class _Gate:
 _GATE: ContextVar[_Gate | None] = ContextVar("ctem_resync_gate", default=None)
 
 
-class _Batch:
+class Batch:
     """The entities one route hands to the gate; leaving the block waits for every one of them.
 
     :meth:`add` returns once a slot is free, so a route reads no further ahead than the
@@ -155,7 +158,7 @@ class _Batch:
         self.gate = _GATE.get() or _Gate(concurrency())
         self.tasks: set[asyncio.Task[None]] = set()
 
-    async def __aenter__(self) -> _Batch:
+    async def __aenter__(self) -> Batch:
         return self
 
     async def __aexit__(
@@ -206,7 +209,7 @@ class Window:
     label: str
     default: int | None
     #: ``False`` for a pass (it reads the current state) and for a route no listing
-    #: exists for (:data:`UNLISTED`): no window applies, so the dialog draws no field.
+    #: exists for (:func:`unlisted`): no window applies, so the dialog draws no field.
     windowed: bool = True
     #: The OpenCTI entity type a world route reads.
     entity_type: str = ""
@@ -214,8 +217,8 @@ class Window:
     note: str = ""
 
 
-#: Every resync route, in the dialog's order; the defaults live here only.
-WINDOWS: tuple[Window, ...] = (
+#: The world routes reading one OpenCTI entity type each.
+ENTITY_WINDOWS: tuple[Window, ...] = (
     Window("vulnerability", "world", "Vulnerabilities", 7, entity_type="Vulnerability"),
     Window("intrusion_set", "world", "Intrusion sets", 30, entity_type="Intrusion-Set"),
     Window("threat_actor_group", "world", "Threat actor groups", 30, entity_type="Threat-Actor-Group"),
@@ -224,35 +227,64 @@ WINDOWS: tuple[Window, ...] = (
     Window("malware", "world", "Malware", 30, entity_type="Malware"),
     Window("user_account", "world", "Leaked user accounts", 30, entity_type="User-Account"),
     Window("email_addr", "world", "Leaked email addresses", 30, entity_type="Email-Addr"),
-    Window("pir", "world", "PIR matches", 30),
-    Window("third_party", "world", "Third-party and sub-processor events", 30),
-    Window("aikido", "inside", "Aikido open issues", None),
-    Window("github", "inside", "GitHub Dependabot alerts", None),
-    Window(
-        "gitlab", "inside", "GitLab dependency findings", None, windowed=False, note="Recorded by the GitLab asset sync"
-    ),
-    Window("openaev_findings", "inside", "Open findings OpenAEV reported on your assets", None),
-    # The dialog's short line (a catalog key); the job reports the full reason from UNLISTED.
-    Window("openaev", "inside", "OpenAEV simulation results", None, windowed=False, note="Delivered by event only"),
+)
+#: The passes, run once each after every route.
+PASS_WINDOWS: tuple[Window, ...] = (
     Window("attack_surface", "pass", "Attack surface pass", None, windowed=False),
     Window("evidence_health", "pass", "Evidence health pass", None, windowed=False),
     # #3113: the inventory pass (#2642) runs on every resync, so the dialog lists it and may untick it.
     Window("inventory_staleness", "pass", "Inventory staleness pass", None, windowed=False),
 )
-_BY_KEY: dict[str, Window] = {w.key: w for w in WINDOWS}
+
+
+def _sources() -> dict[str, SignalResync]:
+    """The resync route each source declares, by provider key (``app.integrations.signal_resync``, #6760)."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
+
+    return signal_resyncs()
+
+
+def source_keys() -> list[str]:
+    """The declared sources a module reads, in order; the others are in :func:`unlisted`."""
+    return [key for key, route in _sources().items() if route.module]
+
+
+def _reader(key: str) -> Any:
+    """The module reading the source *key*: its ``resync_signals`` and ``check_signals``."""
+    return importlib.import_module(_sources()[key].module)
+
+
+def all_windows() -> tuple[Window, ...]:
+    """Every resync route, in the dialog's order: the world routes, the inside ones, the passes."""
+    return (
+        *ENTITY_WINDOWS,
+        Window("pir", "world", "PIR matches", 30),
+        Window("third_party", "world", "Third-party and sub-processor events", 30),
+        *(
+            Window(key, "inside", route.label, route.default_days, windowed=bool(route.module), note=route.note)
+            for key, route in _sources().items()
+        ),
+        Window("openaev_findings", "inside", "Open findings OpenAEV reported on your assets", None),
+        # The dialog's short line (a catalog key); the job reports the full reason from unlisted().
+        Window("openaev", "inside", "OpenAEV simulation results", None, windowed=False, note="Delivered by event only"),
+        *PASS_WINDOWS,
+    )
+
 
 #: The OpenCTI entity types the live listener reads as entities.
-WORLD_TYPES: tuple[str, ...] = tuple(w.entity_type for w in WINDOWS if w.entity_type)
+WORLD_TYPES: tuple[str, ...] = tuple(w.entity_type for w in ENTITY_WINDOWS)
 #: The listener object type of each OpenCTI entity type (``ctem_signal_listeners.LISTENERS``).
 _STIX_TYPE: dict[str, str] = {
     "Threat-Actor-Individual": "threat-actor",
 }
 
-#: The routes no listing exists for, with the reason the job reports.
-UNLISTED: dict[str, str] = {
-    "gitlab": "GitLab dependency findings are recorded by the GitLab asset sync: run a sync of the GitLab source",
-    "openaev": "Simulation results and score degradations are transitions: run a simulation to raise them again",
-}
+
+def unlisted() -> dict[str, str]:
+    """The routes no listing exists for, with the reason the job reports."""
+    return {
+        **{key: route.unlisted for key, route in _sources().items() if not route.module},
+        "openaev": "Simulation results and score degradations are transitions: run a simulation to raise them again",
+    }
 
 
 class WindowError(ValueError):
@@ -261,15 +293,16 @@ class WindowError(ValueError):
 
 def default_windows() -> dict[str, int | None]:
     """Every windowed route with its default (``None``: no age limit)."""
-    return {w.key: w.default for w in WINDOWS if w.windowed}
+    return {w.key: w.default for w in all_windows() if w.windowed}
 
 
 def describe_windows() -> list[dict[str, Any]]:
     """The routes as the purge dialog draws them: key, group, label, default, windowed, note.
 
-    ``note`` is set on a route the resync does not read (:data:`UNLISTED`): the dialog shows
+    ``note`` is set on a route the resync does not read (:func:`unlisted`): the dialog shows
     it as a read-only line, never an editable window the server would ignore.
     """
+    no_listing = unlisted()
     return [
         {
             "key": w.key,
@@ -278,10 +311,10 @@ def describe_windows() -> list[dict[str, Any]]:
             "default": w.default,
             "windowed": w.windowed,
             # Can be unticked in the dialog (#2745): every route the resync reads, and the passes.
-            "selectable": w.key not in UNLISTED,
+            "selectable": w.key not in no_listing,
             "note": w.note or None,
         }
-        for w in WINDOWS
+        for w in all_windows()
     ]
 
 
@@ -292,8 +325,9 @@ def validate_windows(raw: dict[str, Any] | None) -> dict[str, int | None]:
     inside route takes that or ``None`` (no age limit); a pass takes no window.
     """
     out = default_windows()
+    by_key = {w.key: w for w in all_windows()}
     for key, value in (raw or {}).items():
-        window = _BY_KEY.get(key)
+        window = by_key.get(key)
         if window is None:
             raise WindowError(f"unknown resync route: {key}")
         if not window.windowed:
@@ -327,15 +361,17 @@ def plan(windows: dict[str, Any] | None = None, sources: dict[str, Any] | None =
     every field optional. ``enabled`` false leaves a windowed route or a pass out of the
     resync entirely (``skip``); ``window`` with ``unit`` (``days``, the default, or ``hours``)
     replaces the route's window; ``None`` is no age limit, for an inside route only. A route
-    no listing exists for (:data:`UNLISTED`) takes no entry. ``spans`` holds every enabled
+    no listing exists for (:func:`unlisted`) takes no entry. ``spans`` holds every enabled
     windowed route in hours; ``windows`` keeps the days view for the routes set in days.
     """
     days = validate_windows(windows)
     spans = spans_from_days(days)
     skip: list[str] = []
+    by_key = {w.key: w for w in all_windows()}
+    no_listing = unlisted()
     for key, raw in (sources or {}).items():
-        window = _BY_KEY.get(key)
-        if window is None or key in UNLISTED:
+        window = by_key.get(key)
+        if window is None or key in no_listing:
             raise WindowError(f"unknown resync route: {key}")
         if not isinstance(raw, dict) or set(raw) - {"enabled", "window", "unit"}:
             raise WindowError(f"{key}: expected {{enabled, window, unit}}")
@@ -371,7 +407,7 @@ def plan(windows: dict[str, Any] | None = None, sources: dict[str, Any] | None =
     return {"windows": days, "spans": spans, "skip": skip}
 
 
-def _since(now: datetime, hours: int | None) -> datetime | None:
+def window_start(now: datetime, hours: int | None) -> datetime | None:
     return None if hours is None else now - timedelta(hours=hours)
 
 
@@ -460,7 +496,7 @@ def delivery(node: dict[str, Any], *, pir_id: str = "") -> dict[str, Any] | None
     return payload
 
 
-def _route(key: str, windows: dict[str, int | None]) -> dict[str, Any]:
+def route_counts(key: str, windows: dict[str, int | None]) -> dict[str, Any]:
     """A route's counts, with the window it read: *windows* are spans in hours (#2745)."""
     hours = windows.get(key)
     days = None if hours is None or hours % 24 else hours // 24
@@ -593,10 +629,8 @@ async def resync_world(
     connections, errors = await _opencti_connections(sessions)
     refused: set[int] = set()
     routes: dict[str, dict[str, Any]] = {}
-    for window in WINDOWS:
-        if not window.entity_type:
-            continue
-        out = routes[window.key] = _route(window.key, windows)
+    for window in ENTITY_WINDOWS:
+        out = routes[window.key] = route_counts(window.key, windows)
         # #4290: the world routes run one after the other in this task; each read counts on its own.
         _ROUTE.set(window.key)
         if window.key not in windows:
@@ -606,7 +640,7 @@ async def resync_world(
             out["skipped"] = LISTENER_OFF
         else:
             out["errors"] += errors
-            variables = {"types": [window.entity_type], "filters": _filters(_since(at, windows.get(window.key)))}
+            variables = {"types": [window.entity_type], "filters": _filters(window_start(at, windows.get(window.key)))}
             for index, gql in enumerate(connections):
                 if index in refused:
                     if AUTH_REFUSED not in out["errors"]:
@@ -614,13 +648,13 @@ async def resync_world(
                     continue
                 seen = len(out["errors"])
                 # #3139: the entities are gated concurrently, within the resync's one bound.
-                async with _Batch() as batch:
+                async with Batch() as batch:
                     async for node in _pages(gql, _QUERY, variables, "stixCoreObjects", out):
                         payload = delivery(node)
                         if payload is None:
                             continue
                         out["read"] += 1
-                        await _tick()
+                        await tick()
                         call = functools.partial(notify, "opencti", "update", payload, verified=True)
                         await batch.add(f"opencti:{node['id']}", out, call)
                 if AUTH_REFUSED in out["errors"][seen:]:
@@ -676,7 +710,7 @@ async def resync_pir(
 
     notify = note or note_event
     windows = windows or default_spans()
-    out = _route("pir", windows)
+    out = route_counts("pir", windows)
     out["below_minimum"] = 0
     try:
         scope_by_pir = await _pir_scope(sessions)
@@ -686,7 +720,7 @@ async def resync_pir(
     if not scope_by_pir:
         out["skipped"] = "no enabled PIR is selected for a PIR path (Settings > Organization)"
         return out
-    since = _since(now or datetime.now(UTC), windows.get("pir"))
+    since = window_start(now or datetime.now(UTC), windows.get("pir"))
     types = sorted({t for entity_types in PIR_PATHS.values() for t in entity_types})
     connections, errors = await _opencti_connections(sessions)
     out["errors"] += errors
@@ -700,7 +734,7 @@ async def resync_pir(
             minimum = scope_by_pir[pir_id]
             scope = _filters(since) if since is not None else None
             variables = {"pirId": pir_id, "types": types, "filters": _build_pir_context_filters(pir_id, scope)}
-            async with _Batch() as batch:
+            async with Batch() as batch:
                 async for node in _pages(gql, _PIR_ENTITIES, variables, "stixDomainObjects", out):
                     score = _pir_score(node)
                     if score is None or score < minimum:
@@ -710,7 +744,7 @@ async def resync_pir(
                     if payload is None:
                         continue
                     out["read"] += 1
-                    await _tick()
+                    await tick()
                     call = functools.partial(notify, "opencti", "update", payload, verified=True)
                     # The entity's own key: its type route never gates it at the same time (#3139).
                     await batch.add(f"opencti:{node['id']}", out, call)
@@ -730,8 +764,8 @@ async def resync_third_party(
 
     notify = note or note_tracked_organizations
     windows = windows or default_spans()
-    out = _route("third_party", windows)
-    since = _since(now or datetime.now(UTC), windows.get("third_party"))
+    out = route_counts("third_party", windows)
+    since = window_start(now or datetime.now(UTC), windows.get("third_party"))
     async with sessions() as db:
         tracked = [
             (str(o.id), o.opencti_organization_id)
@@ -747,12 +781,12 @@ async def resync_third_party(
         for org_id, opencti_id in tracked:
             named = {"key": ["objects"], "values": [opencti_id], "operator": "eq"}
             variables = {"filters": _filters(since, named)}
-            async with _Batch() as batch:
+            async with Batch() as batch:
                 async for node in _pages(gql, _REPORTS, variables, "reports", out):
                     if not node.get("id"):
                         continue
                     out["read"] += 1
-                    await _tick()
+                    await tick()
                     data = {
                         "type": "report",
                         "id": node.get("standard_id") or node["id"],
@@ -778,14 +812,14 @@ def _issue_time(item: dict[str, Any], keys: tuple[str, ...]) -> datetime | None:
     return None
 
 
-def _in_window(item: dict[str, Any], since: datetime | None, keys: tuple[str, ...]) -> bool:
+def in_window(item: dict[str, Any], since: datetime | None, keys: tuple[str, ...]) -> bool:
     if since is None:
         return True
     when = _issue_time(item, keys)
     return when is None or when >= since
 
 
-async def _integrations(sessions: Any, provider: str, actor_id: Any) -> list[Any]:
+async def visible_integrations(sessions: Any, provider: str, actor_id: Any) -> list[Any]:
     """The *provider* integrations the administrator who started the purge may see (none without one)."""
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
@@ -799,18 +833,18 @@ async def _integrations(sessions: Any, provider: str, actor_id: Any) -> list[Any
         return list((await db.execute(query)).scalars())
 
 
-#: Whose credential the credential-bound routes (GitHub, Aikido, OpenAEV findings) read with
+#: Whose credential the credential-bound routes (the declared sources, OpenAEV findings) read with
 #: (#3157, #3196): named in their errors.
 PURGE_STARTER_CREDENTIAL = "the purge starter's credential"
 
 
-def _label(provider: str, integration: Any) -> str:
+def integration_label(provider: str, integration: Any) -> str:
     """*provider* and the integration's name, the name left out when it is the provider's (#3157)."""
     name = str(getattr(integration, "name", "") or "").strip()
     return provider if not name or name.casefold() == provider.casefold() else f"{provider} {name}"
 
 
-async def _credential(sessions: Any, integration: Any, provider: str, actor_id: Any) -> tuple[Any, str | None]:
+async def starter_credential(sessions: Any, integration: Any, provider: str, actor_id: Any) -> tuple[Any, str | None]:
     """The token holder agents use for the purge's administrator on *integration*, and its token.
 
     ``integration_user_credentials.resolve_token_holder`` as the tool build does (#3157): on a
@@ -828,15 +862,15 @@ async def _credential(sessions: Any, integration: Any, provider: str, actor_id: 
     return holder, token
 
 
-async def _token(sessions: Any, integration: Any, provider: str, actor_id: Any) -> str | None:
+async def starter_token(sessions: Any, integration: Any, provider: str, actor_id: Any) -> str | None:
     """A token for the purge's administrator on one integration *integrations* returned to them."""
-    return (await _credential(sessions, integration, provider, actor_id))[1]
+    return (await starter_credential(sessions, integration, provider, actor_id))[1]
 
 
 async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) -> tuple[str, Any] | None:
     """The base URL and headers of one OpenAEV integration with the purge starter's credential (#3196).
 
-    The same holder and token agents use for the purge's administrator (:func:`_credential`):
+    The same holder and token agents use for the purge's administrator (:func:`starter_credential`):
     on a platform-managed integration a JWT minted for them, never for the row's owner.
     ``None`` when there is no starter, the integration is not visible to them or no token resolves.
     """
@@ -859,301 +893,11 @@ async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) 
         integration = (await db.execute(query)).scalars().first()
     if integration is None:
         return None
-    token = await _token(sessions, integration, "openaev", actor_id)
+    token = await starter_token(sessions, integration, "openaev", actor_id)
     if not token or "||" not in str(token):
         return None
     base_url, _, api_token = str(token).partition("||")
     return base_url.strip().rstrip("/"), _headers(api_token.strip())
-
-
-async def resync_aikido(
-    sessions: Any,
-    *,
-    actor_id: Any = None,
-    windows: dict[str, int | None] | None = None,
-    now: datetime | None = None,
-    note: Callable[..., Awaitable[bool]] | None = None,
-) -> dict[str, Any]:
-    """Paths 3 and 10: the open issues of every Aikido integration, as their ``issue.open.created`` delivery."""
-    from app.integrations.providers.aikido._client import AikidoClient, parse_aikido_token
-    from app.services.ctem_signal_listeners import note_event
-
-    notify = note or note_event
-    windows = windows or default_spans()
-    out = _route("aikido", windows)
-    since = _since(now or datetime.now(UTC), windows.get("aikido"))
-    integrations = await _integrations(sessions, "aikido", actor_id)
-    if not integrations:
-        out["skipped"] = "no Aikido integration is visible to the administrator who started the purge"
-        return out
-    for integration in integrations:
-        token = await _token(sessions, integration, "aikido", actor_id)
-        if not token:
-            out["errors"].append(f"{_label('Aikido', integration)}: no credential ({PURGE_STARTER_CREDENTIAL})")
-            continue
-        client = AikidoClient(parse_aikido_token(token))
-        resp, err = await client.request(
-            "GET", "/issues/export", "export the open issues", params={"filter_status": "open", "format": "json"}
-        )
-        if err or resp is None:
-            out["errors"].append(
-                f"{_label('Aikido', integration)}: {err or 'no answer'} ({PURGE_STARTER_CREDENTIAL})"[:300]
-            )
-            continue
-        issues = resp.data if isinstance(resp.data, list) else []
-        async with _Batch() as batch:
-            for issue in issues[:MAX_PER_ROUTE]:
-                if not isinstance(issue, dict) or not _in_window(
-                    issue, since, ("first_detected_at", "created_at", "detected_at")
-                ):
-                    continue
-                out["read"] += 1
-                await _tick()
-                payload = {"event_type": "issue.open.created", "payload": issue}
-                # #3040: each Aikido integration's issues are attributed to it, as its live deliveries are.
-                call = functools.partial(
-                    notify,
-                    "aikido",
-                    "issue_open_created",
-                    payload,
-                    verified=True,
-                    integration_id=str(integration.id),
-                )
-                await batch.add(f"aikido:{issue.get('id') or ''}", out, call)
-    return out
-
-
-async def github_organizations(integration: Any) -> list[str]:
-    """The organization logins a GitHub token holder records installations on, read per installation.
-
-    Each installation's login and account type are read together (the binding metadata
-    sorts the two lists apart, so pairing them would mismatch); ``[]`` on any read failure.
-    The column may hold vault references, so it is read through ``reveal_json_field``; a
-    person's own credential (``per_user``) reads its account's extra, as the OAuth callback
-    writes it (#3157).
-    """
-    from app.services.integration_user_credentials import account_extra, is_user_credential
-    from app.services.vault import reveal_json_field
-
-    if not getattr(integration, "extra_config_enc", None):
-        return []
-    try:
-        if is_user_credential(integration):
-            extra = account_extra(integration)
-        else:
-            extra = await reveal_json_field(integration, "extra_config_enc")
-        installs = (extra.get("installations") if isinstance(extra, dict) else None) or []
-    except Exception:
-        logger.info("CTEM resync: GitHub installations not read", exc_info=True)
-        return []
-    logins = [
-        str(inst.get("account_login") or "").strip()
-        for inst in installs
-        if isinstance(inst, dict) and str(inst.get("account_type") or "").lower() == "organization"
-    ]
-    return list(dict.fromkeys(login for login in logins if login))
-
-
-#: Pages of ``GET /user/installations`` or ``GET /user/orgs`` the GitHub route reads at most.
-_ORG_PAGES = 10
-
-
-async def _github_pages(client: Any, url: str, token: str, action: str) -> tuple[list[Any] | None, str | None]:
-    """Every page of a GitHub list (bounded), or ``(None, error)`` when the first page is refused."""
-    from app.integrations.providers.github._common import _PROVIDER, _headers, safe_request
-
-    items: list[Any] = []
-    next_url: str | None = f"{url}?per_page=100"
-    for _ in range(_ORG_PAGES):
-        if not next_url:
-            break
-        resp, err = await safe_request(client, "get", next_url, _PROVIDER, action, headers=_headers(token))
-        if err or resp is None:
-            if not items:
-                return None, err or "no answer"
-            break
-        body = resp.json()
-        page = body.get("installations") if isinstance(body, dict) else body
-        if not isinstance(page, list):
-            return (items, None) if items else (None, "an unexpected answer")
-        items.extend(page)
-        next_url = (getattr(resp, "links", None) or {}).get("next", {}).get("url")
-    return items, None
-
-
-async def token_organizations(client: Any, token: str) -> tuple[list[str], str, str | None]:
-    """The organization logins *token* reaches, the sources asked, and the read error (#3157).
-
-    As the agents' ``list_github_organizations`` tool: the organizations of the GitHub App
-    installations the token sees (``GET /user/installations``, account type
-    ``Organization``), else, for a token outside a GitHub App or one that sees none, its
-    organizations (``GET /user/orgs``). The error is set only when no source answered.
-    """
-    from app.integrations.providers.github._common import _BASE_URL
-
-    asked = ["GET /user/installations"]
-    installs, err = await _github_pages(client, f"{_BASE_URL}/user/installations", token, "list installations")
-    logins = [
-        str((inst.get("account") or {}).get("login") or "").strip()
-        for inst in installs or []
-        if isinstance(inst, dict) and str((inst.get("account") or {}).get("type") or "").lower() == "organization"
-    ]
-    found = list(dict.fromkeys(login for login in logins if login))
-    if found:
-        return found, asked[0], None
-    asked.append("GET /user/orgs")
-    orgs, org_err = await _github_pages(client, f"{_BASE_URL}/user/orgs", token, "list organizations")
-    if orgs is None and installs is None:
-        return [], " and ".join(asked), str(org_err or err)
-    logins = [str(org.get("login") or "").strip() for org in orgs or [] if isinstance(org, dict)]
-    return list(dict.fromkeys(login for login in logins if login)), " and ".join(asked), None
-
-
-#: Where the GitHub route's targets came from (#3193): the integration's managed webhooks, the
-#: holder's recorded installations, or the organizations its token reaches (only when neither).
-SCOPE_WEBHOOKS = "webhooks"
-SCOPE_INSTALLATIONS = "installations"
-SCOPE_TOKEN = "token"  # noqa: S105 - a scope name, not a secret
-
-
-async def github_webhook_targets(integration: Any) -> list[str]:
-    """The organizations and repositories the integration's managed webhooks listen on (#3193).
-
-    ``extra_config["managed_webhooks"]`` as ``integration_github_webhooks`` writes it: an
-    organization webhook (``org`` true) gives its login, a repository webhook ``owner/name``.
-    Every managed webhook delivers to ``note_event`` with this integration's id, whatever its
-    target, so each one is a live scope. ``[]`` when none is recorded or on a read failure.
-    """
-    from app.services.vault import reveal_json_field
-
-    if not getattr(integration, "extra_config_enc", None):
-        return []
-    try:
-        extra = await reveal_json_field(integration, "extra_config_enc")
-        hooks = (extra.get("managed_webhooks") if isinstance(extra, dict) else None) or []
-    except Exception:
-        logger.info("CTEM resync: GitHub managed webhooks not read", exc_info=True)
-        return []
-    targets = [str(hook.get("repo") or "").strip().strip("/") for hook in hooks if isinstance(hook, dict)]
-    return list(dict.fromkeys(target for target in targets if target))
-
-
-def alerts_path(target: str) -> str:
-    """The Dependabot alerts path of one target: ``owner/name`` a repository, else an organization."""
-    return f"/repos/{target}/dependabot/alerts" if "/" in target else f"/orgs/{target}/dependabot/alerts"
-
-
-async def github_targets(
-    sessions: Any, integration: Any, actor_id: Any, client: Any
-) -> tuple[str | None, list[str], str | None, str | None]:
-    """The token, the targets, the error when there is nothing to read, and the scope of one integration.
-
-    A target is an organization login or an ``owner/name`` repository. The scope of a replay
-    is the scope of live intake (#3193): the integration's managed webhooks first, else the
-    holder's recorded installations, else, only when it has neither, the organizations the
-    token of the holder the agents use for the purge's administrator reaches (#3157).
-    """
-    label = _label("GitHub", integration)
-    holder, token = await _credential(sessions, integration, "github", actor_id)
-    if not token:
-        return None, [], f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})", None
-    targets = await github_webhook_targets(integration)
-    if targets:
-        return token, targets, None, SCOPE_WEBHOOKS
-    logins = await github_organizations(holder)
-    if logins:
-        return token, logins, None, SCOPE_INSTALLATIONS
-    logins, asked, err = await token_organizations(client, token)
-    if logins:
-        return token, logins, None, SCOPE_TOKEN
-    if err:
-        return (
-            None,
-            [],
-            f"{label}: the token's organizations were not read ({asked}: {err}; {PURGE_STARTER_CREDENTIAL})"[:300],
-            SCOPE_TOKEN,
-        )
-    return (
-        None,
-        [],
-        f"{label}: no webhook, no organization recorded and the token reaches no organization "
-        f"(asked {asked}; {PURGE_STARTER_CREDENTIAL})",
-        SCOPE_TOKEN,
-    )
-
-
-async def resync_github(
-    sessions: Any,
-    *,
-    actor_id: Any = None,
-    windows: dict[str, int | None] | None = None,
-    now: datetime | None = None,
-    note: Callable[..., Awaitable[bool]] | None = None,
-) -> dict[str, Any]:
-    """Path 3: the open Dependabot alerts of each target an integration listens on (#3193).
-
-    The targets and their scope (:func:`github_targets`) are reported in ``targets`` and
-    ``scope``; every replayed delivery is marked a replay (``replay=True``) so its signal does
-    not read as a live delivery, the listener's source key kept for the exclusions.
-    """
-    from app.core.egress import egress_client
-    from app.integrations.providers.github._common import _BASE_URL, _PROVIDER, _headers, safe_request
-    from app.services.ctem_signal_listeners import note_event
-
-    notify = note or note_event
-    windows = windows or default_spans()
-    out = _route("github", windows)
-    since = _since(now or datetime.now(UTC), windows.get("github"))
-    integrations = await _integrations(sessions, "github", actor_id)
-    if not integrations:
-        out["skipped"] = "no GitHub integration is visible to the administrator who started the purge"
-        return out
-    out["targets"] = []
-    scopes: list[str] = []
-    for integration in integrations:
-        async with egress_client(timeout=30) as client:
-            token, logins, problem, scope = await github_targets(sessions, integration, actor_id, client)
-            if scope and scope not in scopes:
-                scopes.append(scope)
-                out["scope"] = ", ".join(scopes)
-            if problem or not token:
-                out["errors"].append(problem or f"{_label('GitHub', integration)}: no credential")
-                continue
-            for login in logins:
-                if login not in out["targets"]:
-                    out["targets"].append(login)
-                url: str | None = f"{_BASE_URL}{alerts_path(login)}?state=open&per_page=100"
-                while url and out["read"] < MAX_PER_ROUTE:
-                    resp, err = await safe_request(
-                        client, "get", url, _PROVIDER, f"list the Dependabot alerts of {login}", headers=_headers(token)
-                    )
-                    if err or resp is None:
-                        out["errors"].append(
-                            f"{_label('GitHub', integration)}, {login}: {err or 'no answer'} "
-                            f"({PURGE_STARTER_CREDENTIAL})"[:300]
-                        )
-                        break
-                    async with _Batch() as batch:
-                        for alert in resp.json() or []:
-                            if not isinstance(alert, dict) or not _in_window(alert, since, ("created_at",)):
-                                continue
-                            out["read"] += 1
-                            await _tick()
-                            repository = alert.get("repository") or {}
-                            payload = {"action": "reopened", "alert": alert, "repository": repository}
-                            call = functools.partial(
-                                notify,
-                                "github",
-                                "dependabot_alert.reopened",
-                                payload,
-                                verified=True,
-                                integration_id=str(integration.id),
-                                replay=True,
-                            )
-                            subject = f"github:{(repository or {}).get('id') or ''}:{alert.get('number') or ''}"
-                            await batch.add(subject, out, call)
-                    url = (getattr(resp, "links", None) or {}).get("next", {}).get("url")
-    return out
 
 
 #: Why the OpenAEV findings route reads nothing: its source is off on path 5 (off by default, #2436).
@@ -1280,7 +1024,7 @@ async def resync_openaev_findings(
     """Path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener source.
 
     Read through ``POST /api/findings/search`` page by page up to :data:`MAX_PER_ROUTE`,
-    with the purge starter's credential (:func:`openaev_connection`, as the GitHub and Aikido
+    with the purge starter's credential (:func:`openaev_connection`, as the declared sources'
     routes, #3196), each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
@@ -1292,7 +1036,7 @@ async def resync_openaev_findings(
     open_connection = connect or functools.partial(openaev_connection, sessions, actor_id=actor_id)
     request = api or _api
     windows = windows or default_spans()
-    out = _route("openaev_findings", windows)
+    out = route_counts("openaev_findings", windows)
     if await _openaev_findings_excluded(sessions):
         out["skipped"] = OPENAEV_FINDINGS_OFF
         return out
@@ -1301,7 +1045,7 @@ async def resync_openaev_findings(
     if not sources:
         out["skipped"] = "no OpenAEV listener source is switched on (Settings > Organization > signal sources)"
         return out
-    since = _since(now or datetime.now(UTC), windows.get("openaev_findings"))
+    since = window_start(now or datetime.now(UTC), windows.get("openaev_findings"))
     filters: list[dict[str, Any]] = [_OPEN_FINDING]
     if since is not None:
         stamp = since.strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -1309,7 +1053,9 @@ async def resync_openaev_findings(
     group = {"mode": "and", "filters": filters}
     names = await _integration_names(sessions, [source.integration_id for source in sources])
     for source in sources:
-        label = _label("OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id))
+        label = integration_label(
+            "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
+        )
         connection = await open_connection(str(source.integration_id))
         if connection is None:
             out["errors"].append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
@@ -1333,7 +1079,7 @@ async def resync_openaev_findings(
                 break
             body = resp.json() or {}
             content = [f for f in body.get("content") or [] if isinstance(f, dict)]
-            async with _Batch() as batch:
+            async with Batch() as batch:
                 for raw in content:
                     parsed = parse_finding(raw)
                     source = await _inject_source(
@@ -1343,7 +1089,7 @@ async def resync_openaev_findings(
                     if payload is None:
                         continue
                     out["read"] += 1
-                    await _tick()
+                    await tick()
                     call = functools.partial(notify, "openaev", "finding_created", payload, verified=True)
                     await batch.add(f"openaev:{payload['_openaev_event']['resource_id']}", out, call)
                     if out["read"] >= MAX_PER_ROUTE:
@@ -1382,13 +1128,12 @@ async def preflight(
 ) -> dict[str, str]:
     """Whether each credential-bound route can read, before the delete step (#3157): ``{route: ok | why}``.
 
-    The GitHub route: a token for the purge's administrator and a target to read
-    (:func:`github_targets`); the Aikido route: a token for them; the OpenAEV findings route:
+    A declared source's route: its module's ``check_signals`` (a token for the purge's
+    administrator, and a target to read where the source has one); the OpenAEV findings route:
     their token answers a one-row search (#3196). A route with nothing to read
     (no integration, source off) or unticked is left out. Never raises and never refuses
     the purge: the result is written in the job status for the operator.
     """
-    from app.core.egress import egress_client
     from app.integrations.providers.openaev._common import _api, _search_body
 
     out: dict[str, str] = {}
@@ -1398,34 +1143,19 @@ async def preflight(
         problems = [p for p in found if p != "ok"]
         return "; ".join(problems)[:600] if problems else "ok"
 
-    async def _github() -> None:
-        found = []
-        for integration in await _integrations(sessions, "github", actor_id):
-            async with egress_client(timeout=15) as client:
-                problem = (await github_targets(sessions, integration, actor_id, client))[2]
-            found.append(problem or "ok")
-        if found:
-            out["github"] = _verdict(found)
+    async def _source(key: str) -> list[str]:
+        found: list[str] = await _reader(key).check_signals(sessions, actor_id)
+        return found
 
-    async def _aikido() -> None:
-        found = []
-        for integration in await _integrations(sessions, "aikido", actor_id):
-            token = await _token(sessions, integration, "aikido", actor_id)
-            found.append(
-                "ok" if token else f"{_label('Aikido', integration)}: no credential ({PURGE_STARTER_CREDENTIAL})"
-            )
-        if found:
-            out["aikido"] = _verdict(found)
-
-    async def _openaev() -> None:
+    async def _openaev() -> list[str]:
         if await _openaev_findings_excluded(sessions):
-            return
+            return []
         async with sessions() as db:
             sources = await _enabled_sources(db, "openaev", "listener")
         names = await _integration_names(sessions, [source.integration_id for source in sources])
         found = []
         for source in sources:
-            label = _label(
+            label = integration_label(
                 "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
             )
             if connect is not None:
@@ -1445,19 +1175,25 @@ async def preflight(
                 json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [_OPEN_FINDING]}),
             )
             found.append(openaev_error(label, err or "no answer") if err or resp is None else "ok")
-        if found:
-            out["openaev_findings"] = _verdict(found)
+        return found
 
-    for route, check in (("github", _github), ("aikido", _aikido), ("openaev_findings", _openaev)):
+    checks: list[tuple[str, Callable[[], Awaitable[list[str]]]]] = [
+        *((key, functools.partial(_source, key)) for key in source_keys()),
+        ("openaev_findings", _openaev),
+    ]
+    for route, check in checks:
         if route in skipped:
             continue
         try:
-            await asyncio.wait_for(check(), timeout=PREFLIGHT_SECONDS)
+            found = await asyncio.wait_for(check(), timeout=PREFLIGHT_SECONDS)
         except TimeoutError:
             out[route] = f"not checked: no answer within {int(PREFLIGHT_SECONDS)} s"
         except Exception as exc:  # a preflight never stops the purge
             logger.info("CTEM resync preflight: %s not checked", route, exc_info=True)
             out[route] = f"not checked: {type(exc).__name__}"
+        else:
+            if found:
+                out[route] = _verdict(found)
     return out
 
 
@@ -1576,19 +1312,22 @@ async def resync(
         _ON_READ.reset(token)
 
 
-#: The progress reports one resync makes, in order: each world route, the other listed routes, the passes.
-ROUTE_KEYS: tuple[str, ...] = (
-    *(w.key for w in WINDOWS if w.entity_type),
-    "pir",
-    "third_party",
-    "aikido",
-    "github",
-    "openaev_findings",
-    "attack_surface",
-    "evidence_health",
-    "inventory_staleness",
-)
-ROUTE_COUNT = len(ROUTE_KEYS)
+def route_keys() -> tuple[str, ...]:
+    """The progress reports one resync makes, in order: each world route, the other listed routes, the passes."""
+    return (
+        *(w.key for w in ENTITY_WINDOWS),
+        "pir",
+        "third_party",
+        *source_keys(),
+        "openaev_findings",
+        *(w.key for w in PASS_WINDOWS),
+    )
+
+
+async def _read_source(key: str, sessions: Any, **kwargs: Any) -> dict[str, Any]:
+    """One declared source's route, read by the module it names."""
+    counts: dict[str, Any] = await _reader(key).resync_signals(sessions, **kwargs)
+    return counts
 
 
 async def _resync(
@@ -1612,24 +1351,24 @@ async def _resync(
             await on_counts(key, counts)
         await progress(key, int(counts.get("recorded") or 0))
 
+    sources = source_keys()
     steps: tuple[tuple[str, Callable[..., Awaitable[Any]]], ...] = (
         ("world", resync_world),
         ("pir", resync_pir),
         ("third_party", resync_third_party),
-        ("aikido", resync_aikido),
-        ("github", resync_github),
+        *((key, functools.partial(_read_source, key)) for key in sources),
         ("openaev_findings", resync_openaev_findings),
     )
     # The inside-state routes read with the administrator's own access to each integration
     # (#3157; the OpenAEV findings too since #3196, never as the integration's owner).
-    as_actor = {"aikido", "github", "openaev_findings"}
-    world_keys = [w.key for w in WINDOWS if w.entity_type]
+    as_actor = {*sources, "openaev_findings"}
+    world_keys = [w.key for w in ENTITY_WINDOWS]
 
     async def run_step(name: str, step: Callable[..., Awaitable[Any]]) -> None:
         if name in skip or (name == "world" and all(k in skip for k in world_keys)):
             # Unticked in the purge dialog (#2745): the source is not queried at all.
             keys = world_keys if name == "world" else [name]
-            found = {key: {**_route(key, spans), "skipped": NOT_SELECTED} for key in keys}
+            found = {key: {**route_counts(key, spans), "skipped": NOT_SELECTED} for key in keys}
         else:
             try:
                 if name != "world":
@@ -1642,7 +1381,7 @@ async def _resync(
                 found = answer if name == "world" else {name: answer}
             except Exception as exc:
                 logger.warning("CTEM resync: the %s route failed", name, exc_info=True)
-                found = {name: {**_route(name, spans), "errors": [f"{type(exc).__name__}: {exc}"[:300]]}}
+                found = {name: {**route_counts(name, spans), "errors": [f"{type(exc).__name__}: {exc}"[:300]]}}
         for key, counts in found.items():
             if key in reported:
                 # Already reported as it ended (#2996); the step's answer only confirms it.
@@ -1654,8 +1393,8 @@ async def _resync(
     # gated within the one bound :func:`resync` set; each route still reports as it ends.
     # A cut job (cancelled) cancels every one of them.
     await asyncio.gather(*(run_step(name, step) for name, step in steps))
-    for key, reason in UNLISTED.items():
-        routes[key] = {**_route(key, spans), "skipped": reason}
+    for key, reason in unlisted().items():
+        routes[key] = {**route_counts(key, spans), "skipped": reason}
     passes = await resync_passes(sessions, skip=skip)
     for name, counts in passes.items():
         await report(name, {"window_days": None, **counts})
