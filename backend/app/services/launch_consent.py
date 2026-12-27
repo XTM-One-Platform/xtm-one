@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 REFUSAL = (
     "Refused, nothing was started: {tool} starts an attack simulation on live systems, and nobody approved this "
     "call. Ask for it in a chat, where the person approves it on the card, or, for a CTEM case, file its "
-    "validation gate (ctem:validation:<case id>) and re-test the case once it is approved."
+    "validation gate (ctem:validation: followed by the case id) and re-test the case once it is approved."
 )
 
 

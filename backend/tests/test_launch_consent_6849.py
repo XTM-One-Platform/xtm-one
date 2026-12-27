@@ -29,14 +29,14 @@ def _composite(ran: list[str]) -> CompositeToolExecutor:
         schema = {"type": "object", "properties": {"run_now": {"type": "boolean"}}}
         definitions.append(ToolDefinition(name, name, schema, source="integration:x", starts_test=rule))
     composite = CompositeToolExecutor()
-    composite.add_executor(definitions, executor)
+    composite.add_tools(definitions, executor)
     return composite
 
 
 async def _call(composite: CompositeToolExecutor, name: str, **arguments: Any) -> str:
     call = ToolCall(id=f"c-{name}", name=name, arguments=arguments)
     await composite.prepare_consent([call])
-    return str((await composite.execute(call)).content)
+    return str((await composite.execute_tool(call)).content)
 
 
 @pytest.mark.parametrize(

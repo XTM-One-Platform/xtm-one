@@ -12,6 +12,8 @@ stored key and the region of ``extra_config`` reach :func:`build_tools` as ``reg
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.integrations.file_delivery import PersistFileFn
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
@@ -55,7 +57,7 @@ register_signal_sources(
 
 
 def build_tools(
-    token: str, executor: CallableToolExecutor, persist_file_fn: PersistFileFn | None = None
+    token: str, executor: CallableToolExecutor, persist_file_fn: PersistFileFn | None = None, **_kwargs: Any
 ) -> list[ToolDefinition]:
     """Register the NodeZero tools of one account."""
     client = NodeZeroClient(token)

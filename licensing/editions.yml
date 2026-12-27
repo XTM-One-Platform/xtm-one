@@ -775,6 +775,7 @@ ce:
   - backend/app/integrations/providers/entra  # a connector
   - backend/app/integrations/providers/github  # a connector
   - backend/app/integrations/providers/gti  # a connector
+  - backend/app/integrations/providers/horizon3  # a connector
   - backend/app/integrations/providers/intel471  # a connector
   - backend/app/integrations/providers/jira  # a connector
   - backend/app/integrations/providers/microsoft  # a connector
