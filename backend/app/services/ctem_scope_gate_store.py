@@ -39,14 +39,7 @@ from typing import Any, Literal, cast
 from sqlalchemy import case, func, inspect, literal_column, select, text, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_signal import (
-    HOLD_RULE_KEY,
-    PARKED_PROOF,
-    PARKED_WHERE,
-    SCORE_RECHECK_WHERE,
-    SCORES_DUE_KEY,
-    CtemSignal,
-)
+from app.models.ctem_signal import PARKED_PROOF, PARKED_WHERE, SCORE_RECHECK_WHERE, SCORES_DUE_KEY, CtemSignal
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 
@@ -1627,13 +1620,15 @@ async def _with_cve_fixes(
         return facts
 
     def fixed(found: Any, how: str) -> gate.SignalFacts:
-        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3) else ((), "")
+        versions, source, *named = found if isinstance(found, tuple) and len(found) in (2, 3, 4) else ((), "")
         return replace(
             facts,
             cve_fixes=tuple(str(v) for v in versions or ()),
             cve_fix_source=str(source or "") if versions else "",
             # #6609: the product each fix is of, when OpenCTI names it.
             cve_product_fixes=tuple(named[0]) if named else (),
+            # #6750: the affected ranges the sources state.
+            cve_ranges=tuple(named[1]) if len(named) > 1 else (),
             fix_lookup=how,
         )
 
@@ -3141,37 +3136,6 @@ def _proof(record: Any) -> tuple[Any, Any] | None:
     return (record.get("profile_read_at"), record.get("decided_at")) if isinstance(record, dict) else None
 
 
-async def accepted_reading(
-    db: AsyncSession, row: CtemSignal, facts: Any, resolution: gate.Resolution | None, *, now: datetime
-) -> Any:
-    """What the accepted-risk ledger covers of *row*, read with what the gate resolved (#6744)."""
-    from types import SimpleNamespace
-
-    from app.services import ctem_accepted_risks as ledger
-
-    if resolution is None:
-        return ledger.Reading()
-    asked = SimpleNamespace(
-        id=getattr(row, "id", None),
-        organization_id=row.organization_id,
-        subject_kind=facts.subject_kind,
-        subject_ref=facts.subject_ref,
-        subject_label=getattr(row, "subject_label", None),
-        trigger_path=facts.trigger_path,
-        source_provider=facts.source_provider,
-        evidence=facts.evidence,
-        decision={"reconcile": {"products": resolution.products}},
-    )
-    return await ledger.covering(db, asked, vertical="cyber", now=now, reach=ledger.reach_of(resolution))
-
-
-async def accepted_reason(db: AsyncSession, reading: Any) -> tuple[str, str, dict[str, Any]] | None:
-    """The reason *reading* holds a signal for, ``None`` when it goes on or its devices could not be compared."""
-    from app.services.ctem_accepted_device import reason_of
-
-    return await reason_of(db, reading) if reading.held and not reading.unread else None
-
-
 async def evaluate(
     db: AsyncSession,
     row: CtemSignal,
@@ -3251,9 +3215,6 @@ async def evaluate(
         # incomplete, so the verdict taken with its fix is kept (#6236) or the signal is retried (#6237).
         facts = replace(facts, fix_lookup=gate.LOOKUP_NOT_READ)
     _step("resolve")
-    reading = await accepted_reading(db, row, facts, resolution, now=at)
-    accepted = await accepted_reason(db, reading)
-    _step("accepted")
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
     # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
     decision = await run_in_cpu_lane(
@@ -3266,7 +3227,6 @@ async def evaluate(
             primary_assets=primary_assets,
             today=at.date(),
             resolution=resolution,
-            accepted=accepted,
         )
     )
     _step("decide")
@@ -3282,7 +3242,6 @@ async def evaluate(
                 primary_assets=primary_assets,
                 today=at.date(),
                 resolution=resolution,
-                accepted=accepted,
             )
         )
         if gate.verdict_key(most) != gate.verdict_key(decision):
@@ -3335,12 +3294,6 @@ async def evaluate(
     else:
         row.state = decision.state
         row.decision = decision.record
-        if accepted is not None and decision.record.get("reason_code") == accepted[1]:
-            from app.services.ctem_accepted_device import note_sighting
-            from app.services.ctem_settled_relevance import HOLD_RULE
-
-            row.decision[HOLD_RULE_KEY] = HOLD_RULE
-            note_sighting(db, row, reading.held, at)
         # #6334: an OpenCTI ``has`` signal whose software resolved to nothing of the organization is world knowledge,
         # never a second (inside) lens beside the CVE's world signal; one that resolved is inside. Read from the facts
         # the gate decided on (provider, evidence, lens), and the row written only when the lens moves.
@@ -3471,7 +3424,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
-_EVALUATE_STEPS = ("reads", "related", "resolve", "accepted", "decide", "inventory", "join")
+_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory", "join")
 
 
 async def _reread_expired(db: AsyncSession, row: Any) -> None:
@@ -3766,6 +3719,8 @@ async def recheck_lookup_failed(
     before #2829 decided without reading the fix (no ``reconcile.fixed_version_source``): each is
     decided once more with the read, so the signals held before the fix need no purge.
     #3044: and the ``version_not_verified`` ones decided under an older :data:`gate.VERSION_RULE`.
+    #6750: and the signals an older rule discarded ``version_not_affected`` (:func:`old_rule_discards_due`), which
+    :func:`recheck_parked` reaches only once their profile is saved again.
 
     Selects ``to_validate`` signals left ``subject_unresolved`` with an incomplete
     decision (or, decided by a build before #2542, a ``threat_lookup`` /
@@ -3821,22 +3776,29 @@ async def recheck_lookup_failed(
     # process reached (:func:`lookup_retry_limit`): 500 rows with their decisions took 7-8 s of a 20 s run, and
     # the read window left after it reached one row.
     limit = lookup_retry_limit(batch)
+    held_open: Any = and_(
+        CtemSignal.state == "to_validate",
+        decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
+        failed,
+    )
+    discards = old_rule_discards_due()
+    if discards:
+        # The very text of ``ix_ctem_signals_parked``, so the other discards are not read; it leaves the rolled back out.
+        old_rule = and_(
+            CtemSignal.state == "discarded",
+            text(PARKED_WHERE),
+            decision["reason_code"].as_string() == gate.VERSION_NOT_AFFECTED_CODE,
+            or_(rule.is_(None), rule < gate.VERSION_RULE),
+        )
+        held_open = or_(held_open, old_rule)
     selecting = time.monotonic()
     rows = list(
         (
-            await db.execute(
-                select(CtemSignal)
-                .where(
-                    CtemSignal.state == "to_validate",
-                    decision["reason_code"].as_string().in_(("subject_unresolved", "version_not_verified")),
-                    failed,
-                    due,
-                )
-                .order_by(CtemSignal.updated_at)
-                .limit(limit)
-            )
+            await db.execute(select(CtemSignal).where(held_open, due).order_by(CtemSignal.updated_at).limit(limit))
         ).scalars()
     )
+    if discards and len(rows) < limit and not any(version_not_affected(row) for row in rows):
+        _old_rule_discards_rest[0] = time.monotonic() + OLD_RULE_DISCARDS_REST_SECONDS
     counts: dict[str, int] = {}
     # #6010: the bulk read back-off is decided once per run, not per chunk.
     skips_bulk = _bulk_read_run()
@@ -3882,7 +3844,8 @@ async def recheck_lookup_failed(
             # raising the version rule selects the whole backlog, and such rows would head every run.
             slow = {id(row) for row, _previous in cut}
             for row in chunk:
-                if id(row) not in slow and row.state == "to_validate" and row.decision is held[id(row)]:
+                kept = row.state == "to_validate" or version_not_affected(row)
+                if id(row) not in slow and kept and row.decision is held[id(row)]:
                     mark_gate_attempt(row, at)
         # #5949: a row cut at its own limit is no reason to stop: the next chunk still has its time.
         if done.get("deferred", 0) > len(cut):
@@ -3890,6 +3853,18 @@ async def recheck_lookup_failed(
             break
     _note_lookup_reach(len(rows) - counts.get("deferred", 0))
     return counts
+
+
+#: #6750: the monotonic time before which this process does not look again for discards of an older version rule: the
+#: look reads the decision of every ``version_not_affected`` signal, and once none is left a rule change is the only
+#: thing that makes one.
+_old_rule_discards_rest: list[float] = [0.0]
+OLD_RULE_DISCARDS_REST_SECONDS = 3600.0
+
+
+def old_rule_discards_due() -> bool:
+    """#6750: whether :func:`recheck_lookup_failed` also selects the discards of an older version rule this run."""
+    return time.monotonic() >= _old_rule_discards_rest[0]
 
 
 #: #6010: the rows the last lookup retry run of this process reached (decided or cut; ``None``: no run yet).

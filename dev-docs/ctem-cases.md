@@ -157,6 +157,12 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+**A former name keeps the computer it leads to (#6773).** A name that leads to one asset only and is not the name the
+asset shows decides that asset, as a device id does: the issue carries its `asset_ids`, so the row is never looked up
+again by a name another asset shows too. Two such computers of one name are two rows, whatever the order of the
+issues. The close pass and the ticket name them the same way (`signal_names(former=True)`). A shared name with no
+other clue stays ambiguous.
+
 `split_devices`, run after the boot repair under the mark `6688a`, undoes the stored folds of two devices, on open
 cases only and when the inventory holds both ids: the signal goes to the issue its own device has, else to a new one,
 open unless its finding is fixed or a person closed the issue it leaves. A second run writes nothing.
@@ -1295,7 +1301,7 @@ downgrade deletes the shared rows and restores the columns.
 |---|---|---|
 | any -> in progress | an owner | user, agent |
 | any -> resolved | evidence: every member closed at source (system) or a reason with a reference (ticket, change, validation run) | system, user; an agent only with a reference |
-| any -> accepted risk | owner, reason, end date (90 days by default, a later one or none when a person says so, #6744) | user; an agent or the platform only applying a gate decision of the case a person answered with an accept (#6001), written as that person with the person's words, the decision named in the history |
+| any -> accepted risk | owner, reason, expiry date (max from the policy of #11543, default 90 days) | user; an agent or the platform only applying a gate decision of the case a person answered with an accept (#6001), written as that person with the person's words, the decision named in the history |
 | accepted risk -> accepted risk | a person's answered accept that changes the reason or the expiry date (#6001, #5966); `state_since` kept | user; an agent applying that answered decision |
 | accepted risk -> needs attention | expiry passed (system) or a user | system, user |
 | resolved -> needs attention | member issues open again (system) or a user | system, user |
@@ -2050,39 +2056,41 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   `joined` from the inventory below the fix, `joined_from` inventory) apart from
   `member_count` (the devices the case's signals name, the scope its running
   versions count).
-- Release lines and names of macOS (#6694): a product fixed on several release
-  lines keeps one fix per line in the table (never a joined text), and a retest
-  or a finding's `installed_version` is compared with the fix of its own line by
-  `ctem_case_versions.status_on_own_line`, the rule of the inventory reads
-  (`FixResolver`). macOS follows `macos_status`: a version on a line no fix
-  names, or an incomplete one (`Tahoe 26.7`), is never `fixed`; the version is
-  the one the source gave, not the displayed label. The row's `fixed_version`
-  is the fix of its own line, empty when none is known. `macOS`, `mac_os` and
-  `Apple Mac OS X` are one product (`names_macos_alone`) in the inventory read,
-  in `matches_case`, and when fixes are merged or a stored map is read
-  (`product_fixes`), so stored cases need no edit. A label naming a release
-  (`macOS 26`) keeps to that line; `macOS Server` is another product. Every
-  fix of one `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry
-  per CVE, its fixes under `fixes`. An issue settles on a fix below the running
-  versions (`ctem_cases.fixed_below_running`) under the same rule.
-- Release lines of Windows (#6721): the line of a Windows build is its first
-  three parts (`ctem_fixed_version.windows_build_line`: `10.0.26200`), read from
-  its shape, so `10.0.4` of another product is no build. A fix, even the only one
-  known, applies to its own build line; a device on another line, or whose version
-  is no build (`22H2`), is `not_comparable`: neither fixed nor below. Several
-  fixes under one name (`Windows 11`) are kept, one per line. On the table the fix
-  of a device is found by its build under any name of the same Windows
-  (`same_windows`: `Windows` is every release, `Windows 11` is its versions, a
-  server is never a client), and `windows_11` is then the case's product.
-  With no fix for the line, a finding its source closed settles the device only
-  when the device runs a higher build of the same line than the one the finding
-  names (`moved_past`), on the table and in the close pass
-  (`ctem_case_unaffected_close`); devices that share a name are each read on their
-  own findings there too (#6688). Else the row stays `fix_unknown`, its
-  `missing_fix_lines` names its lines, and `closing.missing_fix_lines` lists them
-  all; `closing.fix_unknown_without_line` counts the "Fix unknown" devices the
-  fixes of those lines do not settle, one that also runs an affected product with
-  no fix included (#6757).
+- One version comparison for every product (#6750, `services/ctem_version_verdict.py`):
+  the gate and the case ask `verdict`, which is given versions and ranges and never
+  a product to recognise. The affected ranges the sources state decide first, each on
+  the product it is stated for. Without one, a version is compared with the fix of its
+  own release line, and the fixes of the flaw show where the lines part (`15.8.4`
+  beside `26.7.2` part at the first number, `10.0.26100.x` beside `10.0.26200.x` at the
+  third). A release number and a build number (`4.8.1.0` and `4.8.9366.0`) are not on
+  one scale, and a version that leaves out the number that decides (`Tahoe 26.7`
+  against `26.7.2`, `22H2` against a build) is unknown: `not_comparable`, neither fixed
+  nor below. One fix and no range says nothing of a later version that differs before
+  its last number (`24.23.0` beside `24.22.1`), except on an `upgrade` case, whose fix
+  is the version asked for. Where the data places a version nowhere (`KEPT`), each
+  place reads the fixes alone: `gate_reading`, `case_reading`, `system_reading`.
+- The ranges a case reads (#6750, `ctem_case_versions.flaw_of_case`): those its signals'
+  decisions keep (`reconcile.affected_ranges`), else their `evidence.software_versions`,
+  in one read and never an OpenCTI call. A case with a CVE that states no range reads
+  its fixes alone.
+- Release lines on the table (#3954, #6694, #6721): a product fixed on several release
+  lines keeps one fix per line, never a joined text, and the row's `fixed_version` is
+  the fix of its own line, empty when none is known. A version holding a number from
+  1000 on is on the line of that build (`build_line`). The version compared is the one
+  the source gave, not the displayed label. An issue settles on a fix below the running
+  versions (`ctem_cases.fixed_below_running`) under the same rule. Every fix of one
+  `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry per CVE.
+- Names of an operating system (#6694, #6721): `macOS`, `mac_os` and `Apple Mac OS X`
+  are one product (`names_macos_alone`), a label naming a release (`macOS 26`) keeps to
+  that line and `macOS Server` is another product. The fix of a Windows device is found
+  by its build under any name of the same Windows (`same_windows`: `Windows` is every
+  release, a server is never a client).
+- No fix for the line (#6721): a finding its source closed settles the device only when
+  it runs a higher build of the same line than the one the finding names (`moved_past`),
+  on the table and in the close pass; devices that share a name are each read on their
+  own findings (#6688). Else the row stays `fix_unknown`, its `missing_fix_lines` names
+  its lines, `closing.missing_fix_lines` lists them all and
+  `closing.fix_unknown_without_line` counts the devices those fixes do not settle.
 - The newest reading decides (#6721, #6749, `_current_retest`): a retest and the
   inventory's reading of the same product are compared by date, whether the retest
   read the product below the fix or at it. A newer reading replaces the retest
@@ -2541,7 +2549,9 @@ The third brick of the spine: signal (`dev-docs/ctem-signals.md`) -> reconcile a
 
 **Device folds read relevance; one fix is one case (#5606).** The duplicate sweep reads the CVEs scoping placed below the bar (`ctem_case_loop.below_bar_cves`: a patch case on the CVE resolved `not_relevant`, or the newest `relevance` record of a case on it not relevant; a CVE any case records relevant is never below the bar). A below-bar CVE is never a fold or re-key target (`relevant_cves`, known-exploited first); a per-device case's CVEs and fix include those its device's signals on other cases name (`device_related_reads`), so a row that kept only its latest CVE still folds on the relevant one. A survivor an earlier sweep re-keyed on a below-bar CVE (`is_below_bar_survivor`) is a fold candidate again and loses that key on its re-key. A re-key records the CVE in a `cve_record` event, read back as the case's `recorded_cves` and added to `cve_ids` / `kev_cve_ids`. Open single-CVE patch cases whose signals name one common fix fold into one case of that fix (`cve_fix_folds`, reason `single-CVE patch case of the same fix (#5606)`), with the same card supersede; an accepted-risk per-device case stays as #5572 says. The boot repair version is `5606`, so the next boot re-runs the sweep with these rules.
 
-**A signal an accepted risk covers joins no case (#5935, #5971, #6703, #6744).** `ctem_case_loop.open_from_signal` and `join_held_signal` ask the accepted-risk ledger under the key lock, before any join or opening (`ctem_accepted_device.hold_on_accepted`). What an entry covers, when it stops holding and how it is changed: [ctem-accepted-risks.md](ctem-accepted-risks.md).
+**A device accepted as a risk joins no case of that CVE or fix (#5935).** `ctem_case_loop.open_from_signal` reads, under the key lock and before any join or opening, the accepted-risk cases holding the signal's device key (`patch:asset/<device>`) whose `accepted_until` is still ahead (`ctem_accepted_device.accepted_cases_of_device`). When the signal names a CVE those cases' signals or keys name, or a fix key they share (`patch:fix/...`, `device_fix_of`), the signal joins nothing: it goes to the watchlist with reason code `accepted_risk` (params `owner`, `until`, `case_id`, the sentence the scope gate's policy acceptance already draws) and the accepted case records the sighting as a `signal` event, no member added and no state change. The open case of that CVE or fix keeps its device count and its next card does not name the device. `ctem_case_loop.join_held_signal` (a signal the gate held on an admission threshold, #4840 / #5760) runs the same `hold_on_accepted` before joining the covering case, so a held signal of an accepted device stays off it too. An acceptance past its `accepted_until`, another CVE closed by another fix, or another device join as before. Before #5935 only the #5572 boot repair read the acceptance.
+
+**A case accepted as a risk on its CVE or fix key holds the devices it covered (#5971, #6703).** A case accepted for its whole set of devices holds `patch:vulnerability/<cve>` (or a fix key), never `patch:asset/<device>`, so the #5935 device read never finds it. When that read holds nothing, `hold_on_accepted` reads `ctem_accepted_device.acceptances_of`: every non-demo `accepted_risk` case with `accepted_until` still ahead that is joinable through the signal's fix key (`fix.key`, `canonical_key(fix.key)`, `fix.aliases`), and every per-device acceptance (`patch:asset/<device>`) of the same CVEs or fix. An acceptance that did not weigh a fact the signal brings (`ctem_decided_hold.unweighed_fact`: KEV, PIR, proof of exploitation, a CVSS rise of 1.0 or an EPSS rise of 0.1 over its members' highest) is left out. The devices of the others add up, and the signal is held only when they cover every device it names: watchlist, reason code `accepted_same_devices` with owner, end date (the earliest of the acceptances that hold it) and `case_id`, one `signal` event (`MEMBER_SIGHTING_NOTE`) on each case that covers one of its devices, no state change, no member added. A signal that names another device, an expired acceptance or a new fact goes on as before. `accepted_risk` stays the code of the acceptance of the signal's own device (#5935) and of the organization policy: `accepted_risks` with an empty scope is how a flaw is accepted everywhere, and the scope gate reads it before any case step (a signal whose subject the gate cannot resolve still goes to validation first). A fixed version is not a new fact here (#6407: `weigh_fixed_version=False`): the risk was accepted with the fix known, and the EDR sync never records a fixed version, so a source that names one (OpenCTI) opened a twin P1 case on the accepted key. The #5961 hold of a case closed by decision still weighs a fixed version no member recorded.
 
 How a person's decision is compared (`ctem_decision_devices`, #6703), for an acceptance and for a close by decision (#5961):
 

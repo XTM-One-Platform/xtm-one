@@ -297,30 +297,23 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   evidence named no version giving its old key's family as its version; it runs
   once at boot per repair version (`run_upgrade_repair`, a Redis marker, one
   replica under an advisory lock), signals in a case or dismissed untouched.
-- OS build against the fix (#4282, version rule 4282): a hop reached only by a
-  bare OS family reference (`Windows`) compares each full OS build the device
-  reports (`os_version` / `os_build` with four numbers, `10.0.17763.9000`) with
-  the CVE's fix of the same release line (`10.0.17763.9487`): below it the hop is
-  `version_verified` with basis `below_fix` and is no longer `family_only`; at or
-  above every fix of its line the device is not affected and is not reached. A
-  device with no full build, or on a line no fix names, stays family-only and
-  unverified (`version_not_verified`). The rule bump makes the lookup retry pass
-  decide the held backlog again.
-- macOS against the fix (#6609, version rule 6609): the release line of macOS is
-  its major number (`10.x` before macOS 11). A reference to macOS itself (the bare
-  family or its CPE, `names_macos`) compares the `os_version` of each device
-  (`27.0.1 (26A434)`, Defender's `Tahoe 26.5`) with the fix of that major: `26.5.2`
-  with `26.7.2`, never with `27.2` or `15.8.4`. Below it the hop is `below_fix`; at
-  or above it the hop stays, marked `version_not_affected`, and the device counts in
-  `not_affected` of the totals. A major no fix names, or a named version whose missing
-  number would decide (`Tahoe 26.7` against `26.7.2`), is unknown. The case versions
-  (`FixResolver`) and the CPE path use the same functions (`ctem_fixed_version`).
-  Only the fixes of macOS are compared (`macos_fixes`): one CVE often covers iOS,
-  Safari and macOS on the same major number, so a fix that names no product counts
-  only when macOS is the signal's only product. With none, the upper bounds of the
-  macOS entries of `evidence.software_versions` are read. A sync that changes
-  `os_version` alone rechecks the parked signals naming that OS
-  (`version_recheck_products`).
+- The device's own operating system (#4282, #6609, #6750, version rule 6750): a bare
+  family reference (`Windows`) or macOS, its CPE included (`names_macos`), is compared on
+  the version each device reports, by the comparison every product uses
+  (`ctem_version_verdict`, see `ctem-cases.md`). Below the fix of its line the hop is
+  `version_verified` with basis `below_fix`; at or above it the device counts in
+  `not_affected` of the totals. A version on a line no fix or range speaks of, or one
+  whose missing number would decide (`Tahoe 26.7` against `26.7.2`), is unknown: the hop
+  stays unverified. A device on another build than the one a reference names does not run
+  that release (#5792); the build is read from the range its source states.
+- Fixes and ranges keep their product (#6609, #6750, `FlawVersions`): a reference is
+  compared with the fixes and ranges of the product it names. A fix of another product of
+  the CVE never counts, and for an operating system a fix that names no product counts
+  only when it is a build or when that system is the signal's only product. The ranges are
+  the Software related to the CVE by `has` (`read_cve_ranges`, name and version), else
+  those `evidence.software_versions` lists whole. The decision keeps them
+  (`reconcile.affected_ranges`, at most 300, else none). A sync that changes `os_version`
+  alone rechecks the parked signals naming that OS (`version_recheck_products`).
 - Named device and bare OS family (#6610): a device the evidence names is not
   `family_only` when the CVE's product is only `mac_os`, `Windows` or `Linux`:
   the source names the device, so its primary asset sets the scope criticality
@@ -427,6 +420,8 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first.
+   So are the signals an older rule discarded `version_not_affected` (#6750), except
+   the ones a person or a rollback settled; no case is closed or reopened by it.
    **A version proven outside the CVE closes it** (#5238): when every asset an
    unproven reach names runs the product only at versions that compare with
    the fix (each on its branch) or the reference's range and are all outside
@@ -669,7 +664,7 @@ Then, in order, each check stops at the first that fails, with its reason:
 
 | Check | Outcome when it fails |
 |---|---|
-| The accepted risks in force cover everything the signal names, on every device, and weighed its facts ([ctem-accepted-risks.md](ctem-accepted-risks.md)) | watchlist, owner and end date named |
+| An unexpired accepted risk on the subject, a CVE or a product (and its scope) | watchlist, owner and expiry named |
 | CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
 | #4125, `code_flaw` and `new_vulnerability` only, skipped when a test proved the exposure: `dev_dependency` (a `development`, `dev` or `test` dependency scope, read from `evidence.scope`) passes only when KEV (`kev_always_in`) or critical | watchlist, reason `dev_dependency` |
 | #4125, same paths: `vulnerability_severity_min`, the flaw's severity (the source's word, `moderate` read as `medium`, else the CVSS v3 band) at or above the floor; KEV or an EPSS at or above `epss_min` lifts it; a severity read nowhere is not held (the check notes "no severity read") | watchlist, reason `below_severity_floor`, the severity and floor named |
@@ -842,9 +837,8 @@ recorded only when no finding was left unread and no case failed to repair
 #4125: the asset's criticality, and the basis of its primary asset link (inferred by a rule or proven), no longer lift a low or medium flaw into a case: the flaw checks run before the scope threshold. A Dependabot or repository advisory signal names its CVE as `evidence.cve_id` only (its label is a display name, #3530): `score_cve_ids` reads it for the score checks and the store's score read (`inputs.score_cves`), so `cvss_min` and `epss_min` weigh dependency alerts too. The store reads the scores of a code flaw or a new vulnerability whenever `vulnerability_severity_min` is set or `dev_dependency` is `watchlist`, with no score minimum set: the KEV lift and the CVSS band of both checks come from OpenCTI when the evidence lacks them.
 
 The existing fields (`cvss_min`, `epss_min`, `kev_always_in`,
-`internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`)
-are honoured as section 3 says; the accepted risks are no field of the policy
-(#6744, [ctem-accepted-risks.md](ctem-accepted-risks.md)). The defaults are open
+`internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`,
+`accepted_risks`) are honoured as section 3 says. The defaults are open
 product choices, configurable per organization.
 
 ## 6. Decision record
