@@ -11,7 +11,8 @@ An object is authored by XTM One when any of these holds:
 
 - an external reference whose source is :data:`XTM_ONE_SOURCE` (``xtm-one``);
 - the source tag :data:`XTM_ONE_TAG` among its labels or tags;
-- an origin field that names XTM One (:data:`XTM_ONE_ORIGINS`: ``xtm_one``, ``xtm-one``);
+- an origin field that names XTM One (:data:`XTM_ONE_ORIGINS`: ``xtm_one``, ``xtm-one``), unless the object is an
+  OpenAEV finding a simulation proved since (observation ``ACTIVE``, #6867: the origin is set at creation and stays);
 - its author is XTM One: the identity :data:`XTM_ONE_AUTHOR_NAME` (by name, or on OpenCTI by
   the standard id ``created_by_ref`` carries, #4648), or one of the *author_ids* the caller
   knows (the destination's run-as user, the XTM One connector id);
@@ -105,6 +106,11 @@ def _names_origin(obj: Mapping[str, Any], fields: tuple[str, ...]) -> bool:
     return any(_fold(obj.get(field)) in XTM_ONE_ORIGINS for field in fields)
 
 
+def _proved_there(obj: Mapping[str, Any], destination: str) -> bool:
+    """#6867: an OpenAEV finding a simulation observed: OpenAEV's own, whoever created it."""
+    return destination == OPENAEV and _fold(obj.get("finding_observation")) == "active"
+
+
 def _names_external_id(obj: Mapping[str, Any], fields: tuple[str, ...]) -> bool:
     prefix = f"{XTM_ONE_SOURCE}:"
     return any(_fold(obj.get(field)).startswith(prefix) for field in fields)
@@ -164,7 +170,7 @@ def is_xtm_one_authored(obj: Any, destination: str, *, author_ids: Collection[st
         return True
     if _has_tag(obj, _TAG_FIELDS[destination]):
         return True
-    if _names_origin(obj, _ORIGIN_FIELDS[destination]):
+    if _names_origin(obj, _ORIGIN_FIELDS[destination]) and not _proved_there(obj, destination):
         return True
     if _names_external_id(obj, _EXTERNAL_ID_FIELDS[destination]):
         return True

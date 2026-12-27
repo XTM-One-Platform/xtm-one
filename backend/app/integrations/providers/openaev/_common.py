@@ -2486,6 +2486,8 @@ class Finding:
     inject_known: bool = False
     #: #4557: True when the answer carried ``finding_observation`` (an older OpenAEV answers none).
     observation_reported: bool = False
+    #: #6867: the platform that created it through the external ingest (``finding_origin``), else ``""``.
+    origin: str = ""
     #: #4557: the injector type of the inject that found it (``openaev_censys``), set by the reader
     #: that read the inject (:func:`finding_with_source`); ``""`` when unread.
     source: str = ""
@@ -2594,6 +2596,7 @@ def parse_finding(raw: Any) -> Finding | None:
         location_name=_location_name(raw.get("finding_location")),
         inject_known="finding_inject" in raw or "finding_inject_id" in raw,
         observation_reported=bool(str(raw.get("finding_observation") or "").strip()),
+        origin=str(raw.get("finding_origin") or "").strip(),
     )
 
 
