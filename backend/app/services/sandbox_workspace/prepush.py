@@ -316,8 +316,9 @@ async def record_run(
     A check declaring ``stands_for`` (the same gate on another image) is kept as the run of each guard it names.
     A guard run on some files (args, ``affected``) proves nothing about the tree: it is not kept, except the run
     of a check declared ``affected_by_default`` called without args (*on_change*): it runs on the whole change.
-    One share of it (``parts_option``) is kept as that share (:func:`with_part`); a whole run that only said it is
-    over one call's budget (``parts_exit``) ran nothing, so it never drops the shares kept on the same tree.
+    One share of it (``parts_option``) is kept as that share (:func:`with_part`); a whole run that said it is over
+    one call's budget (``parts_exit``) found no failure and did not run everything: it neither passes the guard nor
+    drops what is kept on the same tree.
     Never raises: the check ran, so a state that cannot be written is logged, not thrown.
     """
     if not check or exit_code is None:
