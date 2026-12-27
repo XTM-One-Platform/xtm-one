@@ -67,6 +67,7 @@ import re
 import time
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import UTC, datetime, timedelta
@@ -1962,39 +1963,53 @@ async def rescope(
     return out
 
 
-#: Pages the daily pass walks at most (200 cases each); the rest waits for the next day.
+#: Pages the daily pass walks at most (:data:`PAGE` cases each); the rest waits for the next day.
 DAILY_PAGES = 25
 
 
 async def daily_blind_spot_pass(
-    db: AsyncSession, *, organization_id: uuid.UUID, now: datetime | None = None, clock: Any = time.monotonic
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    now: datetime | None = None,
+    clock: Any = time.monotonic,
+    deadline: float | None = None,
+    resume: dict[str, Any] | None = None,
+    keep: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """#4216: the ``blind_spot`` re-scope at the end of the daily inventory evaluation, committed page by page.
 
     A case whose coverage gap is gone resolves ``not_relevant``, through a gate held by a person too when
     the sensor or agent record proves it (#4381); the counts of every page are summed. A failure is logged and answered, never raised into
     the evaluation that called it.
+
+    #6834: past *deadline* (a *clock* value) it stops after the case it is on and answers ``complete`` False.
+    *keep* is given the position after each commit (the last case read, the counts so far), *resume* is that
+    position. The daily cap and ``pages`` count the cases read, so a page cut in two counts once.
     """
     from app.services import ctem_case_loop as loop
 
-    totals: Counter[str] = Counter()
-    by_reason: Counter[str] = Counter()
-    kept_by_reason: Counter[str] = Counter()
-    cursor: str | None = None
-    pages = 0
+    counts = resume["counts"] if resume else {}
+    totals: Counter[str] = Counter(counts.get("totals") or {})
+    by_reason: Counter[str] = Counter(counts.get("by_reason") or {})
+    kept_by_reason: Counter[str] = Counter(counts.get("kept_open_by_reason") or {})
+    cursor: str | None = resume["after"] if resume else None
     try:
-        while pages < DAILY_PAGES:
+        while totals["cases_read"] < DAILY_PAGES * PAGE:
+            seconds = None if deadline is None else deadline - clock()
+            if seconds is not None and seconds <= 0:
+                return {**totals, "complete": False}
             out = await rescope(
                 db,
                 organization_id=organization_id,
                 trigger_paths=["blind_spot"],
                 dry_run=False,
                 cursor=cursor,
+                seconds=seconds,
                 reason="daily coverage re-scope",
                 clock=clock,
                 now=now,
             )
-            pages += 1
             await db.commit()
             pending = out.pop("pending", None)
             if pending is not None:
@@ -2013,6 +2028,9 @@ async def daily_blind_spot_pass(
             cursor = out.get("next_cursor")
             if not cursor:
                 break
+            if keep is not None:
+                reached = {"totals": totals, "by_reason": by_reason, "kept_open_by_reason": kept_by_reason}
+                await keep({"after": cursor, "counts": reached})
     except Exception:
         logger.warning("CTEM re-scope: the daily blind_spot pass of %s failed", organization_id, exc_info=True)
         try:
@@ -2024,7 +2042,7 @@ async def daily_blind_spot_pass(
         **totals,
         "by_reason": dict(by_reason),
         "kept_open_by_reason": dict(kept_by_reason),
-        "pages": pages,
+        "pages": max(1, -(-totals["cases_read"] // PAGE)),
         "truncated": bool(cursor),
     }
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -55,8 +56,9 @@ PATH = "blind_spot"
 DEVICE_CATEGORY = "host"
 #: Device records one evaluation reads at most; the rest is counted as ``truncated``.
 MAX_RECORDS = 20_000
-#: Records read per page (keyset on the record id) and recorded per commit.
-PAGE_SIZE = 500
+#: Records read per page (keyset on the record id) and recorded per commit. #6834: the deadline is checked and the
+#: position kept between two pages, never inside one, so a page stays well under the grace of a background pass.
+PAGE_SIZE = 100
 #: Identity keys of a record copied into ``evidence.assets`` so a case member matches the device.
 _IDENTITY_FIELDS: tuple[str, ...] = ("hostname", "fqdn", "serial", "device_id")
 #: #6395: the finding of a device whose possible match carries an active EDR sensor.
@@ -302,6 +304,25 @@ async def _read_devices(db: AsyncSession, organization_id: uuid.UUID, after: uui
     if after is not None:
         query = query.where(OrganizationAssetRecord.id > after)
     return list((await db.execute(query.order_by(OrganizationAssetRecord.id).limit(size))).scalars())
+
+
+async def _judged(db: AsyncSession, organization_id: uuid.UUID, upto: uuid.UUID, at: datetime) -> set[str]:
+    """#6834: the devices an evaluation started at *at* judged up to the record *upto*, read back on a resume.
+
+    A record created since *at* may have been inserted behind the position with nobody judging it: it does not
+    count, so another record of its device is still judged (at worst twice, on one dedupe key; never skipped).
+    """
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+
+    rows = await db.execute(
+        select(Rec.id, Rec.asset_id).where(
+            Rec.organization_id == organization_id,
+            Rec.category == DEVICE_CATEGORY,
+            Rec.id <= upto,
+            Rec.created_at <= at,
+        )
+    )
+    return {device_key(row) for row in rows.all()}
 
 
 async def _sensor_seen(db: AsyncSession, organization_id: uuid.UUID, records: list[Any]) -> dict[str, datetime | None]:
@@ -655,9 +676,18 @@ async def evaluate(
     profile: Any,
     stale_days: int,
     now: datetime | None = None,
+    deadline: float | None = None,
+    resume: dict[str, Any] | None = None,
+    keep: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
-    """Record the blind spots of the inventory's devices, committed page by page; the counts."""
+    """Record the blind spots of the inventory's devices, committed page by page; the counts.
+
+    #6834: past *deadline* (``time.monotonic()``) it stops between two pages and answers ``complete`` False. *keep*
+    is given the position after each committed page (the last record id and the counts so far); *resume* is that
+    position, so the next run goes on after the last page committed and judges each device once.
+    """
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
+    from app.services.ctem_inventory_staleness import _past
     from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     at = now or datetime.now(UTC)
@@ -681,10 +711,16 @@ async def evaluate(
     done: set[str] = set()
     after: uuid.UUID | None = None
     truncated = False
+    if resume:
+        counts.update(resume["counts"])
+        after = uuid.UUID(resume["after"])
+        done = await _judged(db, organization_id, after, at)
     while True:
         if counts["devices"] >= MAX_RECORDS:
             truncated = True
             break
+        if _past(deadline):
+            return {**counts, "complete": False}
         size = min(PAGE_SIZE, MAX_RECORDS - counts["devices"])
         page = await _read_devices(db, organization_id, after, size)
         if not page:
@@ -756,6 +792,8 @@ async def evaluate(
         after = page[-1].id
         await db.commit()
         await ctem_case_loop.publish_pending(pending)
+        if keep is not None:
+            await keep({"after": str(after), "counts": counts})
         if len(page) < size:
             break
     return {**counts, "truncated": truncated}

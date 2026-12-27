@@ -684,6 +684,38 @@ async def settle_coverage_case(db: AsyncSession, case: CtemCase, *, now: datetim
     return closed
 
 
+async def coverage_case_ids(
+    db: AsyncSession, *, organization_id: uuid.UUID, provider: str, after: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """The open coverage roll-ups of *provider* past the case *after*, in id order."""
+    query = select(CtemCase.id, CtemCase.keys).where(
+        CtemCase.organization_id == organization_id,
+        CtemCase.trigger_path == "blind_spot",
+        CtemCase.state.in_(OPEN_STATES),
+        CtemCase.demo.is_(False),
+    )
+    if after is not None:
+        query = query.where(CtemCase.id > after)
+    rows = (await db.execute(query.order_by(CtemCase.id))).all()
+    causes = ((case_id, _cause_of_key(keys or [])) for case_id, keys in rows)
+    return [case_id for case_id, cause in causes if cause is not None and cause[0] == _norm(provider)]
+
+
+async def settle_coverage_member(
+    db: AsyncSession, case_id: uuid.UUID, *, events: PendingEvents | None = None, now: datetime
+) -> int:
+    """Settle one open coverage roll-up (:func:`settle_coverage_case`), read locked; how many members closed."""
+    case = await locked_case(db, case_id)
+    if case is None or case.state not in OPEN_STATES:
+        return 0
+    title = case.title
+    replaced = await settle_coverage_case(db, case, now=now)
+    if events is not None and (replaced or case.title != title):
+        events.verticals.add(case.vertical)
+        events.frame(case, "issue_closed", now)
+    return replaced
+
+
 async def settle_coverage_members(
     db: AsyncSession,
     *,
@@ -698,30 +730,9 @@ async def settle_coverage_members(
     member here. Idempotent. The caller commits.
     """
     now = now or datetime.now(UTC)
-    rows = (
-        await db.execute(
-            select(CtemCase.id, CtemCase.keys).where(
-                CtemCase.organization_id == organization_id,
-                CtemCase.trigger_path == "blind_spot",
-                CtemCase.state.in_(OPEN_STATES),
-                CtemCase.demo.is_(False),
-            )
-        )
-    ).all()
     closed = 0
-    for case_id, keys in rows:
-        cause = _cause_of_key(keys or [])
-        if cause is None or cause[0] != _norm(provider):
-            continue
-        case = await locked_case(db, case_id)
-        if case is None or case.state not in OPEN_STATES:
-            continue
-        title = case.title
-        replaced = await settle_coverage_case(db, case, now=now)
-        closed += replaced
-        if events is not None and (replaced or case.title != title):
-            events.verticals.add(case.vertical)
-            events.frame(case, "issue_closed", now)
+    for case_id in await coverage_case_ids(db, organization_id=organization_id, provider=provider):
+        closed += await settle_coverage_member(db, case_id, events=events, now=now)
     return closed
 
 
