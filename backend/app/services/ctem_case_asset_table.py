@@ -2347,13 +2347,14 @@ async def affected_for_case(
         case_assets.attached_assets(getattr(case, "validations", None)),
     )
     rows = [*(also or []), *(affected.get("assets") or [])]
-    if not rows:
+    if not affected.get("assets"):
         # #6414: nothing names a device of the case: the devices the scope gate matched for its signals, resolved
-        # in the same lookups below; :func:`fold` carries them only when nothing else names a device.
+        # in the same lookups below; :func:`fold` carries them only when nothing else names a device. #6724: read off
+        # the table's own input, never off *also*, which the agents' read does not pass.
         inferred = [{"name": name, "inferred": True} for name in await _gate_assets_of(db, case)]
         if inferred:
             affected["inferred_assets"] = inferred
-            rows = list(inferred)
+            rows += inferred
     # The module ids of each attached host, rows stored before #2448 included: asset_id is the inventory id.
     await case_assets.enrich_source_ids(db, rows)
     # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
@@ -2495,10 +2496,15 @@ async def agent_read(db: AsyncSession, case: Any, rendered: Mapping[str, Any]) -
 
     A read that fails answers ``asset_table`` null with ``asset_table_unread`` true, never an empty
     table read as "no asset"; the rest of the case read still answers.
+
+    #6724: the table is built from the issues as the page fills them; the issues this read serves stay as they are.
     """
+    from app.services import ctem_case_versions as case_versions
+
     try:
         async with db.begin_nested():
-            affected = await affected_for_case(db, case, rendered)
+            issues = await case_versions.with_running_assets(db, case, rendered.get("issues") or [])
+            affected = await affected_for_case(db, case, {**rendered, "issues": issues})
         answer = await read(db, case, affected, sources_unread=rendered.get("details_unavailable") or ())
     except Exception:  # the case read answers what it holds and says what it could not read
         logger.warning("CTEM case asset table unread for case %s", getattr(case, "id", None), exc_info=True)
