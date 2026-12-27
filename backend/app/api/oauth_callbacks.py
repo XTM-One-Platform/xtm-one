@@ -36,7 +36,7 @@ from app.core.egress import egress_route
 from app.core.security import encrypt_value
 from app.core.utils import format_exception_message
 from app.integrations.connection_adapter import connection_adapter, connection_adapters
-from app.integrations.granted_scopes import catalog_oauth_scopes, missing_scopes, record_granted_scopes, split_scopes
+from app.integrations.granted_scopes import missing_scopes, record_granted_scopes, requested_scopes, split_scopes
 from app.integrations.oauth import (
     apply_mcp_token_expiry,
     apply_oauth_token_expiry,
@@ -334,7 +334,7 @@ async def _complete_integration_callback(
     # to sync to, and clearing them would break the next authorization.
     catalog = PROVIDER_CATALOG.get(provider, {})
     if not own_account and not integration_owns_oauth_scopes(provider):
-        catalog_scopes = catalog_oauth_scopes(catalog, integration.extra_config_enc)
+        catalog_scopes = requested_scopes(catalog, integration.extra_config_enc) or ""
         integration.scopes = catalog_scopes or None
 
     apply_oauth_token_expiry(target, tokens)

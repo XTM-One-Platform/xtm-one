@@ -47,11 +47,10 @@ import asyncio
 import dataclasses
 import json
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Annotated, Any
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -67,6 +66,7 @@ from app.api.v1.webhooks import (
     decrypt_webhook_config,
     provider_webhook_unverified_reason,
     reveal_webhook_client_secret,
+    stored_webhook_secret,
 )
 from app.channels.profile import channel_profiles
 from app.channels.types import ChannelType
@@ -82,7 +82,7 @@ from app.core.registration_token import (
     registration_token_state,
 )
 from app.core.secret_refs import holds_secret_reference
-from app.core.security import UnusableSecretError, configured_secret, decrypt_stored_value
+from app.core.security import UnusableSecretError, decrypt_stored_value
 from app.core.security_controls import (
     UNREADABLE_ROW,
     configured_custom_tool_sandbox,
@@ -112,7 +112,7 @@ from app.core.undeclared_proxy import (
     undeclared_proxy_seen,
 )
 from app.core.utils import format_exception_message
-from app.integrations.connection_adapter import connection_adapter, connection_adapters
+from app.integrations.webhook_adapter import webhook_adapter, webhook_adapters
 from app.models.a2a import A2AClientTarget, A2AExposure
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
@@ -154,14 +154,16 @@ from app.services.integration_notification_auth import (
     NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     PROVIDER_WEBHOOK_PATH,
-    SLACK_NOTIFICATION_PATH,
-    SLACK_SIGNATURE_SETUP_HINT,
-    load_slack_signing_secrets,
 )
 from app.services.output_schema_validation import references_another_document
 from app.services.registered_platform_origins import registered_platforms_may_frame
 from app.services.runners import RUNNER_INLINE_TEXT_BYTES
 from app.services.schema_guard import REF_KEYWORDS
+from app.services.slack_notification_auth import (
+    SLACK_NOTIFICATION_PATH,
+    SLACK_SIGNATURE_SETUP_HINT,
+    load_slack_signing_secrets,
+)
 from app.services.tool_classification import infer_tool_type
 from app.tools.approval import platform_gates_tools
 
@@ -330,14 +332,10 @@ class _StoredWebhookConfig:
     #: How a finding names it.
     label: str
     extra_config_enc: str | None
-    #: Reads the secret a delivery is verified with, raising on an unusable one.
-    read_secret: Callable[[dict[str, Any]], Any]
-    #: The client secret the provider route decrypts too, if any.
+    #: The provider of an integration, which may sign with a secret of its own; none for an OAuth default.
+    provider: str | None = None
+    #: The client secret the provider route decrypts too, for a provider that signs with it.
     client_secret_enc: str | None = None
-
-
-def _webhook_secret(extra: dict[str, Any]) -> Any:
-    return configured_secret(extra.get("webhook_secret"))
 
 
 def _provider_name(provider: str) -> str:
@@ -348,8 +346,10 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
     """Every stored configuration a webhook gate reads, OAuth defaults first.
 
     The provider route reads an OAuth default's ``extra_config`` and, for a
-    provider that signs with it, the client secret. The integration routes read
-    an integration's ``extra_config`` the way its provider's adapter says.
+    provider that signs with it, the client secret
+    (``_verify_client_secret_signature``). The integration routes read an
+    integration's ``extra_config``, the provider's own signing secret first
+    (``stored_webhook_secret``).
     """
     defaults = (
         await db.execute(
@@ -370,9 +370,8 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{_provider_name(row.provider)} OAuth default",
                 extra_config_enc=row.extra_config_enc,
-                read_secret=_webhook_secret,
                 client_secret_enc=(
-                    row.client_secret_enc if connection_adapter(row.provider).signs_with_client_secret else None
+                    row.client_secret_enc if webhook_adapter(row.provider).client_secret_signature is not None else None
                 ),
             )
             for row in defaults
@@ -381,7 +380,7 @@ async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig
             _StoredWebhookConfig(
                 label=f"{row.name} ({_provider_name(row.provider)}, {row.id})",
                 extra_config_enc=row.extra_config_enc,
-                read_secret=connection_adapter(row.provider).webhook_secret or _webhook_secret,
+                provider=row.provider,
             )
             for row in integrations
         ),
@@ -420,7 +419,7 @@ def _refused_webhook_configs(configs: list[_StoredWebhookConfig]) -> tuple[list[
                 if holds_secret_reference(stored):
                     referenced.append(config.label)
         try:
-            config.read_secret(extra)
+            stored_webhook_secret(config.provider, extra)
         except UnusableSecretError:
             unusable.append(config.label)
     return unreadable, unusable, referenced
@@ -4018,7 +4017,7 @@ async def _check_unscoped_admin_app_deliveries(
             )
         )
     # The shared notification URL whose deliveries the OAuth default's client secret signs.
-    signed = [provider for provider, adapter in connection_adapters() if adapter.signs_with_client_secret]
+    signed = [provider for provider, adapter in webhook_adapters() if adapter.client_secret_signature is not None]
     linkedin_assignments = (
         await db.execute(
             select(func.count(Assignment.id)).where(
