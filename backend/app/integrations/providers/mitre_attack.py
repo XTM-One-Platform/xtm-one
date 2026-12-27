@@ -60,6 +60,7 @@ import httpx
 
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
+from app.integrations.attack_knowledge import register_attack_knowledge
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import format_network_error, parse_compound_token
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -68,6 +69,9 @@ logger = logging.getLogger(__name__)
 
 _PROVIDER = "MITRE ATT&CK"
 _SOURCE = "integration:mitre_attack"
+
+# The knowledge base the grounded STIX extraction links names to.
+register_attack_knowledge("mitre_attack", __name__)
 
 #: Official STIX 2.1 dataset (master branch always carries the latest release).
 DEFAULT_SOURCE_URL = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master"

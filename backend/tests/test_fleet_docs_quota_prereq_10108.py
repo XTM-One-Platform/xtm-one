@@ -130,19 +130,24 @@ def test_an_invalid_ai_quota_row_is_replaced_never_left_out() -> None:
 
 
 def test_a_prerequisite_naming_several_integrations_is_one_live_check_each() -> None:
-    lines = gen.split_prerequisite({"check": "manual", "label": "Connect Notion and GitHub"})
+    lines = gen.split_prerequisite(
+        {"check": "manual", "label": "Connect Notion and GitHub", "integrations": ["notion", "github"]}
+    )
     assert [line["check"] for line in lines] == ["integration:notion", "integration:github"]
     assert all(line["fix_route"] == "/integrations" for line in lines)
-    parts = gen.build_structured(
-        {"prerequisites": [{"check": "manual", "label": "Connect Notion, GitHub and HubSpot"}]}, {}, []
-    )
+    several = {
+        "check": "manual",
+        "label": "Connect Notion, GitHub and HubSpot",
+        "integrations": ["notion", "github", "hubspot"],
+    }
+    parts = gen.build_structured({"prerequisites": [several]}, {}, [])
     assert parts is not None
     assert [p["check"] for p in parts["prerequisites"]] == [
         "integration:notion",
         "integration:github",
         "integration:hubspot",
     ]
-    single = gen.split_prerequisite({"check": "manual", "label": "OpenCTI connected"})
+    single = gen.split_prerequisite({"check": "manual", "label": "OpenCTI connected", "integrations": ["opencti"]})
     assert [line["check"] for line in single] == ["integration:opencti"]
     assert gen.split_prerequisite({"check": "manual", "label": "Agree on the policy"})[0]["check"] == "manual"
 

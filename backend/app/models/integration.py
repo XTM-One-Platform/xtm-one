@@ -31,6 +31,10 @@ from app.core.database import Base
 from app.core.integration_tool_slug import derive_tool_slug
 
 
+#: The name an integration gets when nobody names it.
+DEFAULT_NAME = "Default"
+
+
 def _default_tool_slug(context) -> str | None:
     """The insert default of ``tool_slug``: the slug the display name yields.
 
@@ -163,7 +167,7 @@ class Integration(Base):
     # oauth | api_key | bot_token | platform_managed
 
     # Human-readable name
-    name: Mapped[str] = mapped_column(String(200), nullable=False, default="Default")
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default=DEFAULT_NAME)
 
     # The tool-name suffix of this instance: when an agent binds several
     # integrations of one provider, its tools are exposed as ``<tool>__<slug>``.

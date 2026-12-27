@@ -148,7 +148,10 @@ def _text(value: object, limit: int) -> str:
 
 
 def clean_findings(raw: object) -> list[dict[str, Any]]:
-    """The valid findings of a model answer, each ``{id, kind, member, subject, finding, suggested_fix}``."""
+    """The valid findings of a model answer, each ``{id, kind, member, subject, finding, suggested_fix}``.
+
+    ``no_automation`` is kept when the model answered it: :func:`drop_contradicted` reads it.
+    """
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for item in raw if isinstance(raw, list) else []:
@@ -168,6 +171,8 @@ def clean_findings(raw: object) -> list[dict[str, Any]]:
         clean["id"] = finding_id(clean)
         if clean["id"] in seen:
             continue
+        if item.get("no_automation") is True:
+            clean["no_automation"] = True
         seen.add(clean["id"])
         out.append(clean)
         if len(out) == FINDINGS_MAX:
@@ -662,12 +667,6 @@ def decided_points(doc: dict[str, Any] | None, prints: dict[str, str]) -> list[s
     return out
 
 
-#: "has no assignment", "lists no automation", "no assignment is listed": a member said to have none.
-_NONE_CLAIM = re.compile(
-    r"\b(?:(?:lists|has|with|having)\s+no\s+(?:assignments?|automations?)\b(?!\s+(?:for|that|to|which|on)\b)"
-    r"|no\s+(?:assignments?|automations?)\s+(?:is|are)\s+(?:listed|attached|configured))",
-    re.I,
-)
 #: Kinds a configuration contradiction can drop; a gate or a role finding is not about automations.
 CHECKED_KINDS = ("missing_automation", "other")
 _NAME_MIN = 8
@@ -685,7 +684,8 @@ def drop_contradicted(
     """*findings* without those the configuration contradicts (#10536), checked in code, no model call.
 
     A ``missing_automation`` or ``other`` finding about a member is dropped when it names an automation
-    that member has, or, naming no subject, says that member has no automation while it has at least one.
+    that member has, or, naming no subject, says that member has no automation at all (``no_automation``,
+    the model's own answer) while it has at least one. That answer is read here and never stored.
     *automations_by_member* maps :func:`member_key` of a member's name (and of its slug) to its automation names.
     """
     kept: list[dict[str, Any]] = []
@@ -699,10 +699,10 @@ def drop_contradicted(
                 len(subject) >= _NAME_MIN and any(subject in _norm(n) for n in names)
             )
             # "Has no automation" about the member itself (no subject named); a named missing thing stays.
-            none_claim = not subject and _NONE_CLAIM.search(str(f.get("finding") or ""))
+            none_claim = not subject and f.get("no_automation") is True
             if named or none_claim:
                 continue
-        kept.append(f)
+        kept.append({k: v for k, v in f.items() if k != "no_automation"})
     return kept
 
 

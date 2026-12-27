@@ -81,17 +81,10 @@ LOCK_TTL_SECONDS = 60
 
 _KEY_PREFIX = "mail_send_guard"
 _REPLY_PREFIX_RE = re.compile(r"^\s*(?:(?:re|fw|fwd|aw|tr|sv|vs|wg)\s*:\s*)+", re.IGNORECASE)
-#: The subject prefixes mail servers put on an out-of-office answer (Exchange
-#: and Outlook in the languages they ship, plus the common generic ones).
-_AUTO_REPLY_SUBJECT_RE = re.compile(
-    r"^\s*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office|réponse automatique"
-    r"|absence du bureau|abwesenheitsnotiz|automatische antwort|respuesta automática|risposta automatica"
-    r"|resposta automática|automatisch antwoord|autosvar|automaattinen vastaus|automatická odpověď"
-    r"|odpowiedź automatyczna)\s*:",
-    re.IGNORECASE,
-)
 #: Headers whose presence alone marks an automatic answer.
 _AUTO_REPLY_FLAG_HEADERS = frozenset({"x-autoreply", "x-autorespond", "x-auto-reply"})
+#: Headers that mark one with this value.
+_AUTO_REPLY_VALUES = frozenset({("precedence", "auto_reply"), ("x-auto-response-suppress", "all")})
 
 
 def window_seconds(value: object = None) -> int:
@@ -151,57 +144,63 @@ def _sender_address(message: dict) -> str:
     return str(address or "").strip().lower()
 
 
-def is_automatic_reply(message: dict[str, object]) -> bool:
+def is_automatic_reply(message: dict[str, object]) -> bool | None:
     """Whether *message* is an automatic answer (an out-of-office reply), not a person's.
 
-    Read from its ``internetMessageHeaders`` when the listing carries them
-    (RFC 3834 ``Auto-Submitted`` other than ``no``, ``X-Autoreply`` /
-    ``X-Autorespond``, ``Precedence: auto_reply``) and from its subject (the
-    "Automatic reply:" prefix Exchange and the common servers write, in their
-    languages).
+    Read from its ``internetMessageHeaders``, whatever its language: RFC 3834
+    ``Auto-Submitted`` other than ``no``, ``X-Autoreply`` / ``X-Autorespond``,
+    ``Precedence: auto_reply``, and the ``X-Auto-Response-Suppress: All``
+    Exchange puts on the answers it writes. ``None`` without headers: nothing
+    then tells an automatic answer from a person's.
     """
     headers = message.get("internetMessageHeaders")
-    if isinstance(headers, list):
-        for header in headers:
-            if not isinstance(header, dict):
-                continue
-            name = str(header.get("name") or "").strip().lower()
-            value = str(header.get("value") or "").strip().lower()
-            if name == "auto-submitted" and value and value != "no":
-                return True
-            if name in _AUTO_REPLY_FLAG_HEADERS:
-                return True
-            if name == "precedence" and value == "auto_reply":
-                return True
-    return bool(_AUTO_REPLY_SUBJECT_RE.match(str(message.get("subject") or "")))
+    if not isinstance(headers, list) or not headers:
+        return None
+    for header in headers:
+        if not isinstance(header, dict):
+            continue
+        name = str(header.get("name") or "").strip().lower()
+        value = str(header.get("value") or "").strip().lower()
+        if name == "auto-submitted" and value and value != "no":
+            return True
+        if name in _AUTO_REPLY_FLAG_HEADERS:
+            return True
+        if (name, value) in _AUTO_REPLY_VALUES:
+            return True
+    return False
 
 
 def inbound_after(messages: Iterable[object], *, after: float, own_address: object) -> bool | None:
     """Whether a message from someone else arrived in the conversation strictly after *after*.
 
     *messages* are the conversation's messages as the provider lists them
-    (``receivedDateTime``, ``from``, ``isDraft``, and ``subject`` /
+    (``receivedDateTime``, ``from``, ``isDraft``, and
     ``internetMessageHeaders`` to tell an automatic reply). Drafts, messages
     this mailbox sent (*own_address*) and automatic replies
     (:func:`is_automatic_reply`: an out-of-office answer to the earlier send
     is nothing to answer) do not count. ``None`` when a later message exists
-    but the mailbox's own address is unknown, so whether it is an inbound one
-    cannot be told: the caller keeps the refusal.
+    but the mailbox's own address is unknown, or the message came without its
+    headers, so whether a person wrote it cannot be told: the caller keeps the
+    refusal.
     """
     own = str(own_address or "").strip().lower()
     unknown = False
     for message in messages:
-        if not isinstance(message, dict) or message.get("isDraft") or is_automatic_reply(message):
+        if not isinstance(message, dict) or message.get("isDraft"):
+            continue
+        automatic = is_automatic_reply(message)
+        if automatic:
             continue
         received = _epoch(message.get("receivedDateTime"))
         if received is None or received <= after:
             continue
         sender = _sender_address(message)
-        if not own or not sender:
+        if own and sender == own:
+            continue
+        if automatic is None or not own or not sender:
             unknown = True
             continue
-        if sender != own:
-            return True
+        return True
     return None if unknown else False
 
 

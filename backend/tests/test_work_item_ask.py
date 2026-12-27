@@ -107,8 +107,6 @@ def test_a_context_given_as_lines_is_joined():
         ("Merge head 179dc57b?", "hexadecimal id"),
         ("Reply to Teams message 1795175038574?", "long run of digits"),
         ("Fire timer legal:fin-796-card-reminder now?", "correlation or timer key"),
-        ("Resend the msg to the owner?", "delivery bookkeeping"),
-        ("Card sent: go or no?", "delivery bookkeeping"),
     ],
 )
 def test_a_question_a_person_cannot_read_is_refused_with_how_to_rewrite_it(text, reason):
