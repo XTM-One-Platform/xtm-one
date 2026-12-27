@@ -191,6 +191,9 @@ class _SweepSession:
     def __init__(self, cases: list[CtemCase], rows: list[tuple[Any, ...]]) -> None:
         self.cases, self.rows = cases, rows
 
+    def add(self, _row: object) -> None:
+        """The history line of the SLA the fold moved (#6869)."""
+
     async def execute(self, statement: object, *_a: object, **_k: object) -> SimpleNamespace:
         if "ctem_signals" in str(statement):
             rows = self.rows

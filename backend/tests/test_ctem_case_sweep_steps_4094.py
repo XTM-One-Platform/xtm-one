@@ -130,7 +130,7 @@ async def test_close_retired_asset_cases_past_its_deadline_reads_no_inventory(
 
     class _Session:
         async def execute(self, *_a: Any, **_k: Any) -> Any:
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [signal]))
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [signal]), scalar_one=lambda: 1)
 
     monkeypatch.setattr(retire, "reopen_misretired_cases", heal)
     monkeypatch.setattr(retire, "_retired", retired)

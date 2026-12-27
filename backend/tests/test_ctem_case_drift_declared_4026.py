@@ -315,6 +315,9 @@ async def test_a_pass_past_its_deadline_reads_no_inventory_and_resolves_nothing(
         def scalars(self) -> Any:
             return SimpleNamespace(all=lambda: [signal])
 
+        def scalar_one(self) -> int:
+            return 1
+
     class _Session:
         async def execute(self, *_a: Any, **_k: Any) -> Any:
             return _Rows()

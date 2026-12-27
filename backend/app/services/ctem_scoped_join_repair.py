@@ -157,6 +157,7 @@ def put_back(
 
     It never becomes more urgent, and stays when no member that stays gives a value to go back to.
     """
+    from app.services import ctem_case_due as case_due
     from app.services import ctem_cases as rules
     from app.services.ctem_case_loop import severity_rank
 
@@ -174,10 +175,8 @@ def put_back(
     if sla is not None and sla in gave_dues and ask_dues and min(ask_dues) > sla:
         due = min(ask_dues)
         lines.append(f"SLA {sla.isoformat()} -> {due.isoformat()}")
-        case.sla_due_at = due
-        if due > now:
-            # The breach was the moved finding's: the date put back is still ahead.
-            case.sla_breached_at = None
+        # The due date goes back with it, and a breach of the moved finding's date is cleared (#6869).
+        case_due.move_sla(case, due)
     return lines
 
 

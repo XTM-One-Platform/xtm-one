@@ -9,7 +9,7 @@ hardening doesn't regress:
 - JSON with prose preamble / trailing commentary
 - JSON with trailing commas (json-repair territory)
 - truncated JSON ("max_tokens" cut-off)
-- free-text bullet list with no JSON at all
+- free text with no JSON at all, kept whole and never pinned
 - empty / non-dict / completely unparseable garbage
 
 The high-level :func:`_compact_messages` LLM call is also exercised with
@@ -99,108 +99,47 @@ def test_parse_compaction_json_repairs_trailing_commas() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_parse_compaction_json_recovers_truncated_json_via_bullets(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A max_tokens-truncated response (no closing brace) must still recover
-    directive-shaped bullet lines instead of silently dropping them."""
+def test_parse_compaction_json_keeps_the_rules_of_truncated_json() -> None:
+    """A response with no closing brace keeps every rule it lists: in the
+    directives when json-repair reads the object, else in the summary."""
     raw = (
-        # Deliberately-mangled JSON that json-repair cannot fully rescue:
-        # mid-string truncation inside the second array element. Bullet
-        # recovery must still find the standalone bullet list below.
         '{"directives": ["use subregion",\n'
         "- use subregion not country\n"
         "- prefix currency with €\n"
         "- answer in markdown\n"
     )
-    with caplog.at_level(logging.WARNING, logger=cm.logger.name):
-        directives, summary = cm._parse_compaction_json(raw)
+    directives, summary = cm._parse_compaction_json(raw)
 
-    # When json-repair manages to coerce the broken JSON into a usable
-    # dict, that wins (and is fine). When it can't, the bullet fallback
-    # must kick in. Either way the user-visible constraints must
-    # survive — the regression we are guarding against is silently
-    # dropping them.
-    flattened = " | ".join(directives).lower()
-    assert "subregion" in flattened
-    assert "currency" in flattened
-    # Summary must not duplicate the bullets when we go through the
-    # bullet-recovery branch.
-    if any("non-JSON output" in record.message for record in caplog.records):
-        assert summary == ""
+    kept = " | ".join([*directives, summary]).lower()
+    assert "subregion" in kept
+    assert "currency" in kept
+    assert "markdown" in kept
 
 
-def test_parse_compaction_json_recovers_free_text_when_summary_precedes_directives(
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Here are the active directives:\n- use subregion filter\n\nSummary:\n- discussed dashboards\n",
+        "Summary:\n- discussed dashboards\n\nDirectives:\n- use subregion filter\n",
+        "Voici les règles :\n- use subregion filter\n\nRésumé :\n- discussed dashboards\n",
+    ],
+    ids=["rules-first", "summary-first", "french-headings"],
+)
+def test_parse_compaction_json_keeps_free_text_whole_and_pins_nothing(
+    raw: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """End-to-end regression for the bidirectional section-aware recovery.
-
-    A malformed free-text response that puts ``Summary:`` BEFORE
-    ``Directives:`` must still recover every directive — the earlier
-    behaviour would have returned an empty directive list, silently
-    losing every constraint the user had set.
-    """
-    raw = (
-        "Summary:\n"
-        "- discussed dashboards\n"
-        "- agreed on YTD averages\n"
-        "\n"
-        "Directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        "- answer in markdown\n"
-    )
+    """When the model abandons JSON entirely, nothing says which bullets are
+    the user's rules: none is pinned (a recap line would become a permanent
+    rule) and none is lost (the answer is the summary, word for word)."""
     with caplog.at_level(logging.WARNING, logger=cm.logger.name):
         directives, summary = cm._parse_compaction_json(raw)
 
-    lowered = {d.lower() for d in directives}
-    assert any("subregion filter" in d for d in lowered)
-    assert any("currency" in d for d in lowered)
-    assert any("markdown" in d for d in lowered)
-    # Summary-section bullets must NOT be promoted.
-    assert not any("discussed dashboards" in d for d in lowered)
-    assert not any("ytd averages" in d for d in lowered)
-    # Bullet-recovery path → summary blank by construction.
-    assert summary == ""
-
-
-def test_parse_compaction_json_recovers_free_text_bullets(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """When the model abandons JSON entirely and just lists bullets, we
-    still pull directive-shaped lines out of the raw text — AND we do
-    NOT promote summary/recap bullets into pinned directives."""
-    raw = (
-        "Here are the active directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        "- answer in markdown\n"
-        "\n"
-        "Summary:\n"
-        "- discussed dashboards\n"
-        "- agreed on YTD averages\n"
-    )
-    with caplog.at_level(logging.WARNING, logger=cm.logger.name):
-        directives, summary = cm._parse_compaction_json(raw)
-
-    # At least the three real constraint lines must come back.
-    lowered = {d.lower() for d in directives}
-    assert any("subregion filter" in d for d in lowered)
-    assert any("currency" in d for d in lowered)
-    assert any("markdown" in d for d in lowered)
-    # Regression guard:
-    # bullets BELOW the "Summary:" heading describe conversation
-    # history and must NOT be re-injected as active directives.
-    assert not any("discussed dashboards" in d for d in lowered), (
-        "summary-section bullets must not leak into pinned directives"
-    )
-    assert not any("ytd averages" in d for d in lowered), "summary-section bullets must not leak into pinned directives"
-    # Summary intentionally left blank when bullet recovery succeeded,
-    # because the raw text is a directive dump rather than a real summary.
-    assert summary == ""
+    assert directives == []
+    assert summary == raw
 
     # The warning log must include metadata operators can act on
-    # (length, recovered count, first parse error) but must NOT include
+    # (length, first parse error) but must NOT include
     # the raw response — that ships at DEBUG behind a redaction step.
     warning_records = [
         record for record in caplog.records if record.levelno == logging.WARNING and "non-JSON output" in record.message
@@ -208,7 +147,7 @@ def test_parse_compaction_json_recovers_free_text_bullets(
     assert warning_records, "expected exactly one non-JSON output warning"
     for record in warning_records:
         assert "raw_len" in record.message, "warning must surface the raw length so operators can size budgets"
-        assert "raw_preview" not in record.message, (
+        assert "discussed dashboards" not in record.message, (
             "raw response content must not appear at WARNING (PII/credential leak risk)"
         )
 
@@ -236,8 +175,8 @@ def test_parse_compaction_json_non_dict_top_level() -> None:
     """A bare JSON list at the top level is unsupported but must not raise."""
     raw = '["use subregion not country"]'
     directives, summary = cm._parse_compaction_json(raw)
-    # No assertion on exact content — recovery may pick up the bullet
-    # form or not depending on json-repair's behaviour. The contract
+    # No assertion on exact content — what is read depends on
+    # json-repair's behaviour. The contract
     # here is *no exception* and a typed tuple shape.
     assert isinstance(directives, list)
     assert isinstance(summary, str)
@@ -247,7 +186,7 @@ def test_parse_compaction_json_recovers_directives_when_field_is_string() -> Non
     """When SAP returns a dict whose
     ``directives`` field is the wrong shape (a single bullet-list string
     instead of an array of strings) but the ``summary`` is non-empty,
-    the directives must be recovered via the bullet extractor instead
+    the directives must be read from its bulleted lines instead
     of being silently dropped.
 
     The previous shape replaced the string with ``[]`` and returned
@@ -337,7 +276,7 @@ def test_preview_raw_output_empty_string() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _extract_bullets_from_text
+# _bulleted_lines
 # ---------------------------------------------------------------------------
 
 
@@ -350,7 +289,7 @@ def test_extract_bullets_skips_section_headers() -> None:
         "1. always use YTD averages\n"
         "2) align decimals to 2\n"
     )
-    bullets = cm._extract_bullets_from_text(raw)
+    bullets = cm._bulleted_lines(raw)
     # Header "- Directives:" must be dropped; the five real bullets kept.
     assert "Directives:" not in bullets
     assert len(bullets) == 5
@@ -367,7 +306,7 @@ def test_extract_bullets_deduplicates() -> None:
         "- Use Subregion Not Country\n"
         "* prefix currency with €\n"
     )
-    assert cm._extract_bullets_from_text(raw) == [
+    assert cm._bulleted_lines(raw) == [
         "use subregion not country",
         "prefix currency with €",
     ]
@@ -383,240 +322,11 @@ def test_extract_bullets_drops_too_short_fragments() -> None:
         "- yes\n"  # 3 chars (boundary) — kept
         "- use subregion not country\n"
     )
-    bullets = cm._extract_bullets_from_text(raw)
+    bullets = cm._bulleted_lines(raw)
     assert "A" not in bullets
     assert "ok" not in bullets
     assert "yes" in bullets
     assert "use subregion not country" in bullets
-
-
-# ---------------------------------------------------------------------------
-# _extract_bullets_from_text — section-aware recovery
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "heading",
-    [
-        "Summary:",
-        "summary",
-        "Rolling Summary:",
-        "Rolling summary",
-        "## Summary",
-        "## Rolling Summary",
-        "Topics discussed:",
-        "topics discussed",
-        "Decisions:",
-        "Decisions made:",
-        "Open questions:",
-        "Open question",
-        "Recap:",
-        "Conversation summary:",
-        "Conversation history",
-        "Conversation recap",
-    ],
-)
-def test_extract_bullets_stops_at_summary_heading(heading: str) -> None:
-    """Bullets BELOW any summary-section heading must be excluded from
-    the recovered directive list, regardless of the exact heading
-    spelling / casing / Markdown decoration."""
-    raw = (
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        f"\n{heading}\n"
-        "- discussed dashboards\n"
-        "- agreed on YTD averages\n"
-        "- decided to ship Friday\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    assert "use subregion filter, not country" in bullets
-    assert "prefix currency with €" in bullets
-    assert "discussed dashboards" not in bullets
-    assert "agreed on YTD averages" not in bullets
-    assert "decided to ship Friday" not in bullets
-
-
-def test_extract_bullets_keeps_full_list_without_summary_heading() -> None:
-    """When there is no summary heading at all, every directive-shaped
-    bullet survives — the section gate must not trigger spuriously."""
-    raw = "- use subregion filter, not country\n- prefix currency with €\n- answer in markdown\n"
-    bullets = cm._extract_bullets_from_text(raw)
-    assert len(bullets) == 3
-
-
-def test_extract_bullets_summary_heading_in_middle_of_bullet_text_is_ignored() -> None:
-    """A bullet whose text happens to contain the word ``summary`` is
-    not a section heading and must not gate the rest of the recovery
-    (the heading regex is anchored at start of line)."""
-    raw = (
-        "- use subregion, not country\n- the executive summary must include unit headcount\n- prefix currency with €\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    # All three bullets survive — the middle bullet is NOT a section
-    # heading because the word "summary" isn't at line start.
-    assert len(bullets) == 3
-
-
-# ---------------------------------------------------------------------------
-# _extract_bullets_from_text — bidirectional section-aware recovery
-# ---------------------------------------------------------------------------
-
-
-def test_extract_bullets_prefers_directives_section_when_summary_comes_first() -> None:
-    """Regression for the bidirectional section-aware recovery.
-
-    When a malformed free-text response puts ``Summary:`` BEFORE
-    ``Directives:``, the bullets under the explicit ``Directives:``
-    heading must still be recovered — the earlier ``cut at first
-    summary heading`` rule was silently dropping every directive in
-    this layout (the pre-summary slice was empty).
-    """
-    raw = (
-        "Summary:\n"
-        "- discussed dashboards\n"
-        "- agreed on YTD averages\n"
-        "\n"
-        "Directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        "- answer in markdown\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    # Every directive under the labelled Directives: section must be
-    # recovered.
-    assert "use subregion filter, not country" in bullets
-    assert "prefix currency with €" in bullets
-    assert "answer in markdown" in bullets
-    # Summary-section bullets must still be excluded.
-    assert "discussed dashboards" not in bullets
-    assert "agreed on YTD averages" not in bullets
-
-
-def test_extract_bullets_directives_section_followed_by_summary() -> None:
-    """Directives section first, then Summary section — only bullets
-    inside the labelled directives section are recovered, even though
-    the bullets BELOW the summary heading have the same shape."""
-    raw = (
-        "Directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        "\n"
-        "Summary:\n"
-        "- discussed dashboards\n"
-        "- agreed on YTD averages\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    assert "use subregion filter, not country" in bullets
-    assert "prefix currency with €" in bullets
-    assert "discussed dashboards" not in bullets
-    assert "agreed on YTD averages" not in bullets
-
-
-def test_extract_bullets_directives_heading_only_no_summary() -> None:
-    """When a ``Directives:`` heading is present with no ``Summary:``
-    heading afterwards, every bullet from the heading through to
-    end-of-text must be recovered."""
-    raw = (
-        "Here is the analysis you asked for.\n"
-        "\n"
-        "Directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-        "- answer in markdown\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    assert len(bullets) == 3
-    assert "use subregion filter, not country" in bullets
-
-
-def test_extract_bullets_directives_heading_takes_precedence_over_preamble_bullets() -> None:
-    """If the LLM emits stray bullets ABOVE the ``Directives:`` heading
-    (e.g. an introductory list), those must NOT be picked up — the
-    explicit label is treated as authoritative."""
-    raw = (
-        "- this is a stray intro bullet\n"
-        "- and another one outside any labelled section\n"
-        "\n"
-        "Directives:\n"
-        "- use subregion filter, not country\n"
-        "- prefix currency with €\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    # Only the two bullets inside the explicit Directives: section.
-    assert len(bullets) == 2
-    assert "use subregion filter, not country" in bullets
-    assert "prefix currency with €" in bullets
-    assert "this is a stray intro bullet" not in bullets
-    assert "and another one outside any labelled section" not in bullets
-
-
-@pytest.mark.parametrize(
-    "dir_heading",
-    [
-        "Directives:",
-        "directives",
-        "Active directives:",
-        "Active Directives",
-        "Pinned Directives:",
-        "Pinned directives",
-        "Active Pinned Directives:",
-        "## Directives",
-        "## Active Directives",
-        "### Pinned Directives",
-        "Constraints:",
-        "constraints",
-        # ``Corrections`` and
-        # ``Format requirements`` are explicitly named directive
-        # categories in the compactor prompt but were missing from the
-        # heading regex. A malformed response that put one of these
-        # AFTER ``Summary:`` was silently dropping every directive.
-        "Corrections:",
-        "corrections",
-        "Format requirements:",
-        "Format Requirements:",
-        "## Format requirements",
-        "Rules:",
-        "rules",
-        "Preferences:",
-        "Requirements:",
-    ],
-)
-def test_extract_bullets_directives_heading_variants(dir_heading: str) -> None:
-    """Every realistic directives-heading variant the LLM might emit
-    must be recognised, regardless of casing, Markdown decoration, or
-    the ``Active`` / ``Pinned`` qualifier."""
-    raw = (
-        "Summary:\n"
-        "- recap line we must drop\n"
-        "\n"
-        f"{dir_heading}\n"
-        "- use subregion, not country\n"
-        "- prefix currency with €\n"
-    )
-    bullets = cm._extract_bullets_from_text(raw)
-    assert "use subregion, not country" in bullets
-    assert "prefix currency with €" in bullets
-    assert "recap line we must drop" not in bullets
-
-
-def test_extract_bullets_directives_heading_with_empty_section() -> None:
-    """When an explicit ``Directives:`` heading is present but its
-    section is empty, no bullets must be recovered — even if there
-    are unlabelled bullets elsewhere. The explicit label is
-    authoritative; we don't fall back to "scan everything"."""
-    raw = "- stray bullet above\n\nDirectives:\n\nSummary:\n- recap\n"
-    bullets = cm._extract_bullets_from_text(raw)
-    assert bullets == []
-
-
-def test_extract_bullets_directives_heading_in_middle_of_text_is_ignored() -> None:
-    """A bullet whose text contains the word ``directives`` is not a
-    section heading (line-start anchor)."""
-    raw = "- use subregion, not country\n- the new directives override the previous ones\n- prefix currency with €\n"
-    bullets = cm._extract_bullets_from_text(raw)
-    # All three bullets survive — middle bullet is NOT a section
-    # heading because ``directives`` isn't at line start.
-    assert len(bullets) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -979,13 +689,20 @@ def test_parse_compaction_response_not_clean_on_prose() -> None:
     assert res.summary.startswith("Here is a summary")
 
 
-def test_parse_compaction_response_not_clean_but_recovers_bullets() -> None:
+def test_parse_compaction_response_keeps_a_bulleted_answer_as_the_summary() -> None:
     raw = "Directives:\n- use subregion filter, not country\n- prefix currency with €\n"
     res = cm._parse_compaction_response(raw)
     assert res.clean is False
-    assert any("subregion" in d for d in res.directives)
-    # Bullet-recovery path leaves the summary blank by construction.
-    assert res.summary == ""
+    assert res.directives == []
+    assert res.summary == raw
+
+
+def test_an_answer_within_the_output_budget_is_kept_whole() -> None:
+    """The rules may come last: a complete answer of the compactor's budget is
+    not cut before them."""
+    raw = "- recap line of the conversation\n" * 150 + "Rules:\n- prefix currency with €"
+    assert 1500 < len(raw) < 4 * cm._COMPACTOR_MAX_TOKENS
+    assert cm._parse_compaction_response(raw).summary.endswith("- prefix currency with €")
 
 
 def test_parse_compaction_response_empty_carries_no_warning_metadata() -> None:
@@ -1100,8 +817,51 @@ def test_compact_messages_preserves_prior_directives_on_non_json() -> None:
     assert "prefix currency with €" in directives_block
     # Exactly one strict JSON-only retry was attempted (2 calls total).
     assert llm.calls == 2
-    # The prose is preserved as the summary, so nothing is lost.
-    assert summary_block
+    # The prose is preserved as the summary, so nothing is lost, and it says
+    # that the rules it lists are still active.
+    assert summary_block == f"{cm._UNPARSED_ANSWER_LABEL}\n\n{_PROSE_NO_JSON}"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Summary:\n- discussed dashboards\n\nDirectives:\n- use subregion filter, not country\n",
+        "## Règles\n- filtrer par sous-région\n\n## Résumé\n- tableaux de bord évoqués\n",
+        "Regeln:\n1. nach Teilregion filtern\n\nZusammenfassung:\n- Dashboards besprochen\n",
+    ],
+    ids=["english", "french", "german"],
+)
+def test_an_answer_in_prose_pins_nothing_and_reaches_the_next_compaction_whole(answer: str) -> None:
+    """No heading is read, in any language: a recap line never becomes a
+    permanent rule, and every rule the answer lists is still in front of the
+    agent and of the next compaction, headings included."""
+    llm = _SequencedStub([answer])
+    messages = [ChatMessage(role="user", content="hi")]
+    directives, summary = asyncio.run(
+        cm._compact_messages(llm, messages, prior_directives="- currency prefix is €")  # type: ignore[arg-type]
+    )
+    assert directives == "- currency prefix is €"
+    rendered = cm._render_compaction_message(directives=directives, summary=summary, compacted_count=3)
+    assert cm._UNPARSED_ANSWER_LABEL in rendered.content
+    prior_directives, prior_summary = cm._parse_compaction_message(rendered.content)
+    assert prior_directives == directives
+    assert answer.strip() in prior_summary
+
+
+def test_prose_answers_in_a_row_do_not_stack_their_label() -> None:
+    llm = _SequencedStub([_PROSE_NO_JSON])
+    messages = [ChatMessage(role="user", content="hi")]
+    summary = ""
+    for _ in range(3):
+        _, summary = asyncio.run(cm._compact_messages(llm, messages, prior_summary=summary))  # type: ignore[arg-type]
+    assert summary.count(cm._UNPARSED_ANSWER_LABEL) == 1
+
+
+def test_a_clean_answer_carries_no_label() -> None:
+    llm = _SequencedStub(['{"directives": ["a rule"], "summary": "- recap"}'])
+    messages = [ChatMessage(role="user", content="hi")]
+    _, summary = asyncio.run(cm._compact_messages(llm, messages))  # type: ignore[arg-type]
+    assert summary == "- recap"
 
 
 def test_compact_messages_json_only_retry_recovers() -> None:

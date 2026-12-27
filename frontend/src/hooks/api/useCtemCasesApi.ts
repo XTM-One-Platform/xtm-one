@@ -86,7 +86,10 @@ export interface CtemCaseSummary {
   owner_user_id: string | null;
   /** The platform group owning the case as a team (#2577, by hand since #5246); `owner_user_id` is then null (#5271: one owner). */
   owner_group_id?: string | null;
+  /** The one date every page shows (#6869): the date a person or an agent chose, else the SLA. */
   due_at: string | null;
+  /** What `due_at` is: `chosen` by a person or an agent, or the `sla` (the same date as `sla_due_at`). */
+  due_source?: "chosen" | "sla" | null;
   accepted_reason: string | null;
   accepted_until: string | null;
   priority: CtemCasePriority;

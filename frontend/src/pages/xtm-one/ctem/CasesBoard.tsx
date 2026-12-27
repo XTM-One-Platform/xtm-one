@@ -30,6 +30,7 @@ import { BOARD_COLUMN_SURFACE, BOARD_GRID, DAY, OVERDUE_TEXT, ageBands, daysSinc
 import { CaseLoopLine, CaseUrgencyChip } from "./case-loop";
 import { CaseNextCheckLine } from "./case-next-check";
 import { CaseTicketChip } from "./case-ticket";
+import { caseDueFlags } from "./cases-due";
 import { CASE_STATE_LABEL, CaseOwner, CaseStateChip, useCasesEmptyLabel } from "./cases-shared";
 
 const PERIODS = ["7", "30", "90"] as const;
@@ -219,7 +220,7 @@ export function CasesBoard() {
             {CTEM_CASE_STATES.map((state) => {
               const list = byState[state];
               const open = isOpenCaseState(state);
-              const overdue = open ? list.filter((c) => c.due_at && Date.parse(c.due_at) < now).length : 0;
+              const overdue = open ? list.filter((c) => caseDueFlags(c, now).includes("overdue")).length : 0;
               const expiring =
                 state === "accepted_risk"
                   ? list.filter((c) => c.accepted_until && Date.parse(c.accepted_until) - now <= 14 * DAY).length
