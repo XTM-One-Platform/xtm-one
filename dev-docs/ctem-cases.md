@@ -2038,8 +2038,8 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   (a multi-product advisory: Edge and Chrome) resolves each row's
   `fixed_version` from the product its running version names
   (`product_fix_keys`, `fix_of_reading`: the plain name of a qualified
-  advisory product and the names of a product that follows its builds, such as
-  Edge WebView2 Runtime, included; longest name wins), and a conclusive retest
+  advisory product included; longest name wins; `patch_read_plan` reads a product the case
+  names against the one fixed product whose name it carries), and a conclusive retest
   is compared with the fix of the product it read; a row whose product carries
   no fix is `fix_unknown`, never compared with another product's fix. A member
   the inventory holds no reading of, but whose source names the version it runs
@@ -2074,11 +2074,14 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   the source gave, not the displayed label. An issue settles on a fix below the running
   versions (`ctem_cases.fixed_below_running`) under the same rule. Every fix of one
   `update_ctem_case(cves=[...])` call is kept: one `cve_record` entry per CVE.
-- Names of an operating system (#6694, #6721): `macOS`, `mac_os` and `Apple Mac OS X`
-  are one product (`names_macos_alone`), a label naming a release (`macOS 26`) keeps to
-  that line and `macOS Server` is another product. The fix of a Windows device is found
-  by its build under any name of the same Windows (`same_windows`: `Windows` is every
-  release, a server is never a client).
+- Names of an operating system (#6694, #6721, #6750): `services/inventory/systems.py` holds
+  the one table of the names a source writes an `os_family` under, and every system
+  follows one rule. `macOS`, `mac_os` and `Apple Mac OS X` are one product (`bare`), a
+  label naming a release (`macOS 26`) keeps to the devices on it, and any other word
+  names another product (`macOS Server`, `Windows Defender`, `macOS Tahoe` with no
+  number). A name two publishers use (`iOS`) is read behind its own publisher or in a CPE.
+  The fix of a device numbered by builds is found by its build under any name of the same
+  release (`same`: `Windows` is every release, a server is never a client).
 - No fix for the line (#6721): a finding its source closed settles the device only when
   it runs a higher build of the same line than the one the finding names (`moved_past`),
   on the table and in the close pass; devices that share a name are each read on their
