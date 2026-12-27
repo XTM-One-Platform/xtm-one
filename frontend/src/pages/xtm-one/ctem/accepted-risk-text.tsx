@@ -77,14 +77,14 @@ export function endDayText(risk: Pick<AcceptedRisk, "expires_at">, { t_i18n, int
   return risk.expires_at ? formatEndDay(intl, risk.expires_at) : t_i18n("No end date");
 }
 
-/** The day a risk ends and the days left while it is in force, in the warning colour once it ends soon. */
+/** The day a risk ends and the days left while it is in force; `RiskStatusChip` says that it ends soon. */
 export function RiskEnds({ risk, now }: { risk: AcceptedRisk; now: number }) {
   const formatter = useFormatter();
   const { t_i18n, intl } = formatter;
   const left = risk.expires_at && risk.status === "active" ? daysLeft(risk.expires_at, now) : null;
   return (
     <span className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
-      <span className={risk.ending_soon ? "text-feedback-warning-primary" : undefined}>{endDayText(risk, formatter)}</span>
+      <span>{endDayText(risk, formatter)}</span>
       {left !== null && (
         <span className="truncate content-compact text-default-secondary">
           {t_i18n("{count, plural, one {{shown} day left} other {{shown} days left}}", { count: left, shown: formatCount(intl.locale, left) })}

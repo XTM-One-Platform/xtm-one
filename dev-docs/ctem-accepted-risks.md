@@ -42,7 +42,8 @@ API `/api/v1/ctem-accepted-risks`: list (scopes, filters, groups, search, sort, 
 CTEM > Cases > Accepted risks, `/ctem/cases/accepted-risks` and `/{id}`, opened from the header of Cases, from the case, from Governance and from the confirmation of an acceptance. No menu entry of its own.
 
 - **Still reported** is read item by item: `2 of 5 open` from the reader's own read of the sources, with its time, else from what the case last recorded. "Not known" when no source issue names the item, never "no".
-- Every dialog shows the figures `impact` read for that change before it is confirmed.
+- Every dialog shows the figures `impact` read for that change before it is confirmed. The signals of the entries changed are read whole, whatever the rest of the organization holds; 500 at most are compared with what other entries cover (`COMPARED_MAX`), and past that the figure is a minimum (`more`, `reaches_more`), written "At least N".
+- **Signals held now** pages, searches and sorts on the server (`GET /{id}/signals`), and counts as `signals_held` does: a signal several entries hold is listed on the first to end.
 - The whole state is in the URL (`ar_`): saved views, links and the notice open the same list.
 
 **The notice before the end** (`ctem_accepted_risk_notice`): one per person in the notification bell, never one per entry. It goes out when the first of theirs has 14 days left and names all that end within 30. The person is who accepted the risk, else its owner, else the first active member of the owning team. An entry given a later date is told again before that one.

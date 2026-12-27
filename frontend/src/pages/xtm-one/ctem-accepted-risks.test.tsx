@@ -68,12 +68,11 @@ const DETAIL: AcceptedRiskDetail = {
   ...RISK,
   items: [{ cves: ["CVE-2026-10001"], names: ["srv-a", "srv-b"], where: "devices", reported_open: null, reported_total: null }],
   history: [{ at: "2026-12-01T10:00:00Z", actor_name: "Ada", change: "created", reason: "Not reachable" }],
-  signals: [{ id: "s1", subject_kind: "flaw", subject_ref: "CVE-2026-10001" }],
   to_confirm: [],
   revision: "r1",
   sources_read_at: "2026-12-26T10:00:00Z",
 };
-const IMPACT: AcceptedRiskImpact = { held: 3, judged_again: 3, reaches: 0, reaches_cases: 0, more: false, reopens_case_id: CASE, widens: false };
+const IMPACT: AcceptedRiskImpact = { held: 3, judged_again: 3, reaches: 0, reaches_cases: 0, more: false, reaches_more: false, reopens_case_id: CASE, widens: false };
 
 let detail: AcceptedRiskDetail;
 let listed: AcceptedRisk[];
@@ -85,6 +84,9 @@ beforeEach(() => {
   listed = [RISK];
   get.mockImplementation(async (path: string) => {
     if (path.startsWith("/auth/me")) return { id: ME, full_name: "Ada" };
+    if (path.startsWith(`/ctem-accepted-risks/${ID}/signals`)) {
+      return { items: [{ id: "s1", subject_kind: "flaw", subject_ref: "CVE-2026-10001", last_seen_at: null }], total: detail.signals_held };
+    }
     if (path.startsWith(`/ctem-accepted-risks/${ID}`)) return detail;
     if (path.startsWith("/ctem-accepted-risks?")) {
       return {
@@ -192,6 +194,33 @@ describe("one accepted risk", () => {
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await waitFor(() => expect(patch).toHaveBeenCalledWith(`/ctem-accepted-risks/${ID}`, { end: true, why: "Patched", revision: "r1" }));
+  });
+
+  it("lists the signals held by page from the server, the count compacted in the title", async () => {
+    detail = { ...DETAIL, signals_held: 1204 };
+    open(`${ACCEPTED_RISKS_PATH}/${ID}`);
+    const section = within(await screen.findByTestId("ctem-accepted-risk-signals"));
+    expect(section.getByText("Signals held now (1.2K)").getAttribute("tabindex")).toBe("0");
+    const row = await section.findByTestId("ctem-accepted-risk-signal");
+    expect(within(row).getByRole("link").getAttribute("href")).toContain("s1");
+    fireEvent.change(section.getByRole("searchbox"), { target: { value: "libra" } });
+    const read = (part: string) => get.mock.calls.some(([path]) => path.startsWith(`/ctem-accepted-risks/${ID}/signals?`) && path.includes(part));
+    expect(read("offset=0&limit=10&sort=last_seen_at&order=desc")).toBe(true);
+    await waitFor(() => expect(read("search=libra")).toBe(true));
+  });
+
+  it.each([
+    [{ held: 1204, judged_again: 1204 }, "1.2K signals held are judged again: other cases may open."],
+    [{ held: 1204, judged_again: 500, more: true }, "At least 500 signals held are judged again: other cases may open."],
+    [{ held: 1204, judged_again: 0, more: true }, "Too many signals are held to compare them all: some may be judged again."],
+    [{ held: 3, judged_again: 0 }, "No signal held is judged again."],
+    [{ held: 0, judged_again: 0 }, "No signal is held now."],
+  ])("says what ending it does to its signals: %o", async (figures, sentence) => {
+    detail = { ...DETAIL, signals_held: figures.held };
+    post.mockResolvedValue({ ...IMPACT, ...figures });
+    open(`${ACCEPTED_RISKS_PATH}/${ID}`);
+    fireEvent.click(await screen.findByTestId("ctem-accepted-risk-end"));
+    expect(await within(await screen.findByTestId("ctem-accepted-risk-dialog")).findByText(sentence)).toBeTruthy();
   });
 
   it("tells the second of two people that nothing was saved", async () => {

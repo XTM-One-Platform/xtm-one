@@ -32,9 +32,6 @@ from app.services.ctem_verticals import normalize_vertical
 
 router = APIRouter(dependencies=[Depends(cases_api._require_ctem_right)])
 
-#: The signals an entry holds that its page lists; ``signals_held`` counts them all.
-SIGNALS_SHOWN = 50
-
 
 class CoveredItem(BaseModel):
     """What is accepted, and where: *everywhere*, or the devices, assets or groups named."""
@@ -100,8 +97,9 @@ class ImpactResponse(BaseModel):
     #: Current signals the change covers from now on, and the open cases they are on; both stay where they are.
     reaches: int
     reaches_cases: int
-    #: There are more signals than were compared: the counts are minimums.
+    #: Not every signal held, or every current signal, was compared: the counts of each are minimums.
     more: bool
+    reaches_more: bool
     #: The case that reopens as New.
     reopens_case_id: str | None
     #: It accepts more than before.
@@ -230,12 +228,10 @@ async def _answer(db: AsyncSession, entry: CtemAcceptedRisk, user: User) -> dict
         {**item, "reported_open": known[0] if known else None, "reported_total": known[1] if known else None}
         for item, known in zip(detail["items"], reported, strict=True)
     ]
-    active = rows[0]["status"] == "active"
     return {
         **detail,
         "items": items,
         "sources_read_at": view.built_at.isoformat() if view is not None and view.built_at else None,
-        "signals": await views.held_by(db, entry, limit=SIGNALS_SHOWN) if active else [],
         "can_change": refused is None,
         "change_refusal": refused,
     }
@@ -406,6 +402,25 @@ async def get_accepted_risk(
     return await _answer(db, await _found(db, risk_id, user), user)
 
 
+@router.get("/{risk_id}/signals")
+async def list_held_signals(
+    risk_id: uuid.UUID,
+    search: Annotated[str, Query(max_length=300)] = "",
+    sort: Literal["subject_ref", "subject_kind", "last_seen_at"] = "last_seen_at",
+    order: Literal["asc", "desc"] = "desc",
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 10,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The signals the accepted risk holds now, by page; none once it has ended."""
+    entry = await _found(db, risk_id, user)
+    if ledger.status_of(entry, datetime.now(UTC)) != "active":
+        return {"items": [], "total": 0}
+    items, total = await views.held_page(db, entry, limit=limit, offset=offset, search=search, sort=sort, order=order)
+    return {"items": items, "total": total}
+
+
 @router.post("/{risk_id}/impact", response_model=ImpactResponse)
 async def read_impact(
     risk_id: uuid.UUID, body: RiskChange, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
@@ -427,6 +442,7 @@ def _impact(read: edits.Impact) -> ImpactResponse:
         reaches=read.reaches,
         reaches_cases=read.reaches_cases,
         more=read.more,
+        reaches_more=read.reaches_more,
         reopens_case_id=str(read.reopens) if read.reopens else None,
         widens=read.widens,
     )

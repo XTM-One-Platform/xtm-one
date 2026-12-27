@@ -73,12 +73,24 @@ export interface AcceptedRiskEvent {
 export interface AcceptedRiskDetail extends AcceptedRisk {
   items: AcceptedRiskItem[];
   history: AcceptedRiskEvent[];
-  signals: { id: string; subject_kind: string; subject_ref: string }[];
   /** What the history could not establish, for a person to confirm. */
   to_confirm: { code: string; names?: string[] }[];
   /** Sent back with a change, which is refused (409) when somebody changed the risk meanwhile. */
   revision: string;
   sources_read_at: string | null;
+}
+
+/** A signal an accepted risk holds: it opens no case. */
+export interface HeldSignal {
+  id: string;
+  subject_kind: string;
+  subject_ref: string;
+  last_seen_at: string | null;
+}
+
+interface HeldSignalPage {
+  items: HeldSignal[];
+  total: number;
 }
 
 interface AcceptedRiskFacet {
@@ -125,8 +137,10 @@ export interface AcceptedRiskImpact {
   judged_again: number;
   reaches: number;
   reaches_cases: number;
-  /** There are more signals than were compared: the counts are minimums. */
+  /** Not every signal held was compared: `judged_again` is a minimum. */
   more: boolean;
+  /** Not every current signal was compared: `reaches` and `reaches_cases` are minimums. */
+  reaches_more: boolean;
   reopens_case_id: string | null;
   widens: boolean;
 }
@@ -239,6 +253,38 @@ export function useAcceptedRisk(id: string | undefined) {
     retry: retryQuery,
     throwOnError: false,
   });
+}
+
+function heldSignalsPath(id: string, { search, sort }: Pick<DataTableState, "search" | "sort">, offset: number, limit: number): string {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (search.trim()) params.set("search", search.trim());
+  if (sort) {
+    params.set("sort", sort.key);
+    params.set("order", sort.direction);
+  }
+  return `/ctem-accepted-risks/${encodeURIComponent(id)}/signals?${params}`;
+}
+
+/** One page of the signals an accepted risk holds, searched and sorted by the server. */
+export function useHeldSignals(id: string, table: DataTableState) {
+  const path = heldSignalsPath(id, table, table.page * table.pageSize, table.pageSize);
+  return useQuery<HeldSignalPage>({
+    queryKey: [LEDGER_KEY, "signals", path],
+    queryFn: () => api.get(path),
+    placeholderData: keepPreviousData,
+    retry: retryQuery,
+    throwOnError: false,
+  });
+}
+
+/** Every signal the table matches, read on demand by its CSV export. */
+export async function readEveryHeldSignal(id: string, table: DataTableState): Promise<HeldSignal[]> {
+  const rows: HeldSignal[] = [];
+  for (;;) {
+    const page = await api.get<HeldSignalPage>(heldSignalsPath(id, table, rows.length, EXPORT_PAGE));
+    rows.push(...page.items);
+    if (page.items.length === 0 || rows.length >= page.total) return rows;
+  }
 }
 
 /** What a change to come does, read without writing it; null while there is nothing to ask. */

@@ -35,10 +35,12 @@ import {
 import { useDebounce } from "@/hooks/useDebounce";
 import { useFormatter } from "@/i18n";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { acceptedRiskPath } from "@/lib/organization-profile-tabs";
 import { OwnerPicker, ownerFields, type CaseOwnerChoice } from "./CasesBulkActions";
 import { defaultEndDay, firstEndDay, reopensItsCase } from "./accepted-risks-model";
 import { acceptanceEndOfDay } from "./case-acceptance";
+import { ExactSentence } from "./loop/ExactSentence";
 
 type Formatter = Pick<ReturnType<typeof useFormatter>, "t_i18n" | "intl">;
 export type RiskChangeKind = "end" | "date" | "reason" | "owner" | "covers";
@@ -69,30 +71,55 @@ function endDateLine(end: EndChoice, of: "case" | "cases" | "signals", { t_i18n,
   return t_i18n("On {date} the signals held are judged again.", { date });
 }
 
-/** What a change does, in sentences, from the figures the server read for it. */
-function impactLines(kind: RiskChangeKind | "add", read: AcceptedRiskImpact, end: EndChoice, onCase: boolean, formatter: Formatter): string[] {
-  const { t_i18n } = formatter;
-  const judged = t_i18n("{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}", { count: read.judged_again });
-  const reached = [
-    t_i18n("{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}", { count: read.reaches }),
-    ...(read.reaches_cases ? [t_i18n("{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}", { count: read.reaches_cases })] : []),
+/** A sentence of the effect; `exact` is it with its whole figure, when the one drawn is compacted. */
+type ImpactLine = string | { text: string; exact: string };
+
+/** The signals held that go back to the gate: a minimum when not all were compared, never a zero that was not read. */
+function judgedLine(read: Pick<AcceptedRiskImpact, "held" | "judged_again" | "more">, { t_i18n, intl }: Formatter): ImpactLine {
+  const count = read.judged_again;
+  if (!count) {
+    if (read.more) return t_i18n("Too many signals are held to compare them all: some may be judged again.");
+    return read.held ? t_i18n("No signal held is judged again.") : t_i18n("No signal is held now.");
+  }
+  const say = (shown: string) =>
+    read.more
+      ? t_i18n("{count, plural, one {At least {shown} signal held is judged again: another case may open.} other {At least {shown} signals held are judged again: other cases may open.}}", { count, shown })
+      : t_i18n("{count, plural, one {{shown} signal held is judged again: another case may open.} other {{shown} signals held are judged again: other cases may open.}}", { count, shown });
+  return { text: say(formatCount(intl.locale, count)), exact: say(exactCount(intl.locale, count)) };
+}
+
+/** The current signals a wider risk concerns, said as `judgedLine` says its own. */
+function reachedLines(read: AcceptedRiskImpact, { t_i18n }: Formatter): string[] {
+  const { reaches: count, reaches_cases: cases, reaches_more: more } = read;
+  return [
+    !more
+      ? t_i18n("{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}", { count })
+      : count
+        ? t_i18n("{count, plural, one {At least # current signal is concerned.} other {At least # current signals are concerned.}}", { count })
+        : t_i18n("There are too many current signals to compare them all: some may be concerned."),
+    ...(cases
+      ? [
+          more
+            ? t_i18n("{count, plural, one {At least # open case holds them: it stays open.} other {At least # open cases hold them: they stay open.}}", { count: cases })
+            : t_i18n("{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}", { count: cases }),
+        ]
+      : []),
     t_i18n("It applies to what arrives from now on."),
   ];
-  const lines =
-    kind === "end"
-      ? [read.reopens_case_id ? t_i18n("The case reopens as New.") : t_i18n("No case reopens."), judged]
-      : kind === "date"
-        ? [t_i18n("Nothing reopens now."), endDateLine(end, onCase ? "case" : "signals", formatter)]
-        : kind === "covers"
-          ? [...(read.judged_again ? [judged] : [t_i18n("No signal held is judged again.")]), ...(read.widens ? reached : [])]
-          : kind === "add"
-            ? [...reached, endDateLine(end, "signals", formatter)]
-            : [t_i18n("Signals and cases do not change.")];
-  return read.more ? [...lines, t_i18n("There are more signals than were compared: these figures are minimums.")] : lines;
+}
+
+/** What a change does, in sentences, from the figures the server read for it. */
+function impactLines(kind: RiskChangeKind | "add", read: AcceptedRiskImpact, end: EndChoice, onCase: boolean, formatter: Formatter): ImpactLine[] {
+  const { t_i18n } = formatter;
+  if (kind === "end") return [read.reopens_case_id ? t_i18n("The case reopens as New.") : t_i18n("No case reopens."), judgedLine(read, formatter)];
+  if (kind === "date") return [t_i18n("Nothing reopens now."), endDateLine(end, onCase ? "case" : "signals", formatter)];
+  if (kind === "covers") return [judgedLine(read, formatter), ...(read.widens ? reachedLines(read, formatter) : [])];
+  if (kind === "add") return [...reachedLines(read, formatter), endDateLine(end, "signals", formatter)];
+  return [t_i18n("Signals and cases do not change.")];
 }
 
 /** The figures of a change to come: read, refused, or what it does. */
-function Impact({ query, lines }: { query: { isLoading: boolean; error: Error | null }; lines: string[] | null }) {
+function Impact({ query, lines }: { query: { isLoading: boolean; error: Error | null }; lines: ImpactLine[] | null }) {
   const { t_i18n } = useFormatter();
   if (query.error) {
     return (
@@ -105,7 +132,18 @@ function Impact({ query, lines }: { query: { isLoading: boolean; error: Error | 
   return (
     <div className="space-y-1 rounded-sm bg-elevation-hover px-3 py-2.5" aria-live="polite" data-testid="ctem-accepted-risk-impact">
       <p className="content-caption text-default-secondary">{t_i18n("What this does")}</p>
-      {lines ? lines.map((line) => <p key={line} className="content-base">{line}</p>) : <p className="content-base text-default-secondary">{t_i18n("Loading…")}</p>}
+      {lines ? (
+        lines.map((line) => {
+          const { text, exact } = typeof line === "string" ? { text: line, exact: line } : line;
+          return (
+            <p key={text} className="content-base">
+              <ExactSentence text={text} exact={exact} />
+            </p>
+          );
+        })
+      ) : (
+        <p className="content-base text-default-secondary">{t_i18n("Loading…")}</p>
+      )}
     </div>
   );
 }
@@ -474,15 +512,14 @@ function BulkDialog({ kind, ids, onClose, onDone }: { kind: "end" | "date"; ids:
   const change: BulkRiskChange | null = kind === "end" ? { ids, end: true } : end.none || end.day ? { ids, ...endFields(end) } : null;
   const impact = useAcceptedRiskImpact<BulkRiskImpact>("/bulk/impact", change);
   const read = impact.data;
-  const lines = read && [
+  const lines: ImpactLine[] | undefined = read && [
     t_i18n("{count, plural, =0 {No accepted risk changes.} one {# accepted risk changes.} other {# accepted risks change.}}", { count: read.changes }),
     ...(kind === "end"
       ? [
           t_i18n("{count, plural, =0 {No case reopens.} one {# case reopens as New.} other {# cases reopen as New.}}", { count: read.reopens }),
-          t_i18n("{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}", { count: read.judged_again }),
+          judgedLine(read, formatter),
         ]
       : [t_i18n("Nothing reopens now."), endDateLine(end, "cases", formatter)]),
-    ...(read.more ? [t_i18n("There are more signals than were compared: these figures are minimums.")] : []),
     ...read.refused.map((r) => t_i18n("Not changed: {title}. {reason}", { title: r.title || t_i18n("Accepted risk"), reason: r.reason })),
   ];
 

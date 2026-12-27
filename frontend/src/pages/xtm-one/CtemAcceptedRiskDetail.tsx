@@ -6,26 +6,38 @@
  * reported, the signals it holds now, and every change with who made it and why. The actions are drawn for a person who
  * may take them; anyone else reads who can.
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Alert, Icon } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { UserTime } from "@/components/ui/user-time";
-import { useAcceptedRisk, type AcceptedRiskDetail, type AcceptedRiskEvent, type AcceptedRiskItem } from "@/hooks/api/useCtemAcceptedRisksApi";
+import {
+  readEveryHeldSignal,
+  useAcceptedRisk,
+  useHeldSignals,
+  type AcceptedRiskDetail,
+  type AcceptedRiskEvent,
+  type AcceptedRiskItem,
+  type HeldSignal,
+} from "@/hooks/api/useCtemAcceptedRisksApi";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
+import { initialTableState, storedPageSize, type DataTableSort } from "@/lib/data-table-state";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
 import { workItemPath } from "@/lib/task-routes";
 import { AcceptedRiskActions } from "./ctem/AcceptedRiskActions";
 import { KnownExploitedMark, RiskEnds, RiskStatusChip, coversLine, endDayText, reportedText } from "./ctem/accepted-risk-text";
 import { reopensItsCase, riskValueLabel } from "./ctem/accepted-risks-model";
 import { CaseSeverityChip } from "./ctem/case-loop";
+import { ExactSentence } from "./ctem/loop/ExactSentence";
 import { signalsHref } from "./ctem/loop/signals-route";
 
 type Formatter = ReturnType<typeof useFormatter>;
@@ -82,7 +94,7 @@ function eventText(event: AcceptedRiskEvent, formatter: Pick<Formatter, "t_i18n"
   return fields.length ? `${label}: ${fields.join(", ")}` : label;
 }
 
-function Section({ title, children, testId }: { title: string; children: ReactNode; testId: string }) {
+function Section({ title, children, testId }: { title: ReactNode; children: ReactNode; testId: string }) {
   return (
     <Card data-testid={testId}>
       <CardHeader className="p-4 pb-3">
@@ -122,6 +134,48 @@ function CoveredTable({ risk }: { risk: AcceptedRiskDetail }) {
       storageKey="ctem-accepted-risk-covers"
       emptyLabel={t_i18n("Nothing recorded")}
       rowTestId="ctem-accepted-risk-item"
+    />
+  );
+}
+
+const HELD_STORAGE_KEY = "ctem-accepted-risk-signals";
+const HELD_PAGE_SIZE = 10;
+const HELD_SORT: DataTableSort = { key: "last_seen_at", direction: "desc" };
+
+/** The signals the risk holds, each opening the signal; the server searches, sorts and pages them. */
+function HeldSignalsTable({ riskId }: { riskId: string }) {
+  const { t_i18n } = useFormatter();
+  const [table, setTable] = useState(() => initialTableState({ sort: HELD_SORT, pageSize: storedPageSize(HELD_STORAGE_KEY, HELD_PAGE_SIZE) }));
+  const { data, isLoading, isError, refetch } = useHeldSignals(riskId, table);
+  const kind = (signal: HeldSignal) => t_i18n(riskValueLabel("subject", signal.subject_kind) ?? "Not known");
+  // The keys are the server's sort keys.
+  const columns: DataTableColumn<HeldSignal>[] = [
+    { key: "subject_ref", header: "Signal", cell: (s) => <TruncatedText text={s.subject_ref} className="font-medium" />, sortValue: (s) => s.subject_ref, csv: (s) => s.subject_ref },
+    { key: "subject_kind", header: "Type of subject", hideable: true, width: 176, cell: kind, sortValue: (s) => s.subject_kind, csv: kind },
+    { key: "last_seen_at", header: "Last seen", hideable: true, width: 176, cell: (s) => <DateTimeCell value={s.last_seen_at} />, sortValue: (s) => s.last_seen_at, firstSort: "desc", csv: (s) => s.last_seen_at ?? "" },
+  ];
+  return (
+    <DataTable
+      rows={data?.items ?? []}
+      columns={columns}
+      layout="fixed"
+      server={{ total: data?.total ?? 0 }}
+      onStateChange={setTable}
+      exportRows={() => readEveryHeldSignal(riskId, table)}
+      rowKey={(signal) => signal.id}
+      rowHref={(signal) => signalsHref({ signal: signal.id })}
+      noFilters="the signals one accepted risk holds: searched and sorted"
+      defaultSort={HELD_SORT}
+      defaultPageSize={HELD_PAGE_SIZE}
+      exportName="accepted-risk-signals"
+      storageKey={HELD_STORAGE_KEY}
+      isLoading={isLoading && !data}
+      isError={isError && !data}
+      errorLabel={t_i18n("Failed to load this section")}
+      onRetry={() => void refetch()}
+      emptyLabel={t_i18n("No signal is held now.")}
+      noResultsLabel={t_i18n("No signal matches these filters")}
+      rowTestId="ctem-accepted-risk-signal"
     />
   );
 }
@@ -180,6 +234,7 @@ export default function CtemAcceptedRiskDetail() {
 
   const words = (filter: string, value: string | null) => t_i18n(riskValueLabel(filter, value ?? "unknown") ?? "Not known");
   const link = "text-accent hover:underline";
+  const heldTitle = (count: string) => t_i18n("Signals held now ({count})", { count });
   return (
     <div className="space-y-4">
       <EntityPageHeader
@@ -244,25 +299,14 @@ export default function CtemAcceptedRiskDetail() {
       </Section>
 
       {risk.status === "active" && (
-        <Section title={t_i18n("Signals held now ({count, number})", { count: risk.signals_held })} testId="ctem-accepted-risk-signals">
-          {risk.signals.length === 0 ? (
+        <Section
+          title={<ExactSentence text={heldTitle(formatCount(intl.locale, risk.signals_held))} exact={heldTitle(exactCount(intl.locale, risk.signals_held))} />}
+          testId="ctem-accepted-risk-signals"
+        >
+          {risk.signals_held === 0 ? (
             <p className="content-base text-default-secondary">{t_i18n("No signal is held now.")}</p>
           ) : (
-            <ul className="space-y-1.5">
-              {risk.signals.map((signal) => (
-                <li key={signal.id} className="flex min-w-0 items-baseline gap-2 content-base">
-                  <Link to={signalsHref({ signal: signal.id })} className={`min-w-0 ${link}`}>
-                    <TruncatedText text={signal.subject_ref} />
-                  </Link>
-                  <span className="shrink-0 content-compact text-default-secondary">{words("subject", signal.subject_kind)}</span>
-                </li>
-              ))}
-              {risk.signals_held > risk.signals.length && (
-                <li className="content-compact text-default-secondary">
-                  {t_i18n("and {count, plural, one {# more} other {# more}}", { count: risk.signals_held - risk.signals.length })}
-                </li>
-              )}
-            </ul>
+            <HeldSignalsTable riskId={risk.id} />
           )}
         </Section>
       )}

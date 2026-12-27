@@ -25476,7 +25476,6 @@
   "Read only: an administrator can change it.": "Read only: an administrator can change it.",
   "The decision": "The decision",
   "What it covers": "What it covers",
-  "Signals held now ({count, number})": "Signals held now ({count, number})",
   "No signal is held now.": "No signal is held now.",
   "What is accepted": "What is accepted",
   "Accepted risk not found": "Accepted risk not found",
@@ -25488,7 +25487,6 @@
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.",
   "It never ends by itself: a person ends it.": "It never ends by itself: a person ends it.",
   "On {date} their cases reopen as New and the signals held are judged again.": "On {date} their cases reopen as New and the signals held are judged again.",
-  "{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}": "{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}",
   "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}": "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}",
   "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}": "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}",
   "It applies to what arrives from now on.": "It applies to what arrives from now on.",
@@ -25497,7 +25495,6 @@
   "Nothing reopens now.": "Nothing reopens now.",
   "No signal held is judged again.": "No signal held is judged again.",
   "Signals and cases do not change.": "Signals and cases do not change.",
-  "There are more signals than were compared: these figures are minimums.": "There are more signals than were compared: these figures are minimums.",
   "What this does": "What this does",
   "Flaws, products or findings": "Flaws, products or findings",
   "A CVE id, or a name exactly as your sources write it. Press Enter after each.": "A CVE id, or a name exactly as your sources write it. Press Enter after each.",
@@ -25561,5 +25558,12 @@
   "In the last 30 days": "In the last 30 days",
   "In the last 90 days": "In the last 90 days",
   "More than 90 days ago": "More than 90 days ago",
-  "The risk is accepted until {date}.": "The risk is accepted until {date}."
+  "The risk is accepted until {date}.": "The risk is accepted until {date}.",
+  "Signals held now ({count})": "Signals held now ({count})",
+  "Too many signals are held to compare them all: some may be judged again.": "Too many signals are held to compare them all: some may be judged again.",
+  "{count, plural, one {{shown} signal held is judged again: another case may open.} other {{shown} signals held are judged again: other cases may open.}}": "{count, plural, one {{shown} signal held is judged again: another case may open.} other {{shown} signals held are judged again: other cases may open.}}",
+  "{count, plural, one {At least {shown} signal held is judged again: another case may open.} other {At least {shown} signals held are judged again: other cases may open.}}": "{count, plural, one {At least {shown} signal held is judged again: another case may open.} other {At least {shown} signals held are judged again: other cases may open.}}",
+  "{count, plural, one {At least # current signal is concerned.} other {At least # current signals are concerned.}}": "{count, plural, one {At least # current signal is concerned.} other {At least # current signals are concerned.}}",
+  "There are too many current signals to compare them all: some may be concerned.": "There are too many current signals to compare them all: some may be concerned.",
+  "{count, plural, one {At least # open case holds them: it stays open.} other {At least # open cases hold them: they stay open.}}": "{count, plural, one {At least # open case holds them: it stays open.} other {At least # open cases hold them: they stay open.}}"
 }

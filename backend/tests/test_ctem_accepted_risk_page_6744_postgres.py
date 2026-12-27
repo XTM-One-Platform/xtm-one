@@ -19,6 +19,7 @@ from app.models.activity import Activity
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase
 from app.models.user import User
+from app.services import ctem_accepted_risk_edit as edits
 from app.services import ctem_accepted_risk_notice as notice
 from app.services import ctem_accepted_risk_view as view
 from app.services import ctem_accepted_risks as ledger
@@ -52,6 +53,10 @@ class _Page:
         )  # fmt: skip
         common = {"scope": "all", "search": "", "sort": "expires_at", "order": "asc", "offset": 0, "limit": 25}
         return await self.call(api.list_accepted_risks, who=who, **{**blank, **common, **wanted})
+
+    async def held(self, risk: uuid.UUID, who: str = "admin", **wanted: Any) -> Any:
+        common = {"search": "", "sort": "last_seen_at", "order": "desc", "offset": 0, "limit": 10}
+        return await self.call(api.list_held_signals, risk, who=who, **{**common, **wanted})
 
 
 @pytest.fixture
@@ -109,7 +114,8 @@ async def test_the_risk_says_what_it_holds_and_what_is_still_reported(world: Any
     held = world.signal("srv-a")
     await world.open(held)
     one = await page.call(api.get_accepted_risk, entry.id)
-    assert [s["id"] for s in one["signals"]] == [str(held.id)] and one["signals_held"] == 1
+    listed = await page.held(entry.id)
+    assert [s["id"] for s in listed["items"]] == [str(held.id)] and one["signals_held"] == listed["total"] == 1
     # No source issue names this row: whether it is still reported is not known, never "no longer".
     assert [item["reported_open"] for item in one["items"]] == [None] * len(one["items"])
 
@@ -173,6 +179,71 @@ async def test_a_signal_two_risks_hold_is_judged_again_once_when_both_end(world:
     one = await page.call(api.read_bulk_impact, api.BulkChange(ids=ids[:1], end=True))
     both = await page.call(api.read_bulk_impact, api.BulkChange(ids=ids, end=True))
     assert (one.judged_again, both.judged_again) == (0, 1)
+
+
+async def _held_many(world: Any, entry: uuid.UUID, cve: str, host: str, count: int, *, ago: int = 0) -> None:
+    """*count* signals *entry* holds, last changed *ago* days before now, written as the gate writes them."""
+    async with world.sessions() as session:
+        for index in range(count):
+            signal = world.signal(host, cve=cve, subject_ref=f"{cve}-{index:04d}")
+            signal.state, signal.updated_at = "watchlist", NOW - timedelta(days=ago)
+            signal.decision = {"reason_code": "accepted_same_devices", "reason_params": {"entry_id": str(entry)}}
+            session.add(signal)
+        await session.commit()
+
+
+async def test_a_dialog_counts_the_signals_of_its_risk_whatever_the_others_hold(world: Any, page: _Page) -> None:
+    few = await _direct(world, ledger.named_item(A, ["srv-a"]))
+    many = await _direct(world, ledger.named_item(B, ["lap-c"]))
+    # Older than the 510 of the other risk: a read of the latest 500 of the organization would not see them.
+    await _held_many(world, few, A, "srv-a", 3, ago=10)
+    await _held_many(world, many, B, "lap-c", 510)
+    for risk, count in ((few, 3), (many, 510)):
+        assert (await page.call(api.get_accepted_risk, risk))["signals_held"] == count
+        read = await page.call(api.read_impact, risk, api.RiskChange(end=True))
+        assert (read.held, read.judged_again, read.more) == (count, count, False)
+    both = await page.call(api.read_bulk_impact, api.BulkChange(ids=[few, many], end=True))
+    assert (both.judged_again, both.more) == (513, False)
+
+
+async def test_a_cut_comparison_says_it_is_a_minimum(world: Any, page: _Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    risk = await _direct(world, ledger.named_item(A, ["srv-a"]))
+    await _direct(world, ledger.named_item(A, ["lap-b"]))
+    await _held_many(world, risk, A, "srv-a", 3)
+    end = api.RiskChange(end=True)
+    assert (await page.call(api.read_impact, risk, end)).model_dump(include={"judged_again", "more"}) == {
+        "judged_again": 3, "more": False,
+    }  # fmt: skip
+    monkeypatch.setattr(edits, "COMPARED_MAX", 2)
+    read = await page.call(api.read_impact, risk, end)
+    assert (read.held, read.judged_again, read.more) == (3, 2, True)
+
+
+async def test_a_signal_two_risks_hold_together_is_judged_again_when_either_ends(world: Any, page: _Page) -> None:
+    ids = [
+        await _direct(world, ledger.named_item(A, [host]), until=NOW + timedelta(days=days))
+        for host, days in (("srv-a", 20), ("lap-b", 40))
+    ]
+    assert await world.open(world.signal("srv-a", "lap-b")) is None
+    # It is counted on the first to end; the other one says it sends it back all the same.
+    assert [(await page.call(api.get_accepted_risk, risk))["signals_held"] for risk in ids] == [1, 0]
+    for risk in ids:
+        assert (await page.call(api.read_impact, risk, api.RiskChange(end=True))).judged_again == 1
+
+
+async def test_every_signal_held_is_reached_by_page_search_and_sort(world: Any, page: _Page) -> None:
+    risk = await _direct(world, ledger.named_item(A, ["srv-a"]))
+    await _held_many(world, risk, A, "srv-a", 25)
+    seen: list[str] = []
+    for offset in (0, 10, 20):
+        read = await page.held(risk, sort="subject_ref", order="asc", offset=offset)
+        assert read["total"] == 25
+        seen += [row["subject_ref"] for row in read["items"]]
+    assert seen == [f"{A}-{index:04d}" for index in range(25)]
+    assert [row["subject_ref"] for row in (await page.held(risk, search="-0024"))["items"]] == [f"{A}-0024"]
+    assert (await page.held(risk, search="%"))["total"] == 0
+    await page.call(api.change_accepted_risk, risk, api.RiskChangeRequest(end=True, why="fixed"))
+    assert await page.held(risk) == {"items": [], "total": 0}
 
 
 @pytest.mark.parametrize("change", [{}, {"end": True, "no_end_date": True}])

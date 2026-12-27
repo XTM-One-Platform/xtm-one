@@ -89,6 +89,19 @@ def _changed_by(line: Mapping[str, Any], agents: Collection[uuid.UUID]) -> str:
     return "platform" if actor is None else "agent" if actor in agents else "person"
 
 
+def holder() -> Any:
+    """The key a held signal is counted under: the entry that ends first, or the case of a hold before the ledger."""
+    from app.models.ctem_signal import CtemSignal
+
+    params = CtemSignal.decision["reason_params"]
+    return func.coalesce(params["entry_id"].astext, params["case_id"].astext)
+
+
+def holder_keys(rows: Iterable[CtemAcceptedRisk]) -> list[str]:
+    """The values :func:`holder` takes for the signals *rows* hold (pure)."""
+    return [str(key) for row in rows for key in (row.id, row.case_id) if key]
+
+
 async def signals_held(db: AsyncSession, organization_id: uuid.UUID) -> Counter[str]:
     """How many signals each entry holds, by its id; a signal several entries hold counts on the first to end.
 
@@ -96,34 +109,50 @@ async def signals_held(db: AsyncSession, organization_id: uuid.UUID) -> Counter[
     """
     from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
 
-    params = CtemSignal.decision["reason_params"]
-    entry, case = params["entry_id"].astext, params["case_id"].astext
+    key_of = holder()
     query = (
-        select(func.coalesce(entry, case), func.count())
+        select(key_of, func.count())
         .where(CtemSignal.organization_id == organization_id, text(ACCEPTED_HOLD_WHERE))
-        .group_by(func.coalesce(entry, case))
+        .group_by(key_of)
     )
     return Counter({str(key): int(count) for key, count in (await db.execute(query)).tuples() if key})
 
 
-async def held_by(db: AsyncSession, row: CtemAcceptedRisk, *, limit: int) -> list[dict[str, Any]]:
-    """The newest signals *row* holds, as :func:`signals_held` counts them."""
+async def held_page(
+    db: AsyncSession,
+    row: CtemAcceptedRisk,
+    *,
+    limit: int,
+    offset: int = 0,
+    search: str = "",
+    sort: str = "last_seen_at",
+    order: str = "desc",
+) -> tuple[list[dict[str, Any]], int]:
+    """One page of the signals *row* holds, as :func:`signals_held` counts them, and how many match *search*."""
     from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
 
-    params = CtemSignal.decision["reason_params"]
-    keys = [str(key) for key in (row.id, row.case_id) if key]
+    where = [
+        CtemSignal.organization_id == row.organization_id,
+        text(ACCEPTED_HOLD_WHERE),
+        holder().in_(holder_keys([row])),
+    ]
+    if search.strip():
+        where.append(CtemSignal.subject_ref.icontains(search.strip(), autoescape=True))
+    column = {"subject_ref": CtemSignal.subject_ref, "subject_kind": CtemSignal.subject_kind}.get(
+        sort, CtemSignal.last_seen_at
+    )
     query = (
-        select(CtemSignal.id, CtemSignal.subject_kind, CtemSignal.subject_ref)
-        .where(
-            CtemSignal.organization_id == row.organization_id,
-            text(ACCEPTED_HOLD_WHERE),
-            func.coalesce(params["entry_id"].astext, params["case_id"].astext).in_(keys),
-        )
-        .order_by(CtemSignal.updated_at.desc())
+        select(CtemSignal.id, CtemSignal.subject_kind, CtemSignal.subject_ref, CtemSignal.last_seen_at)
+        .where(*where)
+        .order_by(column.asc() if order == "asc" else column.desc(), CtemSignal.id)
+        .offset(offset)
         .limit(limit)
     )
-    found = (await db.execute(query)).tuples()
-    return [{"id": str(key), "subject_kind": kind, "subject_ref": ref} for key, kind, ref in found]
+    total = int((await db.execute(select(func.count()).select_from(CtemSignal).where(*where))).scalar_one())
+    return [
+        {"id": str(key), "subject_kind": kind, "subject_ref": ref, "last_seen_at": _iso(seen)}
+        for key, kind, ref, seen in (await db.execute(query)).tuples()
+    ], total
 
 
 async def _names(

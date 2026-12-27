@@ -14,7 +14,7 @@ reopens the case. The caller checks the rights and commits.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -30,8 +30,11 @@ if TYPE_CHECKING:
     from app.models.ctem_case import CtemCase
     from app.services.ctem_case_loop import PendingEvents
 
-#: The signals one impact read compares at most; past it the count is a minimum (``more``).
+#: The signals one impact read compares at most with what other entries cover, device by device; past it the count is a
+#: minimum (``more``). A signal nothing else can cover is counted without a comparison, however many there are.
 COMPARED_MAX = 500
+#: The held signals read at once.
+READ_PAGE = 500
 ADMIN_ONLY = "Only an administrator changes an accepted risk that comes from no case or covers everywhere."
 
 
@@ -70,8 +73,10 @@ class Impact:
     reaches: int = 0
     #: The open cases those signals are on: they stay open.
     reaches_cases: int = 0
-    #: More signals than :data:`COMPARED_MAX`: the counts are minimums.
+    #: Not every signal held was compared: *judged_again* is a minimum.
     more: bool = False
+    #: Not every open signal was compared: *reaches* and *reaches_cases* are minimums.
+    reaches_more: bool = False
     #: The case that reopens as New.
     reopens: uuid.UUID | None = None
     #: Whether it accepts more than before: a person's decision.
@@ -184,21 +189,91 @@ def changed_entry(row: CtemAcceptedRisk, change: Change) -> ledger.Entry:
     return replace(entry, expires_at=change.expires_at if change.dated else entry.expires_at)
 
 
-async def _signals(db: AsyncSession, organization_id: uuid.UUID, *, held: bool) -> tuple[list[Any], bool]:
-    """The signals an accepted risk holds, or those still open, newest first; and whether there are more."""
-    from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
+async def _open_signals(db: AsyncSession, organization_id: uuid.UUID) -> tuple[list[Any], bool]:
+    """The signals still open, newest first, and whether there are more."""
+    from app.models.ctem_signal import CtemSignal
 
-    where = text(ACCEPTED_HOLD_WHERE) if held else CtemSignal.state.in_(("new", "confirmed", "case_opened"))
+    where = CtemSignal.state.in_(("new", "confirmed", "case_opened"))
     query = select(CtemSignal).where(CtemSignal.organization_id == organization_id, where)
     found = list((await db.execute(query.order_by(CtemSignal.updated_at.desc()).limit(COMPARED_MAX + 1))).scalars())
     return found[:COMPARED_MAX], len(found) > COMPARED_MAX
+
+
+async def _held_signals(db: AsyncSession, organization_id: uuid.UUID, where: Any) -> AsyncIterator[Any]:
+    """Every signal an accepted risk holds that matches *where*, read page by page."""
+    from app.models.ctem_signal import ACCEPTED_HOLD_WHERE, CtemSignal
+
+    base = select(CtemSignal).where(CtemSignal.organization_id == organization_id, text(ACCEPTED_HOLD_WHERE), where)
+    query = base
+    while True:
+        found = list((await db.execute(query.order_by(CtemSignal.id).limit(READ_PAGE))).scalars())
+        full, last = len(found) == READ_PAGE, found[-1].id if found else None
+        for signal in found:
+            yield signal
+        if not full:
+            return
+        query = base.where(CtemSignal.id > last)
+
+
+def _may_cover(entries: Sequence[ledger.Entry], signal: Any) -> bool:
+    """Whether one of *entries* is about something *signal* names, by its flaw, its subject or its fix (pure)."""
+    from app.services import ctem_case_loop as loop
+
+    fix, device = loop.fix_of(signal), loop.device_fix_of(signal)
+    keys = {fix.key, loop.canonical_key(fix.key), *(fix.aliases or ()), device.key if device else ""} - {""}
+    return any(keys & entry.keys or ledger.names_flaw_of(entry, signal) for entry in entries)
+
+
+async def _held_by(
+    db: AsyncSession,
+    rows: Sequence[CtemAcceptedRisk],
+    *,
+    others: Sequence[ledger.Entry],
+    left: Sequence[ledger.Entry] | None,
+    now: datetime,
+) -> tuple[int, int, bool]:
+    """How many signals *rows* hold, how many go back to the gate once *left* is all there is, and if that is a minimum.
+
+    The signals counted on *rows* are read whole, never the latest of the organization: the page and the dialog give one
+    figure. A signal counted on another entry is judged again too when it needs one of *rows* beside it. *others*: the
+    entries in force that are not *rows*. *left* ``None``: nothing they cover changes.
+    """
+    from app.services import ctem_accepted_risk_view as views
+
+    organization_id, vertical = rows[0].organization_id, rows[0].vertical
+    counts, keys = await views.signals_held(db, organization_id), views.holder_keys(rows)
+    held, again, compared = sum(counts[key] for key in set(keys)), 0, 0
+    if left is None:
+        return held, again, False
+    chosen = [ledger.entry_of(row) for row in rows]
+
+    async def holds(signal: Any, entries: Sequence[ledger.Entry]) -> bool:
+        return bool((await ledger.covering(db, signal, vertical=vertical, now=now, entries=entries)).held)
+
+    async for signal in _held_signals(db, organization_id, views.holder().in_(keys)):
+        if _may_cover(left, signal):
+            if compared == COMPARED_MAX:
+                return held, again, True
+            compared += 1
+            if await holds(signal, left):
+                continue
+        again += 1
+    async for signal in _held_signals(db, organization_id, views.holder().not_in(keys)):
+        if not (_may_cover(chosen, signal) and _may_cover(left, signal)):
+            continue
+        if compared == COMPARED_MAX:
+            return held, again, True
+        compared += 1
+        if not await holds(signal, left) and await holds(signal, [*others, *chosen]):
+            held, again = held + 1, again + 1
+    return held, again, False
 
 
 async def reach(
     db: AsyncSession, organization_id: uuid.UUID, vertical: str, entry: ledger.Entry, *, now: datetime
 ) -> tuple[list[Any], bool]:
     """The current open signals *entry* covers, on no case of its own; and whether more were not compared."""
-    current, more = await _signals(db, organization_id, held=False)
+    current, more = await _open_signals(db, organization_id)
     found = []
     for signal in current:
         if not ledger.names_flaw_of(entry, signal) or (signal.case_id and signal.case_id == entry.case_id):
@@ -226,7 +301,8 @@ async def impact_of_new(
         owner_user_id=None, owner_group_id=None, owner_name="", expires_at=None,
     )  # fmt: skip
     reached, more = await reach(db, organization_id, vertical, entry, now=now)
-    return Impact(reaches=len(reached), reaches_cases=await _open_cases_of(db, reached), more=more, widens=True)
+    cases = await _open_cases_of(db, reached)
+    return Impact(reaches=len(reached), reaches_cases=cases, reaches_more=more, widens=True)
 
 
 async def impact_together(
@@ -238,20 +314,13 @@ async def impact_together(
     """
     if not rows:
         return Impact(), 0
-    organization_id, vertical, ids = rows[0].organization_id, rows[0].vertical, {row.id for row in rows}
-    every = await ledger.entries_in_force(db, organization_id, vertical, now=now)
-    chosen, others = [e for e in every if e.id in ids], [e for e in every if e.id not in ids]
-    signals, more = await _signals(db, organization_id, held=True)
-    mine = 0
-    for signal in signals:
-        if not any(ledger.names_flaw_of(entry, signal) for entry in chosen):
-            continue
-        by_all = await ledger.covering(db, signal, vertical=vertical, now=now, entries=every)
-        alone = await ledger.covering(db, signal, vertical=vertical, now=now, entries=others) if others else None
-        mine += bool(by_all.held) and not (alone and alone.held)
+    ids = {row.id for row in rows}
+    every = await ledger.entries_in_force(db, rows[0].organization_id, rows[0].vertical, now=now)
+    others = [entry for entry in every if entry.id not in ids]
+    held, again, more = await _held_by(db, rows, others=others, left=others if change.end else None, now=now)
     reopened = sum([await live_case(db, row) is not None for row in rows]) if change.end else 0
     wider = any(widens(row, change) for row in rows)
-    return Impact(held=mine, judged_again=mine if change.end else 0, more=more, widens=wider), reopened
+    return Impact(held=held, judged_again=again, more=more, widens=wider), reopened
 
 
 async def impact(db: AsyncSession, row: CtemAcceptedRisk, change: Change, *, now: datetime) -> Impact:
@@ -260,29 +329,23 @@ async def impact(db: AsyncSession, row: CtemAcceptedRisk, change: Change, *, now
     others = [
         e for e in await ledger.entries_in_force(db, row.organization_id, row.vertical, now=now) if e.id != row.id
     ]
-    entry, after = ledger.entry_of(row), changed_entry(row, change)
-    left = others if change.end else [*others, after]
-    active = ledger.status_of(row, now) == "active"
-
-    async def holds(signal: Any, entries: Sequence[ledger.Entry]) -> bool:
-        return bool((await ledger.covering(db, signal, vertical=row.vertical, now=now, entries=entries)).held)
-
-    signals, more = await _signals(db, row.organization_id, held=True) if active else ([], False)
-    mine = [s for s in signals if ledger.names_flaw_of(entry, s) and await holds(s, [*others, entry])]
-    # A signal another entry holds alone is not of this one.
-    mine = [s for s in mine if not await holds(s, others)] if others else mine
-    again = [s for s in mine if not await holds(s, left)] if change.end or change.items is not None else []
+    after = changed_entry(row, change)
+    left = others if change.end else [*others, after] if change.items is not None else None
+    held, again, more = 0, 0, False
+    if ledger.status_of(row, now) == "active":
+        held, again, more = await _held_by(db, [row], others=others, left=left, now=now)
     wider = widens(row, change)
     reached: list[Any] = []
+    reaches_more = False
     if wider and change.items is not None:
-        reached, more_open = await reach(db, row.organization_id, row.vertical, after, now=now)
-        more = more or more_open
+        reached, reaches_more = await reach(db, row.organization_id, row.vertical, after, now=now)
     return Impact(
-        held=len(mine),
-        judged_again=len(again),
+        held=held,
+        judged_again=again,
         reaches=len(reached),
         reaches_cases=await _open_cases_of(db, reached),
         more=more,
+        reaches_more=reaches_more,
         reopens=case.id if change.end and case is not None else None,
         widens=wider,
     )
