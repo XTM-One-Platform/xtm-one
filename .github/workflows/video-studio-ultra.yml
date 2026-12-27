@@ -103,7 +103,7 @@ jobs:
           exit 1
 
       # The figure scene is drawn from the built frontend's figure page, served on loopback by the test.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
 
