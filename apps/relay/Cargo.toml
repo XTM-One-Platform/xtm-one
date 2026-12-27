@@ -41,7 +41,7 @@ tokio = { version = "1", features = [
     "io-util",
     "process",
 ] }
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"
 # No compression feature on purpose: a relayed answer is passed on byte for
 # byte (Content-Encoding included), never decompressed on the way. No HTTP/2
