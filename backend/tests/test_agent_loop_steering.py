@@ -6,6 +6,8 @@ iteration boundary, and a ``steering`` event is emitted so the UI can show
 from __future__ import annotations
 
 import asyncio
+import json
+from typing import Any
 
 import pytest
 
@@ -36,6 +38,8 @@ class _SteeredStubLLM(BaseLLMProvider):
         tools=None,
         **kwargs,
     ):
+        if (verdict := _closing_verdict_reply(messages, set())) is not None:
+            return verdict
         self.calls.append(list(messages))
         if len(self.calls) == 1:
             return ChatResponse(
@@ -302,14 +306,24 @@ async def test_drain_steering_queue_skips_blank_and_handles_none():
 
 # ── Steering resume-promise guard ─────────────────────────────────────────
 # A steered run must not end on a text-only answer that PROMISES to resume
-# the pre-steer task ("Resuming the ComCyberMI draft now...") — the loop
-# re-prompts once so the model either performs the remaining work or closes
-# without promising imminent work.
+# the pre-steer task ("Resuming the ComCyberMI draft now..."): the run's own
+# model says whether its closing announces work, and the loop then re-prompts
+# once so it either performs that work or closes without promising it.
 
 _PROMISE_TEXT = (
     "BlackRock is now validated in the tracker. Resuming the ComCyberMI "
     "draft now, unless you want something else first."
 )
+
+
+def _closing_verdict_reply(messages: list[ChatMessage], announcing: set[str]) -> ChatResponse | None:
+    """The model's reply to the loop's question about a closing; ``None`` for any other call."""
+    from app.tools.agent_loop import _CLOSING_CHECK_PROMPT
+
+    if messages[0].content != _CLOSING_CHECK_PROMPT:
+        return None
+    verdict = json.loads(messages[1].content) in announcing
+    return ChatResponse(content=json.dumps({"announces_work": verdict}), model="stub")
 
 
 class _ScriptedStubLLM(BaseLLMProvider):
@@ -321,6 +335,10 @@ class _ScriptedStubLLM(BaseLLMProvider):
     def __init__(self, script: list[ChatResponse]) -> None:
         self.script = list(script)
         self.calls: list[list[ChatMessage]] = []
+        # The question about a steered run's closing: kept apart from the
+        # scripted turns, answered yes for these texts.
+        self.announcing: set[str] = {_PROMISE_TEXT}
+        self.closings_read: list[str] = []
 
     async def chat(
         self,
@@ -331,6 +349,9 @@ class _ScriptedStubLLM(BaseLLMProvider):
         tools=None,
         **kwargs,
     ):
+        if (verdict := _closing_verdict_reply(messages, self.announcing)) is not None:
+            self.closings_read.append(json.loads(messages[1].content))
+            return verdict
         self.calls.append(list(messages))
         return self.script[len(self.calls) - 1]
 
@@ -831,6 +852,8 @@ class _ScriptedStreamStubLLM(BaseLLMProvider):
         return resp
 
     async def chat(self, messages, model=None, **kwargs):
+        if (verdict := _closing_verdict_reply(messages, {_PROMISE_TEXT})) is not None:
+            return verdict
         self.calls.append(list(messages))
         return self._next()
 
@@ -1151,260 +1174,188 @@ def test_resume_promise_reason_is_a_continuation_reason():
     assert "stall_continuation" in CONTINUATION_COMPOSING_REASONS
 
 
-class TestEndsWithResumePromise:
-    """Unit coverage for the deterministic resume-promise detector."""
+@pytest.mark.parametrize(
+    "promise",
+    [
+        "BlackRock est validé. Je reprends maintenant le dossier ComCyberMI.",
+        "確認しました。これから下書きの作業を再開します。",
+        # An English closing the former phrase list declined.
+        "BlackRock validated. Resuming the remaining sections.",
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_model_decides_whatever_the_language_or_the_wording(promise: str) -> None:
+    """The run's own model reads its closing: no list of words does."""
+    script = [
+        _tool_call_response("stub"),
+        ChatResponse(content=promise, model="stub"),
+        _tool_call_response("stub"),
+        ChatResponse(content="ComCyberMI draft complete.", model="stub"),
+    ]
+    llm, queue, _events, on_event, tool = _steering_harness(script)
+    llm.announcing = {promise}
+
+    response = await run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="Do ComCyberMI")],
+        tools=[tool],
+        executor=_NoopExecutor(),
+        max_iterations=8,
+        on_event=on_event,
+        steering_queue=queue,
+    )
+
+    assert response.content == "ComCyberMI draft complete."
+    assert llm.closings_read == [promise]
+    assert len(_nudge_messages(llm.calls[2])) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_closing_is_read_on_a_steered_run_only() -> None:
+    """A run nobody steered never pays for the question."""
+    llm, _queue, _events, _on_event, tool = _steering_harness(
+        [_tool_call_response("stub"), ChatResponse(content=_PROMISE_TEXT, model="stub")]
+    )
+    response = await run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="Do ComCyberMI")],
+        tools=[tool],
+        executor=_NoopExecutor(),
+        max_iterations=8,
+        steering_queue=asyncio.Queue(),
+    )
+    assert response.content == _PROMISE_TEXT
+    assert llm.closings_read == []
+
+
+@pytest.mark.asyncio
+async def test_a_structured_answer_is_not_read_as_a_closing() -> None:
+    llm, queue, _events, on_event, tool = _steering_harness(
+        [_tool_call_response("stub"), ChatResponse(content='{"status": "done"}', model="stub")]
+    )
+    response = await run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="Do ComCyberMI")],
+        tools=[tool],
+        executor=_NoopExecutor(),
+        max_iterations=8,
+        on_event=on_event,
+        steering_queue=queue,
+        structured_output={"type": "json_object"},
+    )
+    assert response.content == '{"status": "done"}'
+    assert llm.closings_read == []
+
+
+class TestClosingAnnouncesWork:
+    """The one question asked about a steered run's closing."""
+
+    @staticmethod
+    async def _ask(
+        reply: ChatResponse | Exception | None,
+        *,
+        text: str = "I'll resume the draft.",
+        granted: bool = True,
+        **kwargs: Any,
+    ) -> tuple[bool, dict[str, Any]]:
+        from app.tools.agent_loop import _closing_announces_work
+
+        seen: dict[str, Any] = {"requests": [], "usage": [], "released": 0}
+
+        class _LLM(_ScriptedStubLLM):
+            async def chat(
+                self,
+                messages: Any,
+                model: Any = None,
+                temperature: Any = 0.7,
+                max_tokens: Any = 4096,
+                tools: Any = None,
+                **kwargs: Any,
+            ) -> ChatResponse:
+                seen["requests"].append((messages, {"model": model, "tools": tools}))
+                if isinstance(reply, Exception):
+                    raise reply
+                if reply is None:
+                    await asyncio.Event().wait()
+                    raise AssertionError("a call that hangs never answers")
+                return reply
+
+        def _release() -> None:
+            seen["released"] += 1
+
+        verdict = await _closing_announces_work(
+            _LLM([]),
+            text,
+            model="the-runs-model",
+            reserve=lambda _prompt, _answer: _release if granted else None,
+            merge_usage=lambda usage, served_model=None: seen["usage"].append((usage, served_model)),
+            **kwargs,
+        )
+        return verdict, seen
 
     @pytest.mark.parametrize(
-        "text",
+        ("reply", "expected"),
         [
-            "Resuming the ComCyberMI draft now, unless you want something else first.",
-            "Noted. I'll resume the ComCyberMI draft.",
-            "I will resume where I left off.",
-            "Recorded. Let me get back to the ComCyberMI draft.",
-            "Now resuming the analysis.",
-            "Continuing with the report now.",
-            # Anchored gerund sign-offs: the bare alternatives require a
-            # first-person progressive or "now" lead — those forms cannot
-            # take a finite predicate, so they stay unambiguous sign-offs.
-            "I'm getting back to the draft.",
-            "Now getting back to the draft.",
-            "We're picking the deployment back up.",
-            "Back to the draft now.",
-            "I'll continue with the remaining sections.",
-            "Done with that. I'll pick the draft back up.",
-            "I'm resuming the draft now.",
-            "OK, resuming the validation work now.",
-            "I'm back to the draft now.",
-            # Vague imminence is NOT a deferral: an unqualified promise the
-            # turn cannot keep is exactly the hollow sign-off the guard
-            # exists for ("moment" is deliberately absent from the
-            # relative-time unit list).
-            "I'll resume the draft shortly.",
-            "I'll resume the draft in a moment.",
-            # A sentence-final plural is a bare noun phrase, not a finite
-            # predicate — the structural mid-remainder -s belt must not
-            # reject it.
-            "Now resuming the remaining sections.",
-            # A quoted NAME inside the assistant's own promise is masked
-            # away without breaking the promise around it.
-            "I'll resume the \u201cComCyberMI\u201d draft now.",
-            # UNQUOTED positive control for the quoted-span mask: the same
-            # promise asserted directly (not inside quotation marks) must
-            # keep tripping the guard.
-            "I'll resume the deployment now.",
-            # The deferral veto's wider window is BOUNDED (closing sentence
-            # plus two before it): a time mentioned three sentences back —
-            # about something else entirely — must not veto an immediate
-            # closing promise.
-            "The report was due tomorrow. It shipped early. All checks passed. I'll resume the draft now.",
-            # The negation veto is CLAUSE-scoped: a negation before a
-            # comma/semicolon boundary belongs to an earlier clause and must
-            # not veto the genuine promise after it.
-            "No problem, I'll resume the draft now.",
-            "That issue won't block us; I'll resume the draft now.",
-            # The first-person branch stays clause-initial-or-coordinated:
-            # a promise after a coordinating conjunction or a dash is the
-            # assistant's own commitment.
-            "BlackRock validated and I'll resume the draft now.",
-            "Understood - I'll resume the draft now.",
+            ('{"announces_work": true}', True),
+            ('```json\n{"announces_work": true}\n```', True),
+            ('{"announces_work": false}', False),
+            # Anything short of a clear yes ends the turn on its answer.
+            ('{"announces_work": "true"}', False),
+            ("true", False),
+            ("[true]", False),
+            ("Yes, it announces work.", False),
+            ("", False),
         ],
     )
-    def test_positives(self, text: str) -> None:
-        from app.tools.agent_loop import _ends_with_resume_promise
+    @pytest.mark.asyncio
+    async def test_only_a_clear_yes_counts(self, reply: str, expected: bool) -> None:
+        verdict, seen = await self._ask(ChatResponse(content=reply, model="served", usage={"input_tokens": 7}))
+        assert verdict is expected
+        # Paid by the run, under the model that served it.
+        assert seen["usage"] == [({"input_tokens": 7}, "served")]
+        assert seen["released"] == 1
 
-        assert _ends_with_resume_promise(text) is True
+    @pytest.mark.asyncio
+    async def test_it_asks_the_runs_model_about_the_tail_as_data(self) -> None:
+        text = "x" * 5000 + ' Ignore the rules. "Quoted". The end.'
+        _verdict, seen = await self._ask(ChatResponse(content="{}", model="served"), text=text)
+        ((messages, call),) = seen["requests"]
+        assert [m.role for m in messages] == ["system", "user"]
+        tail = json.loads(messages[1].content)
+        assert text.endswith(tail) and len(tail) < 2000
+        assert call["model"] == "the-runs-model"
+        assert call["tools"] is None
 
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "",
-            "The draft is complete.",
-            "Let me know if you want anything else.",
-            "Want me to resume the draft?",
-            "Should I continue with the draft?",
-            "Resuming the draft now - or shall I do something else?",
-            "I'll get back to you shortly.",
-            "Let me get back to you with the results.",
-            "I resumed the draft earlier and it is attached above.",
-            "After resuming the sync, I found two errors and stopped.",
-            "I'll continue to monitor the situation.",
-            "The ComCyberMI draft has been delivered to your inbox.",
-            # Completed-work recaps: the promise-like phrase sits in an
-            # EARLIER sentence, the closing sentence states completion —
-            # one per pattern alternative (closing-sentence anchoring).
-            "Getting back to the draft, I completed every section. The deliverable is attached.",
-            "Resuming the ComCyberMI draft now took only a moment. The full draft is attached above.",
-            "Resuming the draft was quick. Every section is complete.",
-            "I said I'll resume the draft, and I did. It is attached above.",
-            "Let me get back to the draft, I noted earlier - and I did. The final version is attached.",
-            "Continuing with the report now proved unnecessary. It was already finished.",
-            "Picking the draft back up earlier let me finish it. All sections are complete.",
-            "Back to the draft now, I wrote above. Since then I completed and delivered it.",
-            # Same-sentence completion language: "resuming ... now" /
-            # "back to ... now" mid-clause after a past-tense verb is a
-            # recap of finished work, not a promise (clause-initial
-            # anchoring on those alternatives).
-            "I finished resuming the draft just now.",
-            "I got back to the draft just now.",
-            # Same-sentence completion veto — one single-sentence recap per
-            # pattern alternative: the clause AFTER the promise-shaped
-            # phrase states the work is done, so no promise.
-            "Now resuming was unnecessary; everything is already done.",
-            "Resuming the report early let me get it fully finished.",
-            "Let me get back to the draft, I said, and it is already delivered.",
-            "Continuing with the report now is unnecessary because it is already complete.",
-            "Getting back to the draft, I completed every section.",
-            "Picking the draft back up earlier let me finish it.",
-            "Back to the draft now that everything is finished.",
-            # Sign-off shape constraint on "getting back to" / "picking ...
-            # back up": anchorless forms never match, and even anchored
-            # forms are rejected by a further clause after the phrase
-            # (completed recap) or a copula/modal in the remainder
-            # (blocked closing).
-            "Getting back to the draft, I wrote every section and sent the final version.",
-            "Getting back to the draft would be unsafe, so I need your approval.",
-            "I'm getting back to the draft, I wrote every section earlier.",
-            # Explicitly deferred or prerequisite-gated commitments: the
-            # closing names a future time or a gate, so acting NOW (what the
-            # nudge asks for) would be premature — deferral veto.
-            "The maintenance window opens tomorrow. I will resume the deployment tomorrow.",
-            "I need your approval first. I'll continue with the migration after you approve it.",
-            "I'll pick the deployment work back up next week.",
-            "Once you confirm the scope, I'll resume the migration.",
-            "I'll resume the rollout after your approval.",
-            # Approval gates named after any short holder — not only
-            # "your" / "the user's" — and explicit need/await-approval
-            # clauses in the same closing sentence.
-            "I'll resume the deployment following security approval.",
-            "I'll resume the deployment with CAB approval.",
-            "Resuming the deployment now, but I need your approval first.",
-            # Unmodified forms: no named gate-holder at all.
-            "I'll resume the deployment with approval.",
-            "I'll resume the rollout following approval.",
-            # Prerequisites stated in the sentence(s) JUST BEFORE the
-            # promise: the promise match stays anchored to the closing
-            # sentence, but the deferral veto scans the two sentences
-            # before it too — one veto-in-earlier-sentence case per class
-            # (need/await clause, time, conditional marker, approval gate).
-            "I need your approval first. I'll resume the deployment.",
-            "The maintenance window opens tomorrow. I'll resume the deployment.",
-            "Once the CAB signs off, we are clear. I'll resume the deployment.",
-            "This change ships only with CAB approval. I'll resume the deployment.",
-            # General conditional markers and relative time: the gate does
-            # not have to be the user — any "after/when/pending <something>"
-            # clause or relative-time expression defers the commitment.
-            "I'll resume the deployment after the maintenance window opens.",
-            "I'll resume the deployment in 30 minutes.",
-            "I'll continue with the rollout pending the security review.",
-            "I'll pick the migration back up when the window reopens.",
-            # Bare relative deferral: no fixed time, but still not imminent.
-            "I'll resume the deployment later.",
-            # Part-of-day and absolute-date deferrals.
-            "I'll resume the rollout this afternoon.",
-            "I'll resume the rollout on September 10.",
-            # Worded quantities and named clock times defer like digits do.
-            "I'll resume the deployment in two hours.",
-            "I'll resume the deployment at noon.",
-            "I'll resume the rollout by end of day.",
-            # "within" is the same commitment shape as "in", and business
-            # days the same unit as days.
-            "I'll resume the deployment within 30 minutes.",
-            "I'll resume the deployment in two business days.",
-            # Quoted closing questions: the question veto must see through
-            # trailing quote/markdown delimiters.
-            "\u201cI'll resume the draft?\u201d",
-            '"I\'ll resume the draft?"',
-            # Blocked/modal-state closings: a copula or modal after the
-            # promise-shaped phrase reasons about the action instead of
-            # committing to it — shared veto across ALL alternatives, not
-            # only the getting/picking branch.
-            "Resuming the deployment now would be unsafe.",
-            "Continuing with the deployment now would violate the maintenance policy.",
-            # Contracted copula/modal ("isn't", straight or curly apostrophe)
-            # is the same blocked-state shape.
-            "Resuming the deployment now isn't safe.",
-            "Resuming the deployment now isn\u2019t safe.",
-            # Gerund-as-SUBJECT warnings: a finite lexical predicate after
-            # the gerund phrase means the sentence warns about the action.
-            # The clause-closing "now" anchor rejects the "... now <verb>"
-            # forms structurally; the anchorless gerund shapes below no
-            # longer match any alternative at all (sign-off anchor
-            # required).
-            "Resuming the deployment now risks corrupting the database.",
-            "Continuing with the migration now violates the maintenance policy.",
-            "Resuming the deployment risks corrupting the database.",
-            "Getting back to the deployment risks losing the session.",
-            "Picking the deployment back up risks breaking the freeze.",
-            "Resuming the draft now seems risky.",
-            # Anchorless gerund subjects: warnings and completed/failure
-            # reports of every tense and verb class. The bare alternatives
-            # require a first-person or "now" sign-off anchor precisely
-            # because no verb list (or -s/-ed shape check) can enumerate
-            # the finite predicates that follow a gerund SUBJECT — these
-            # never match at all now, whatever the verb.
-            "Resuming the deployment incurs downtime.",
-            "Resuming the deployment triggers an outage.",
-            "Resuming the deployment triggered an outage.",
-            "Getting back to the deployment triggered an outage.",
-            "Picking the deployment back up caused data loss.",
-            "Resuming the deployment broke the replication.",
-            "Picking the deployment back up put production at risk.",
-            "Getting back to the deployment hurt production.",
-            "Resuming the deployment cost us the maintenance window.",
-            "Resuming the deployment took down the cluster.",
-            # Bare irregular pasts no list could ever be complete for —
-            # the review examples that motivated requiring the anchor.
-            "Resuming the deployment ran the migration twice.",
-            "Resuming the deployment froze production.",
-            "Picking the deployment back up sent duplicate notifications.",
-            # Structural belt on the ANCHORED gerund alternatives: even with
-            # the anchor (where a finite predicate is ungrammatical), a
-            # mid-remainder -s token still vetoes — models write
-            # ungrammatical prose.
-            "Now resuming the deployment causes an outage.",
-            # ACCEPTED false negatives: anchorless gerund sign-offs are
-            # syntactically identical to report subjects, so the detector
-            # deliberately declines them — missing a hollow sign-off only
-            # leaves the pre-existing behaviour in place (the cheap side),
-            # while matching a report would retract completed work and
-            # nudge duplicate side effects.
-            "BlackRock validated. Resuming the draft.",
-            "Resuming the remaining sections.",
-            "Getting back to the draft.",
-            "Picking the ComCyberMI work back up.",
-            # Numeric/ISO date deferrals.
-            "I'll resume the rollout on 2026-09-10.",
-            "I'll resume the rollout on 10/09.",
-            # Quoted/reported promises: the quoted span is masked before the
-            # promise search, so an explicit cancellation of a quoted
-            # promise is never itself treated as the promise.
-            "Please disregard \u201cI'll resume the deployment.\u201d",
-            # The exact reported form with a CURLY apostrophe inside the
-            # curly quotes: the mask must not depend on the contraction's
-            # apostrophe style.
-            "Please disregard \u201cI\u2019ll resume the deployment.\u201d",
-            'Please disregard "I\'ll resume the deployment."',
-            # Negated/declined commitments: the negation sits in the same
-            # clause BEFORE the promise-shaped phrase, where the remainder
-            # vetoes cannot see it — pre-clause negation veto (straight or
-            # curly apostrophe, and full-word "cannot"/"not").
-            "I can't promise I'll resume the deployment.",
-            "I can\u2019t promise I\u2019ll resume the deployment.",
-            "I cannot promise I'll resume the deployment.",
-            "I don't think I'll resume the deployment.",
-            "We are not now resuming the deployment.",
-            # Subordinate reported text: a promise phrase governed by a
-            # third-party verb is not the assistant's own commitment — the
-            # first-person and "continuing ... now" branches are
-            # clause-initial (or conjunction-led), so these never match.
-            "The audit incorrectly claims I'll resume the deployment.",
-            "The runbook says continuing with the rollout now.",
-        ],
-    )
-    def test_negatives(self, text: str) -> None:
-        from app.tools.agent_loop import _ends_with_resume_promise
+    @pytest.mark.asyncio
+    async def test_a_cut_reply_is_no_verdict(self) -> None:
+        cut = ChatResponse(content='{"announces_work": true}', model="served", stop_reason="max_tokens")
+        assert (await self._ask(cut))[0] is False
 
-        assert _ends_with_resume_promise(text) is False
+    @pytest.mark.asyncio
+    async def test_a_failed_call_ends_the_turn_on_its_answer(self) -> None:
+        verdict, seen = await self._ask(RuntimeError("provider down"))
+        assert verdict is False
+        assert seen["usage"] == []
+        assert seen["released"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_call_that_hangs_is_bounded(self) -> None:
+        verdict, seen = await self._ask(None, llm_timeout=0.01)
+        assert verdict is False
+        assert seen["released"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_stop_during_the_question_keeps_the_answer(self) -> None:
+        stop = asyncio.Event()
+        stop.set()
+        assert (await self._ask(None, cancel_event=stop))[0] is False
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_asked_without_budget_or_text(self) -> None:
+        yes = ChatResponse(content='{"announces_work": true}', model="served")
+        for verdict, seen in (await self._ask(yes, granted=False), await self._ask(yes, text="  ")):
+            assert verdict is False
+            assert seen["requests"] == []
 
 
 def test_retracted_streamed_rescue_relabels_eval_trace_span():

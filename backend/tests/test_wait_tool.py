@@ -34,6 +34,7 @@ from app.tools.base import (
     ToolCall,
     ToolDefinition,
 )
+from tests.test_agent_loop_steering import _closing_verdict_reply
 
 
 @pytest.fixture(autouse=True)
@@ -596,6 +597,8 @@ class _ScriptedLLM(BaseLLMProvider):
         self.seen_messages: list[list] = []
 
     async def chat(self, messages, model=None, tools=None, **kwargs):
+        if (verdict := _closing_verdict_reply(messages, set())) is not None:
+            return verdict
         self.offered_tools.append([t.name for t in (tools or [])])
         self.seen_messages.append(list(messages))
         response = self._script[min(self.call_count, len(self._script) - 1)]
