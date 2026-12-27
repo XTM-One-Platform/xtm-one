@@ -53,7 +53,7 @@ def test_each_connection_fact_belongs_to_the_providers_it_was_written_for(fact, 
     assert _declaring(fact) == providers
 
 
-def test_who_signs_a_delivery_with_a_secret_of_its_own():
+def test_who_signs_a_delivery_with_a_secret_of_its_own() -> None:
     # The security audit reads the declaration the signature check uses.
     assert [p for p, adapter in webhook_adapters() if adapter.client_secret_signature is not None] == ["linkedin"]
     assert [p for p, adapter in webhook_adapters() if adapter.webhook_secret is not None] == ["hubspot"]

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -164,7 +166,7 @@ def test_the_events_filtered_on_their_own_keys_are_left_whole():
     assert plain_filter_reason("issue_created", {}, config) == "the event has no status"
 
 
-def _integration(**fields):
+def _integration(**fields: Any) -> Any:
     return SimpleNamespace(
         **{"id": "i", "extra_config_enc": None, "auth_type": "oauth", "client_id_enc": None, **fields}
     )
@@ -172,7 +174,7 @@ def _integration(**fields):
 
 async def _credential(provider, holder, integration=None):
     return await event_poller._poll_credential(
-        provider, integration or _integration(), holder, db=object(), user_id="u"
+        provider, integration or _integration(), holder, db=AsyncMock(), user_id="u"
     )
 
 

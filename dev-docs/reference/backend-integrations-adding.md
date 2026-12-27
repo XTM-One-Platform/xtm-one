@@ -136,7 +136,7 @@ The generic layers name no provider (`tests/test_no_workarounds.py`). A provider
 
 | Module | Declares | Read by |
 |---|---|---|
-| `connection_adapters/<provider>.py` | Authorize parameters, environment host, token client options, what a sign-in reads after it, element listers, delegated connection test, webhook secret, directory lookup, registration on load | The OAuth routes, the element picker, Test Connection, the integrations router, the security audit |
+| `connection_adapters/<provider>.py` | Authorize parameters, environment host, token client options, what a sign-in reads after it, element listers, delegated connection test, directory lookup, registration on load | The OAuth routes, the element picker, Test Connection, the integrations router |
 | `tool_build_adapters/<provider>.py` | The keyword arguments its `build_tools` takes besides the token, its channel bot's token, its log fields | `services/integration_tools.py` |
 
 A plain fact stays a catalog field: `scopes_by_extra_field` (the scopes follow a choice made on the integration), `enforceable_as` and `enforceable_rank` (an element type the tools hold as a boundary). An adapter imports no provider, model or service at module level. `tests/test_connection_adapters_6761.py` pins who declares what.

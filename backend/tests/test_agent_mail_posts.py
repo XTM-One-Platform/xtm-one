@@ -345,11 +345,11 @@ async def test_a_reply_draft_is_recorded_as_soon_as_it_exists(store, monkeypatch
 
 
 @pytest.mark.parametrize("provider", ["notion", "microsoft", "whatsapp"])
-async def test_the_tools_are_built_with_the_integration_they_act_through(provider):
+async def test_the_tools_are_built_with_the_integration_they_act_through(provider: str) -> None:
     from app.integrations.tool_build_adapter import ToolBuild, tool_build_adapter
 
     build = ToolBuild(
-        db=None,
+        db=AsyncMock(),
         integration_id=MAILBOX,
         integration=None,
         auth_type="oauth",
