@@ -9,7 +9,11 @@ A description the sync did create is replaced only when nobody's words would be 
 (:func:`keep_reason`): it is still what the sync last wrote (``body_digest``), or, on a record older
 than the digest, every line of it is the sync's own or stands in the new text. #6608: a case renamed or
 given other assets since fails that comparison on the sync's own lines, so they are left out of it
-(:func:`without_case_facts`) once the tracker's history proves that nobody changed the description.
+(:func:`without_case_facts`) once the tracker's history proves that nobody changed the description, or once the
+text itself does (:func:`own_text`, #6865: that history also counts the sync's own rewrites).
+
+#6865: the description of an open ticket follows its case. :func:`case_facts` are the lines that say what the
+case says, :func:`stale_facts` whether a description still says them.
 
 Pure rules only: the reads, the writes and the comments are in ``ctem_ticketing``.
 """
@@ -37,6 +41,16 @@ KEPT_LINKED = "the ticket was written outside the sync"
 KEPT_EDITED = "it was edited by hand since XTM One wrote it"
 KEPT_DROPS = "it holds lines or steps the new text would drop"
 KEPT_UNREAD = "this ticketing system's description cannot be read"
+#: #6865: no digest says whose they are, and they are not the ones of the case. Neither side is known to be right.
+KEPT_DIFFERS = "its fix, its version or its steps are not the ones of the case"
+KEPT_UNAPPROVED = "it lists steps nobody approved"
+
+#: #6865: ``sync.description_outdated``, why a description no longer says what the case says. Stable codes: the case
+#: page has its own words for each.
+OUTDATED_KEPT = "kept"
+OUTDATED_WAITING = "waiting"
+OUTDATED_REFUSED = "refused"
+OUTDATED_NO_ASSETS = "no_assets"
 
 #: The line every body the sync wrote ends with, in the current format and in the one before #5688.
 _SIGNATURE = re.compile(r"^\W*(?:XTM One reference|Correlation):\s*`?" + CORRELATION_LABEL_PREFIX + r"\w", re.I | re.M)
@@ -136,7 +150,8 @@ _OWN_LINES = tuple(
         r"the (?:approved )?steps are on the case\.",
         r"(?:case and loop trace|open the case in xtm one)(?:: \S+)?",
         r"\(?the remaining steps are on the case\.\)?",
-        r"and \d+ more \(listed on the case\)|\d+ more assets in the attached csv \(\d+ in all\)\.",
+        r"and \d+ more \(listed on the case\)|\d+ more assets in the attached csv \(\d+ in all\)\."
+        r"|\d+ more assets, listed on the case \(\d+ in all\)\.",
         r"correlation: xtm-ctem-\S+(?: \(keep it: xtm one finds this ticket by it\))?",
         r"xtm one reference: xtm-ctem-\S+",
         r"this ticket covers \d+ xtm one ctem cases, one section each\. each case closes on its own re-test; "
@@ -224,6 +239,206 @@ def without_case_headings(text: str, case_ids: Collection[str]) -> str:
         for line in (text or "").split("\n")
         if not (_ANY_CASE_HEADING.fullmatch(line.strip()) and line.strip().casefold().endswith(ends))
     )
+
+
+# --- What a description says of its case (#6865) ---------------------------------------------
+
+_SUMMARY = re.compile(r"(" + _SEVERITY + r")(?: \| (" + _DUE + r"))?(?: \| trigger: [a-z ]+)?")
+_DUE_LINE = re.compile(_DUE)
+_FIX = re.compile(r"fix: (" + _KINDS + r")(?: to (\S+))?")
+_TARGET = re.compile(r"target version: (\S+)")
+_COUNT = re.compile(r"(\d+) more assets(?: in the attached csv|, listed on the case) \((\d+) in all\)\.")
+_BEFORE = "before applying"
+_CUT = re.compile(r"\(?the remaining steps are on the case\.\)?|the (?:approved )?steps are on the case\.")
+_BULLET = re.compile(r"^\s*[-*\u2022]\s+")
+_TEAM = re.compile(r"(?:\*\*)?.+?(?:\*\*)? \((\d+)\): (.+)")
+#: An asset as a ticket links it: Markdown, or the plain text of a tracker with no links.
+_ASSET_LINK = re.compile(
+    r"(?:\[(?:\\.|[^\]\\])+\]\(\S*/ctem/inventory/assets/[\w-]+\)|.+: \S*/ctem/inventory/assets/[\w-]+)"
+)
+_WORDS_OF = {kind.casefold(): fix_words(kind).casefold() for kind in REMEDIATION_KINDS}
+
+
+def _parts(text: str) -> Iterable[tuple[str, str, str]]:
+    """Each line of *text* that is not blank: the part it stands in (``why``, ``assets`` or ``""``), as written, plain.
+
+    A heading opens its part and is given as ``heading``.
+    """
+    part = ""
+    for line in (text or "").split("\n"):
+        plain = _plain(line)
+        if not plain:
+            continue
+        if _CASE_HEADING.fullmatch(line.strip()):
+            part = ""
+            yield "case", line, plain
+        elif _CASE_PART.fullmatch(plain):
+            part = "why" if plain.startswith("why") else "assets"
+            yield "heading", line, plain
+        elif _OTHER_PART.fullmatch(plain):
+            part = ""
+            yield "heading", line, plain
+        else:
+            yield part, line, plain
+
+
+def case_facts(text: str, *, by_team: bool = True) -> list[str]:
+    """The lines of a description that follow the case, in order, without their Markdown (pure, #6865).
+
+    The severity, the SLA date, the title, the fix and its version, the owner checks and the affected assets. The
+    trigger never changes, the steps are the plan's, and the count of the assets left out reads the same whatever
+    the sentence of the release that wrote it. Without *by_team* the assets are their names alone, whichever team
+    they are listed under.
+    """
+    found: list[str] = []
+    for part, _line, plain in _parts(text):
+        summary = _SUMMARY.fullmatch(plain)
+        count = _COUNT.fullmatch(plain)
+        if part == "heading":
+            continue
+        if summary:
+            found += [fact for fact in summary.groups() if fact]
+        elif count:
+            found.append(f"{count.group(1)} more of {count.group(2)}")
+        elif (
+            part
+            or plain.startswith((*_CASE_FACTS, _BEFORE))
+            or _DUE_LINE.fullmatch(plain)
+            or _FIX.fullmatch(plain)
+            or _TARGET.fullmatch(plain)
+        ):
+            team = None if by_team or part != "assets" else _TEAM.fullmatch(plain)
+            found += team.group(2).removesuffix(" ...").split(", ") if team else [plain]
+    return found
+
+
+def lists_assets(text: str) -> bool:
+    """Whether a description lists at least one affected asset (pure, #6865)."""
+    return any(part == "assets" for part, _line, _said in _parts(text))
+
+
+def same_facts(current: str, renderings: Sequence[str], *, by_team: bool = True) -> bool:
+    """Whether *current* says exactly what the case says, in one of the forms a tracker may hold it in (pure, #6865)."""
+    held = case_facts(current, by_team=by_team)
+    return any(held == case_facts(text, by_team=by_team) for text in renderings)
+
+
+def stale_facts(current: str, renderings: Sequence[str]) -> bool:
+    """Whether *current*, a text that is not the sync's alone, no longer says what the case says (pure, #6865).
+
+    A line a person added is not a fact of the case and makes nothing stale: only a fact of the case that is
+    missing does, or an asset the case no longer has.
+    """
+    held = case_facts(current)
+    for text in renderings:
+        wanted = case_facts(text)
+        if all(fact in held for fact in wanted) and not any(
+            part == "assets" and plain not in wanted and _is_asset_line(line, ())
+            for part, line, plain in _parts(current)
+            if not _COUNT.fullmatch(plain)
+        ):
+            return False
+    return True
+
+
+def _instructions(text: str) -> tuple[list[str], list[str]]:
+    """The kinds of fix and the versions a description asks for, in order (pure)."""
+    kinds: list[str] = []
+    versions: list[str] = []
+    for _part, _line, plain in _parts(text):
+        fix, target = _FIX.fullmatch(plain), _TARGET.fullmatch(plain)
+        if fix:
+            kinds.append(_WORDS_OF.get(fix.group(1), fix.group(1)))
+        version = fix.group(2) if fix else target.group(1) if target else None
+        if version:
+            versions.append(version)
+    return kinds, versions
+
+
+def same_instructions(current: str, new: str, *, replaced: Sequence[str] = ()) -> bool:
+    """Whether *current* asks for the fix and the version *new* asks for (pure, #6865).
+
+    A version corrected on a line the sync writes looks like the sync's own line: only its value tells. On a ticket
+    whose cases changed, each value must be one of *new* or of the text of one case alone in *replaced*. A Fix line
+    that *new* no longer writes (#6608) says nothing.
+    """
+    kinds, versions = _instructions(current)
+    new_kinds, new_versions = _instructions(new)
+    if sum(_plain(line).startswith("done when") for line in current.split("\n")) == sum(
+        _plain(line).startswith("done when") for line in new.split("\n")
+    ):
+        return versions == new_versions and (not new_kinds or not kinds or kinds == new_kinds)
+    old_kinds, old_versions = _instructions("\n".join(replaced))
+    return set(versions) <= {*new_versions, *old_versions} and (not new_kinds or set(kinds) <= {*new_kinds, *old_kinds})
+
+
+def holds_steps(current: str, plan: Sequence[str]) -> bool:
+    """Whether *current* still lists every step of the recorded *plan*, in its order (pure, #6865).
+
+    A step taken out or moved by hand leaves only lines the sync wrote. A plan the description had no room for says so.
+    """
+    lines = [_plain(line) for line in current.split("\n")]
+    left = [_plain(step) for step in plan]
+    for line in lines:
+        if left and line == left[0]:
+            left.pop(0)
+    return not left or any(_CUT.fullmatch(line) for line in lines)
+
+
+def _is_asset(item: str, names: Collection[str]) -> bool:
+    """Whether *item* is an asset name as the sync writes one: linked to its page, one of *names*, or one word.
+
+    A link to anything else, the case included, is a person's.
+    """
+    if _ASSET_LINK.fullmatch(item) or item.casefold() in names:
+        return True
+    return not re.search(r"\s|://|\]\(", item)
+
+
+def _is_asset_line(line: str, names: Collection[str]) -> bool:
+    """Whether *line* has the shape of an asset line of the sync: one asset, or a team's with their number."""
+    if not _BULLET.match(line):
+        return False
+    item = _BULLET.sub("", line).strip()
+    team = _TEAM.fullmatch(item)
+    if team is None or _ASSET_LINK.fullmatch(item):
+        return _is_asset(item, names)
+    listed = team.group(2)
+    cut = listed.endswith(" ...")
+    items = listed.removesuffix(" ...").split(", ")
+    total = int(team.group(1))
+    return all(_is_asset(i, names) for i in items) and (len(items) <= total if cut else len(items) == total)
+
+
+def own_text(current: str, new: str) -> bool:
+    """Whether the case's parts of *current* hold only what the sync writes there (pure, #6865).
+
+    :func:`without_case_facts` leaves them out of the comparison, so a note a person added under "Why" or "Affected
+    assets" would go unseen: one title line under each "Why", and asset lines in the shape of the sync.
+    """
+    names = {_plain(line) for part, line, _said in _parts(new) if part == "assets"}
+    if any(plain.startswith("affected assets") for _part, _line, plain in _parts(current)) and not (
+        lists_assets(current) or any(plain.startswith(_ASSETS_LABEL) for _part, _line, plain in _parts(current))
+    ):
+        # The heading with no asset under it: the sync never writes that, somebody emptied the list.
+        return False
+    titles = 0
+    for part, line, plain in _parts(current):
+        if part == "heading":
+            titles = 0
+        elif plain.startswith(_ASSETS_LABEL):
+            listed = _MORE.sub("", plain.removeprefix(_ASSETS_LABEL)).split(", ")
+            if not all(_is_asset(name, names) for name in listed):
+                return False
+        elif any(pattern.fullmatch(plain) for pattern in _OWN_LINES):
+            continue
+        elif part == "why":
+            titles += 1
+            if titles > 1:
+                return False
+        elif part == "assets" and not _is_asset_line(line, names):
+            return False
+    return True
 
 
 def keep_reason(

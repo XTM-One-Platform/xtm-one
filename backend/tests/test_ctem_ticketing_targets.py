@@ -53,7 +53,7 @@ def test_a_182_asset_case_is_one_ticket_per_behaviour_never_per_asset() -> None:
     assert lines[0] == tt.ASSETS_HEADING
     # grouped by owner, sorted, the rest named and attached
     assert lines[2].startswith("- **Team 0** (46): host-000, ")
-    assert lines[-1] == "132 more assets in the attached CSV (182 in all)."
+    assert lines[-1] == "132 more assets, listed on the case (182 in all)."
     rows = csv_text.strip().splitlines()
     assert rows[0] == "owner,asset,type,repository" and len(rows) == 183
     # a short list is inline, no CSV

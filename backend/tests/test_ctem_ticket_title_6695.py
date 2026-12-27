@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """#6695: the open ticket of a renamed case takes its title.
 
-- The title alone is written, once, on the three trackers, on the single-target and the per-team sync.
+- The title is written, once (the description follows it since #6865), on the three trackers, on the single-target and the per-team sync.
 - Every writer of the title records it, so the sync after it writes nothing.
 - A refused title is an error on every case of the ticket until it is written.
 - A title a person wrote stays until the case is renamed, and the case says so.
@@ -97,12 +97,12 @@ async def _quiet(world: World, tracker: Titled, *cases: Any) -> None:  # noqa: F
 
 
 @pytest.mark.asyncio
-async def test_a_renamed_case_renames_its_ticket_once_and_touches_nothing_else(world: World, its: Titled) -> None:  # noqa: F811
+async def test_a_renamed_case_renames_its_ticket_once_and_its_title_line(world: World, its: Titled) -> None:  # noqa: F811
     a = await _open(world)
-    body, labels = world.issue.body, list(world.issue.labels)
+    body, labels = world.issue.body.replace(a.title, NEW), list(world.issue.labels)
     a.title = NEW
     outcome = await world.pull(a)
-    assert world.issue.title == NEW and its.alone == [NEW]
+    assert world.issue.title == NEW and its.alone == [NEW] and NEW in body
     assert "the ticket's title was updated to the title of the case" in outcome.notes
     assert (world.issue.body, world.issue.labels, world.issue.comments, world.issue.status) == (
         body,
