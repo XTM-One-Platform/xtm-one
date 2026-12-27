@@ -36,7 +36,7 @@ def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = N
 
 def test_every_repair_is_listed_once_with_the_backfill_last() -> None:
     names = [name for name, _ in repairs._repairs()]
-    assert len(names) == len(set(names)) == 36
+    assert len(names) == len(set(names)) == 37
     assert names.index("ctem-device-case-fold-repair") < names.index("ctem-case-decision-fold")
     assert names.index("ctem-pir-desk-case-fold") < names.index("ctem-case-decision-fold")
     assert "ctem-cross-case-cancel-repair" in names
@@ -47,7 +47,7 @@ def test_every_repair_is_listed_once_with_the_backfill_last() -> None:
 async def test_the_worker_runs_every_repair_in_order(monkeypatch: Any) -> None:
     calls: list[str] = []
     _fake_repairs(monkeypatch, calls)
-    assert await repairs.run_in_worker() == 36
+    assert await repairs.run_in_worker() == 37
     assert calls == [name for name, _ in repairs._repairs()]
 
 
@@ -55,7 +55,7 @@ async def test_a_failing_repair_never_stops_the_next(monkeypatch: Any) -> None:
     calls: list[str] = []
     _fake_repairs(monkeypatch, calls, failing="ctem-past-due-repair")
     assert await repairs.run_in_worker() == 35
-    assert len(calls) == 36
+    assert len(calls) == 37
 
 
 @pytest.mark.parametrize(("worker_alive", "expected"), [(True, 0), (False, 36)])
