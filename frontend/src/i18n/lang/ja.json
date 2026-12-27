@@ -20154,7 +20154,7 @@
   "Apply a change on production through an integration": "インテグレーション経由で本番環境に変更を適用",
   "Accept a residual risk beyond the policy cap": "ポリシー上限を超える残存リスクを受容",
   "Close a case without a passing re-test": "再テストの合格なしでケースをクローズ",
-  "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.": "自動実行時は、OpenAEV のシナリオとアトミックテストが人の承認なしで作成・開始されます。",
+  "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.": "自動実行時は、OpenAEV のシナリオとアトミックテスト、および他の検証プラットフォームでのテストが人の承認なしで開始されます。",
   "When it runs alone, the fleet requests the coverage without an analyst's review.": "自動実行時は、フリートがアナリストのレビューなしでカバレッジを要求します。",
   "When it runs alone, the recommended option is applied and logged as decided by policy.": "自動実行時は、推奨オプションが適用され、ポリシーによる決定として記録されます。",
   "When it runs alone, the fleet applies a change on production through an integration.": "自動実行時は、フリートがインテグレーション経由で本番環境に変更を適用します。",
@@ -25605,5 +25605,11 @@
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "ケースが変更されましたが、チケット管理システムが新しい説明を拒否しました。次回の同期で再試行します。",
   "The case changed. The ticket's description is updated at a next sync.": "ケースが変更されました。チケットの説明は今後の同期で更新されます。",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "ケースには現在、影響を受ける資産がありません。チケットの資産はそのまま残されています。チケット管理システムで確認してください。",
-  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "チケットの説明がケースと一致しなくなりました。XTM One が置き換えないテキストが含まれています。チケット管理システムで確認し、修正してください。"
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "チケットの説明がケースと一致しなくなりました。XTM One が置き換えないテキストが含まれています。チケット管理システムで確認し、修正してください。",
+  "NodeZero tripwire alert": "NodeZero トリップワイヤーのアラート",
+  "NodeZero tripwire event, test or not unknown": "NodeZero トリップワイヤーのイベント（テストかどうか不明）",
+  "NodeZero tripwire test": "NodeZero トリップワイヤーのテスト",
+  "Triggered by a tripwire event that does not say whether it is a test": "テストかどうかを示さないトリップワイヤーのイベントで発生します",
+  "Triggered when a tripwire NodeZero placed is tripped, tests left out": "NodeZero が設置したトリップワイヤーが作動したときに発生します（テストは除く）",
+  "Triggered when someone tests a NodeZero tripwire, never by a real intrusion": "誰かが NodeZero のトリップワイヤーをテストしたときに発生します。実際の侵入では発生しません"
 }
