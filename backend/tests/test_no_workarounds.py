@@ -75,17 +75,19 @@ VENDOR_CHANNEL_MODULES = frozenset({"slack", "teams", "discord", "telegram", "wh
 
 #: The channel layer's generic interface; every other module of ``app/channels``
 #: is a vendor's adapter (its submodules included, such as ``teams_graph_worker``).
-GENERIC_CHANNEL_MODULES = frozenset({"__init__", "base", "profile", "router", "types"})
+GENERIC_CHANNEL_MODULES = frozenset({"__init__", "base", "notify_channel", "profile", "router", "types"})
 VENDOR_CHANNEL_ADAPTERS = frozenset(path.stem for path in (APP / "channels").glob("*.py")) - GENERIC_CHANNEL_MODULES
 
 #: Packages of adapters (``core/adapter_package.py``): a generic module reads one through the
 #: package's own interface, never by importing a vendor's module from it.
 ADAPTER_PACKAGES = (
+    "app.channels.notify_channels",
     "app.channels.profiles",
     "app.integrations.connection_adapters",
     "app.integrations.poll_adapters",
     "app.integrations.tool_build_adapters",
     "app.integrations.webhook_adapters",
+    "app.services.sign_in_directories",
 )
 
 #: Provider slugs too short or too common to tell from an ordinary literal

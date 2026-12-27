@@ -2423,6 +2423,7 @@ PROVIDER_CATALOG = {
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": ["crm"],
+        "supports_assignment_webhooks": True,
         "available_events": [
             {
                 "event": "entity_created",
@@ -10988,6 +10989,8 @@ PROVIDER_CATALOG = {
         # Personal accounts: Sign In + Share on LinkedIn products.
         # Page (organization) accounts: Community Management API + full org scopes.
         "scopes": "r_verify openid profile w_member_social email r_profile_basicinfo",
+        # ``scopes_<value>`` for the value of this extra field, ``scopes`` without one.
+        "scopes_by_extra_field": "account_type",
         "scopes_personal": "r_verify openid profile w_member_social email r_profile_basicinfo",
         "scopes_page": "r_member_postAnalytics r_organization_followers r_organization_social rw_organization_admin r_organization_social_feed w_member_social r_member_profileAnalytics w_organization_social r_basicprofile w_organization_social_feed w_member_social_feed r_1st_connections_size",
         "authorize_url": "https://www.linkedin.com/oauth/v2/authorization",

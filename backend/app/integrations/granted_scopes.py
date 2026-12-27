@@ -22,33 +22,12 @@ import logging
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from app.core.security import decrypt_json
-
 logger = logging.getLogger(__name__)
 
 #: Identity scopes a provider honours without echoing them in the same form
 #: (Google answers ``openid`` with ``https://www.googleapis.com/auth/userinfo.email``
 #: for ``email``; Microsoft drops ``offline_access``): never reported missing.
 _IDENTITY_SCOPES = frozenset({"openid", "email", "profile", "offline_access"})
-
-
-def catalog_oauth_scopes(catalog: Mapping[str, Any], extra_config_enc: str | None) -> str:
-    """The OAuth scopes a catalog entry asks for.
-
-    One entry covers a person's account and an organization's page: a catalog
-    with ``scopes_page`` answers them when ``extra_config`` says ``account_type``
-    ``page``, and ``scopes_personal`` otherwise, unreadable configuration included.
-    """
-    standard = catalog.get("scopes", "")
-    if "scopes_page" not in catalog:
-        return standard
-    account_type = "personal"
-    if extra_config_enc:
-        try:
-            account_type = (decrypt_json(extra_config_enc) or {}).get("account_type", "personal")
-        except Exception:
-            logger.debug("Failed to decrypt extra_config for the OAuth scopes of an account type", exc_info=True)
-    return catalog["scopes_page"] if account_type == "page" else catalog.get("scopes_personal", standard)
 
 
 def split_scopes(value: Any) -> list[str]:
@@ -67,6 +46,28 @@ def split_scopes(value: Any) -> list[str]:
         if isinstance(item, str) and item.strip():
             seen.setdefault(item.strip(), None)
     return list(seen)
+
+
+def requested_scopes(spec: Mapping[str, Any], extra_config_enc: str | None) -> str | None:
+    """The scopes an integration of the catalog entry *spec* asks for, ``None`` when it names none.
+
+    An entry whose scopes depend on a choice made on the integration names that
+    extra field in ``scopes_by_extra_field`` and holds one ``scopes_<value>`` per
+    choice; ``scopes`` answers for a value it does not list, or that cannot be read.
+    """
+    default = spec.get("scopes") or None
+    field = spec.get("scopes_by_extra_field")
+    if not field or not extra_config_enc:
+        return default
+    from app.core.security import decrypt_json
+
+    try:
+        extra = decrypt_json(extra_config_enc)
+    except Exception:
+        logger.debug("Failed to decrypt extra_config to read %s for the requested scopes", field, exc_info=True)
+        return default
+    choice = extra.get(field) if isinstance(extra, dict) else None
+    return spec.get(f"scopes_{choice}") or default
 
 
 def granted_scope_string(tokens: dict[str, Any]) -> str | None:
