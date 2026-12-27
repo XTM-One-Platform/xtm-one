@@ -440,8 +440,11 @@ records several sources hold on one thing into one canonical thing; the store of
   at every run, removed with the device on a complete read), so it ranks by the source's class: `intune` is
   `mdm`, `defender` is `edr` (`BUILTIN_SOURCE_CLASSES`). Reads are paged, a 429 or 503 is waited out with its
   `Retry-After` (bounded), and a refused permission is answered with the permission to grant. A software read
-  that fails while devices sync is said in the sync's run status (`software_unread`, `software_error`), never a
-  silent zero. A Defender
+  that fails while devices sync is said in the sync's run status (`software_unread`, the first names in
+  `software_unread_names`, `software_error`), never a silent zero. An Intune device still throttled after its
+  waits is read again in a slower second pass, back at the end of the queue each time it is throttled, until
+  `_APP_RETRY_BUDGET_S` is spent (#6836); a device left then is unread, keeps its stored software, and the whole
+  sync is retried within the hour. A Defender
   read without the software permission still syncs the machines.
 - Software: built from asset software (Software entities, section 9.3), one item per vendor and product with the
   versions seen and the assets running each; typed SaaS and cloud rows stay, without versions. The CPE comes

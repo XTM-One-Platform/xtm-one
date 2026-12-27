@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -242,10 +243,14 @@ class _Client:
 
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _instant(_s: float) -> None:
-        return None
+    """No real wait: a sleep moves the connector's clock by what it would have waited (#6836)."""
+    clock = SimpleNamespace(now=0.0)
+
+    async def _instant(seconds: float) -> None:
+        clock.now += seconds
 
     monkeypatch.setattr(asyncio, "sleep", _instant)
+    monkeypatch.setattr(microsoft, "time", SimpleNamespace(monotonic=lambda: clock.now))
 
 
 def test_read_intune_pages_waits_out_throttling_and_reads_apps() -> None:
@@ -455,7 +460,9 @@ def test_read_intune_keeps_a_device_unread_when_the_last_pass_is_throttled_too()
     read = asyncio.run(microsoft.read_intune("t", {}, limit=10, client=client))
     assert read.software_unread == {"8d3b-intune"}
     assert read.software_error == "intune: throttled, retry later"
-    assert sum("detectedApps" in url for url in client.calls) == 2 * (microsoft._RETRIES + 1)
+    # #6836: read again until the budget is spent, never once: each read waits 1 + 2 + 4 + 8 s before it gives up.
+    again = microsoft._APP_RETRY_BUDGET_S / 15
+    assert sum("detectedApps" in url for url in client.calls) == (1 + again) * (microsoft._RETRIES + 1)
 
 
 def test_read_defender_partial_inventory_keeps_stored_software() -> None:
