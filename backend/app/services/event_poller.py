@@ -72,9 +72,6 @@ from app.services import (
     opencrq_job_events,
     pennylane_events,
 )
-from app.services.microsoft_posts import is_agent_mail
-from app.services.slack_posts import is_agent_slack_post
-from app.services.teams_chat_posts import is_agent_teams_post
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.assignment_engine import (
     batched_wakes,
@@ -99,6 +96,7 @@ from app.services.integration_event_filters import (
     without_filter_signals,
 )
 from app.services.integration_user_credentials import connected_for_clause, reader_clause, resolve_token_holder
+from app.services.microsoft_posts import is_agent_mail
 from app.services.relays import integration_egress_route
 from app.services.slack_conversations import conversation_key as slack_conversation_key
 from app.services.slack_events import (
@@ -110,9 +108,11 @@ from app.services.slack_events import (
     slack_message_skipped,
 )
 from app.services.slack_events import seen_set_key as event_seen_set_key
+from app.services.slack_posts import is_agent_slack_post
 from app.services.teams_chat_posts import (
     chat_conversation_key,
     is_agent_teams_chat_post,
+    is_agent_teams_post,
     thread_conversation_key,
 )
 from app.services.trigger_integration_access import (

@@ -773,8 +773,7 @@ async def notified_event(
     """
     from app.services import event_poller as poller
     from app.services.microsoft_posts import is_agent_mail
-    from app.services.teams_chat_posts import is_agent_teams_post
-    from app.services.teams_chat_posts import is_agent_teams_chat_post
+    from app.services.teams_chat_posts import is_agent_teams_chat_post, is_agent_teams_post
 
     resource = str(notification.get("resource") or "")
     change_type = str(notification.get("changeType") or "")

@@ -108,11 +108,15 @@ def _message(msg_id, subject, to, *, cc=(), sent=NOW, sender="me@corp.example"):
 async def test_a_recorded_draft_is_the_agents(store):
     await microsoft_posts.record_mail_draft("draft-1")
     assert await microsoft_posts.is_agent_mail(store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), POSTING)
-    assert not await microsoft_posts.is_agent_mail(store, MAILBOX, _message("draft-2", "Re: hi", ["a@x.example"]), POSTING)
+    assert not await microsoft_posts.is_agent_mail(
+        store, MAILBOX, _message("draft-2", "Re: hi", ["a@x.example"]), POSTING
+    )
 
 
 async def test_a_recorded_send_is_the_agents_in_the_mailbox_that_sent_it(store):
-    await microsoft_posts.record_mail_send(MAILBOX, "Weekly  Digest", ["B@X.example", "a@x.example"], now=NOW.timestamp())
+    await microsoft_posts.record_mail_send(
+        MAILBOX, "Weekly  Digest", ["B@X.example", "a@x.example"], now=NOW.timestamp()
+    )
     sent_copy = _message(
         "sent-1", "weekly digest", ["a@x.example"], cc=["b@x.example"], sent=NOW + timedelta(seconds=40)
     )
@@ -141,7 +145,9 @@ async def test_a_mail_that_is_not_the_recorded_send_still_triggers(store, mailbo
 async def test_another_assignment_on_the_same_mailbox_still_triggers(store):
     await microsoft_posts.record_mail_draft("draft-1")
     await microsoft_posts.record_mail_send(MAILBOX, "Digest", ["a@x.example"], now=NOW.timestamp())
-    assert not await microsoft_posts.is_agent_mail(store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), OTHER)
+    assert not await microsoft_posts.is_agent_mail(
+        store, MAILBOX, _message("draft-1", "Re: hi", ["a@x.example"]), OTHER
+    )
     assert not await microsoft_posts.is_agent_mail(store, MAILBOX, _message("sent-1", "Digest", ["a@x.example"]), OTHER)
 
 
