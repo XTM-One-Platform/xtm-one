@@ -57,9 +57,9 @@ def test_a_case_leaves_out_language_package_rows_unless_a_signal_names_a_package
 
 
 def test_the_os_case_rule_is_unchanged() -> None:
-    soft, asset = OrganizationAssetSoftware, OrganizationAsset
-    assert versions.os_case_rows(soft, asset, None) == []
-    assert len(versions.os_case_rows(soft, asset, "Windows")) == 2
+    purl, platform = OrganizationAssetSoftware.purl, OrganizationAsset.fields["os_family"]["value"].astext
+    assert versions.os_case_rows(purl, platform, None) == []
+    assert len(versions.os_case_rows(purl, platform, "Windows")) == 2
 
 
 def _issue(language_package: bool) -> rules.SourceIssue:

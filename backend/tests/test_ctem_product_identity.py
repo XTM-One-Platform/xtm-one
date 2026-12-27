@@ -128,9 +128,9 @@ def test_an_encoded_and_an_unencoded_scope_are_the_same_package(node_purl: str) 
 
 def test_an_os_case_reads_no_package_row_and_no_asset_of_another_os() -> None:
     """The windows case: a repository's ``windows`` crate and a macOS laptop never run Windows."""
-    soft, asset = OrganizationAssetSoftware, OrganizationAsset
-    assert versions.os_case_rows(soft, asset, None) == []
-    rows = versions.os_case_rows(soft, asset, "Windows")
+    purl, platform = OrganizationAssetSoftware.purl, OrganizationAsset.fields["os_family"]["value"].astext
+    assert versions.os_case_rows(purl, platform, None) == []
+    rows = versions.os_case_rows(purl, platform, "Windows")
     sql = " ".join(str(c) for c in rows)
     assert len(rows) == 2
     assert "organization_asset_software.purl" in sql and "organization_assets.fields" in sql and "IS NULL" in sql

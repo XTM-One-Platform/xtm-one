@@ -4527,9 +4527,7 @@ async def _read_asset_rows(
             if readings > 1
             else []
         )
-        ranked = (
-            select(*answered, newest, *extra).join(known, known.c.id == row.asset_id).where(*of_family).subquery()
-        )
+        ranked = select(*answered, newest, *extra).join(known, known.c.id == row.asset_id).where(*of_family).subquery()
         kept = (
             ranked.c.last_seen == ranked.c.newest
             if readings <= 1
