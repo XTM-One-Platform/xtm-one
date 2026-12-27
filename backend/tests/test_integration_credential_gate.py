@@ -222,7 +222,7 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         "services/ctem_metrics_collector.py",
         # OpenCRQ job-run events: polled for the assignment's acting user (#8991 S2d).
         "services/event_poller.py",
-        "services/investigation_queriers.py",
+        "services/investigation_opencti_querier.py",
         # The sender's directory profile: the company directory bound to the
         # agent of the turn, for the turn's acting user; the lookup requests the
         # allow-listed directory fields only (services/sender_directory.py).

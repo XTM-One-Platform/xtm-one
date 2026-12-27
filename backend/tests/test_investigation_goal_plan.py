@@ -23,7 +23,6 @@ from app.services.investigation_events import goal_plan_payload, step_action, st
 from app.services.investigation_orchestrator import DeepInvestigationOrchestrator, SourceOutcome
 from app.services.investigation_packs import (
     ACTION_APPLY_DOCTRINE,
-    ACTION_CHECK_OPENCTI,
     ACTION_FOLLOW_LEADS,
     ACTION_MAP_INFRASTRUCTURE,
     ACTION_PIVOT_NEIGHBOURS,
@@ -49,7 +48,7 @@ from app.services.investigation_packs import (
     default_goal_plan,
     disinfo_infrastructure_pack,
 )
-from app.services.investigation_queriers import _goal_hops
+from app.services.investigation_passive_dns import _goal_hops
 
 from .test_investigation_orchestrator import _install, _StubSession
 
@@ -66,7 +65,7 @@ def _path(plan: GoalPlan, subject_type: str) -> list[str]:
 
 def test_a_domain_walks_the_whole_method():
     assert _path(DISINFO_GOAL, "domain") == [
-        ACTION_CHECK_OPENCTI,
+        "check_opencti",
         ACTION_QUALIFY_SEED,
         ACTION_MAP_INFRASTRUCTURE,
         ACTION_PIVOT_NEIGHBOURS,
@@ -80,13 +79,13 @@ def test_a_subject_further_along_gets_a_shorter_path():
     """An IP already is the infrastructure; a campaign has no host at all.
     What OpenCTI knows is checked first whatever the subject."""
     assert _path(DISINFO_GOAL, "ip") == [
-        ACTION_CHECK_OPENCTI,
+        "check_opencti",
         ACTION_PIVOT_NEIGHBOURS,
         ACTION_QUALIFY_NEIGHBOURS,
         ACTION_APPLY_DOCTRINE,
         ACTION_WRITE_REPORT,
     ]
-    assert _path(DISINFO_GOAL, "campaign") == [ACTION_CHECK_OPENCTI, ACTION_APPLY_DOCTRINE, ACTION_WRITE_REPORT]
+    assert _path(DISINFO_GOAL, "campaign") == ["check_opencti", ACTION_APPLY_DOCTRINE, ACTION_WRITE_REPORT]
 
 
 def test_a_reached_goal_plans_nothing_and_an_unreachable_one_says_so():
@@ -129,7 +128,7 @@ def test_a_plan_naming_what_it_does_not_declare_is_refused():
 
 def test_an_unreachable_declared_plan_is_sent_as_such():
     steps = [
-        _step(0, "opencti", action=ACTION_CHECK_OPENCTI),
+        _step(0, "opencti", action="check_opencti"),
         _step(1, "site_fingerprint", action=ACTION_QUALIFY_SEED),
         _step(2, "passive_dns", action=ACTION_MAP_INFRASTRUCTURE),
         _step(3, "knowledge_base", action=ACTION_APPLY_DOCTRINE),
@@ -624,14 +623,14 @@ def test_an_action_no_source_of_the_run_can_serve_is_said_up_front():
     """Without VirusTotal there is no passive DNS: the hosting cannot be mapped,
     and the hops that map feeds can never run."""
     without_vt = [
-        _step(0, "opencti", action=ACTION_CHECK_OPENCTI),
+        _step(0, "opencti", action="check_opencti"),
         _step(1, "site_fingerprint", action=ACTION_QUALIFY_SEED),
         _step(2, "knowledge_base", action=ACTION_APPLY_DOCTRINE),
     ]
     payload = goal_plan_payload(_run([DISINFO_INFRASTRUCTURE_SLUG]), without_vt)
     servable = {a["slug"]: a["servable"] for a in payload["actions"]}
     assert servable == {
-        ACTION_CHECK_OPENCTI: True,
+        "check_opencti": True,
         ACTION_QUALIFY_SEED: True,
         ACTION_MAP_INFRASTRUCTURE: False,
         ACTION_PIVOT_NEIGHBOURS: False,

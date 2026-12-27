@@ -166,10 +166,15 @@ def _builtin_packs() -> dict:
     """The built-in packs with every source they can hold: a copy is the
     method, not what the copier's integrations happen to allow (the copy is
     resolved for each runner like any built pack)."""
+    from app.core.suite_products import product_name
     from app.services import investigation_packs as packs
+    from app.services import investigation_passive_dns as passive_dns
 
     out = {slug: pack for slug, pack in packs.BUILTIN_PACKS.items()}
-    disinfo = packs.disinfo_infrastructure_pack(("virustotal", "VirusTotal"), ("opencti", "OpenCTI"))
+    disinfo = packs.disinfo_infrastructure_pack(
+        (passive_dns.PROVIDER, passive_dns.PROVIDER_NAME),
+        {kind: (kind, product_name(kind)) for kind in packs.KNOWLEDGE_KINDS},
+    )
     out[disinfo.slug] = disinfo
     return out
 
