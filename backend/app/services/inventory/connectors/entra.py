@@ -44,6 +44,7 @@ from app.services.inventory.connectors.microsoft import (
     _text,
     has_credential,
 )
+from app.services.inventory.connectors.reading import ModuleReader
 
 logger = logging.getLogger(__name__)
 
@@ -364,3 +365,6 @@ async def read_assets(
     if read.error:
         return EndpointRead(error=read.error)
     return map_directory(read, filters, limit=limit)
+
+
+READER = ModuleReader(__name__, noun="object")
