@@ -19,6 +19,7 @@ import pytest
 
 from app.models.investigation import DETAIL_CODE_PARAMS
 from app.services import investigation_packs as packs
+from app.services import investigation_passive_dns as passive_dns
 from app.services import investigation_queriers as queriers
 from app.services.investigation_packs import (
     DISINFO_INFRASTRUCTURE_SLUG,
@@ -499,7 +500,7 @@ async def _no_key(_integration_id, _user_id):
 
 async def _passive(name: str, subject: str, client_factory, key_loader=_key):
     source = _source(disinfo_infrastructure_pack(VT), name)
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=key_loader, client_factory=client_factory)
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=key_loader, client_factory=client_factory)
     return await querier(source, subject, source.describe(subject))
 
 
@@ -516,7 +517,7 @@ async def test_a_domain_finds_each_ip_it_resolved_to(monkeypatch):
     outcome = await _passive("VirusTotal passive DNS", "yerevandaily.am", _vt(payload=payload, seen=seen))
     request = seen[0]
     assert request.url.path == "/api/v3/domains/yerevandaily.am/resolutions"
-    assert request.url.params["limit"] == str(queriers.PASSIVE_DNS_PAGE_SIZE)
+    assert request.url.params["limit"] == str(passive_dns.PASSIVE_DNS_PAGE_SIZE)
     assert request.headers["x-apikey"] == "vt-key"
     # One finding per distinct resolution, linked to the next subject.
     assert [e.label for e in outcome.evidence] == ["91.239.146.131", "45.84.205.141"]
@@ -589,7 +590,7 @@ async def test_without_a_key_the_caller_may_use_nothing_is_called():
 @pytest.mark.asyncio
 async def test_no_caller_means_no_key():
     """A person's quota is never spent on behalf of nobody."""
-    assert await queriers.load_virustotal_api_key(VT[0], None) is None
+    assert await passive_dns.load_virustotal_api_key(VT[0], None) is None
 
 
 @pytest.mark.asyncio
@@ -692,10 +693,10 @@ async def test_a_filtered_ip_reads_past_the_newest_page():
 async def test_paging_stops_at_its_bound_and_says_more_exists():
     seen: list[httpx.Request] = []
     pages = {"": _vt_page(["a-news.com"], "c1")}
-    bound = queriers.PASSIVE_DNS_FILTERED_MAX_PAGES
+    bound = passive_dns.PASSIVE_DNS_FILTERED_MAX_PAGES
     pages.update({f"c{i}": _vt_page([f"b{i}-daily.com"], f"c{i + 1}") for i in range(1, bound + 5)})
     outcome = await _passive("VirusTotal co-hosted news domains", "2.56.204.6", _paged_vt(pages, seen=seen))
-    assert len(seen) == queriers.PASSIVE_DNS_FILTERED_MAX_PAGES
+    assert len(seen) == passive_dns.PASSIVE_DNS_FILTERED_MAX_PAGES
     assert outcome.partial is True
     assert outcome.detail_code == "source.passive_dns_filtered_more"
     assert outcome.detail_params == {"kept": bound, "fetched": bound}
@@ -873,10 +874,10 @@ async def test_passive_dns_follows_the_relay_route_of_its_virustotal_integration
         built.append(dict(kwargs))
         return httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"data": []})))
 
-    monkeypatch.setattr(queriers, "load_virustotal_route", _route)
+    monkeypatch.setattr(passive_dns, "load_virustotal_route", _route)
     monkeypatch.setattr(egress, "egress_client", _spy)
     source = _source(disinfo_infrastructure_pack(VT), "VirusTotal passive DNS")
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key)
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_key)
     await querier(source, "yerevandaily.am", source.describe("yerevandaily.am"))
     assert asked == [source.integration_id]
     assert len(built) == 1 and built[0]["route"] is route
@@ -889,9 +890,9 @@ async def test_no_key_means_no_route_lookup_and_no_client(monkeypatch):
     async def _route(_integration_id):
         raise AssertionError("looked up a route for a run that has no key")
 
-    monkeypatch.setattr(queriers, "load_virustotal_route", _route)
+    monkeypatch.setattr(passive_dns, "load_virustotal_route", _route)
     source = _source(disinfo_infrastructure_pack(VT), "VirusTotal passive DNS")
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_no_key)
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_no_key)
     outcome = await querier(source, "yerevandaily.am", source.describe("yerevandaily.am"))
     assert outcome.detail_code == "source.vt_unavailable"
 
@@ -959,7 +960,9 @@ def _slow_vt(pages: dict, *, seen: list, slow_on: str):
 
 
 async def _passive_with(source: SourceDefinition, subject: str, client_factory, **options):
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=client_factory, **options)
+    querier = passive_dns.make_passive_dns_querier(
+        user_id="u", key_loader=_key, client_factory=client_factory, **options
+    )
     return await querier(source, subject, source.describe(subject))
 
 
@@ -991,7 +994,7 @@ async def test_a_first_page_past_the_deadline_is_a_timeout():
 def _many_pages(hosts: list[str], ip: str | None = None) -> dict:
     """``hosts`` served a page at a time, cursors ``""``, ``p1``, ``p2``...;
     each resolution to ``ip``, or to an IP of its own."""
-    size = queriers.PASSIVE_DNS_PAGE_SIZE
+    size = passive_dns.PASSIVE_DNS_PAGE_SIZE
     chunks = [hosts[i : i + size] for i in range(0, len(hosts), size)]
     pages = {}
     for n, chunk in enumerate(chunks):
@@ -1010,7 +1013,7 @@ def _many_pages(hosts: list[str], ip: str | None = None) -> dict:
 @pytest.mark.asyncio
 async def test_a_filtered_read_past_the_evidence_cap_lists_the_newest_and_says_so():
     seen: list[httpx.Request] = []
-    cap = queriers.PASSIVE_DNS_MAX_EVIDENCE
+    cap = passive_dns.PASSIVE_DNS_MAX_EVIDENCE
     hosts = [f"n{i}-daily.com" for i in range(cap + 20)]
     pages = _many_pages(hosts, ip="2.56.204.6")
     source = _source(disinfo_infrastructure_pack(VT), "VirusTotal co-hosted news domains")
@@ -1031,7 +1034,7 @@ async def test_a_filtered_read_past_the_evidence_cap_lists_the_newest_and_says_s
 @pytest.mark.asyncio
 async def test_an_unfiltered_read_past_the_evidence_cap_is_degraded():
     seen: list[httpx.Request] = []
-    cap = queriers.PASSIVE_DNS_MAX_EVIDENCE
+    cap = passive_dns.PASSIVE_DNS_MAX_EVIDENCE
     pages = _many_pages(["yerevandaily.am"] * (cap + 20))
     source = dataclasses.replace(
         _source(disinfo_infrastructure_pack(VT), "VirusTotal passive DNS"), max_pages=len(pages)

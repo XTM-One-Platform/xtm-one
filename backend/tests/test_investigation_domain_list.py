@@ -17,7 +17,7 @@ import httpx
 import pytest
 
 from app.models.investigation import DETAIL_CODE_PARAMS
-from app.services import investigation_queriers as queriers
+from app.services import investigation_passive_dns as passive_dns
 from app.services.deep_investigation_chat import (
     MAX_SUBJECT_LENGTH,
     TooManyDomainsError,
@@ -27,7 +27,6 @@ from app.services.investigation_events import goal_plan_payload
 from app.services.investigation_opencti import build_knowledge
 from app.services.investigation_orchestrator import DeepInvestigationOrchestrator, SourceOutcome
 from app.services.investigation_packs import (
-    ACTION_CHECK_OPENCTI,
     ACTION_MAP_INFRASTRUCTURE,
     ACTION_PIVOT_NEIGHBOURS,
     DISINFO_GOAL,
@@ -43,6 +42,7 @@ from app.services.investigation_packs import (
     goal_plan_for,
     list_summary,
     plan_for,
+    seed_ip_leads,
     too_many_domains,
     with_seeds,
 )
@@ -50,7 +50,7 @@ from app.services.investigation_packs import (
 from .test_investigation_orchestrator import _StubSession
 
 VT = ("11111111-1111-1111-1111-111111111111", "Team VirusTotal")
-OCTI = ("22222222-2222-2222-2222-222222222222", "OpenCTI")
+OCTI = {"opencti": ("22222222-2222-2222-2222-222222222222", "OpenCTI")}
 LIST_SOURCE = "VirusTotal passive DNS of the seeds"
 
 
@@ -128,7 +128,7 @@ def test_a_list_follows_its_own_plan_through_the_shared_ips():
     assert goal_plan_for([DISINFO_INFRASTRUCTURE_SLUG], "domain")[1] is DISINFO_GOAL
     plan = DISINFO_LIST_GOAL
     assert [a.slug for a in plan.plan(plan.initial_state("domain_list"))] == [
-        ACTION_CHECK_OPENCTI,
+        "check_opencti",
         ACTION_MAP_INFRASTRUCTURE,
         ACTION_PIVOT_NEIGHBOURS,
         "apply_doctrine",
@@ -142,7 +142,7 @@ def test_the_list_sources_carry_the_seeds_and_the_budget_fits_the_pivot():
     _planned, executable = plan_for([pack], "domain_list", list_summary(seeds))
     by_name = {source.name: source for _slug, source in executable}
     assert list(by_name) == ["OpenCTI knowledge", LIST_SOURCE]
-    assert by_name["OpenCTI knowledge"].opencti_values == seeds
+    assert by_name["OpenCTI knowledge"].lookup_values == seeds
     assert by_name[LIST_SOURCE].seed_values == seeds
     assert by_name[LIST_SOURCE].action == ACTION_MAP_INFRASTRUCTURE
     # Every list source, then two steps (sites, OpenCTI) per shared IP.
@@ -154,7 +154,7 @@ def test_the_list_sources_carry_the_seeds_and_the_budget_fits_the_pivot():
 
 def test_a_seeds_source_and_its_pivot_survive_their_stored_address():
     source = _list_source(("armdailynews.com", "լրատու.հայ"))
-    hop = queriers.seed_ip_leads(source, ["208.109.215.186"])[0]
+    hop = seed_ip_leads(source, ["208.109.215.186"])[0]
     for definition in (source, hop):
         rebuilt = SourceDefinition.from_ref(definition.to_ref(), subject_types=definition.subject_types)
         assert rebuilt.identity() == definition.identity()
@@ -195,7 +195,7 @@ def test_the_block_draws_the_list_plan_for_a_list_run():
     assert payload["declared"] is True
     assert payload["initial_state"] == ["seed_defined"]
     assert [a["slug"] for a in payload["actions"]] == [
-        ACTION_CHECK_OPENCTI,
+        "check_opencti",
         ACTION_MAP_INFRASTRUCTURE,
         ACTION_PIVOT_NEIGHBOURS,
         "apply_doctrine",
@@ -231,7 +231,7 @@ async def _key(_integration_id, _user_id):
 
 
 async def _seeds(answers: dict[str, object], seeds, seen: list[str]):
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt(answers, seen))
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt(answers, seen))
     source = _list_source(seeds)
     return await querier(source, list_summary(seeds), source.describe(list_summary(seeds)))
 
@@ -309,7 +309,7 @@ async def test_the_pivot_is_capped_on_the_most_shared_ips():
 @pytest.mark.asyncio
 async def test_a_list_subject_without_its_seeds_asks_nothing():
     seen: list[str] = []
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt({}, seen))
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt({}, seen))
     bare = next(s for s in disinfo_infrastructure_pack(VT, OCTI).sources if s.name == LIST_SOURCE)
     outcome = await querier(bare, "2 domains: a.com, b.com", "")
     assert outcome.error_type == "invalid_response"
@@ -331,14 +331,14 @@ async def test_a_shared_ip_is_read_lightly_and_looked_up_not_fingerprinted():
         }
         return httpx.Response(200, json=body)
 
-    querier = queriers.make_passive_dns_querier(
+    querier = passive_dns.make_passive_dns_querier(
         user_id="u", key_loader=_key, client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(_handler))
     )
-    hop = queriers.seed_ip_leads(_list_source(("a.com", "b.com")), ["1.1.1.1"])[0]
+    hop = seed_ip_leads(_list_source(("a.com", "b.com")), ["1.1.1.1"])[0]
     outcome = await querier(hop, "1.1.1.1", hop.describe("1.1.1.1"))
     assert len(pages) == SHARED_IP_MAX_PAGES
     assert [(lead.kind, lead.action) for lead in outcome.leads] == [("opencti", ACTION_PIVOT_NEIGHBOURS)]
-    assert len(outcome.leads[0].opencti_values) == 3 * SHARED_IP_MAX_PAGES
+    assert len(outcome.leads[0].lookup_values) == 3 * SHARED_IP_MAX_PAGES
 
 
 # ── The run ─────────────────────────────────────────────────────────────────
@@ -350,7 +350,7 @@ async def test_a_list_run_is_stored_under_its_summary_and_reads_every_seed():
     asked: list[tuple[str, tuple, tuple]] = []
 
     async def _query(source, subject_value, _url):
-        asked.append((source.name, source.seed_values, source.opencti_values))
+        asked.append((source.name, source.seed_values, source.lookup_values))
         return SourceOutcome(findings_count=1)
 
     result = await DeepInvestigationOrchestrator(_StubSession(), _query).run(
@@ -449,11 +449,11 @@ async def test_the_seeds_follow_the_relay_route_of_their_virustotal_integration(
         built.append(dict(kwargs))
         return httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(404)))
 
-    monkeypatch.setattr(queriers, "load_virustotal_route", _route)
+    monkeypatch.setattr(passive_dns, "load_virustotal_route", _route)
     monkeypatch.setattr(egress, "egress_client", _spy)
     seeds = ["yerevandaily.am", "haynewsnow.com"]
     source = _list_source(seeds)
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key)
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_key)
     await querier(source, list_summary(seeds), source.describe(list_summary(seeds)))
     assert asked == [source.integration_id]
     assert len(built) == 1 and built[0]["route"] is route
@@ -633,7 +633,7 @@ def _vt_429(answers: dict[str, list], seen: list[str], retry_after: dict[str, li
 async def test_a_seeds_read_answered_only_by_429_is_rate_limited_and_stops_asking():
     seeds = tuple(f"site{i}.com" for i in range(20))
     seen: list[str] = []
-    querier = queriers.make_passive_dns_querier(
+    querier = passive_dns.make_passive_dns_querier(
         user_id="u", key_loader=_key, client_factory=_vt_429(dict.fromkeys(seeds, 429), seen)
     )
     source = _list_source(seeds)
@@ -641,7 +641,7 @@ async def test_a_seeds_read_answered_only_by_429_is_rate_limited_and_stops_askin
     assert outcome.error_type == "rate_limited"
     assert (outcome.detail_code, outcome.detail_params) == ("source.http_status", {"status": 429})
     # The first 429 stops the read: what was in flight, never the whole list.
-    assert 1 <= len(seen) <= queriers.SEED_CONCURRENCY
+    assert 1 <= len(seen) <= passive_dns.SEED_CONCURRENCY
 
 
 @pytest.mark.asyncio
@@ -649,7 +649,7 @@ async def test_a_short_retry_after_is_waited_out_once():
     seeds = ("a.com", "b.com")
     seen: list[str] = []
     answers = {"a.com": ["91.239.146.131"], "b.com": ["91.239.146.131"]}
-    querier = queriers.make_passive_dns_querier(
+    querier = passive_dns.make_passive_dns_querier(
         user_id="u", key_loader=_key, client_factory=_vt_429(answers, seen, {"a.com": ["0"]})
     )
     source = _list_source(seeds)
@@ -668,7 +668,7 @@ async def test_a_step_that_set_seeds_aside_and_hit_the_rate_limit_says_both():
     answers = {"a.com": ["127.0.0.1"], "b.com": ["10.0.0.1"], "c.com": ["91.239.146.131"], "d.com": ["91.239.146.131"]}
     answers["e.com"] = 429
     seen: list[str] = []
-    querier = queriers.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt_429(answers, seen))
+    querier = passive_dns.make_passive_dns_querier(user_id="u", key_loader=_key, client_factory=_vt_429(answers, seen))
     source = _list_source(seeds)
     outcome = await querier(source, list_summary(seeds), source.describe(list_summary(seeds)))
     assert outcome.detail_code == "source.passive_dns_seeds"

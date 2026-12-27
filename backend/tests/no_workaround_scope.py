@@ -84,6 +84,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/snyk.py",
         "services/inventory/connectors/wiz.py",
     ),
+    "adapter: one vendor's answer to a kind of investigation source, reached through investigation_queriers": (
+        "services/investigation_passive_dns.py",
+    ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
         "services/dealhub_events.py",
@@ -170,6 +173,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/outbound_opencrq.py",
         "services/inventory/outbound_opencti.py",
         "services/investigation_opencti.py",
+        "services/investigation_opencti_querier.py",
         "services/organization/opencti.py",
         "services/organization/opencti_pirs.py",
     ),
@@ -198,6 +202,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "llm/model_limits.py",
         "services/flow_import_n8n_apps.py",
         "services/hitl_whitelist_platform.py",
+        "services/investigation_public_lookups.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
     ),
@@ -370,7 +375,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
         {"x_opencti_aliases", "x_opencti_location_type"}
     ),
     "services/evaluation/bundle_review.py": frozenset({"x_opencti_aliases"}),
-    "services/investigation_queriers.py": frozenset({"x_opencti_score"}),
     # The error details of the published google.rpc.Status, and the format markers
     # of an imported flow, dashboard or card.
     "llm/provider_errors.py": frozenset({"google.rpc.QuotaFailure", "google.rpc.RetryInfo"}),

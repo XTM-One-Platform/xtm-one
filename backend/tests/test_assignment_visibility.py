@@ -424,7 +424,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "the company's entries); SharedState has no access_restricted, and it lists nothing to a caller"
     ),
     ("services/flow_events.py", "emit_flow_event"): ("a signed-in user's event dispatch (own + company-managed flows)"),
-    ("services/investigation_pack_resolver.py", "only_registered_opencti"): (
+    ("services/investigation_pack_resolver.py", "only_registered"): (
         "on top of user_visible_query: names the integration a registered OpenCTI creates "
         "(company-managed, platform_managed), the one a run reads as its caller"
     ),

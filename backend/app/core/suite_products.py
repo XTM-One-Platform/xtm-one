@@ -30,6 +30,9 @@ ProductId = Literal["opencti", "openaev", "opencrq"]
 #: What a dashboard is exported to and published as in a product that can (:attr:`Can.PUBLISH_DASHBOARDS`):
 #: a dashboard of its own, or a custom view of one of its entity types.
 DashboardTarget = Literal["opencti", "opencti-custom-view", "openaev"]
+#: The products an investigation asks what is already known (:attr:`Can.KNOW_SUBJECTS`): the id is also
+#: the kind of that source, stored in a run and in a pack.
+KnowledgeProductId = Literal["opencti"]
 
 
 class Role(StrEnum):
@@ -51,6 +54,8 @@ class Can(StrEnum):
     WRITE_LIVE = "write_live"
     #: Reports the version of each of its components (connectors, workers).
     REPORT_COMPONENT_VERSIONS = "report_component_versions"
+    #: Holds what is already known of an indicator or an actor: an investigation reads it before anything else.
+    KNOW_SUBJECTS = "know_subjects"
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +81,15 @@ SUITE_PRODUCTS: tuple[SuiteProduct, ...] = (
         name="OpenCTI",
         role=Role.THREAT_INTELLIGENCE,
         supported_since="7.260306.0",
-        can=frozenset({Can.PUBLISH_DASHBOARDS, Can.OPEN_LINKS, Can.WRITE_LIVE, Can.REPORT_COMPONENT_VERSIONS}),
+        can=frozenset(
+            {
+                Can.PUBLISH_DASHBOARDS,
+                Can.OPEN_LINKS,
+                Can.WRITE_LIVE,
+                Can.REPORT_COMPONENT_VERSIONS,
+                Can.KNOW_SUBJECTS,
+            }
+        ),
     ),
     SuiteProduct(
         id="openaev",

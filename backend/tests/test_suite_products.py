@@ -17,6 +17,8 @@ from app.core.suite_products import (
     PRODUCT_NAMES,
     SUITE_PRODUCTS,
     Can,
+    DashboardTarget,
+    KnowledgeProductId,
     ProductId,
     Role,
     product_for,
@@ -50,7 +52,11 @@ def test_what_only_some_products_can_do() -> None:
         Can.OPEN_LINKS: ("opencti", "openaev"),
         Can.WRITE_LIVE: ("opencti",),
         Can.REPORT_COMPONENT_VERSIONS: ("opencti",),
+        Can.KNOW_SUBJECTS: ("opencti",),
     }
+    # Spelled for a type checker and an API schema: the same products, in the same order.
+    assert get_args(KnowledgeProductId) == products_with(Can.KNOW_SUBJECTS)
+    assert get_args(DashboardTarget) == ("opencti", "opencti-custom-view", "openaev")
 
 
 def test_a_former_name_is_never_a_product_id() -> None:

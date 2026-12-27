@@ -174,7 +174,8 @@ def platform_adapter(source: str) -> Any:
 
 def native_dashboard(source: str) -> NativeDashboard:
     """The form of *source*'s own dashboards (one of :data:`PUBLISH_TARGETS`)."""
-    return platform_adapter(source).DASHBOARD
+    form: NativeDashboard = platform_adapter(source).DASHBOARD
+    return form
 
 
 def manifest_source() -> str:
