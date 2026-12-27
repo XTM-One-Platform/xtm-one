@@ -28,7 +28,6 @@ from app.services.inventory.connectors.microsoft import (
     os_family,
     taxonomy,
 )
-from app.services.inventory.connectors.source_access import GroupRead, SourceAccess
 from app.services.inventory.connectors.scanner_rows import (
     COVERAGE_FILTER_VALUES,
     TagGroups,
@@ -40,6 +39,7 @@ from app.services.inventory.connectors.scanner_rows import (
     tag_groups_read,
     wanted_coverage,
 )
+from app.services.inventory.connectors.source_access import GroupRead, SourceAccess
 from app.services.inventory.systems import without_publisher
 
 logger = logging.getLogger(__name__)

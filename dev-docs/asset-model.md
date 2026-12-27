@@ -236,7 +236,7 @@ OpenAEV taxonomy: `x_opencti_system_category` (vocabulary `system_category_ov`),
 `x_opencti_internet_facing` (yes, no, unknown), `x_opencti_environment`, `x_opencti_owner` and
 `x_opencti_platform`. It still has no group, no network or cloud facts and no endpoint facts.
 
-The import of Settings > Organization (`backend/app/services/inventory/connectors/opencti.py`,
+The import of Settings > Organization (`backend/app/services/inventory/platform_import.py`,
 `opencti_system`) maps a System as follows:
 
 | Profile field | OpenCTI attribute | Fallback |
@@ -425,7 +425,10 @@ records several sources hold on one thing into one canonical thing; the store of
   (`DEFAULT_PRECEDENCE`: endpoint manager and EDR for OS and software, OpenCRQ for criticality, OpenAEV for
   exposure, except a `code_repository`, whose `internet_facing` and `status` come from its source control system
   first, `SUBCATEGORY_PRECEDENCE`, #2703), customisable (an organization precedence wins over both); `unknown`
-  never wins over a known value; local fields come from hand sources only.
+  never wins over a known value; local fields come from hand sources only. The defaults are built from the places
+  of the classes (`CLASS_RANKS`) and the rank a source declares per field in `inventory/source_catalog.py`
+  (`InventorySource.ranks`, 1 the most trusted), which also declares its class, its name, its record pages and what
+  is pushed to it (#6761).
 - Software: one entry per vendor, product and version across sources, with first and last seen; an unknown
   version is `unknown`, never empty.
 - Endpoint sources (`organization_context_microsoft`): Microsoft Intune (Graph v1.0 `managedDevices`, and beta
@@ -648,7 +651,7 @@ An OpenAEV `assets` import or sync reads the same memberships and writes them af
 record it creates joins the groups already in the inventory in the same run, whatever the order of the two
 syncs; a failed member read there keeps the stored memberships and never fails the assets run.
 
-The other group sources (`organization_context_groups`, #1556) answer members in their own asset ids, so
+The other group sources (`inventory/connectors/groups.py`, one reader per source; #1556) answer members in their own asset ids, so
 they bind to the asset records the same source wrote: Microsoft Intune (Entra security groups holding Intune
 devices, `deviceId` mapped to the managed device through `azureADDeviceId`; user groups left out; device
 categories not used, one hand-set category per device being coarser than the groups Intune targets; Graph
