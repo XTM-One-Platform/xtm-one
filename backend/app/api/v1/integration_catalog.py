@@ -9915,7 +9915,34 @@ PROVIDER_CATALOG = {
         "fields": ["api_key"],
         "extra_fields": {
             "region": "Region of your NodeZero Portal: us, eu or au (default us)",
+            "webhook_secret": (
+                "Webhook token (optional - for tripwire alerts; add it in the NodeZero Portal as the header "
+                "X-NodeZero-Webhook-Token)"
+            ),
         },
+        "available_events": [
+            {
+                "event": "nodezero_tripwire_alert",
+                "label": "NodeZero tripwire alert",
+                "description": "Triggered when a tripwire NodeZero placed is tripped, tests left out",
+                "mechanism": "webhook",
+                "filter_keys": [],
+            },
+            {
+                "event": "nodezero_tripwire_test",
+                "label": "NodeZero tripwire test",
+                "description": "Triggered when someone tests a NodeZero tripwire, never by a real intrusion",
+                "mechanism": "webhook",
+                "filter_keys": [],
+            },
+            {
+                "event": "nodezero_tripwire_unlabelled",
+                "label": "NodeZero tripwire event, test or not unknown",
+                "description": "Triggered by a tripwire event that does not say whether it is a test",
+                "mechanism": "webhook",
+                "filter_keys": [],
+            },
+        ],
         "setup_guide": {
             "title": "Horizon3 NodeZero API Key Setup",
             "url": "https://docs.horizon3.ai/api/getting_started/authenticate/",
@@ -9924,7 +9951,7 @@ PROVIDER_CATALOG = {
                 "Give it a read-only role to read pentests and feed CTEM; a role that may run pentests is needed to start one or to re-test a weakness.",
                 "Paste the key into the API Key field below and set region to us, eu or au, as your portal.",
                 "Click Test Connection (logs in and reads the account).",
-                "For tripwire alerts: in the NodeZero Portal, open Settings > Integrations > Add Integration > Tripwires Webhook, paste the webhook URL of this integration, add a header named X-XTM-Token with the webhook secret, then create a route for the Tripwires data set.",
+                "For tripwire alerts: in the NodeZero Portal, open Settings > Integrations > Add Integration > Tripwires Webhook, paste the webhook URL of this integration, add a header named X-NodeZero-Webhook-Token with the webhook token set below, then create a route for the Tripwires data set.",
             ],
             "permissions": [
                 {"scope": "Read-only role", "description": "Read pentests, weaknesses, attack paths and reports"},

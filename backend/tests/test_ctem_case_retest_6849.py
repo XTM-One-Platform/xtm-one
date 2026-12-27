@@ -16,7 +16,7 @@ from app.services import ctem_attackiq_findings as attackiq
 from app.services import ctem_attackiq_retest, ctem_nodezero_retest, ctem_picus_retest
 from app.services import ctem_case_retest as retest
 from app.services import ctem_simulation_findings as simulations
-from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate, GateItem, own_gates, oldest_waiting
+from app.services.ctem_copy_simulation import LAUNCH_KEY, CaseGate, GateItem, oldest_waiting, own_gates
 from app.services.ctem_validation_contract import RetestError, RetestScope, failed_launch, platforms
 
 SCOPE = RetestScope("every threat of the simulation Ransomware", ("srv-1", "srv-2"), {"simulation_id": "7"})

@@ -606,7 +606,12 @@ as proven gone closes its members, an `Observation` is a note on the case.
   `credential_leak`: account, type and fingerprint, the secret never requested. Only
   a completed 1-Click Verify that names the weakness closes; `MITIGATED` without it
   and `NO_LONGER_FOUND` are notes. A person's annotation in NodeZero is shown and
-  decides nothing. A tripwire alert is not a signal: no trigger path fits it.
+  decides nothing. A tripwire alert is not a signal: no trigger path fits it. Its
+  webhook (`providers/horizon3/webhooks.py`, header `X-NodeZero-Webhook-Token`,
+  registered in `integrations/webhook_senders.py`)
+  starts the assignments listening to `nodezero_tripwire_alert`,
+  `nodezero_tripwire_test` or `nodezero_tripwire_unlabelled`: the vendor documents
+  no body, so an event with no `is_test` label is never announced as a real alert.
 - **Picus and AttackIQ** (`ctem_picus_findings`, `ctem_attackiq_findings`, one rule in
   `ctem_simulation_findings`): the last two completed runs of each simulation or
   assessment. An attack that reached its objective is `proven_exploitable` on the

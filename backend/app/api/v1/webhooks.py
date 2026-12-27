@@ -192,6 +192,7 @@ from app.core.utils import (
     request_client_ip,
     safe_uuid,
 )
+from app.integrations import webhook_senders
 from app.integrations.providers.aikido.webhooks import SIGNATURE_HEADER as AIKIDO_SIGNATURE_HEADER
 from app.integrations.providers.aikido.webhooks import trigger_event as aikido_trigger_event
 from app.integrations.providers.aikido.webhooks import verify_signature as verify_aikido_signature
@@ -279,6 +280,7 @@ from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphe
 
 if TYPE_CHECKING:
     from app.integrations.pull_request_events import PullRequestEvent
+    from app.integrations.webhook_senders import TokenSender
     from app.services.ctem_signal_source_admission import SourceFacts
 
 logger = logging.getLogger(__name__)
@@ -2126,6 +2128,10 @@ def _extract_event_key(request: Request, payload: dict) -> str:
     if is_wiz_delivery(request.headers, payload):
         return wiz_event_key(payload)
 
+    # A sender its provider registered by its own token header (#6849).
+    if (sender := _token_sender(request)) is not None:
+        return sender.event_key(payload)
+
     # Generic / OpenCTI
     return payload.get("type", payload.get("action", "unknown"))
 
@@ -2167,6 +2173,8 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
         return spendesk_event_key(payload)
     if is_wiz_delivery(request.headers, payload):
         return wiz_event_key(payload)  # type: ignore[arg-type]
+    if (sender := _token_sender(request)) is not None:
+        return sender.event_key(payload)
     gh_action = payload.get("action", "") if isinstance(payload, dict) else ""
     gh_event = request.headers.get("X-GitHub-Event", "")
     return f"{gh_event}.{gh_action}" if gh_event else gh_action
@@ -2506,6 +2514,21 @@ async def _finalize_dedup(redis_key: str | None, response: dict) -> dict:
 # its events through ``/api/hooks/integrations/{id}`` instead.
 
 
+def _token_sender(request: Request) -> TokenSender | None:
+    """The registered sender whose token header *request* carries (#6849). Every provider package is loaded
+    first: one not loaded yet would leave its token header unknown, so never compared."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
+
+    return webhook_senders.token_sender(request.headers)
+
+
+def _sender_token_headers() -> frozenset[str]:
+    """The token headers of the registered senders, loaded as :func:`_token_sender` does: secrets to scrub."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
+
+    return webhook_senders.token_headers()
+
+
 def _verify_signature(
     body: bytes,
     secret: str,
@@ -2539,6 +2562,7 @@ def _verify_signature(
     webhook_token = next((value for header in _STATIC_TOKEN_HEADERS if (value := request.headers.get(header, ""))), "")
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
     wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
+    token_sender = _token_sender(request)
 
     # HubSpot signatures (any version present → use the dedicated verifier)
     hs_sig = (
@@ -2595,6 +2619,10 @@ def _verify_signature(
         # as a custom header the administrator adds (#3925).
         if not timing_safe_header_eq(wiz_token, secret):
             raise HTTPException(status_code=401, detail="Invalid Wiz webhook token")
+    elif token_sender is not None:
+        # A registered sender carries the integration's webhook_secret in its own header (#6849).
+        if not timing_safe_header_eq(request.headers[token_sender.token_header], secret):
+            raise HTTPException(status_code=401, detail=f"Invalid {token_sender.label} webhook token")
     else:
         generic_sig = request.headers.get("X-Signature", "")
         if generic_sig:
@@ -2846,10 +2874,11 @@ def _safe_webhook_headers(request: Request) -> dict[str, str]:
     # Compare on the lowercased name: HTTP header names are case-insensitive
     # and HTTP/1.1 servers surface them as sent (``X-Forwarded-For``), so a
     # case-sensitive prefix check would let proxy headers slip through.
+    secret_headers = _SENSITIVE_WEBHOOK_HEADERS | _sender_token_headers()
     return {
         k: v
         for k, v in request.headers.items()
-        if not k.lower().startswith("x-forwarded") and k.lower() not in _SENSITIVE_WEBHOOK_HEADERS
+        if not k.lower().startswith("x-forwarded") and k.lower() not in secret_headers
     }
 
 
