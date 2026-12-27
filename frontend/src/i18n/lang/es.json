@@ -25467,7 +25467,7 @@
   "Accepted risk not found": "Riesgo aceptado no encontrado",
   "It does not exist, or it was accepted on a case you cannot see.": "No existe, o se aceptó en un caso que no puede ver.",
   "The accepted risk could not be read. Try again.": "No se pudo leer el riesgo aceptado. Inténtelo de nuevo.",
-  "Back to Accepted risks": "Volver a Riesgos aceptados",
+  "Back to Accepted Risks": "Volver a Riesgos aceptados",
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "Alguien modificó este riesgo aceptado mientras lo tenía abierto. No se guardó nada: cierre esta ventana y vuelva a leerlo.",
   "It never ends by itself: a person ends it.": "Nunca finaliza por sí solo: lo finaliza una persona.",
   "On {date} their cases reopen as New and the signals held are judged again.": "El {date}, sus casos se reabren como Nuevo y las señales retenidas se evalúan de nuevo.",
