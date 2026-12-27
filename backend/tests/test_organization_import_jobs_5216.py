@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from app.core.failures import FailureKind, FailureText
 from app.services import import_progress
 from app.services.inventory import import_jobs as jobs
 
@@ -206,8 +207,11 @@ async def test_an_unreachable_platform_ends_failed_unreachable_without_internal_
     async def fake_run(job: dict[str, Any]) -> dict[str, Any]:
         raise jobs.ImportRefusedError(
             422,
-            "OpenCTI: Error: Could not connect to OpenCTI while trying to execute GraphQL operation "
-            "'XtmOrganizationImportSystemTaxonomy' \u2014 the service may be unreachable.",
+            FailureText(
+                "OpenCTI: Error: Could not connect to OpenCTI while trying to execute GraphQL operation "
+                "'XtmOrganizationImportSystemTaxonomy' \u2014 the service may be unreachable.",
+                FailureKind.UNREACHABLE,
+            ),
         )
 
     monkeypatch.setattr(jobs, "_run", fake_run)

@@ -42,6 +42,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import FailureKind, failure
 from app.services.organization.profile import OrganizationProfile, is_platform_source
 
 INBOUND = "inbound"
@@ -520,7 +521,10 @@ async def _run_asset_group_outbound(
 
     creds = await _user_creds(db, str(user_id), "openaev")
     if creds is None:
-        return OutboundPlan(platform="openaev", error="OpenAEV: not connected, or no token for this administrator"), ids
+        return OutboundPlan(
+            platform="openaev",
+            error=failure("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL),
+        ), ids
     base_url, headers = creds
     groups: dict[str, dict[str, Any]] = {}
     for key, group_id in list(ids.items()):
@@ -600,7 +604,10 @@ async def _run_ai_target_outbound(
 
     creds = await _user_creds(db, str(user_id), "openaev")
     if creds is None:
-        return OutboundPlan(platform="openaev", error="OpenAEV: not connected, or no token for this administrator"), ids
+        return OutboundPlan(
+            platform="openaev",
+            error=failure("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL),
+        ), ids
     base_url, headers = creds
     all_ids = ids
     ids, finding_ids = aev_findings.split_ids(all_ids)

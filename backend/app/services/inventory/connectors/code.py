@@ -37,6 +37,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
@@ -471,7 +472,9 @@ def not_connected_message(source: str) -> str:
 
 
 def no_token_message(source: str) -> str:
-    return f"no token for the {LABELS.get(source, source)} integration: authorize it again"
+    return failure(
+        f"no token for the {LABELS.get(source, source)} integration: authorize it again", FailureKind.NO_CREDENTIAL
+    )
 
 
 # ── Connection (I/O) ──────────────────────────────────────────────────
@@ -650,13 +653,15 @@ async def _paged(
         resp = await _get(client, next_url, headers)
         label = LABELS.get(source, source)
         if rate_limited(resp):
-            return items, False, f"{label}: {RATE_LIMITED} (HTTP {resp.status_code})"
+            text = f"{label}: {RATE_LIMITED} (HTTP {resp.status_code})"
+            return items, False, failure(text, FailureKind.THROTTLED)
         if resp.status_code == 403 and _FEATURE_OFF_RE.search(message := _message(resp)):
             return items, False, f"{label}: {FEATURE_OFF} (HTTP 403): {message}"
         if resp.status_code in (401, 403):
             return items, False, missing_scope_message(source, resp.status_code)
         if resp.status_code >= 400:
-            return items, False, f"{source}: HTTP {resp.status_code} on {next_url.split('?')[0]}"
+            text = f"{source}: HTTP {resp.status_code} on {next_url.split('?')[0]}"
+            return items, False, failure(text, resp.status_code)
         data = resp.json()
         page = data if isinstance(data, list) else []
         items.extend(v for v in page if isinstance(v, dict))
@@ -888,7 +893,7 @@ async def read_repositories(
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("%s read failed: %s", LABELS.get(source, source), format_exception_message(exc))
-        result.error = f"{source}: {type(exc).__name__}"
+        result.error = failure(f"{source}: {type(exc).__name__}", exc)
         return result
     finally:
         if own:
@@ -983,7 +988,7 @@ async def read_code_findings(
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("%s findings read failed: %s", LABELS.get(source, source), format_exception_message(exc))
-        result.error = f"{source}: {type(exc).__name__}"
+        result.error = failure(f"{source}: {type(exc).__name__}", exc)
         return result
     finally:
         if own:

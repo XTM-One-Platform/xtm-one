@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -266,7 +267,7 @@ async def read_assets(
     try:
         jwt, login_error = await request_prisma_token(api, access_key_id, secret_key)
         if not jwt:
-            result.error = f"{LABEL}: login failed ({login_error})"
+            result.error = failure(f"{LABEL}: login failed ({login_error})", login_error)
             return result
         own = client is None
         http = client or egress_client(timeout=120)
@@ -316,7 +317,7 @@ async def read_assets(
                 await http.__aexit__(None, None, None)
     except Exception as exc:  # reported, never guessed
         logger.warning("Prisma Cloud inventory read failed: %s", format_exception_message(exc))
-        result.error = f"{PRISMA}: {type(exc).__name__}"
+        result.error = failure(f"{PRISMA}: {type(exc).__name__}", exc)
         return result
     result.total = count
     result.truncated = count > len(result.rows)

@@ -64,6 +64,7 @@ from urllib.parse import urlparse, urlsplit
 import httpx
 
 from app.core.egress import egress_client
+from app.core.failures import FailureKind, failure
 from app.core.pinned_transport import is_policy_refusal
 from app.core.redaction import redact_secrets
 from app.core.utils import format_exception_message
@@ -1395,6 +1396,7 @@ async def safe_request(
             err = format_network_error(exc, provider, action)
             if is_connect:
                 err += _outage_line(provider, attempt)
+            err = failure(err, exc)
             _log_request_warning(provider, method, log_path, err, label="network error")
             _note(None, attempt, network_error=True)
             return None, err
@@ -1455,6 +1457,7 @@ async def safe_request(
             err = format_http_error(resp, provider, action)
             if resp.status_code == 401 and (mints_platform_jwt(client) or mints_platform_jwt(kwargs.get("headers"))):
                 err = platform_token_rejected(provider)
+            err = failure(err, FailureKind.THROTTLED if is_rate_limited else resp.status_code)
             # Suppress the warning for statuses the caller flagged as expected
             # (e.g. a 404 probe before falling back to another path). The error
             # string is still returned so the caller can branch on it. An expected

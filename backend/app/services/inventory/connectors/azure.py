@@ -24,6 +24,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.aws import _environment, _tag_list, _values
 from app.services.inventory.connectors.microsoft import (
@@ -231,7 +232,7 @@ def subscription_group_row(subscription_id: str, name: str = "") -> dict[str, An
 
 
 def missing_permission_message(error: str) -> str:
-    return f"{LABEL} refused the read ({error}): the app registration needs {REQUIRED_PERMISSIONS}"
+    return failure(f"{LABEL} refused the read ({error}): the app registration needs {REQUIRED_PERMISSIONS}", error)
 
 
 def not_connected_message() -> str:
@@ -282,10 +283,12 @@ def graph_caller(token: str) -> Graph | None:
         return None
 
     async def call(query: str, subs: list[str], skip_token: str) -> tuple[dict[str, Any] | None, str]:
-        access, failure = await az.arm_token(tenant_id, client_id, secret)
+        access, refused = await az.arm_token(tenant_id, client_id, secret)
         if not access:
-            if failure == az.MINT_UNREACHABLE:
-                return None, "Microsoft Entra (login.microsoftonline.com) could not be reached"
+            if refused == az.MINT_UNREACHABLE:
+                return None, failure(
+                    "Microsoft Entra (login.microsoftonline.com) could not be reached", FailureKind.UNREACHABLE
+                )
             return None, "the app registration's credentials were refused"
         async with egress_client(timeout=30) as http:
             resp, err = await safe_request(
@@ -355,7 +358,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, graph:
         result.software = {k: v for k, v in software.items() if k in kept}
     except Exception as exc:  # reported, never guessed
         logger.warning("Azure inventory read failed: %s", format_exception_message(exc))
-        result.error = f"{AZURE}: {type(exc).__name__}"
+        result.error = failure(f"{AZURE}: {type(exc).__name__}", exc)
     return result
 
 

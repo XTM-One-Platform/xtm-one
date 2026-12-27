@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import FailureKind, kind_of
 from app.core.utils import format_exception_message
 from app.services import import_progress
 
@@ -66,14 +67,8 @@ ERROR_TIMEOUT, ERROR_INTERRUPTED, ERROR_UNREACHABLE, ERROR_REFUSED, ERROR_UNEXPE
     "refused",
     "unexpected",
 )
-#: Words of a connection failure in an integration's error message (``integrations.http`` and the clients).
-_UNREACHABLE_HINTS = (
-    "could not connect",
-    "unreachable",
-    "timed out",
-    "connection refused",
-    "name or service not known",
-)
+#: The kinds of a platform's failure that read as "unreachable": no connection, or no answer in time.
+_UNREACHABLE = frozenset({FailureKind.UNREACHABLE, FailureKind.TIMEOUT})
 #: The internal parts of an integration's message a person never reads: its prefix and the operation it ran.
 _INTERNAL_PARTS = (
     re.compile(r"\b(?:error|exception)\s*:\s*", re.IGNORECASE),
@@ -577,8 +572,7 @@ def failure_code(exc: BaseException) -> str:
     """The code of a failed run's reason: timeout, refused (the API's own refusal), unreachable, else unexpected."""
     if isinstance(exc, TimeoutError):
         return ERROR_TIMEOUT
-    message = (exc.detail if isinstance(exc, ImportRefusedError) else format_exception_message(exc) or "").lower()
-    if isinstance(exc, ConnectionError) or any(hint in message for hint in _UNREACHABLE_HINTS):
+    if kind_of(exc) in _UNREACHABLE:
         return ERROR_UNREACHABLE
     if isinstance(exc, ImportRefusedError):
         return ERROR_REFUSED

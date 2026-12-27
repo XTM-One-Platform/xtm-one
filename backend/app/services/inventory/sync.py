@@ -39,7 +39,6 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
-import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -51,6 +50,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import PASSING, FailureKind, kind_of
 from app.core.utils import format_exception_message
 from app.models.organization_profile import OrganizationContextSync
 from app.models.user import User
@@ -79,28 +79,8 @@ LOCK_REFRESH_SECONDS = 60
 OUTBOUND_ERROR_CAP = 4000
 #: The error a run cut by a worker shutdown records (#4329): retried, never a failure of the sync itself.
 INTERRUPTED_ERROR = "interrupted (worker shutdown), retried"
-#: Read errors that mean the owner cannot read the platform any more: the sync pauses.
-_PAUSING_ERRORS = ("not connected", "no token")
-#: Errors that pass by themselves (#2629): a statement timeout, a provider throttle or timeout, a dropped
-#: connection. A scheduled run that meets one retries after these delays, all within the hour.
-_TRANSIENT_ERRORS = (
-    "statement timeout",
-    "timeout",
-    "timed out",
-    "throttled",
-    "retry later",
-    "too many requests",
-    "service unavailable",
-    "dbapierror",
-    "connection reset",
-    "connection was closed",
-    # #4329: a run cut by a worker shutdown, as an earlier build recorded it.
-    "connection is closed",
-    "pendingrollbackerror",
-    INTERRUPTED_ERROR,
-)
-#: HTTP throttle and unavailable statuses, matched as whole numbers: never digits inside an id or a count.
-_TRANSIENT_STATUSES = re.compile(r"\b(?:429|503)\b")
+#: When a scheduled run that met a failure that passes by itself (:func:`is_transient`, #2629) is tried again, all
+#: within the hour.
 RETRY_DELAYS: tuple[timedelta, ...] = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
 #: #5131: a sync that met another writer of the organization's assets waits this long, queued, never failed.
 BUSY_RETRY = timedelta(minutes=1)
@@ -322,25 +302,17 @@ def records_busy_error() -> type[Exception]:
 
 
 def _pausing(error: str | None) -> bool:
-    return bool(error) and any(marker in (error or "").lower() for marker in _PAUSING_ERRORS)
+    """Whether *error* means the owner cannot read the platform any more: the sync pauses until a person acts."""
+    return kind_of(error) is FailureKind.NO_CREDENTIAL
 
 
 def is_transient(error: BaseException | str | None) -> bool:
-    """Whether *error* passes by itself, so the run is retried soon instead of the next day (#2629)."""
-    from app.core.utils import is_statement_timeout
+    """Whether *error* passes by itself, so the run is retried soon instead of the next day (#2629).
 
-    if error is None or error == "":
-        return False
-    if isinstance(error, BaseException):
-        if is_statement_timeout(error) or isinstance(error, TimeoutError | ConnectionError) or is_interrupted(error):
-            return True
-        text = f"{type(error).__name__}: {error}"
-    else:
-        text = error
-    if _pausing(text):
-        return False
-    lowered = text.lower()
-    return any(marker in lowered for marker in _TRANSIENT_ERRORS) or bool(_TRANSIENT_STATUSES.search(lowered))
+    Read from the kind the failure carries or the exception's type, never from its words: a statement timeout, a
+    provider's throttle, outage or timeout, a dropped connection.
+    """
+    return kind_of(error) in PASSING or (isinstance(error, BaseException) and is_interrupted(error))
 
 
 def is_interrupted(error: BaseException | None) -> bool:
@@ -1400,7 +1372,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         # #5219: an inventory run carries no findings block: each findings source reports its own reader's run
         # on the Signals > Sources row (exposure_intake.state.last_run), never on an inventory sync.
         links_error = result.get("links", {}).get("error") if isinstance(result.get("links"), dict) else None
-        if any(is_transient(e) for e in (result["error"], result.get("software_error"), links_error)):
+        if any(is_transient(e) for e in (plan.error, plan.software_error, links_error)):
             # #2629: a timeout or a throttle passes by itself: the scheduler retries within the hour.
             result["transient"] = True
         if not audited:

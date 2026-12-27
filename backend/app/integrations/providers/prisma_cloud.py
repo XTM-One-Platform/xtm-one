@@ -47,6 +47,7 @@ from urllib.parse import quote, urlparse
 import httpx
 
 from app.core.egress import egress_client
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
@@ -160,11 +161,11 @@ async def request_prisma_token(api_url: str, access_key_id: str, secret_key: str
                 headers=build_prisma_headers(),
             )
     except httpx.HTTPError as exc:
-        return None, f"unreachable ({format_exception_message(exc)})"
+        return None, failure(f"unreachable ({format_exception_message(exc)})", exc)
     if resp.status_code in (401, 403):
         return None, f"HTTP {resp.status_code}: the access key was refused"
     if not resp.is_success:
-        return None, f"HTTP {resp.status_code}"
+        return None, failure(f"HTTP {resp.status_code}", resp.status_code)
     try:
         body = resp.json()
     except ValueError:

@@ -29,6 +29,7 @@ from urllib.parse import urlencode
 
 import defusedxml.ElementTree as DefusedET  # type: ignore[import-untyped]
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -339,7 +340,7 @@ def parse_buckets(body: bytes) -> tuple[list[dict[str, Any]], str]:
 
 
 def missing_permission_message(error: str) -> str:
-    return f"{LABEL} refused the read ({error}): the access key needs {REQUIRED_PERMISSIONS}"
+    return failure(f"{LABEL} refused the read ({error}): the access key needs {REQUIRED_PERMISSIONS}", error)
 
 
 def not_connected_message() -> str:
@@ -551,7 +552,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, call: 
         result.software = {k: v for k, v in software.items() if k in kept}
     except Exception as exc:  # reported, never guessed
         logger.warning("AWS inventory read failed: %s", format_exception_message(exc))
-        result.error = f"{AWS}: {type(exc).__name__}"
+        result.error = failure(f"{AWS}: {type(exc).__name__}", exc)
     return result
 
 

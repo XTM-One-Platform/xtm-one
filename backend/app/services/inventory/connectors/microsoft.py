@@ -36,6 +36,7 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.failures import FailureKind, failure, kind_of
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
@@ -546,7 +547,7 @@ def not_connected_message(source: str) -> str:
 def no_token_message(source: str) -> str:
     """Why *source* cannot be read: its integration exists but holds no credential to read with."""
     label = "Microsoft Intune" if source == INTUNE else "Microsoft Defender"
-    return f"no token for the {label} integration: authorize it again"
+    return failure(f"no token for the {label} integration: authorize it again", FailureKind.NO_CREDENTIAL)
 
 
 def has_credential(integ: Any) -> bool:
@@ -610,12 +611,23 @@ async def mde_token(token: str, integration_id: str) -> tuple[str | None, str]:
     label = "Microsoft Defender"
     if token == "__oauth__":  # noqa: S105 - the delegated marker of integration_tools, not a secret
         mde = await it._acquire_azure_delegated_token(integration_id, MDE_SCOPE)
-        return (mde, "") if mde else (None, f"no token for the {label} integration: authorize it again")
+        return (
+            (mde, "")
+            if mde
+            else (None, failure(f"no token for the {label} integration: authorize it again", FailureKind.NO_CREDENTIAL))
+        )
     from app.integrations.providers import defender as mde_provider
 
     tenant, client_id, secret = mde_provider._parse_token(token)
     mde = await mde_provider._get_token(tenant, client_id, secret, MDE_SCOPE)
-    return (mde, "") if mde else (None, f"no token for the {label} integration: check its app registration")
+    return (
+        (mde, "")
+        if mde
+        else (
+            None,
+            failure(f"no token for the {label} integration: check its app registration", FailureKind.NO_CREDENTIAL),
+        )
+    )
 
 
 async def connection_status(db: Any, user_id: str, source: str) -> tuple[bool, str, str]:
@@ -667,7 +679,7 @@ async def _get_json(client: Any, url: str, headers: dict[str, str], source: str)
         if resp.status_code in (429, 503):
             if attempt >= _RETRIES:
                 # Still throttled after every wait: said as such, so a caller can read it again later.
-                return None, f"{source}: {_THROTTLED}"
+                return None, failure(f"{source}: {_THROTTLED}", FailureKind.THROTTLED)
             try:
                 wait = float(resp.headers.get("Retry-After") or 2**attempt)
             except ValueError:
@@ -678,9 +690,10 @@ async def _get_json(client: Any, url: str, headers: dict[str, str], source: str)
             return None, missing_scope_message(source, resp.status_code)
         if resp.status_code >= 400:
             detail = _error_detail(resp)
-            return None, f"{source}: HTTP {resp.status_code}" + (f" ({detail})" if detail else "")
+            text = f"{source}: HTTP {resp.status_code}" + (f" ({detail})" if detail else "")
+            return None, failure(text, resp.status_code)
         return resp.json(), ""
-    return None, f"{source}: {_THROTTLED}"
+    return None, failure(f"{source}: {_THROTTLED}", FailureKind.THROTTLED)
 
 
 def _error_detail(resp: Any) -> str:
@@ -803,7 +816,7 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
             async with sem:
                 url = f"{GRAPH_BETA}/deviceManagement/managedDevices/{row['external_id']}/detectedApps"
                 apps, app_cut, app_err = await _paged(http, url, headers, INTUNE, MAX_APPS_PER_DEVICE, phase="software")
-            if app_err.endswith(_THROTTLED):
+            if kind_of(app_err) is FailureKind.THROTTLED:
                 # Read again at the end of the run, slower, instead of keeping
                 # its old software (95 devices left unread on a tenant, 24 Nov 2026).
                 throttled.append(row)
@@ -829,11 +842,11 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
 
             await asyncio.gather(*(read_again() for _ in range(_APP_RETRY_CONCURRENCY)))
             for row in throttled:
-                unread(row, f"{INTUNE}: {_THROTTLED}")
+                unread(row, failure(f"{INTUNE}: {_THROTTLED}", FailureKind.THROTTLED))
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Intune read failed: %s", format_exception_message(exc))
-        result.error = f"{INTUNE}: {type(exc).__name__}"
+        result.error = failure(f"{INTUNE}: {type(exc).__name__}", exc)
         return result
     finally:
         if own:
@@ -942,7 +955,7 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
         return result
     except Exception as exc:
         logger.warning("Defender read failed: %s", format_exception_message(exc))
-        result.error = f"{DEFENDER}: {type(exc).__name__}"
+        result.error = failure(f"{DEFENDER}: {type(exc).__name__}", exc)
         return result
     finally:
         if own:
