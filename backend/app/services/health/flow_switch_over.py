@@ -117,8 +117,10 @@ def watch_decision(current: LiveMetrics, baseline: dict | None) -> tuple[bool | 
 # ── Reads ──────────────────────────────────────────────────────────────────
 
 
-async def assignment_live_metrics(db: AsyncSession, assignment_id: uuid.UUID, *, since: datetime) -> LiveMetrics:
-    """The assignment's settled top-level runs since *since*: the watch's baseline."""
+async def assignment_live_metrics(
+    db: AsyncSession, assignment_id: uuid.UUID, *, since: datetime, until: datetime | None = None
+) -> LiveMetrics:
+    """The assignment's settled top-level runs since *since* (before *until*): the watch's baseline."""
     from app.models.llm_trace import LLMTrace
 
     rows = (
@@ -129,6 +131,7 @@ async def assignment_live_metrics(db: AsyncSession, assignment_id: uuid.UUID, *,
                 AssignmentRun.assignment_id == assignment_id,
                 AssignmentRun.parent_run_id.is_(None),
                 AssignmentRun.created_at >= since,
+                *((AssignmentRun.created_at < until,) if until is not None else ()),
                 AssignmentRun.status.in_(("completed", "failed")),
             )
         )
@@ -174,6 +177,23 @@ async def flow_live_metrics(db: AsyncSession, flow_id: uuid.UUID, *, since: date
         ).all()
         costs = {row[0]: float(row[1]) for row in cost_rows if row[1] is not None}
     return _metrics([(r.status, costs.get(str(r.id))) for r in runs])
+
+
+async def _baseline_at_current_costs(db: AsyncSession, shadow: FlowShadow, assignment: Assignment) -> dict | None:
+    """The watch's baseline, its cost raised to what the same runs cost now.
+
+    A cost stored too low when the baseline was taken (a cut run at 0, #6985)
+    and corrected since must not read as the flow costing more.
+    """
+    baseline = shadow.baseline
+    stored = (baseline or {}).get("cost_per_run")
+    if stored is None or shadow.switched_at is None:
+        return baseline
+    since = shadow.started_at - (await shadow_durations(db)).watch
+    now_read = await assignment_live_metrics(db, assignment.id, since=since, until=shadow.switched_at)
+    if now_read.cost_per_run is None or now_read.cost_per_run <= stored:
+        return baseline
+    return {**(baseline or {}), "cost_per_run": now_read.cost_per_run}
 
 
 def _metrics(rows: list[tuple[str, Any]]) -> LiveMetrics:
@@ -424,7 +444,7 @@ async def advance_watch(db: AsyncSession, shadow: FlowShadow, assignment: Assign
         )
     change = human_change(shadow, assignment, flow, (shadow.verdict or {}).get("applied_version"))
     current = await flow_live_metrics(db, flow.id, since=shadow.switched_at or shadow.ends_at)
-    regressed, note = watch_decision(current, shadow.baseline)
+    regressed, note = watch_decision(current, await _baseline_at_current_costs(db, shadow, assignment))
     measured = regressed is not None
     shadow.verdict = {**(shadow.verdict or {}), "watch": {**current.as_dict(), "note": note, "measured": measured}}
     if regressed and change:

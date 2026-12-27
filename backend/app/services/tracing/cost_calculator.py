@@ -411,6 +411,18 @@ def cache_write_tokens(usage_details: dict | None) -> int:
     return usage.cache_write + usage.cache_write_detail
 
 
+def normalized_token_totals(usage: dict) -> tuple[int, int, int]:
+    """The input, output and total tokens of a Langfuse-normalized usage, each token once.
+
+    The normalized ``input`` holds the cache tokens already and leaves the
+    breakdown details (``input_cached_tokens``, ``output_reasoning_tokens``)
+    out of its buckets: they are added back, the cache counters are not.
+    """
+    input_tokens = _usage_int(usage.get("input")) + sum(_detail_tokens(usage, "input").values())
+    output_tokens = _usage_int(usage.get("output")) + sum(_detail_tokens(usage, "output").values())
+    return input_tokens, output_tokens, reported_total_tokens(usage) or input_tokens + output_tokens
+
+
 def input_output_tokens(usage_details: dict | None) -> tuple[int, int]:
     """The input and output tokens of one call's usage, whatever its provider's shape.
 
