@@ -197,8 +197,19 @@ function DailyActivityChart({ daily }: { daily: AgentAdoption["daily"] }) {
   );
 }
 
+/** A ranked message count: compact on the row, whole in its tooltip. */
+function useMessagesText(): { format: (value: number) => string; exact: (value: number) => string } {
+  const { t_i18n } = useFormatter();
+  return {
+    format: (value) =>
+      t_i18n("{count, plural, one {{shown} message} other {{shown} messages}}", { count: value, shown: formatCompactNumber(value) }),
+    exact: (value) => t_i18n("{count, plural, one {# message} other {# messages}}", { count: value }),
+  };
+}
+
 function RankedUsersCard({ title, users, emptyLabel }: { title: string; users: AgentAdoptionUser[]; emptyLabel: string }) {
   const { t_i18n } = useFormatter();
+  const messages = useMessagesText();
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -213,7 +224,7 @@ function RankedUsersCard({ title, users, emptyLabel }: { title: string; users: A
             value: user.messages,
             detail: t_i18n("{count, plural, one {# conversation} other {# conversations}}", { count: user.conversations }),
           }))}
-          format={(value) => t_i18n("{count, plural, one {# message} other {# messages}}", { count: value })}
+          {...messages}
           emptyLabel={t_i18n(emptyLabel)}
         />
       </CardContent>
@@ -290,6 +301,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
   const adoption = adoptionQuery.data;
   const summary = summaryQuery.data;
   const previousLabel = t_i18n(PREVIOUS_PERIOD_LABELS[period]);
+  const messages = useMessagesText();
   const costPerRequest = avgCostPerRequest(summary?.total_cost, summary?.trace_count);
 
   const periodPicker = (
@@ -444,7 +456,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
               value: row.messages,
               detail: t_i18n("{count, plural, one {# user} other {# users}}", { count: row.users }),
             }))}
-            format={(value) => t_i18n("{count, plural, one {# message} other {# messages}}", { count: value })}
+            {...messages}
             total={adoption.messages + adoption.anonymous_messages}
             emptyLabel={t_i18n("No activity in this window.")}
           />

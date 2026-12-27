@@ -59,7 +59,7 @@ function renderCard() {
                 itemKey={(item) => item.agent_id}
                 itemLabel={(item) => topAgentLabel(item, t)}
                 itemTitle={(item) => topAgentLabel(item, t)}
-                metrics={[{ key: "cost", label: "Cost", value: (item) => item.total_cost, format: String, additive: true }]}
+                metrics={[{ key: "cost", label: "Cost", value: (item) => item.total_cost, format: String, exact: String, additive: true }]}
                 costDataAvailable
                 isLoading={false}
                 emptyLabel="none"

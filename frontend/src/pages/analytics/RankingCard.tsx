@@ -19,6 +19,8 @@ export interface RankingMetric<T> {
   label: string;
   value: (item: T) => number | null | undefined;
   format: (value: number) => string;
+  /** The unrounded text of a value, in the unit `format` writes. */
+  exact: (value: number) => string;
   /** A sum (cost, traces): each row shows its share of the whole. An average shows none. */
   additive: boolean;
   /** Hidden where the platform masks costs. */
@@ -116,6 +118,7 @@ export function RankingCard<T>({
           active: isItemActive?.(item),
         }))}
         format={metric.format}
+        exact={metric.exact}
         total={total}
         barClassName={barClassName}
         emptyLabel={emptyLabel}

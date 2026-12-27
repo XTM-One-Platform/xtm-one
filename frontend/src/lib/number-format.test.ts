@@ -14,6 +14,7 @@ import {
   formatCount,
   formatCurrency,
   formatPercent,
+  formatShare,
   isCompacted,
   roundForCompact,
 } from "./number-format.ts";
@@ -120,6 +121,16 @@ test("a rate is a whole percent", () => {
   assert.equal(formatPercent(en, 0), "0%");
   assert.equal(formatPercent(en, 0.62), "62%");
   assert.equal(formatPercent(en, 25), "2.5K%");
+});
+
+test("a share keeps one decimal in the reader's locale, a tiny one reads under 0.1%", () => {
+  assert.equal(formatShare(en, 0.987), "98.7%");
+  assert.equal(formatShare(en, 0.5), "50.0%");
+  assert.equal(formatShare(en, 0), "0.0%");
+  assert.equal(formatShare(en, 0.0004), "<0.1%");
+  assert.match(formatShare("fr", 0.987), /^98,7\s%$/);
+  assert.match(formatShare("fr", 0.0004), /^<0,1\s%$/);
+  assert.equal(formatShare(en, null), MISSING_FIGURE);
 });
 
 test("isCompacted tells when the exact form is worth a tooltip", () => {

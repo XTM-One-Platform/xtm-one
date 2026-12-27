@@ -5,6 +5,9 @@
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import { useFormatter } from "@/i18n";
+import { formatShare } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
 export interface RankedBarItem {
@@ -27,6 +30,12 @@ export interface RankedBarItem {
 interface RankedBarsProps {
   items: RankedBarItem[];
   format: (value: number) => string;
+  /**
+   * The unrounded text of a value, in the unit `format` writes. Where it differs
+   * from the drawn figure, a tooltip shows it on hover of the figure and on
+   * keyboard focus of the row.
+   */
+  exact: (value: number) => string;
   /** What the shares are of; omitted = no share column. */
   total?: number;
   /** The bar colour class (a `bg-*` token). */
@@ -35,7 +44,8 @@ interface RankedBarsProps {
   emptyLabel: string;
 }
 
-export function RankedBars({ items, format, total, barClassName = "bg-accent", emptyLabel }: RankedBarsProps) {
+export function RankedBars({ items, format, exact, total, barClassName = "bg-accent", emptyLabel }: RankedBarsProps) {
+  const { locale } = useFormatter();
   if (items.length === 0) {
     return <p className="py-8 text-center content-compact text-default-secondary">{emptyLabel}</p>;
   }
@@ -43,7 +53,7 @@ export function RankedBars({ items, format, total, barClassName = "bg-accent", e
   return (
     <ol className="space-y-2.5">
       {items.map((item, index) => {
-        const share = total && total > 0 ? (item.value / total) * 100 : null;
+        const share = total && total > 0 ? item.value / total : null;
         const interactive = Boolean(item.href || item.onClick);
         const rowClassName = cn(
           "group block w-full space-y-1 rounded-sm text-left",
@@ -71,10 +81,15 @@ export function RankedBars({ items, format, total, barClassName = "bg-accent", e
                 </span>
                 <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
                   {item.detail && <span className="content-caption text-default-secondary">{item.detail}</span>}
-                  <span className="content-compact font-semibold text-default-primary">{format(item.value)}</span>
+                  {/* Opens on the row's own focus; an inert row with a rounded figure gets one tab stop, the figure. */}
+                  <TruncatedText
+                    text={format(item.value)}
+                    full={exact(item.value)}
+                    className="content-compact font-semibold text-default-primary"
+                  />
                   {share !== null && (
                     <span className="w-12 text-right content-caption text-default-secondary">
-                      {share > 0 && share < 0.1 ? "<0.1%" : `${share.toFixed(1)}%`}
+                      {formatShare(locale, share)}
                     </span>
                   )}
                 </span>

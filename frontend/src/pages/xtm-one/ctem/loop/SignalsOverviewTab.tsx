@@ -32,7 +32,7 @@ import { useCtemRights } from "@/hooks/useCtemRights";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { EVALUATION_CHART_COLORS } from "@/lib/constants";
-import { formatCount } from "@/lib/number-format";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { formatTimeAgo } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { Tile } from "../NumberTilesCard";
@@ -149,6 +149,7 @@ function TopList({
         <RankedBars
           items={entries.map((e) => ({ key: e.key, label: e.label, title: e.label, value: e.count, href: e.href }))}
           format={(v) => formatCount(intl.locale, v)}
+          exact={(v) => exactCount(intl.locale, v)}
           total={total}
           emptyLabel={empty}
         />
