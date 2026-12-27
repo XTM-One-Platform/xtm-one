@@ -22,12 +22,8 @@ from tests.test_source_findings_5213 import ORG, _Db, _Result
 CVE = "CVE-2026-4242"
 
 
-def _row_of(provider: str, path: str, object_types: tuple[str, ...]) -> listeners.Listener:
-    return next(
-        r
-        for r in listeners.LISTENERS
-        if r.provider == provider and r.trigger_path == path and r.object_types == object_types
-    )
+def _row_of(provider: str, object_type: str) -> listeners.Listener:
+    return next(r for r in listeners.LISTENERS if r.provider == provider and object_type in r.object_types)
 
 
 def _opencti_payload(data: dict[str, Any], event: str = "create") -> dict[str, Any]:
@@ -45,10 +41,16 @@ HAS = {
 }
 SIGHTING = {"type": "sighting", "id": "sighting--1", "sighting_of_ref": "vulnerability--1", "sighting_of_value": CVE}
 
+ADDRESS = {"type": "email-addr", "id": "email-addr--1", "value": "actor@mail.example"}
+ACCOUNT = {"type": "user-account", "id": "user-account--1", "account_login": "actor@mail.example"}
+
 CASES = [
-    pytest.param(("vulnerability",), VULNERABILITY, id="vulnerability"),
-    pytest.param(("relationship:has",), HAS, id="relationship-has"),
-    pytest.param(("sighting",), SIGHTING, id="sighting"),
+    pytest.param("vulnerability", VULNERABILITY, id="vulnerability"),
+    pytest.param("relationship:has", HAS, id="relationship-has"),
+    pytest.param("sighting", SIGHTING, id="sighting"),
+    # #6863: an address or an account, mostly an attacker's, is no leaked secret of the organization.
+    pytest.param("email-addr", ADDRESS, id="email-addr"),
+    pytest.param("user-account", ACCOUNT, id="user-account"),
 ]
 
 
@@ -63,11 +65,11 @@ class _Recorded:
         return ef.RecordResult(written=1)
 
 
-@pytest.mark.parametrize(("object_types", "data"), CASES)
-async def test_an_opencti_vulnerability_signal_with_no_asset_writes_no_finding(
-    object_types: tuple[str, ...], data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("object_type", "data"), CASES)
+async def test_an_opencti_signal_with_no_asset_writes_no_finding(
+    object_type: str, data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    row = _row_of("opencti", "new_vulnerability", object_types)
+    row = _row_of("opencti", object_type)
     fields = listeners._opencti_signal(row, _opencti_payload(data))
     assert fields is not None, "the delivery still records its signal"
     assert listeners.finding_asset(fields, row.subject_kind) == ""
@@ -92,6 +94,8 @@ def test_a_vulnerability_signal_that_names_its_asset_is_still_a_finding_on_that_
     fields = {"ref": CVE, "evidence": {"cve_id": CVE, "assets": ["laptop-7"]}}
     assert listeners.finding_asset(fields, "vulnerability") == "laptop-7"
     assert listeners.finding_asset({"ref": CVE, "evidence": {"host": "web-1"}}, "vulnerability") == "web-1"
+    leak = {"ref": "jdoe@corp.example", "evidence": {"assets": ["laptop-7"]}}
+    assert listeners.finding_asset(leak, "identity") == "laptop-7"
 
 
 def test_a_code_or_asset_subject_still_falls_back_to_its_ref() -> None:

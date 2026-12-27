@@ -8,6 +8,7 @@ of the device id its source gives. The case is read through the API, routed by t
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -15,9 +16,10 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException, Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.api.v1 import ctem_cases as api
+from app.core import database
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
@@ -37,7 +39,9 @@ from app.services import ctem_case_unaffected_close as close
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services import exposure_findings as ef
+from app.services.builtin_tools.ctem_cases import UNKNOWN_ASSET_ID, build_ctem_case_tools
 from app.services.ctem_accepted_risk_fill import fill_cases
+from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_case_host_join_6596_postgres import CVE, NOW, _alone, _case
 
@@ -420,6 +424,42 @@ async def test_a_case_that_carries_no_asset_id_is_found_by_the_name(world: World
     with pytest.raises(HTTPException) as unknown:
         await world.lists(asset=str(world.case_id))
     assert unknown.value.status_code == 404
+
+
+async def _agent_lists(world: World, asset: str, *, rebuilt: bool = True) -> str | bool:
+    """Whether ``list_ctem_cases`` lists the case for *asset*, as an agent reads it, or its refusal (#6873)."""
+    # The agent reads the view as last built, never a build of its own on the call (#2092).
+    if rebuilt:
+        async with database.async_session() as session:
+            await view_of.viewer_view(session, str(world.admin), "cyber", fresh=True)
+    _defs, executor = build_ctem_case_tools(user_id=str(world.admin), agent_id="")
+    answer = await executor.execute_tool(ToolCall(id="c", name="list_ctem_cases", arguments={"asset": asset}))
+    text = str(answer.content)
+    if not text.startswith("{"):
+        return text
+    return [row["id"] for row in json.loads(text)["cases"]] == [str(world.case_id)]
+
+
+async def test_an_agent_lists_the_cases_of_an_asset_by_name_or_by_id(world: World) -> None:
+    """#6873: the id tells two devices of one name apart, as the asset page does; an unknown one is refused."""
+    first, second = await world.asset(HOST, "d1"), await world.asset(HOST, "d2")
+    unlisted = await world.asset(str(uuid.UUID(int=6873)), "d3")
+    await world.join("d1")
+    asked = (HOST, first, second, unlisted, str(uuid.UUID(int=6873)))
+    assert [await _agent_lists(world, a) for a in asked] == [True, True, False, False, False]
+    assert await _agent_lists(world, str(world.case_id)) == UNKNOWN_ASSET_ID
+
+
+async def test_an_agent_finds_the_case_of_an_asset_that_left_the_inventory(world: World) -> None:
+    """#6873: by the id the view was built with, then, once it is built again, by the name alone."""
+    gone, _other = await world.asset(HOST, "d1"), await world.asset(HOST, "d2")
+    await world.join("d1")
+    assert await _agent_lists(world, gone) is True
+    await world.session.execute(delete(OrganizationAsset).where(OrganizationAsset.id == uuid.UUID(gone)))
+    await world.session.commit()
+    assert await _agent_lists(world, gone, rebuilt=False) is True
+    assert await _agent_lists(world, gone) == UNKNOWN_ASSET_ID and "try the asset's name" in UNKNOWN_ASSET_ID
+    assert await _agent_lists(world, HOST) is True
 
 
 async def _stored_fold(world: World, *, member_open: bool = True) -> tuple[CtemSignal, CtemSignal]:

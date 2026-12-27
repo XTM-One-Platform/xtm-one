@@ -64,28 +64,18 @@ import {
   addedSourceName,
   addedSourceState,
   addSourceRoutes,
-  type AddedSourceState,
   findingKindLabel,
   providerDisplayName,
   PATH_FEED_STATE_LABEL,
   type PathFeedState,
   removeFromPathChanges,
+  SOURCE_STATE_TONE,
   sourcePathState,
   sourceRefOfKey,
   sourcesOfPath,
 } from "./signals-sources-model";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
 import { SourceFindingsSection } from "./SourceFindingsSection";
-
-/** The tone of the source's state chip, as the path page draws its status: never green unless it reads signals. */
-const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
-  reading: "green",
-  paused: "neutral",
-  error: "red",
-  not_connected: "neutral",
-  pass_not_set_up: "yellow",
-  unrouted: "yellow",
-};
 
 /** The tone of a routed path's state on the source page, as the path page draws its rows. */
 const PATH_STATE_TONE: Record<PathFeedState, HotTone> = { ...SOURCE_STATE_TONE, waiting: "yellow", excluded: "neutral" };

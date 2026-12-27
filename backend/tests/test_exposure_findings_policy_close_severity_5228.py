@@ -149,7 +149,7 @@ class _Db:
 
     async def execute(self, statement: Any) -> Any:
         self.statements.append(statement)
-        return type("R", (), {"rowcount": 2})()
+        return type("R", (), {"rowcount": 2, "all": lambda _self: []})()
 
 
 async def test_mark_fixed_at_source_updates_the_open_findings_of_the_ids() -> None:

@@ -26,17 +26,45 @@ Every reader writes first, then routes:
   before the routing check.
 - Webhook deliveries through `ctem_signal_listeners.note_event`: the intake is
   checked first, the routing next; the finding the delivery carries is written
-  either way (`_keep_finding`), a resync replay writes nothing.
+  either way (`_keep_finding`), a resync replay writes nothing. The asset is the
+  one the evidence names (`finding_asset`). A vulnerability, a threat or an
+  identity (an address, an account) is what the signal is about, never an asset
+  (`REF_IS_NO_ASSET`, #5820, #6863): with no asset in its evidence, the delivery
+  records its signal and no finding.
 
 ## Rows
 
 One row per `(organization, source provider, integration, asset key, finding
-key)`. The finding key is the CVE, else the scanner's check id, else the code
-rule and location (`finding_key`). `kind` follows the CTEM path the reader
+key)`. The finding key (`finding_key`, the one rule) is the CVE, else the
+scanner's check id, else the source's own finding id, else the advisory with its
+package and location, else the id of the source's issue, so two flaws of one
+package or file never share a row (#6859). A check on a file (a code scanning
+rule) carries its issue too (`check:<rule>#<issue>`). `kind` follows the CTEM path the reader
 routes to (`PATH_KINDS`); a threat, a rating or a stale asset is not a finding.
 A secret is kept by `secret_fingerprint` (sha256 of the name the source gives
 it), never its value. `asset_quality` is `stable` when one identity key is a
 key a scope gate resolves without a name match, else `weak`.
+
+### The source issues behind a finding (#6859)
+
+A source may track one flaw under several issues (one CVE in two products of a
+device, on two branches of a repository). The row names them all
+(`services/exposure_finding_issues`): its columns are those of its lead issue,
+the most severe one still open (`external_id`), and `other_issues` maps the id of
+each other open one to its facts. Null, the usual case: one issue only.
+
+- A delivery adds its issue to the row; a whole read replaces the row's issues.
+- An issue its source closed leaves the row, which is fixed with its last one
+  (`mark_fixed_at_source`).
+- An issue read under another key (an advisory that got its CVE, a key an older
+  build wrote) takes its row with it before anything is closed: same id, same
+  first sighting, never a false fix.
+- Read a finding by issue id with `of_signals`, then `views`: the row is answered
+  with the version, product and severity of the issue asked, not its lead's.
+
+The findings an older build overwrote come back at the next whole read of their
+source; for a source that only delivers, `exposure_finding_issue_repair` rebuilds
+them once from the signals still kept.
 
 ## Close and cut reads
 
@@ -113,6 +141,17 @@ destination took it). The `exposure findings retention` background pass
 only the ones on no inventory asset (#5204): a finding linked to an asset is
 kept whatever its age (it still moves to `fixed`), and one whose link was never
 resolved is kept until the linker has tried it.
+
+The same pass then deletes the findings older builds stored on the subject of an
+OpenCTI signal (#6863, `ctem_signal_listeners.delete_subject_findings`): written
+by OpenCTI, no asset named in the evidence, the asset key equal to the signal's
+label (a CVE, a GHSA id, an address), and no inventory asset found by the linker.
+It runs every hour and not once at upgrade, because a process of the previous
+build still writes such rows while a rollout ends. 500 rows per transaction,
+the number deleted logged by kind. The triggers of `exposure_finding_counts`
+correct every count, the findings by day included. The signals stay as they are;
+a case reads their address or CVE from them. The leaked accounts Entra ID
+Protection reports are kept: another source, and evidence that names the account.
 
 ## Inventory asset link (#5204)
 
@@ -208,7 +247,7 @@ integration), the kind, state and severity filters, `q`, a sort key of
 `SOURCE_SORT_KEYS` (severity sorts by rank, the id last so a page is stable),
 `offset` and `limit` (at most `SOURCE_PAGE_MAX`). It answers the page and the
 total of every match; each row carries the case its signal joined
-(`cases_of_findings`: same provider, finding `external_id` = signal
+(`cases_of_findings`: same provider, one of the finding's source issues = signal
 `source_external_id`, organization-scoped on both sides).
 
 ### Agent reads (#5188)

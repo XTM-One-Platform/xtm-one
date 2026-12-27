@@ -147,7 +147,7 @@ class _Db:
         if self.bad_asset and any(v == self.bad_asset for v in params.values()):
             raise ValueError("value too long for type character varying(300)")
         self.statements.append(stmt)
-        return SimpleNamespace(rowcount=0)
+        return SimpleNamespace(rowcount=0, all=list)
 
 
 def _rows(device: str, *cves: str) -> list[ef.FindingRow]:

@@ -1822,9 +1822,9 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
     return None
 
 
-#: #5820: the subject kinds whose ``ref`` is what the signal is about (a CVE, a threat), never an asset: such a
-#: signal is a finding only when its evidence names the asset.
-REF_IS_NO_ASSET: frozenset[str] = frozenset({"vulnerability", "threat"})
+#: #5820, #6863: the subject kinds whose ``ref`` is what the signal is about (a CVE, a threat, an address or an
+#: account), never an asset: such a signal is a finding only when its evidence names the asset.
+REF_IS_NO_ASSET: frozenset[str] = frozenset({"vulnerability", "threat", "identity"})
 
 
 def finding_asset(fields: Mapping[str, Any], subject_kind: str) -> str:
@@ -1832,7 +1832,8 @@ def finding_asset(fields: Mapping[str, Any], subject_kind: str) -> str:
 
     The first named asset of the evidence, else its repository, else its host; else the signal's ``ref`` only when
     the ref is an asset (a code or asset subject). #5820: an OpenCTI vulnerability, its ``has`` relationship or its
-    sighting names a CVE and no asset: it stays a signal, never a finding keyed on its CVE.
+    sighting names a CVE and no asset: it stays a signal, never a finding keyed on its CVE. #6863: so does an address
+    or an account seen in OpenCTI, mostly an attacker's: nothing of the organization leaked.
     """
     evidence: Mapping[str, Any] = fields.get("evidence") or {}
     assets = [str(a).strip() for a in (evidence.get("assets") or []) if a and str(a).strip()]
@@ -1863,8 +1864,8 @@ async def _keep_finding(
     (#3193) writes nothing: the finding was kept when it was first delivered. ``False`` when nothing
     was written (no asset, a replay). The caller checked the integration's intake.
 
-    #5820: the asset is :func:`finding_asset`; a vulnerability or threat signal whose evidence names no asset
-    writes nothing (it stays a signal).
+    #5820, #6863: the asset is :func:`finding_asset`; a vulnerability, threat or identity signal whose evidence names
+    no asset writes nothing (it stays a signal).
     """
     from app.services import exposure_findings
 
@@ -1890,6 +1891,64 @@ async def _keep_finding(
             db, organization_id=organization_id, provider=provider, finding_keys=[finding.finding_key]
         )
     return done.written > 0
+
+
+#: #6863: the findings one statement of :func:`delete_subject_findings` deletes, each batch in its own transaction.
+SUBJECT_FINDINGS_BATCH = 500
+
+
+def subject_finding_clauses(organization_id: uuid.UUID) -> list[Any]:
+    """#6863: the stored OpenCTI findings :func:`finding_asset` no longer writes: their asset is only their subject.
+
+    Before #5820 (a CVE, a GHSA id) and #6863 (an address, an account) a delivery that names no asset was stored on its
+    ``ref``. Such a row is told by what it holds, never by the shape of its key: OpenCTI wrote it, its evidence named no
+    asset (``identity_keys`` is empty), its asset key is the signal's own label (``title``; none for an object OpenCTI
+    gives no name, stored on its STIX id), and the linker looked for its inventory asset and found none.
+    """
+    from sqlalchemy import Text, cast, func
+
+    from app.models.exposure_finding import ExposureFinding as F
+
+    return [
+        F.organization_id == organization_id,
+        F.source_provider == "opencti",
+        F.asset_id.is_(None),
+        F.asset_linked_at.is_not(None),
+        cast(F.identity_keys, Text) == "[]",
+        F.asset_key == func.coalesce(F.title, F.asset_key),
+    ]
+
+
+async def delete_subject_findings(deadline: float, *, batch: int = SUBJECT_FINDINGS_BATCH) -> dict[str, int]:
+    """#6863: delete the findings of :func:`subject_finding_clauses`; how many, by kind.
+
+    Run by the hourly findings pass, not once at upgrade: a process of the previous build still writes such rows while
+    a rollout ends. *batch* rows per transaction, until none is left or *deadline* (``time.monotonic``) has passed; the
+    next hour goes on. Idempotent. The row triggers of ``exposure_finding_counts`` correct every count. The signals and
+    the cases are not touched.
+    """
+    from sqlalchemy import delete, select
+
+    from app.core.database import async_session
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.models.organization import Organization
+
+    gone: dict[str, int] = {}
+    async with async_session() as db:
+        organizations = list((await db.execute(select(Organization.id))).scalars())
+    for organization_id in organizations:
+        # A row a delivery is writing now is left to the next pass.
+        rows = select(F.id).where(*subject_finding_clauses(organization_id)).limit(batch)
+        statement = delete(F).where(F.id.in_(rows.with_for_update(skip_locked=True))).returning(F.kind)
+        while time.monotonic() < deadline:
+            async with async_session() as db:
+                kinds = list((await db.execute(statement.execution_options(synchronize_session=False))).scalars())
+                await db.commit()
+            for kind in kinds:
+                gone[kind] = gone.get(kind, 0) + 1
+            if len(kinds) < batch:
+                break
+    return gone
 
 
 async def note_event(

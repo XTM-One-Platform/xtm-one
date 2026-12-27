@@ -158,6 +158,12 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+A finding of an inventory pass (provider `xtm_one`) has no device id: it names the record it was raised on
+(`evidence.record_id`, then `evidence.source` with `evidence.external_id` when that record was deleted and synced
+again). `record_ref` makes it the device id of the signal, so the same rule applies (#6854): the finding is about the
+asset that record is on today, listed once with every name the finding gives it, and two findings on two assets of one
+name are two devices. A record on no asset leaves an ambiguous name as it is.
+
 **A former name keeps the computer it leads to (#6773).** A name that leads to one asset only and is not the name the
 asset shows decides that asset, as a device id does: the issue carries its `asset_ids`, so the row is never looked up
 again by a name another asset shows too. Two such computers of one name are two rows, whatever the order of the
@@ -882,7 +888,7 @@ the case in one answer (`apply_proposed_close`, resolution `not_relevant`, or
 `fixed` when the re-scope saw the exposure gone). Both writes are idempotent.
 The backfill and the finding-class repair bump their repair version with it,
 so the next boot offers the option on the cases a pass before it only noted.
-A case closes only when every open member no longer holds, resolved with
+A case resolves only when every open member no longer holds, resolved with
 `resolution_kind` `not_relevant` and the evidence of each member (threshold,
 profile version, sighting), through the rollback close path: gates and
 timers cancelled, decision groups pruned, open evidence requests answered,
@@ -892,8 +898,31 @@ by it (#857). The closed case's signals keep `case_opened` with the decision
 forgets their key, so the next staleness of the same record or host opens a
 new case. Kept inventory `unseen` signals get their label rewritten with the
 current threshold. One call reads at most 200 cases within 60 seconds and
-answers `matched`, `would_close` / `closed`, `kept_open`, `by_reason`,
-`kept_open_by_reason`, `by_path`, the case ids (200 each) and `next_cursor`.
+answers `matched`, `would_close` / `closed`, `would_close_members` /
+`members_closed`, `kept_open`, `by_reason`, `kept_open_by_reason`, `by_path`,
+the case ids (200 each) and `next_cursor`.
+
+**An ended member of a case that stays open closes alone (#6854).** When a case
+is kept with `other_member_holds`, each signal member whose verdict is source
+evidence (`SOURCE_EVIDENCE`) closes by itself, on every re-scoped path and
+within `record_sources` (`_close_ended_members`). The case is locked, and its
+state and open members are read again first: a member closed or moved since is
+left alone, and a case never loses its last open member this way (the next pass
+resolves it). Each close writes one `issue_closed` history row with the
+verdict's own reason (`no longer holds: silent_everywhere` is a device offline,
+never one covered) and its evidence. The signal is released as with its case,
+so a later loss of the sensor records a new finding, and its decision says that
+another issue keeps the case open. The title follows the devices once per case
+(`settle_coverage_case` on a coverage roll-up, `follow_devices` on any other).
+The open decisions are neither answered nor cancelled. A judgement
+(`exposure_gone`, `exposure_not_current`), an unreadable record and a case with a
+validation plan close no member.
+
+**A pair an administrator split (#6854).** A `merge_candidate` gap asks to merge
+or split two records. Merged, its device has a sensor (`sensor_reporting`).
+Split, the two assets are two devices and the gap ends with `pair_split`, read
+from the stored split; the asset with no active sensor raises its own gap. A
+match whose sensor went silent, or that cannot be read, keeps the gap.
 
 **A device silent in every source is a staleness question, not a coverage
 gap (#4803).** Before a `blind_spot` member holds `still_stale` (an EDR
@@ -932,7 +961,7 @@ sighting, compared with every other source but OpenAEV (#4803 reopen).
 | `agent_not_in_use` | Executor mode (#4391): the EDR executor does not reach the host within the threshold. | The host's EDR record reporting within the threshold, or the device silent everywhere (#4803). |
 | `not_readable` | The record, host, sensor date or inventory cannot be read. | A readable source; never a close on missing evidence. |
 | `no_rescope_rule` | A member of a path, source or detail no rule decides (runZero, a port drift, an OpenCRQ evidence gap), or outside `record_sources`. | Its own path. |
-| `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. | Every member no longer holding. |
+| `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. The members a fact of their source ended close one by one (#6854). | Every member no longer holding. |
 | `validation_plan` | The case carries a validation plan (#857). | Its passing validation. |
 | `still_drifting` | A `surface_drift` host or asset still undeclared, in scope and not excluded. | Declared, excluded or out of scope. |
 | `declared_but_exposed` | Declared, but the latest evidence still records an open port, a service or a CVE (#4235, #4300). | Newer evidence without the exposure, or the exposure older than `drift_exposure_max_age_days`. |
@@ -2421,7 +2450,7 @@ block and the conversation goes on as an ordinary chat. No tool is added.
 
 | Tool | Does |
 |---|---|
-| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
+| `list_ctem_cases` | filters (state, owner, priority, asset, `signal_type`: trigger paths or `none`, OR inside, as the REST list's, #4208; `asset` is a name, tried first, or an inventory id, matched as the REST list's `asset_id`; an id a visible case still holds is found once its asset has left the inventory, until the viewer's view is built again and reads the ids anew (the name finds the case after that); an id in neither, a malformed owner id and an unknown priority are refused, never answered as 0 cases or unfiltered, #6873), paging (max 50) over the filtered rows; returns the API's case rows, `matched` (the filtered total before paging) and the counts by state; after a generation bump it answers the caller's older view while the new one builds, or "Not available yet ... retry in N s" (#2092) |
 | `get_ctem_case` | one case with members (source, id), the latest 20 history events; at most 100 issues (ranked, Restricted last) with `issues_total` and `issues_truncated`; reads the case's own members, never a whole view build (#2092). With `history_offset`, `history_limit`, `history_kind` or `history_id` it answers the history alone (#6473, below) |
 | `create_ctem_case` | splits open issues (`source:external_id`) out of their cases into a manual case that pins them (`ctem_cases_store.create_manual_case`; a `split` event on each case they leave); the new case inherits the loop context its source cases agree on unless `inherit` is false, the answer's `inheritance` naming what was and was not inherited (#3111, section 4) |
 | `find_ctem_case_owner` | the teams (platform groups, by name, under `groups`) and active people (under `people`, by name or email) a case can be given to, 20 of each, for `query` of 2+ characters (#5399): the reach of the case page's owner picker (`GET /groups`, `GET /users/directory?q=`), which any signed-in operator reads, admin or not; answers `owner_group_id` / `owner_user_id` for the updates. |
@@ -2704,7 +2733,7 @@ A device signal naming several CVEs is keyed on its device or on the shared fix,
 
 **The members of a control case come from its source when no reading lists them (#5584 reopen 3).** A reading that gives a count alone ("165 of 165 Macs fail scid-5091", "health NoSensorData") names no device. When no signal or side finding of a control case lists its failing devices, `_record_control_members` reads them from Defender (`ctem_control_source_members`): for `restore_control:control/scid-NNNN` the devices whose latest `DeviceTvmSecureConfigurationAssessment` of that configuration is applicable and not compliant (the advanced query API), for `restore_control:control/sensor-health-<state>` the `/machines` in that `healthStatus`. Read on the platform's connected Defender integrations, the answer kept 30 minutes (a failed read 10), nothing written to Defender; each device is recorded as a `control_decay` member side finding naming the same control, bounded per fold, deduped. A recorded device whose signal is attached to another case under a key that does not name this control (recorded before #6543, when two controls of one device shared a signal) is no member: the next sweep records it again under this control's key and it joins the case. A fix, scenario or other control key has no source read and keeps its members.
 
-**A control read reconciles only the members it measures (#5987, #6544).** Each source read of a control case closes the member issue of a device it no longer lists ("recovered on the control read") and reopens one it lists again (`ctem_case_loop._reconcile_control_members`). The scoped join (#6400) also puts coverage gaps on that case (and, before #6828, signals of other controls), which the read says nothing about: only the signals `control_read_measures` accepts are members, a `control_decay` signal whose evidence names the case's control, or one naming no control whose per-device key the re-keyed case still holds. Every other issue is left to its own source or a person, and is left out of the count that keeps a read listing no member from closing them all (the control passing is the validation's call). A `blind_spot` issue an earlier read closed reopens once, when that close is the issue's latest close or reopen event; an issue a person closed later stays closed.
+**A control read reconciles only the members it measures (#5987, #6544).** Each source read of a control case closes the member issue of a device it no longer lists ("recovered on the control read") and reopens one it lists again (`ctem_case_loop._reconcile_control_members`). A sensor health read (#6852) also asks Defender for each device's last activity, over 30 days, from the tables the sensor fills (`ctem_control_source_members.ACTIVITY_TABLES`), never from `DeviceInfo` or `lastSeen`: Defender keeps writing status rows for a silent sensor. The answer is kept for every organization; each case then applies its own `attack_surface.stale_after_days` (`within_threshold`, capped at the 30 days held). A `NoSensorData` or `Inactive` device active within it is left out and its open issue closes with the time of that activity ("left the case on the control read", never "recovered"). An impaired communication device is never left out on its activity. A slow, refused or failed activity query keeps every device, and the source read note says why. The scoped join (#6400) also puts coverage gaps on that case (and, before #6828, signals of other controls), which the read says nothing about: only the signals `control_read_measures` accepts are members, a `control_decay` signal whose evidence names the case's control, or one naming no control whose per-device key the re-keyed case still holds. Every other issue is left to its own source or a person, and is left out of the count that keeps a read listing no member from closing them all (the control passing is the validation's call). A `blind_spot` issue an earlier read closed reopens once, when that close is the issue's latest close or reopen event; an issue a person closed later stays closed.
 
 **Migrate cryptography (#3824).** A signal whose evidence carries `quantum_vulnerable: true` (a JSON true, or the strings `true` / `yes`; `ctem_case_loop.quantum_vulnerable`) asks for remediation kind `migrate_cryptography` whatever its trigger path, unless its source already named a fix (`evidence.case_fix`). Key `migrate_cryptography:<subject kind>/<subject ref>`, title "Migrate the cryptography of <subject>", so the OpenCTI certificate and the OpenAEV TLS test of one host meet on one case. The case is routed to its owner like any case and opens with a validation plan (`RETEST_REMEDIATIONS`): it closes only on a passing validation reference, or through `ctem.close_without_retest` (a person's decision, or the fleet's level when the gate does not wait, #6601). The built-in skill `post-quantum-readiness`, bound to the CTEM Assistant, runs the six NSA steps across OpenCTI, OpenAEV and OpenCRQ with this kind, and records a missing module or injector as a `blind_spot` signal (`restore_coverage`), never an error. No schema change: the kind fits `remediation_kind` String(20).
 

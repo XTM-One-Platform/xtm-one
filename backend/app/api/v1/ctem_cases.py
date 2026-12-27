@@ -646,28 +646,12 @@ async def _inventory_assets(
     db: AsyncSession, organization_id: uuid.UUID, *, asset_id: uuid.UUID | None, group_id: uuid.UUID | None
 ) -> tuple[tuple[str, str], ...]:
     """The ``(id, name)`` of one inventory asset (#6688), or of each of an asset group (#5204); 404 when unknown."""
-    from sqlalchemy import select
+    from app.services.inventory import asset_store
 
-    from app.models.organization_asset import OrganizationAsset
-    from app.models.organization_asset_record import OrganizationAssetGroup
-    from app.services.inventory.asset_store import assets_in_groups
-
-    query = select(OrganizationAsset.id, OrganizationAsset.name).where(
-        OrganizationAsset.organization_id == organization_id
-    )
-    if group_id is not None:
-        group = select(OrganizationAssetGroup.id).where(
-            OrganizationAssetGroup.organization_id == organization_id, OrganizationAssetGroup.id == group_id
-        )
-        if (await db.execute(group)).scalar() is None:
-            raise HTTPException(status_code=404, detail="No asset group with this id")
-        query = query.where(OrganizationAsset.id.in_(assets_in_groups(organization_id, [group_id])))
-    if asset_id is not None:
-        query = query.where(OrganizationAsset.id == asset_id)
-    found = tuple(sorted((str(i), str(name or "")) for i, name in (await db.execute(query)).all()))
-    if asset_id is not None and not found:
-        raise HTTPException(status_code=404, detail="No asset with this id")
-    return found
+    try:
+        return await asset_store.assets_by_id(db, organization_id, asset_id=asset_id, group_id=group_id)
+    except asset_store.UnknownInventoryIdError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
 
 
 @dataclass(frozen=True)
@@ -1113,8 +1097,9 @@ async def rescope_ctem_cases(
 
     Administrators, ``dry_run`` by default. A case whose every member no longer holds (a
     ``stale_asset`` record or host seen within ``stale_after_days``) resolves ``not_relevant``,
-    its gates and timers cancelled. Answers ``matched``, ``would_close`` / ``closed``,
-    ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
+    its gates and timers cancelled. One kept open by another member closes the members a fact of their
+    source ended (#6854). Answers ``matched``, ``would_close`` / ``closed``, ``would_close_members`` /
+    ``members_closed``, ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
     #4283: with ``stale_asset`` in the filter and no case named, ``caseless_signals`` answers the
     ``to_validate`` / ``watchlist`` signals withdrawn (``threshold_rescoped``) or kept, with its own
     ``next_cursor`` (sent back as ``signal_cursor``).

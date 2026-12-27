@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import CASE_STATES, CLOSED_STATES
+from app.models.ctem_case import CASE_PRIORITIES, CASE_STATES, CLOSED_STATES
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_copy_simulation as copy_sim
 from app.services import ctem_remediation_decision as _rd
@@ -510,6 +510,40 @@ async def find_case_owners(db: AsyncSession, query: str) -> dict[str, Any]:
         "groups": [{"owner_group_id": str(gid), "name": name} for gid, name in teams],
         "people": [{"owner_user_id": str(uid), "name": name or "", "email": email} for uid, name, email in people],
     }
+
+
+#: The answer for an asset id no inventory asset has and no case read for this person holds (#6873). One text
+#: whether a case they cannot see holds it or none does: it never tells the two apart.
+UNKNOWN_ASSET_ID = (
+    "No asset with this id in the inventory or on a case you can see. Nothing was listed: try the asset's name, "
+    "which an asset merged or imported again keeps."
+)
+
+
+async def _asset_filter(
+    db: AsyncSession, organization_id: uuid.UUID, cases: list[Any], view: Any, text: str
+) -> tuple[str | None, list[tuple[str, str]] | None, str | None]:
+    """The list's ``asset`` as ``(name, inventory assets, refusal)``: a name, or an inventory id (#6873).
+
+    A name on a visible case comes first, so a device named like an id is found by its name. An id is looked up
+    in the inventory, then on the visible cases: the view keeps the id of an asset deleted or merged since it was
+    built. The next build reads the ids again, and the case is then found by the asset's name alone.
+    """
+    from app.services import ctem_cases_view as view_of
+    from app.services.inventory import asset_store
+
+    wanted = _uuid(text)
+    if wanted is None or any(view_of.names_asset(members, view, text) for _case, members in cases):
+        return text or None, None, None
+    try:
+        return None, list(await asset_store.assets_by_id(db, organization_id, asset_id=wanted)), None
+    except asset_store.UnknownInventoryIdError:
+        pass
+    if any(view_of.about_assets(members, view, {str(wanted)}, ()) for _case, members in cases):
+        return None, [(str(wanted), "")], None
+    if await asset_store.holds_name(db, organization_id, text):
+        return text, None, None
+    return None, None, UNKNOWN_ASSET_ID
 
 
 #: What a case tool answers for a case id that is neither an id nor an 8+ hex prefix (#4245).
@@ -1564,6 +1598,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         if state and state not in _STATES:
             return f"Unknown state {state!r}: one of {', '.join(_STATES)}."
+        if priority and priority not in CASE_PRIORITIES:
+            return f"Unknown priority {priority!r}: one of {', '.join(CASE_PRIORITIES)}. Nothing was listed."
+        # A malformed owner id is refused (#6873): dropping the filter listed every owner's cases.
+        person, group = str(owner_user_id or "").strip(), str(owner_group_id or "").strip()
+        owner, team = _uuid(person), _uuid(group)
+        if person and owner is None:
+            return "owner_user_id must be a user id. Nothing was listed."
+        if group and team is None:
+            return "owner_group_id must be a group id. Nothing was listed."
         # The trigger paths of the REST list's signal_type (#4208): OR inside, none for no signal.
         signal_types, refusal = _signal_type_values(signal_type)
         if refusal:
@@ -1576,7 +1619,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if org_id is None or scope is None:
                     return "No organization is set up yet: there are no cases."
                 cases = await store.list_cases(db, organization_id=org_id, vertical=vertical)
-                owner = _uuid(owner_user_id)
                 try:
                     view = await view_of.viewer_view(db, str(scope), vertical, stale_ok=True)
                 except view_of.ViewRebuildingError as exc:
@@ -1584,6 +1626,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     return f"Not available yet: {exc} Nothing is wrong with the cases; do not guess them."
                 # A case deleted between the case read and the view read is gone, never hidden (#2113).
                 cases = await view_of.drop_gone(db, cases, view)
+                asset_name, assets, refusal = await _asset_filter(db, org_id, cases, view, str(asset or "").strip())
+                if refusal:
+                    return refusal
                 # Every row matching the filters, then the page (#4208): matched is the filtered total.
                 matching, counts = view_of.list_for_viewer(
                     cases,
@@ -1592,9 +1637,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     priority=priority or None,
                     owner_user_id=str(owner) if owner else None,
                     # A team owns a case alone (#5271): the cases of one team.
-                    owner_group_id=str(team) if (team := _uuid(owner_group_id)) else None,
+                    owner_group_id=str(team) if team else None,
                     # The cases on one asset (#2103): a duplicate check reads them all in one call.
-                    asset=str(asset or "").strip() or None,
+                    asset=asset_name,
+                    # Its inventory id (#6873), as the REST list's asset_id.
+                    assets=assets,
                     signal_type=signal_types or None,
                     limit=len(cases) + 1,
                     offset=0,
@@ -5331,10 +5378,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "type": "object",
                 "properties": {
                     "state": state_enum,
-                    "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+                    "priority": {"type": "string", "enum": list(CASE_PRIORITIES)},
                     "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string", "description": "Cases this team (group id) owns."},
-                    "asset": {"type": "string", "description": "Cases with an issue on this asset."},
+                    "asset": {"type": "string", "description": "Cases on this asset: its name or inventory id."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
