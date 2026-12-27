@@ -402,21 +402,24 @@ evaluation ends by settling these cases with no new signal (#6682,
 `settle_coverage_members`): earlier readings close and the title gives the
 devices of the open members.
 
-A coverage gap joins the open case of its scope (#6400,
-`ctem_scoped_join.scoped_case`): a `blind_spot` or `control_decay` signal
-whose key matches no open case, and whose primary asset (the
-`primary_asset` sources of its gate decision) or inventory asset group is
-already held by an open `restore_control` or `restore_coverage` case (the
-union of its linked signals' scopes), joins that case as an issue. No case
-opens and no `ctem_case.opened` event is raised, so no Loop run starts; the
+A coverage gap that names no fix of its own joins the open case of its scope
+(#6400, `ctem_scoped_join.scoped_case`): a `blind_spot` or `control_decay`
+signal keyed on its device alone (`restore_coverage:asset/<device>`,
+`restore_control:asset/<device>`), whose key matches no open case, and whose
+primary asset (the `primary_asset` sources of its gate decision) or inventory
+asset group is already held by an open `restore_control` or `restore_coverage`
+case (the union of its linked signals' scopes), joins that case as an issue. No
+case opens and no `ctem_case.opened` event is raised, so no Loop run starts; the
 signal's `decision.joined_case` carries `reason_code` `joined_scoped_case`
 with the case id, key and what they share. Precedence: a key match first
 (the signal's own fix, an open per-cause roll-up included); then the scoped
-join, a shared primary asset before a shared group, the oldest case first;
-then a new case, a new per-cause roll-up included. An open scoped case so
-wins over OPENING a cause roll-up: one team already works that asset, and
-the gap is one more issue of its case, never a second case the Loop merges
-later. Roll-up cases (`restore_coverage:cause/`,
+join, for a signal keyed on its device alone, a shared primary asset before a
+shared group, the oldest case first; then a new case. A signal whose key names
+its fix never takes the scoped join (#6828): a coverage cause
+(`restore_coverage:cause/`), a control, a fleet-wide fix or a first-measurement
+group opens or joins the case of that fix, whatever other case shares its
+primary asset. A case is one fix with the devices it applies to, and a joining
+signal also gives the case its urgency. Roll-up cases (`restore_coverage:cause/`,
 `restore_control:first_measurement/`) are never a scoped target, and a
 group holding more than 500 records never makes a match.
 

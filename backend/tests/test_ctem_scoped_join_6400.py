@@ -4,7 +4,8 @@ A blind spot on a server of one primary asset opened a case of its own while an 
 ``restore_control`` case of the same primary asset already worked it; the Loop merged the two
 at about 1.29M input tokens. The fix: a ``blind_spot`` or ``control_decay`` signal whose primary
 asset or asset group an open ``restore_control`` or ``restore_coverage`` case holds joins it, no
-case opens and no ``ctem_case.opened`` event is raised.
+case opens and no ``ctem_case.opened`` event is raised. #6828: only a signal keyed on its device
+alone does; one whose key names a cause or a control goes to the case of that fix.
 """
 
 from __future__ import annotations
@@ -99,7 +100,11 @@ def test_roll_ups_and_other_kinds_are_never_a_target() -> None:
 
 
 def test_only_coverage_gaps_take_the_scoped_join() -> None:
-    assert scoped.scoped_path(_blind_spot("h1")) and scoped.scoped_path(_control_signal("h1"))
+    unnamed = _control_signal("h1")
+    unnamed.evidence = {"state": "expired"}
+    assert scoped.scoped_path(_blind_spot("h1")) and scoped.scoped_path(unnamed)
+    assert not scoped.scoped_path(_control_signal("h1")), "#6828: its key names a control"
+    assert not scoped.scoped_path(_coverage_finding("h1", "merge_candidate")), "#6828: its key names a cause"
     other = _blind_spot("h1")
     other.trigger_path = "new_vulnerability"
     assert not scoped.scoped_path(other)
@@ -256,7 +261,7 @@ async def test_a_control_decay_joins_by_asset_group() -> None:
         await _group(session, org_id, "Staging workers", ["worker-a", "worker-b"])
         case = await _control_case(session, org_id, _control_signal("worker-a", primary=None))
         signal = _control_signal("worker-b", primary=None)
-        signal.evidence = {"state": "regressed", "control": "Disk encryption"}
+        signal.evidence = {"state": "expired"}
         joined, _ = await _open(session, org_id, signal)
         assert joined is not None and joined.id == case.id
         joined_case = _joined(signal)
@@ -289,18 +294,56 @@ async def test_an_asset_outside_the_case_scope_opens_its_own_case() -> None:
         assert len(await _cases(session, org_id)) == 2
 
 
+def _coverage_finding(host: str, cause: str) -> CtemSignal:
+    """A blind spot of a cause that rolls up, rated more urgent than the control case (P1, 24 hours)."""
+    signal = _blind_spot(host, state=cause)
+    if cause in ("version_unknown", "no_source"):
+        signal.source_provider = "opencrq"
+    else:
+        signal.source_provider = "xtm_one"
+        signal.evidence = {"event": loop.SENSOR_COVERAGE_EVENT, "detail": cause}
+    signal.decision = {**_decision(PRIMARY), "severity": "P1", "sla_hours": 24}
+    return signal
+
+
 @pytest.mark.integration
 @pytest.mark.usefixtures("_quiet")
-async def test_an_open_scoped_case_wins_over_opening_a_cause_roll_up() -> None:
-    """#6393 precedence: a no_sensor blind spot of an asset an open control case scopes joins it, no roll-up opens."""
+async def test_a_finding_of_a_known_cause_goes_to_its_roll_up_never_to_the_control_case() -> None:
+    """#6828: every cause opens its one roll-up beside the control case, which keeps its members and its urgency."""
     async with _database() as sessions, sessions() as session:
         org_id = await _org(session)
         case = await _control_case(session, org_id, _control_signal("worker-a"))
-        signal = _blind_spot("worker-b")
-        signal.source_provider = "xtm_one"
-        signal.evidence = {"event": loop.SENSOR_COVERAGE_EVENT, "detail": "no_sensor"}
-        joined, _ = await _open(session, org_id, signal)
-        assert joined is not None and joined.id == case.id
-        assert not any(
-            str(k).startswith(loop.COVERAGE_CAUSE_PREFIX) for c in await _cases(session, org_id) for k in c.keys
-        )
+        due = case.sla_due_at
+        for cause in loop.COVERAGE_CAUSES:
+            first, second = _coverage_finding(f"{cause}-1", cause), _coverage_finding(f"{cause}-2", cause)
+            opened, raised = await _open(session, org_id, first)
+            assert opened is not None and opened.id != case.id
+            assert opened.keys == [loop.coverage_cause_key(first.source_provider, cause)]
+            assert loop.CASE_OPENED in raised
+            joined, raised = await _open(session, org_id, second)
+            assert joined is not None and joined.id == opened.id
+            assert loop.CASE_OPENED not in raised
+            assert _joined(first) is None and _joined(second) is None
+        assert len(await _cases(session, org_id)) == 1 + len(loop.COVERAGE_CAUSES)
+        issues = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalars().all()
+        assert len(issues) == 1
+        await session.refresh(case)
+        assert (case.severity, case.sla_due_at) == ("P3", due)
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("_quiet")
+async def test_a_finding_on_another_control_goes_to_the_case_of_its_control() -> None:
+    """#6828: two controls of one primary asset are two fixes, so two cases."""
+    async with _database() as sessions, sessions() as session:
+        org_id = await _org(session)
+        case = await _control_case(session, org_id, _control_signal("worker-a"))
+        cases = []
+        for host in ("worker-b", "worker-c"):
+            signal = _control_signal(host)
+            signal.evidence = {"state": "regressed", "control": "Disk encryption"}
+            opened, _ = await _open(session, org_id, signal)
+            assert opened is not None and _joined(signal) is None
+            cases.append(opened)
+        assert cases[0].id == cases[1].id != case.id
+        assert cases[0].keys == ["restore_control:control/disk encryption"]
