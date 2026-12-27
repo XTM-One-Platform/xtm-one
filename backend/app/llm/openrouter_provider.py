@@ -33,6 +33,8 @@ class OpenRouterProvider(OpenAICompatibleProvider):
     context_window = 1_000_000
     max_output_tokens = 8_192
     default_model = "anthropic/claude-sonnet-5"
+    # OpenRouter names a model ``vendor/model``.
+    model_id_prefixes = ("anthropic/", "openai/", "google/", "meta-llama/", "mistralai/", "x-ai/")
     base_url = "https://openrouter.ai/api/v1"
     # Decision models (Jev, ...) are served on OpenRouter's System One
     # surface, ``{base_url}/systemone``.

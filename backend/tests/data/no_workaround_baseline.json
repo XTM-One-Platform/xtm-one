@@ -512,12 +512,6 @@
         "app.channels.teams"
       ]
     },
-    "api/v1/settings.py": {
-      "family": "model_providers",
-      "literals": {
-        "custom_openai": 2
-      }
-    },
     "api/v1/settings_sso.py": {
       "family": "single_sign_on",
       "literals": {
@@ -742,22 +736,9 @@
     "llm/router.py": {
       "family": "model_providers",
       "literals": {
-        "anthropic": 2,
-        "anthropic.": 1,
-        "anthropic/": 1,
-        "azure_openai": 4,
-        "custom_openai": 1,
-        "gemini": 7,
-        "gemini-": 1,
-        "google/": 1,
-        "mistral": 5,
-        "mistral-": 1,
-        "mistral-embed": 1,
-        "mistral.": 1,
-        "open-mistral-": 1,
-        "openai": 8,
-        "openai/": 1,
-        "openrouter": 2
+        "gemini": 1,
+        "mistral": 1,
+        "openai": 2
       },
       "phrase_lists": [
         "REQUEST_TOO_LARGE_KEYWORDS",
@@ -765,7 +746,6 @@
         "_PROVIDER_UNAVAILABLE_KEYWORDS"
       ],
       "word_lists": [
-        "_MODEL_PROVIDER_PREFIXES",
         "_NON_CHAT_MODEL_MARKERS"
       ]
     },
@@ -2368,15 +2348,6 @@
       "word_lists": [
         "_TABLE_WORDS"
       ]
-    },
-    "services/structured_output.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 1,
-        "azure_openai": 1,
-        "gemini": 1,
-        "openai": 1
-      }
     },
     "services/sub_agent.py": {
       "family": "messaging_channels",

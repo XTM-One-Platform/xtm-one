@@ -10,6 +10,7 @@ import logging
 import math
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 
 import httpx
 import openai
@@ -148,6 +149,9 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     # overrides for fallback calls that arrive with model=None.
     default_model = "gpt-4o"
     max_output_tokens = 16_384
+    model_id_prefixes = ("gpt-", "o1-", "o3-", "o4-", "chatgpt-")
+    default_embedding_model = "text-embedding-3-large"
+    default_image_model = "gpt-image-1"
     default_video_model = "sora-2"
     default_speech_model = "gpt-4o-mini-tts"
 
@@ -439,14 +443,17 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
             **kwargs,
         )
 
+    def structured_output_format(self, schema: dict[str, Any]) -> dict[str, Any] | None:
+        from app.services.structured_output import build_openai_response_format
+
+        return build_openai_response_format(schema)
+
     # ------------------------------------------------------------------
     # embed
     # ------------------------------------------------------------------
 
     async def embed(self, text: str, model: str | None = None) -> list[float]:
-        from app.llm.router import EMBEDDING_DEFAULTS
-
-        model = model or EMBEDDING_DEFAULTS.get("openai", "text-embedding-3-large")
+        model = model or self.default_embedding_model
 
         # Honour the platform-configured embedding dimension (Matryoshka
         # shortening). Only the ``text-embedding-3`` family accepts the

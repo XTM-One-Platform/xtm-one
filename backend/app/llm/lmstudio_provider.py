@@ -40,6 +40,8 @@ class LMStudioProvider(CustomOpenAIProvider):
     provider_name = "lmstudio"
     integration_fed_only = True
     default_model = "default"
+    embedding_validated_by_probe = False
+    embedding_dimensions_probed = False
     # Local models: a model loaded on demand gets LM Studio's default context,
     # far below a cloud model's, and tool selection degrades with many tools.
     # The config's per-model windows (the loaded instance's, set when a model
