@@ -20,6 +20,21 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="Discord",
     bot_provider="discord_bot",
-    flow_position=3,
     max_chars=2000,
+    reply_rules="You are responding in Discord. Use Discord Markdown:\n"
+    "- Bold: **bold**, Italic: *italic*, Underline: __text__\n"
+    "- Strikethrough: ~~text~~\n"
+    "- Code: `code` for inline, ```language\\ncode``` for blocks\n"
+    "- Headings: # ## ###\n"
+    "- Spoilers: ||text||\n"
+    "- Blockquotes: > text or >>> multi-line\n"
+    "- Keep messages under 2000 characters per message",
+    notices={
+        "discord_processing": {
+            "en": "Processing your request...",
+            "es": "Procesando su solicitud...",
+            "fr": "Traitement de votre demande...",
+            "ja": "リクエストを処理しています...",
+        },
+    },
 )
