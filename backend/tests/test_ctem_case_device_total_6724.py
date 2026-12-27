@@ -239,6 +239,45 @@ def test_a_closed_case_never_says_it_will_close(member: dict[str, Any], left: in
     assert (still_open["closed"], still_open["case_left"]) == (False, 0)
 
 
+@pytest.mark.parametrize("ended", ["ignored", "deleted"])
+@pytest.mark.parametrize("kind", [None, "restore_control"])
+def test_a_closed_case_leaves_nothing_to_act_on_where_its_source_dropped_the_finding(
+    ended: str, kind: str | None
+) -> None:
+    """#6858: the source dropped the finding and the case closed on it: said as it is, never as work left nor a fix."""
+
+    def fold(*assets: dict[str, Any], **over: Any) -> dict[str, Any]:
+        dropped = _finding("d-1", state=ended, installed_version=None)
+        return _fold(*assets, findings=[dropped], remediation_kind=kind, **over)
+
+    said = "The source ignored or deleted the finding on 1 device: nothing proves it fixed there."
+    out = fold(case_state="resolved")
+    assert [r["state"] for r in out["rows"]] == ["no_data"] and _sizes(out) == (1, 0, 0, 0)
+    assert (out["closing"]["case_left"], out["closing"]["case_dropped"]) == (0, 1)
+    assert out["closing"]["text"] == f"The case is closed. {said}"
+    assert consistency.table_contradictions(out, remediation_kind=kind) == ([], {})
+    # Beside the case it is not left to act on either, and an open case still waits for it.
+    beside = fold(_asset("m-1", **BELOW), case_state="resolved")
+    assert _sizes(beside)[2:] == (1, 0) and "not on this case" not in beside["closing"]["text"]
+    still_open = fold()
+    assert _sizes(still_open) == (1, 1, 0, 0) and still_open["closing"]["case_dropped"] == 0
+
+
+def test_a_closed_case_tells_what_is_left_from_what_its_source_dropped() -> None:
+    member = _asset("d-1")
+    out = _fold(
+        member,
+        _asset("m-1", **BELOW),
+        findings=[_finding("d-1", state="ignored", installed_version=None)],
+        case_state="resolved",
+    )
+    assert _sizes(out)[:2] == (2, 1)
+    assert out["closing"]["text"] == (
+        "The case is closed, but 1 device of the case is still to act on. "
+        "The source ignored or deleted the finding on 1 device: nothing proves it fixed there."
+    )
+
+
 @pytest.mark.parametrize(
     ("states", "decision"),
     [

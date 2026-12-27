@@ -86,8 +86,12 @@ export function slaSentence(countdown: NonNullable<ReturnType<typeof slaCountdow
  * when and where, never the run's internal reference: UX round 1 on #962, B3),
  * or closed at source (CTEM-25-UI: resolved, and its latest validation is a
  * passing `rescan`, the source closed every member, e.g. Aikido `issue.closed`).
+ * A source that ignored or deleted the finding proves no fix (#6858): no
+ * validation is stored, `resolution_kind` says it.
  */
-export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" | "sla_breached_at" | "sla_provisional">): {
+export function caseLoopMarks(
+  c: Pick<CtemCaseSummary, "state" | "validations" | "sla_breached_at" | "sla_provisional"> & Partial<Pick<CtemCaseSummary, "resolution_kind" | "state_since">>,
+): {
   reopened: boolean;
   escalated: boolean;
   closedOnRetest: boolean;
@@ -100,19 +104,21 @@ export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" |
   // A failed initial exposure proof confirms the weakness, it is not a failed re-test (#4802, UX round 1 on #4857, B1).
   const checks = (c.validations ?? []).filter((v) => !isExposureProof(v));
   const lastCheck = checks.length ? checks[checks.length - 1] : undefined;
-  const passing = c.state === "resolved" && (last?.result === "passed" || last?.result === "not_exposed");
+  const closedUnproven = c.state === "resolved" && c.resolution_kind === "closed_at_source";
+  // An earlier validation did not close such a case: neither its date nor its product is shown.
+  const passing = !closedUnproven && c.state === "resolved" && (last?.result === "passed" || last?.result === "not_exposed");
   const closedOnRetest = passing && last?.kind === "retest";
-  const closedAtSource = passing && last?.kind === "rescan";
-  const closed = closedOnRetest || closedAtSource;
+  const rescanned = passing && last?.kind === "rescan";
+  const closed = closedOnRetest || rescanned;
   return {
     reopened: open && lastCheck?.result === "failed",
     // An unproven case's SLA is indicative (#4312): never escalated.
     escalated: open && !c.sla_provisional && Boolean(c.sla_breached_at),
     closedOnRetest,
-    closedAt: closed && last ? last.at : null,
+    closedAt: closedUnproven ? (c.state_since ?? null) : closed && last ? last.at : null,
     // The integration's catalog name (#4603); a provider the catalog does not know is left unnamed.
     closedProvider: closed && last && validationProviderKey(last.provider) ? validationProviderName(last.provider) : null,
-    closedAtSource,
+    closedAtSource: closedUnproven || rescanned,
   };
 }
 

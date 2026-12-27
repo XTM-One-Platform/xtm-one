@@ -505,7 +505,7 @@ export interface AssetFindingPage {
   offset: number;
   limit: number;
   /** Every finding of the asset or group by state, the state filter aside. */
-  counts: { open: number; fixed: number; ignored?: number; deleted?: number };
+  counts: Partial<Record<AssetFinding["state"], number>>;
 }
 
 /** The page, sort, search and state filter of a findings table, as the API reads them. */
@@ -540,7 +540,7 @@ function findingsPath(scope: "assets" | "asset-groups", id: string, query: Asset
 
 /**
  * One page of the findings on an inventory asset or on every asset of an asset group (#5204), paged, sorted,
- * searched and filtered by state on the server; `counts` gives the open and fixed totals whatever the filter.
+ * searched and filtered by state on the server; `counts` gives the total of each state whatever the filter.
  */
 export function useAssetFindings(scope: "assets" | "asset-groups", id: string | undefined, query: AssetFindingQuery) {
   const path = id ? findingsPath(scope, id, query) : "";

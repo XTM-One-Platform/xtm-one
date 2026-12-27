@@ -947,6 +947,8 @@ interface CtemCaseAssetClosing {
   /** The case is closed: it waits for nothing. `case_left` is how many of its own devices are still to act on all the same. */
   closed?: boolean;
   case_left?: number;
+  /** #6858: on a closed case, its devices whose source ignored or deleted the finding: nothing to act on, no fix proven. */
+  case_dropped?: number;
   /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
   not_listed?: number;
 }

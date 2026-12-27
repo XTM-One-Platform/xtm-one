@@ -60,7 +60,8 @@ from app.core.database import Base
 #: What a finding is.
 FINDING_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "secret", "misconfiguration", "exposure")
 #: Its state at the source. #6858: ``ignored`` and ``deleted``: its source closed it with no proof of a fix.
-FINDING_STATES: tuple[str, ...] = ("open", "fixed", "ignored", "deleted")
+#: In the order every findings table sorts and filters them, open first.
+FINDING_STATES: tuple[str, ...] = ("open", "ignored", "deleted", "fixed")
 #: The states of a finding its source closed that is no remediation.
 UNFIXED_STATES: tuple[str, ...] = ("ignored", "deleted")
 #: How well its asset resolves: a stable identity key, or a name only.

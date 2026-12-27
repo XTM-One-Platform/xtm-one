@@ -293,8 +293,9 @@ def _sort_column(key: str) -> Any:
 
         return case({name: rank for rank, name in enumerate(SEVERITIES)}, value=F.severity, else_=9)
     if key == "state":
-        # Open first when ascending.
-        return case((F.state == "open", 0), else_=1)
+        from app.services.exposure_findings import state_sort_column
+
+        return state_sort_column()
     if key == "finding":
         # #5245: the value the column shows, never the hidden key (``id:``, ``check:`` sorted before the rest).
         from app.services.exposure_findings import finding_sort_column
