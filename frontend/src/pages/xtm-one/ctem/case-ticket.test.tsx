@@ -75,7 +75,7 @@ describe("ticketSyncSentence", () => {
     expect(ticketSyncView(outdated({ error: "503" }))).toBe("read_failed");
     const kept = ticketSyncSentence(outdated({}), t, date, ago);
     expect(kept).toContain("no longer matches the case");
-    expect(ticketSyncSentence(outdated({ description_outdated: "waiting" }), t, date, ago)).toContain("updated at a next sync");
+    expect(ticketSyncSentence(outdated({ description_outdated: "waiting" }), t, date, ago)).toContain("updated at an upcoming sync");
     expect(ticketSyncSentence(outdated({ description_outdated: "refused" }), t, date, ago)).toContain("refused the new description");
     expect(ticketSyncSentence(outdated({ description_outdated: "no_assets" }), t, date, ago)).toContain("lists no affected asset now");
     expect(ticketSyncSentence(outdated({ description_outdated: "a later code" }), t, date, ago)).toBe(kept);

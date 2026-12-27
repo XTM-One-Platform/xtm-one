@@ -25606,7 +25606,7 @@
   "{sentence}.": "{sentence}.",
   "Description outdated": "Description outdated",
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "The case changed, but the ticketing system refused the new description. The next sync tries again.",
-  "The case changed. The ticket's description is updated at a next sync.": "The case changed. The ticket's description is updated at a next sync.",
+  "The case changed. The ticket's description will be updated at an upcoming sync.": "The case changed. The ticket's description will be updated at an upcoming sync.",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.",
   "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system."
 }

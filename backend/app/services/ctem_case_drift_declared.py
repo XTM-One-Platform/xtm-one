@@ -54,14 +54,17 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, or_, select
+from sqlalchemy import Select, String, and_, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+
+if TYPE_CHECKING:
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -612,7 +615,12 @@ def _past(deadline: float | None) -> bool:
 
 
 async def close_declared_drift_cases(
-    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+    db: AsyncSession,
+    *,
+    events: Any = None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Resolve the open cases whose every open member is a drift signal on a host declared since.
 
@@ -620,43 +628,75 @@ async def close_declared_drift_cases(
     (a ``ctem_case_loop.PendingEvents``). With *deadline* (a ``time.monotonic()`` value, #4084) the
     pass stops before the next inventory read or case past it; what it did not reach waits for the
     next sweep. A case row another transaction holds is skipped this time, never waited on.
+
+    The signals are read in case order, PASS_BATCH at a time. *run* (#6914) says after which case to
+    start and is told where the pass stopped.
+    """
+    from app.services.ctem_sweep_round import PassRun, cases_left, whole_cases
+
+    now = now or datetime.now(UTC)
+    run = run or PassRun()
+    if run.after is None and not _past(deadline):
+        await reopen_exposed_declared_cases(db, events=events, now=now)
+    resolved = 0
+    more = True
+    while more:
+        batch, more = await whole_cases(db, _drift_signals(run.after), CtemSignal.case_id, PASS_BATCH)
+        if not batch:
+            break
+        # #4233: an OpenAEV asset_created drift is swept too, with the keys of the re-scope rule.
+        signals = [s for s in batch if is_new_host_drift(s) or is_openaev_drift(s)]
+        resolved += await _close_declared_batch(db, signals, events=events, now=now, deadline=deadline, run=run)
+        if run.cut:
+            logger.info(
+                "CTEM drift close: the sweep reached its deadline; %d case(s) left wait for the next sweep",
+                await cases_left(db, _drift_signals(run.after), CtemSignal.case_id),
+            )
+            break
+        run.after = batch[-1].case_id
+    if resolved:
+        await db.flush()
+    return resolved
+
+
+def _drift_signals(after: uuid.UUID | None) -> Select[tuple[CtemSignal]]:
+    """The new-host drift signals of the open cases after *after*, in case order."""
+    query = (
+        select(CtemSignal)
+        .join(CtemCase, CtemCase.id == CtemSignal.case_id)
+        .where(
+            CtemCase.state.in_(OPEN_STATES),
+            CtemCase.demo.is_(False),
+            CtemSignal.trigger_path == DRIFT_PATH,
+            or_(
+                CtemSignal.dedupe_key.like(f"%:{NEW_HOST}"),
+                CtemSignal.dedupe_key.startswith(OPENAEV_DRIFT),
+            ),
+        )
+    )
+    if after is not None:
+        query = query.where(CtemSignal.case_id > after)
+    return query.order_by(CtemSignal.case_id, CtemSignal.id)
+
+
+async def _close_declared_batch(
+    db: AsyncSession, signals: list[CtemSignal], *, events: Any, now: datetime, deadline: float | None, run: PassRun
+) -> int:
+    """Close what one batch of drift signals shows declared; answers how many cases were resolved.
+
+    Cut while the inventory is read, the cases before the first one not read are settled. Once a case is read, one
+    is settled whatever the deadline, so a slow read never holds *run* where it is (#6914).
     """
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
 
-    now = now or datetime.now(UTC)
-    if not _past(deadline):
-        await reopen_exposed_declared_cases(db, events=events, now=now)
-    signals = [
-        s
-        for s in (
-            await db.execute(
-                select(CtemSignal)
-                .join(CtemCase, CtemCase.id == CtemSignal.case_id)
-                .where(
-                    CtemCase.state.in_(OPEN_STATES),
-                    CtemCase.demo.is_(False),
-                    CtemSignal.trigger_path == DRIFT_PATH,
-                    or_(
-                        CtemSignal.dedupe_key.like(f"%:{NEW_HOST}"),
-                        CtemSignal.dedupe_key.startswith(OPENAEV_DRIFT),
-                    ),
-                )
-                .limit(PASS_BATCH)
-            )
-        )
-        .scalars()
-        .all()
-        # #4233: an OpenAEV asset_created drift is swept too, with the keys of the re-scope rule.
-        if is_new_host_drift(s) or is_openaev_drift(s)
-    ]
-    if not signals:
-        return 0
     declared_signal: dict[str, tuple[dict[str, str], str]] = {}
     by_id = {str(s.id): s for s in signals}
-    for signal in signals:
-        if _past(deadline):
+    unread: uuid.UUID | None = None
+    for position, signal in enumerate(signals):
+        if (position == 0 or signal.case_id != signals[position - 1].case_id) and _past(deadline):
+            unread = signal.case_id
             break
         try:
             declared = await declared_index(db, signal.organization_id)
@@ -666,15 +706,20 @@ async def close_declared_drift_cases(
         record = declared_record(declared, signal)
         if record is not None:
             declared_signal[str(signal.id)] = (record, signal.subject_ref)
-    case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in declared_signal and s.case_id))
+    found_in = {s.case_id for s in signals if str(s.id) in declared_signal}
     rows, windows = await _observations(db, [s for s in signals if str(s.id) in declared_signal])
     resolved = 0
+    settled = 0
     skipped_locked = 0
     skipped_validating = 0
-    for case_id in case_ids:
-        if _past(deadline):
-            logger.info("CTEM drift close: the sweep reached its deadline; the cases left wait for the next sweep")
+    for case_id in dict.fromkeys(s.case_id for s in signals):
+        if case_id == unread or (settled and case_id in found_in and _past(deadline)):
+            run.cut = True
             break
+        run.after = case_id
+        if case_id not in found_in:
+            continue
+        settled += 1
         members = list(
             (
                 await db.execute(
@@ -775,8 +820,6 @@ async def close_declared_drift_cases(
         logger.info("CTEM drift close: %d case(s) held by another writer, left to the next sweep", skipped_locked)
     if skipped_validating:
         logger.info("CTEM drift close: %d case(s) wait for an approved validation, left open", skipped_validating)
-    if resolved:
-        await db.flush()
     return resolved
 
 

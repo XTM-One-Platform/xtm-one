@@ -63,13 +63,16 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import Select, String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+
+if TYPE_CHECKING:
+    from app.services.ctem_sweep_round import PassRun
 
 logger = logging.getLogger(__name__)
 
@@ -895,7 +898,12 @@ async def _close_members(
 
 
 async def close_retired_asset_cases(
-    db: AsyncSession, *, events: Any = None, now: datetime | None = None, deadline: float | None = None
+    db: AsyncSession,
+    *,
+    events: Any = None,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    run: PassRun | None = None,
 ) -> int:
     """Resolve the open cases whose every open member is a signal on an archived or removed asset.
 
@@ -905,35 +913,39 @@ async def close_retired_asset_cases(
     Answers how many cases were resolved. The caller commits and publishes *events*
     (a ``ctem_case_loop.PendingEvents``). With *deadline* (a ``time.monotonic()`` value, #4094) the
     pass stops before the next inventory read or case past it; what it did not reach waits for the
-    next sweep. The candidates are read in signal id order, PASS_BATCH at a time, each batch after
-    the last id read (#4335), so a pass reaches every member its deadline leaves time for.
+    next sweep. The candidates are read in case order, PASS_BATCH at a time, each batch after the
+    last case read (#4335), so a pass reaches every member its deadline leaves time for. *run* (#6914)
+    says after which case to start and is told where the pass stopped.
     """
-    from app.services import ctem_case_loop as loop
+    from app.services.ctem_sweep_round import PassRun, cases_left, whole_cases
 
     now = now or datetime.now(UTC)
-    await reopen_misretired_cases(db, events=events, now=now)
+    run = run or PassRun()
+    if run.after is None:
+        await reopen_misretired_cases(db, events=events, now=now)
     resolved = 0
-    after: uuid.UUID | None = None
-    while not loop._past_deadline(deadline):
-        # #4335: read the candidates in signal id order and go on after the last one read, so the
-        # members past the first PASS_BATCH are reached in the same pass instead of never.
-        signals = await _candidate_batch(db, after)
+    # #4335: read the candidates in order and go on after the last case read, so the members past the
+    # first PASS_BATCH are reached in the same pass instead of never.
+    more = True
+    while more:
+        signals, more = await whole_cases(db, _candidates(run.after), CtemSignal.case_id, PASS_BATCH)
         if not signals:
             break
-        resolved += await _close_batch(db, signals, events=events, now=now, deadline=deadline)
-        if len(signals) < PASS_BATCH:
+        resolved += await _close_batch(db, signals, events=events, now=now, deadline=deadline, run=run)
+        if run.cut:
+            logger.info(
+                "CTEM retired close: the sweep reached its deadline; %d case(s) left wait for the next sweep",
+                await cases_left(db, _candidates(run.after), CtemSignal.case_id),
+            )
             break
-        after = signals[-1].id
-    else:
-        if after is not None:
-            logger.info("CTEM retired close: the sweep reached its deadline after signal %s", after)
+        run.after = signals[-1].case_id
     if resolved:
         await db.flush()
     return resolved
 
 
-async def _candidate_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemSignal]:
-    """One batch of open asset and code members of open cases, in signal id order after *after* (#4335)."""
+def _candidates(after: uuid.UUID | None) -> Select[tuple[CtemSignal]]:
+    """The open asset and code members of the open cases after *after*, in case order."""
     query = (
         select(CtemSignal)
         .join(CtemCase, CtemCase.id == CtemSignal.case_id)
@@ -951,14 +963,18 @@ async def _candidate_batch(db: AsyncSession, after: uuid.UUID | None) -> list[Ct
         )
     )
     if after is not None:
-        query = query.where(CtemSignal.id > after)
-    return list((await db.execute(query.order_by(CtemSignal.id).limit(PASS_BATCH))).scalars().all())
+        query = query.where(CtemSignal.case_id > after)
+    return query.order_by(CtemSignal.case_id, CtemSignal.id)
 
 
 async def _close_batch(
-    db: AsyncSession, signals: list[CtemSignal], *, events: Any, now: datetime, deadline: float | None
+    db: AsyncSession, signals: list[CtemSignal], *, events: Any, now: datetime, deadline: float | None, run: PassRun
 ) -> int:
-    """Close what one candidate batch shows retired; answers how many cases were resolved."""
+    """Close what one candidate batch shows retired; answers how many cases were resolved.
+
+    Cut while the inventories are read, the cases before the first one not read are settled. Once an inventory is
+    read, one case is settled whatever the deadline, so a slow read never holds *run* where it is (#6914).
+    """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
 
@@ -966,23 +982,27 @@ async def _close_batch(
     for signal in signals:
         by_org.setdefault(signal.organization_id, []).append(signal)
     retired_signal: dict[str, tuple[Retirement, str]] = {}
+    read: set[uuid.UUID] = set()
     for organization_id, rows in by_org.items():
         if loop._past_deadline(deadline):
             break
+        read.add(organization_id)
         keys = {str(s.id): signal_key(s.subject_kind, s.subject_ref, s.evidence) for s in rows}
         retired = await _retired(db, organization_id, list(dict.fromkeys(k for k in keys.values() if k)))
         for signal in rows:
             hit = retired.get(keys[str(signal.id)])
             if hit:
                 retired_signal[str(signal.id)] = (hit, _signal_subject(signal))
-    if not retired_signal:
-        return 0
-    case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in retired_signal and s.case_id))
-    resolved = 0
-    for case_id in case_ids:
-        if loop._past_deadline(deadline):
-            logger.info("CTEM retired close: the sweep reached its deadline; the cases left wait for the next sweep")
+    found_in = {s.case_id for s in signals if str(s.id) in retired_signal}
+    resolved = settled = 0
+    for case_id, organization_id in dict.fromkeys((s.case_id, s.organization_id) for s in signals):
+        if organization_id not in read or (settled and case_id in found_in and loop._past_deadline(deadline)):
+            run.cut = True
             break
+        run.after = case_id
+        if case_id not in found_in:
+            continue
+        settled += 1
         members = list(
             (
                 await db.execute(

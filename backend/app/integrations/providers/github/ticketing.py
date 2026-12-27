@@ -9,7 +9,7 @@ Design: ``dev-docs/ctem-ticketing.md``.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 from urllib.parse import quote
 
@@ -21,7 +21,7 @@ from app.services.ctem_ticket_contract import (
     TicketingProvider,
     sync_maps,
 )
-from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody
+from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody, refresh_parts
 
 CREATE_PERMISSION_CODE = "grant_jira_create_permission"
 #: A comment body past 65,536 characters is refused.
@@ -187,6 +187,14 @@ class GitHubIssuesAdapter:
     async def rewrite_body(self, key: str, draft: Any) -> None:
         """#5688: the issue body alone, in the current Markdown format (the one-time rewrite of an open issue)."""
         await self._call("patch", self._issue_path(key), f"rewrite {key}", json={"body": draft.description})
+
+    async def rewrite_parts(self, key: str, draft: Any, digests: Mapping[str, str]) -> list[str]:
+        """#6865: the parts of the issue body still as the sync wrote them (*digests*), every other line kept."""
+        issue = await self._call("get", self._issue_path(key), f"read the body of {key}")
+        body, parts = refresh_parts(str(issue.get("body") or ""), draft.description, digests)
+        if parts:
+            await self._call("patch", self._issue_path(key), f"refresh {key}", json={"body": body})
+        return parts
 
     async def rewrite_title(self, key: str, title: str) -> None:
         """#6695: the issue title alone."""

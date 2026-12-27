@@ -35,15 +35,19 @@ pytest processes one after the other, each giving its memory back at exit:
   takes about 50 s to collect 80 files named as arguments, 14 s from the list.
 
 Every process has the stall guard of ``tests/stall_guard.py``
-(``PYTEST_STALL_SECONDS``, 300 s unless set). The seconds the selection weighs are
-read from ``tests/shard_durations.json`` (:mod:`tests.sharding`) and printed. A
-selection heavier than ``--budget`` seconds (``BUDGET_SECONDS`` by default) is not
-run whole in one call: the script runs the selected files closest to the change, up to
-the budget (:func:`closest`, :func:`first_run`, #6798), says how many it left out, names
-the parts and exits 3; ``--part=i/n`` runs one share, dealt out by
-:func:`tests.sharding.shard_files` so the parts weigh about the same. The pre-push guard
-counts the parts 1/n to n/n passed on one tree as the whole run (``parts_option`` in
-``.xtm-one/checks.toml``); a first run that passed never does.
+(``PYTEST_STALL_SECONDS``, 300 s unless set). Its reports go to ``PYTEST_STALL_DIR``, a
+temporary directory unless the caller set one, so a run adds no file to the checkout (#6901).
+The stacks of a hung test are printed as soon as its process ends (:func:`print_new_reports`).
+
+The seconds the selection weighs are read from ``tests/shard_durations.json``
+(:mod:`tests.sharding`) and printed. A selection heavier than ``--budget`` seconds
+(``BUDGET_SECONDS`` by default) is not run whole in one call: the script runs the
+selected files closest to the change, up to the budget (:func:`closest`,
+:func:`first_run`, #6798), says how many it left out, names the parts and exits 3;
+``--part=i/n`` runs one share, dealt out by :func:`tests.sharding.shard_files` so the
+parts weigh about the same. The pre-push guard counts the parts 1/n to n/n passed on one
+tree as the whole run (``parts_option`` in ``.xtm-one/checks.toml``); a first run that
+passed never does.
 
 Usage, from ``backend/``::
 
@@ -69,6 +73,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -254,6 +259,24 @@ def is_gate(path: str) -> bool:
     return reads_parsed_source(path)
 
 
+def stall_reports(directory: Path) -> dict[Path, int]:
+    """The reports of *directory* that hold a hung test's stacks -> when each was written (``tests/stall_guard.py``)."""
+    found = {path: path.stat() for path in sorted(directory.glob("stall-*.log"))}
+    return {path: stat.st_mtime_ns for path, stat in found.items() if stat.st_size}
+
+
+def print_new_reports(directory: Path, before: dict[Path, int], process: int) -> None:
+    """Print the reports pytest process number *process* wrote, those of *directory* not in *before*.
+
+    Each is renamed after its process: the next one opens ``stall-<worker>.log`` anew, which would empty it.
+    """
+    for path, written in stall_reports(directory).items():
+        if before.get(path) != written:
+            kept = path.replace(path.with_name(f"{path.stem}-process-{process}.log"))
+            text = kept.read_text(encoding="utf-8", errors="replace")
+            print(f"queue_tests: process {process} hung, {kept.name}:\n{text}", flush=True)
+
+
 def run_files(python: str, files: list[str]) -> int:
     """Run *files* in pytest processes one after the other, bounded in memory; the first failure's exit code.
 
@@ -263,10 +286,15 @@ def run_files(python: str, files: list[str]) -> int:
 
     gates = {path for path in files if is_gate(path)}
     groups = batches(files, BATCH, gate_size=GATE_BATCH, is_gate=gates.__contains__)
-    env = {**os.environ, "PYTEST_STALL_SECONDS": os.environ.get("PYTEST_STALL_SECONDS") or STALL_SECONDS}
     codes: list[int] = []
     failed: list[str] = []
     with tempfile.TemporaryDirectory(prefix="queue-tests-") as directory:
+        stall_dir = Path(os.environ.get("PYTEST_STALL_DIR") or directory)
+        env = {
+            **os.environ,
+            "PYTEST_STALL_SECONDS": os.environ.get("PYTEST_STALL_SECONDS") or STALL_SECONDS,
+            "PYTEST_STALL_DIR": str(stall_dir),
+        }
         for index, group in enumerate(groups, start=1):
             if group[0] in gates:
                 argv, called, shown = [python, *PYTEST, *CONTINUE, *group], env, " ".join(group)
@@ -277,7 +305,9 @@ def run_files(python: str, files: list[str]) -> int:
                 argv = [python, *PYTEST, "-n", str(workers()), "--dist", "loadgroup", *CONTINUE, "tests"]
                 called, shown = {**env, "PYTEST_SELECTED_FILES": selected}, f"{len(group)} file(s)"
             print(f"queue_tests: process {index}/{len(groups)}: {shown}", flush=True)
+            before = stall_reports(stall_dir)
             code = subprocess.run(argv, check=False, env=called).returncode
+            print_new_reports(stall_dir, before, index)
             codes.append(code)
             if code not in (0, NO_TESTS):
                 failed.append(f"{index} ({shown}, exit {code})")
