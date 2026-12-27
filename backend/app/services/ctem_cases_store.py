@@ -239,7 +239,7 @@ def _take_priority(target: CtemCase, merged: list[CtemCase], *, born: datetime |
         if sla is not None and (current is None or sla < current):
             changed.append(f"SLA {current.isoformat() if current else 'none'} -> {sla.isoformat()}")
             case_due.move_sla(target, sla)
-    if undated:
+    if undated and merged:
         chosen = [c for c in merged if case_due.is_chosen(c)]
         due = _earliest(c.due_at for c in chosen)
         if due is not None:

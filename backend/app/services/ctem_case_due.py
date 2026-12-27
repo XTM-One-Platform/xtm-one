@@ -62,14 +62,14 @@ def deadline_of(
 def move_sla(case: Any, sla: datetime | None) -> bool:
     """Set the SLA of *case*, its due date with it unless someone chose one; True when the SLA moved.
 
-    The due date goes along only while it is the SLA (or empty): a date that differs and that nobody is recorded
-    to have chosen is left to ``ctem_case_due_repair``, which reads who chose it. A breach recorded before the new
-    SLA passes belongs to an earlier one and is cleared.
+    An SLA that stays leaves the due date alone. One that moves takes it along only while it is the SLA (or
+    empty): a date that differs and that nobody is recorded to have chosen is left to ``ctem_case_due_repair``,
+    which reads who chose it. A breach recorded before the new SLA passes belongs to an earlier one and is cleared.
     """
     before = rules.as_utc(case.sla_due_at)
     after = rules.as_utc(sla)
     due = rules.as_utc(case.due_at)
-    if not is_chosen(case) and (due is None or due == before):
+    if before != after and not is_chosen(case) and (due is None or due == before):
         case.due_at = sla
     case.sla_due_at = sla
     breached_at = rules.as_utc(getattr(case, "sla_breached_at", None))
