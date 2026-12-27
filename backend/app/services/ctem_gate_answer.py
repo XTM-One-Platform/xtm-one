@@ -814,7 +814,7 @@ async def _accept_risk(
 
 
 async def answered_acceptance(
-    db: AsyncSession, case: Any, decision_item_id: object, *, now: datetime
+    db: AsyncSession, case: Any, decision_item_id: object, *, now: datetime, once: bool = True
 ) -> tuple[str, datetime | None, Acceptance]:
     """The reason and end date of a person's answered accept on *case*, and who accepted how (#6001, #6744).
 
@@ -829,7 +829,9 @@ async def answered_acceptance(
     Since #6279 a free-text answer is checked for provenance only: the agent that applies it read the person's
     words by meaning (a typo, a paraphrase, another language), the guard never re-reads their vocabulary. An
     answer by option keeps the option rule (:func:`option_accepts`).
-    Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_ACCEPT`) naming what is missing. Reads only.
+    *once* false leaves the last check, applied already, to the caller: the accepted-risk ledger (#6744) corrects an
+    entry from the decision that made it. Raises :class:`CaseRuleError` (:data:`NO_ANSWERED_ACCEPT`) naming what is
+    missing. Reads only.
     """
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_cases as rules
@@ -861,7 +863,7 @@ async def answered_acceptance(
         .scalars()
         .all()
     )
-    if any(marker in str(getattr(e, "evidence", None) or "") for e in applied):
+    if once and any(marker in str(getattr(e, "evidence", None) or "") for e in applied):
         raise refused(f"decision {item_id} is already applied on the case")
     ask, card_option = _card_option(await _decision_asks(db, [str(item.correlation_key)]), option)
     chosen = card_option or {"key": option, "label": label}

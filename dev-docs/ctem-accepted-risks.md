@@ -37,6 +37,22 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 
 API `/api/v1/ctem-accepted-risks`: list (filters, search, sort, counts and facets on the server), read, add, `PATCH` (409 when the entry changed since it was read), `POST /{id}/impact`. Reading follows CTEM read access, and an entry of a case the reader does not see is counted in `hidden`. An entry of a case is changed by whoever may change that case; one of no case, or covering everywhere, by an administrator.
 
+## The agents' tools
+
+`services/builtin_tools/ctem_accepted_risks.py`, in the `ctem` group. The CTEM loop agents hold the two reads and the update by their slug; `record_ctem_accepted_risk` comes with the `ctem` tile only.
+
+| Tool | Does |
+|---|---|
+| `list_ctem_accepted_risks` | the entries, first to end first: filters on status, flaw or product, place, owner, case, `expires_before`, text; paged; `hidden` counts the entries of cases the person does not see. A place also finds the entries that cover everywhere |
+| `get_ctem_accepted_risk` | one entry whole: what it covers where, the person's words, its case, its history, the signals it holds |
+| `record_ctem_accepted_risk` | an entry of no case, from a person's answered decision, once per decision; administrators only |
+| `update_ctem_accepted_risk` | `end`, `remove`, `add`, the end date or the owner, with a reason; `dry_run` answers the impact alone |
+
+- They act for the person of the turn or run, with the rights of the API (`ctem_accepted_risk_edit.refusal`).
+- **Accepting less is the agent's own**: end, remove, an earlier date. **Accepting more applies a person's answer** (`decision_item_id`, `ctem_gate_answer.answered_acceptance`): the decision is on the case of the entry, on the entry itself (`ctem:accept-risk:<entry id>`), or on a grouped review that lists the entry in its payload (`accepted_risk_ids`). It applies once per entry, never past the date the card carried, never over a later change by a person, and only when the person who answered holds the right.
+- A person's words are never rewritten: no argument takes them. The agent's reason goes in the history, next to its id and the decision applied.
+- Which entry is a precedent, and what to propose before one ends, is the fleet's judgement: the two orchestrators are told to read them, no rule matches them.
+
 ## Background work
 
 In the case expiry pass (`ctem_background_passes`): `settle` closes the entries past their date, `complete_facts` records the scores an entry moved from the policy never had, and two fills run.
