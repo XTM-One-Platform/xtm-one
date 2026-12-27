@@ -13,9 +13,9 @@
 
 """Notification delivery service – sends assignment results to the user's preferred channel.
 
-Supports: web (Redis pub/sub → SSE), Teams, Slack, Google Chat, WhatsApp, email draft.
-The delivery channel is determined by the assignment's trigger_config.notify_via
-or falls back to web notification.
+Supports: web (Redis pub/sub → SSE) and every messaging channel whose profile sends
+a run's result (``ChannelProfile.notify_run``). The delivery channel is determined by
+the assignment's trigger_config.notify_via or falls back to web notification.
 
 Notifications are ALSO persisted as Activity records so they survive SSE
 disconnections.  Even if a user's browser tab is closed when the assignment
@@ -28,16 +28,15 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.profile import channel_profile
 from app.core.constants import TRUNCATE_ERROR
 from app.core.redaction import redact_known_secrets_for_display
 from app.core.redis import redis_client
-from app.core.utils import format_exception_message, markdown_to_slack
+from app.core.utils import format_exception_message
 from app.models.activity import Activity
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.services.assignment_helpers import is_interactive_run
-from app.services.channel_notices import localized_reply, notice_language
-from app.services.vault import reveal_field, reveal_json_field
 
 # ``Activity.title`` is String(500). Both halves of the title are unbounded on
 # their own — a user-named assignment and a gated batch of any size — so both
@@ -83,7 +82,7 @@ async def deliver_notification(
 
     # 2) Company-managed runs broadcast to ``activity:company`` exactly once,
     #    HERE, independent of the external delivery channel below. A successful
-    #    teams/slack/whatsapp/email delivery never calls ``_notify_web``, so
+    #    channel delivery never calls ``_notify_web``, so
     #    without this top-level broadcast a shared-run notification would never
     #    reach connected users for those channels. Doing it once here (and
     #    keeping every per-channel fallback personal-only, ``is_company=False``)
@@ -98,16 +97,12 @@ async def deliver_notification(
         )
 
     # 3) Send the targeted real-time push via the configured channel.
-    if notify_via == "teams":
-        await _notify_teams(db, agent, summary, run)
-    elif notify_via == "slack":
-        await _notify_slack(db, agent, summary, run)
-    elif notify_via == "google_chat":
-        await _notify_google_chat(db, agent, summary, run, assignment)
-    elif notify_via == "whatsapp":
-        await _notify_whatsapp(db, agent, summary, run)
+    profile = channel_profile(notify_via)
+    if profile is not None and profile.notify_run is not None:
+        await profile.notify_run(db, agent, summary, run, assignment)
     elif notify_via == "email":
-        await _notify_email(db, agent, summary, run)
+        # No email is sent yet: the owner reads it on the web.
+        await tell_on_web(run, agent, "Email notification", summary)
     elif not run.is_company_managed:
         # Web default — personal owner channel. Company-managed runs already
         # broadcast to ``activity:company`` in step 2 above.
@@ -326,7 +321,7 @@ async def _notify_web(
         logger.warning("Web notification failed: %s", format_exception_message(e))
 
 
-async def _load_run_user(db: AsyncSession, run: AssignmentRun):
+async def load_run_user(db: AsyncSession, run: AssignmentRun) -> User | None:
     """Load the run's owning user, or ``None``."""
     from app.models.user import User
 
@@ -336,347 +331,9 @@ async def _load_run_user(db: AsyncSession, run: AssignmentRun):
     return result.scalar_one_or_none()
 
 
-async def _notify_teams(db: AsyncSession, agent: Agent, message: str, run: AssignmentRun) -> None:
-    """Send a proactive Microsoft Teams message via the ``teams_bot`` channel bot.
+async def tell_on_web(run: AssignmentRun, agent: Agent, title: str, message: str) -> None:
+    """Tell the run's owner on the web, when the channel asked for cannot.
 
-    Uses the conversation reference stored in Redis when the user last
-    messaged the bot.  Falls back to a web notification when the bot is not
-    configured, the user never messaged it, or delivery fails.
-
-    Channel bots live in the ``channel_bots`` table — the previous
-    implementation looked them up in the ``integrations`` table (where
-    ``teams_bot`` no longer exists) and minted the Bot Framework token from
-    the tenant-less legacy endpoint, so Teams notifications never worked on
-    current installs.
+    Personal only: company-managed runs are broadcast once in :func:`deliver_notification`.
     """
-    from app.channels.base import OutboundMessage
-    from app.channels.teams import (
-        TeamsChannel,
-        _get_teams_creds,
-        get_conversation_reference,
-    )
-
-    # Tenant-aware Bot Framework token from the connected teams_bot.
-    creds = await _get_teams_creds()
-    if not creds:
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "Teams notification",
-            "Teams bot not configured — " + message,
-            is_company=False,
-        )
-        return
-    bot_token, app_id = creds
-
-    user = await _load_run_user(db, run)
-    if not user:
-        return
-
-    conv_ref = await get_conversation_reference(user.email)
-    if not conv_ref:
-        # No stored reference — user hasn't messaged the Teams bot yet
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "Teams notification",
-            message,
-            is_company=False,
-        )
-        logger.info("Teams: no conversation reference for %s, fell back to web", user.email)
-        return
-
-    if run.status == "awaiting_human" and await _send_run_decision_card(db, run, user, conv_ref):
-        return
-
-    # TeamsChannel handles Markdown normalization, chunking against the
-    # Teams activity size cap, and the required Activity.from field.
-    channel = TeamsChannel(
-        conv_ref["service_url"],
-        conv_ref["conversation_id"],
-        bot_token,
-        bot_id=app_id,
-    )
-    shown = localized_reply(message, notice_language(user))
-    result = await channel.send_message(OutboundMessage(text=f"**{agent.name}**\n\n{shown}"))
-    if result is not None:
-        logger.info("Teams notification sent for assignment run %s", run.id)
-    else:
-        logger.warning("Teams proactive message failed for assignment run %s", run.id)
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "Teams notification",
-            message,
-            is_company=False,
-        )
-
-
-async def _send_run_decision_card(db: AsyncSession, run: AssignmentRun, user: object, conv_ref: dict[str, str]) -> bool:
-    """Send the paused run's decision as its Teams card, answered in place (#842, S9, I.2).
-
-    ``False`` when the run has no open decision or the card was not taken:
-    the caller then sends its text as before.
-    """
-    from app.services.decision_card_delivery import open_decision, send_decision_card
-
-    try:
-        decision = await open_decision(db, "run", run.id)
-        if decision is None:
-            return False
-        conversation = {
-            "service_url": str(conv_ref["service_url"]),
-            "conversation_id": str(conv_ref["conversation_id"]),
-            "conversation_type": "",
-        }
-        return await send_decision_card(db, decision, conversation, viewer=user, language=notice_language(user))
-    except Exception as exc:
-        logger.warning("Teams decision card for run %s not sent: %s", run.id, format_exception_message(exc))
-        return False
-
-
-async def _send_run_slack_decision_card(
-    db: AsyncSession, run: AssignmentRun, user: object, bot_token: str, slack_user_id: str
-) -> bool:
-    """Send the paused run's decision as its Slack card, answered in place (#842, S10, I.2).
-
-    ``False`` when the run has no open decision or Slack refused the card: the
-    caller then sends its text as before.
-    """
-    from app.services.decision_card_delivery import open_decision
-    from app.services.slack_decision_cards import send_decision_card
-
-    try:
-        decision = await open_decision(db, "run", run.id)
-        if decision is None:
-            return False
-        return await send_decision_card(db, decision, bot_token, slack_user_id, language=notice_language(user))
-    except Exception as exc:
-        logger.warning("Slack decision card for run %s not sent: %s", run.id, format_exception_message(exc))
-        return False
-
-
-async def _notify_slack(db: AsyncSession, agent: Agent, message: str, run: AssignmentRun) -> None:
-    """Send a Slack DM to the run's owner via the ``slack_bot`` channel bot.
-
-    Resolves the user's Slack ID by email (``users.lookupByEmail``, requires
-    the ``users:read.email`` scope) and DMs them — the previous
-    implementation posted into a hardcoded ``#general`` channel and never
-    checked the API response.
-    """
-    import httpx
-
-    from app.channels.base import get_channel_bot
-
-    bot = await get_channel_bot("slack_bot")
-    bot_token = (await reveal_field(bot, "api_key_enc") if bot else None) or ""
-    if not bot_token:
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "Slack notification",
-            "Slack bot not configured — " + message,
-            is_company=False,
-        )
-        return
-
-    user = await _load_run_user(db, run)
-    if not user:
-        return
-
-    headers = {"Authorization": f"Bearer {bot_token}"}
-    async with httpx.AsyncClient(timeout=30) as client:
-        lookup = await client.get(
-            "https://slack.com/api/users.lookupByEmail",
-            headers=headers,
-            params={"email": user.email},
-        )
-        lookup_data = lookup.json()
-        slack_user_id = lookup_data.get("user", {}).get("id") if lookup_data.get("ok") else None
-        if not slack_user_id:
-            logger.info(
-                "Slack: could not resolve %s to a Slack user (%s), fell back to web",
-                user.email,
-                lookup_data.get("error", "unknown"),
-            )
-            await _notify_web(
-                str(run.user_id),
-                agent.name,
-                "Slack notification",
-                message,
-                is_company=False,
-            )
-            return
-
-        if run.status == "awaiting_human" and await _send_run_slack_decision_card(
-            db, run, user, bot_token, slack_user_id
-        ):
-            return
-
-        resp = await client.post(
-            "https://slack.com/api/chat.postMessage",
-            headers={**headers, "Content-Type": "application/json; charset=utf-8"},
-            json={
-                "channel": slack_user_id,
-                "text": markdown_to_slack(f"*{agent.name}*\n{localized_reply(message, notice_language(user))}"),
-            },
-        )
-        resp_data = resp.json()
-
-    if resp_data.get("ok"):
-        logger.info("Slack notification sent for assignment run %s", run.id)
-    else:
-        logger.warning(
-            "Slack notification failed for assignment run %s: %s",
-            run.id,
-            resp_data.get("error", "unknown"),
-        )
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "Slack notification",
-            message,
-            is_company=False,
-        )
-
-
-async def _notify_google_chat(
-    db: AsyncSession, agent: Agent, message: str, run: AssignmentRun, assignment: Assignment
-) -> None:
-    """Send the run's result to Google Chat as the Chat app (#842, S11, I.4 path (d)).
-
-    The target is ``trigger_config.notify_space`` (a space the app is in),
-    else the app's DM with the run's owner (their linked Chat identity). A
-    run paused on a decision goes as its cardsV2 card, answered in place;
-    anything else, or a card Chat refused, as text. No channel bot, no space
-    and no DM: the web notification, as for every channel.
-    """
-    from app.channels.base import OutboundMessage
-    from app.channels.google_chat import GoogleChatChannel, _get_googlechat_creds
-    from app.services import google_chat_decision_cards as gchat
-
-    user = await _load_run_user(db, run)
-    if not user:
-        return
-    creds = await _get_googlechat_creds()
-    token = await GoogleChatChannel(creds["credentials_json"])._get_access_token() if creds else ""
-    configured = str((assignment.trigger_config or {}).get("notify_space") or "")
-    space = gchat.space_name(configured) if configured else None
-    if space is None and token and (name := gchat.chat_user_name(user)):
-        space = await gchat.direct_message_space(token, name)
-    if not token or space is None:
-        logger.info("Google Chat: no app token or no space for run %s, fell back to web", run.id)
-        await _notify_web(str(run.user_id), agent.name, "Google Chat notification", message, is_company=False)
-        return
-    language = notice_language(user)
-    if run.status == "awaiting_human" and await _send_run_google_chat_decision_card(db, run, token, space, language):
-        return
-    channel = GoogleChatChannel(creds["credentials_json"], space_name=space) if creds else None
-    sent = (
-        await channel.send_message(OutboundMessage(text=f"**{agent.name}**\n\n{localized_reply(message, language)}"))
-        if channel
-        else None
-    )
-    if sent:
-        logger.info("Google Chat notification sent for assignment run %s", run.id)
-        return
-    logger.warning("Google Chat notification failed for assignment run %s", run.id)
-    await _notify_web(str(run.user_id), agent.name, "Google Chat notification", message, is_company=False)
-
-
-async def _send_run_google_chat_decision_card(
-    db: AsyncSession, run: AssignmentRun, token: str, space: str, language: str
-) -> bool:
-    """Send the paused run's decision as its Google Chat card (#842, S11); ``False``: send the text."""
-    from app.services.decision_card_delivery import open_decision
-    from app.services.google_chat_decision_cards import send_decision_card
-
-    try:
-        decision = await open_decision(db, "run", run.id)
-        if decision is None:
-            return False
-        return await send_decision_card(db, decision, token, space, language=language)
-    except Exception as exc:
-        logger.warning("Google Chat decision card for run %s not sent: %s", run.id, format_exception_message(exc))
-        return False
-
-
-async def _notify_whatsapp(db: AsyncSession, agent: Agent, message: str, run: AssignmentRun) -> None:
-    """Send a WhatsApp DM to the run's owner via the ``whatsapp_bot`` channel bot.
-
-    The recipient phone number comes from the user's linked channel identity
-    (``whatsapp:<phone>``), recorded automatically the first time they
-    message the bot.  Falls back to a web notification when the bot is not
-    configured, no identity is linked, or delivery fails — the previous
-    implementation never sent anything while logging success.
-    """
-    from app.channels.base import OutboundMessage, get_channel_bot
-    from app.channels.whatsapp import WhatsAppChannel
-
-    bot = await get_channel_bot("whatsapp_bot")
-    access_token = (await reveal_field(bot, "api_key_enc") if bot else None) or ""
-    extra = (await reveal_json_field(bot, "extra_config_enc") or {}) if bot else {}
-    phone_number_id = extra.get("phone_number_id", "")
-    if not access_token or not phone_number_id:
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "WhatsApp notification",
-            "WhatsApp bot not configured — " + message,
-            is_company=False,
-        )
-        return
-
-    user = await _load_run_user(db, run)
-    if not user:
-        return
-
-    phone = next(
-        (key.split(":", 1)[1] for key in (user.channel_identities or {}) if key.startswith("whatsapp:")),
-        "",
-    )
-    if not phone:
-        logger.info(
-            "WhatsApp: no linked WhatsApp identity for %s, fell back to web",
-            user.email,
-        )
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "WhatsApp notification",
-            message,
-            is_company=False,
-        )
-        return
-
-    channel = WhatsAppChannel(phone_number_id, access_token)
-    result = await channel.send_message(
-        OutboundMessage(
-            text=f"*{agent.name}*\n\n{localized_reply(message, notice_language(user))}",
-            channel_user_id=phone,
-        )
-    )
-    if result:
-        logger.info("WhatsApp notification sent for assignment run %s", run.id)
-    else:
-        logger.warning("WhatsApp notification failed for assignment run %s", run.id)
-        await _notify_web(
-            str(run.user_id),
-            agent.name,
-            "WhatsApp notification",
-            message,
-            is_company=False,
-        )
-
-
-async def _notify_email(db: AsyncSession, agent: Agent, message: str, run: AssignmentRun) -> None:
-    """Draft an email notification (requires microsoft or google integration)."""
-    # For now, fall back to web. Personal-only — company-managed runs already
-    # broadcast to ``activity:company`` once in ``deliver_notification``.
-    await _notify_web(
-        str(run.user_id),
-        agent.name,
-        "Email notification",
-        message,
-        is_company=False,
-    )
+    await _notify_web(str(run.user_id), agent.name, title, message, is_company=False)

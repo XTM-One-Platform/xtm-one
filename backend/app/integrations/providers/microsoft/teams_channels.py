@@ -9,8 +9,7 @@ from datetime import UTC, datetime, timedelta
 from app.core.failures import failure
 from app.integrations.http import AutoRefreshClient
 from app.services import chat_reply_guard
-from app.services.teams_chat_posts import record_teams_channel_post
-from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, thread_conversation_key
+from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, record_teams_channel_post, thread_conversation_key
 from app.tools.base import CallableToolExecutor, SendGuard, ToolDefinition, WriteCoalescing, WriteReadBack
 
 from ._cards import card_note, card_schema, card_sent_note, nothing_to_post, parse_card

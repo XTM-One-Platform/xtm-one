@@ -876,7 +876,7 @@ async def teams_messages(request: Request):
     # (#842, S9; human-gates.md I.4 path (a)).
     _bot_service_url = str(data.get("serviceUrl") or "")
     if conversation.get("id") and _is_botframework_service_url(_bot_service_url):
-        from app.services.decision_card_delivery import remember_bot_conversation
+        from app.channels.teams_decision_delivery import remember_bot_conversation
 
         await remember_bot_conversation(str(conversation["id"]), _bot_service_url, conversation_type)
 

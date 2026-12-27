@@ -15,7 +15,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.channels.profile import ChannelProfile
+
+
+async def _notify_run(*args: Any) -> None:
+    from app.channels.teams_run_notice import notify_run
+
+    await notify_run(*args)
+
 
 ADAPTER = ChannelProfile(
     label="Microsoft Teams",
@@ -24,6 +33,7 @@ ADAPTER = ChannelProfile(
     decision_link_surfaces=("teams_chat", "teams_channel"),
     flow_position=2,
     flow_delivery=True,
+    notify_run=_notify_run,
     # The Bot Framework cap is ~28 KB of serialized payload BYTES, not
     # characters: non-ASCII text (accents, emoji, CJK) encodes to multiple
     # bytes each, so the character budget stays well below 28 000 to leave

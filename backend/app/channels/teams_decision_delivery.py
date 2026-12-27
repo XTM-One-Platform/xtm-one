@@ -26,10 +26,8 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
@@ -117,22 +115,6 @@ async def personal_bot_conversation(user_email: str) -> dict[str, str] | None:
         "conversation_id": str(ref["conversation_id"]),
         "conversation_type": "personal",
     }
-
-
-async def open_decision(db: AsyncSession, source_type: str, source_id: uuid.UUID | str) -> Decision | None:
-    """The open decision of a source (a run, a flow run, a work item), or ``None``."""
-    try:
-        sid = source_id if isinstance(source_id, uuid.UUID) else uuid.UUID(str(source_id))
-    except ValueError:
-        return None
-    return (
-        await db.execute(
-            select(Decision)
-            .where(Decision.source_type == source_type, Decision.source_id == sid, Decision.status == "open")
-            .order_by(Decision.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
 
 
 def card_message(card: dict[str, Any], decision: Decision) -> Any:

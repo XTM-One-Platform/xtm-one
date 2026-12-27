@@ -1299,7 +1299,7 @@ def build_tools(
         in place. The answer is the error text when neither resolves.
         """
         if decision and decision.strip():
-            from app.services.decision_card_delivery import decision_card_for_tool
+            from app.channels.teams_decision_delivery import decision_card_for_tool
 
             rendered = await decision_card_for_tool(decision.strip())
             if isinstance(rendered, str):

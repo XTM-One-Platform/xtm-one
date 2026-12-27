@@ -21,6 +21,8 @@ lookup go through the one store of ``agent_posts``.
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.services.agent_posts import is_agent_post, record_agent_post
 
 _PROVIDER = "teams_chat"
@@ -51,12 +53,12 @@ async def is_agent_teams_chat_post(redis, chat_id: str, message_id: str, assignm
     return await is_agent_post(redis, _PROVIDER, chat_id, message_id, assignment_id=assignment_id)
 
 
-async def record_teams_channel_post(team_id: str, channel_id: str, response: dict) -> None:
+async def record_teams_channel_post(team_id: str, channel_id: str, response: dict[str, Any]) -> None:
     """Record the channel message a successful Graph ``POST .../messages`` created."""
     if isinstance(response, dict):
         await record_agent_post(_CHANNEL_PROVIDER, team_id, channel_id, response.get("id"))
 
 
-async def is_agent_teams_post(redis, team_id: str, channel_id: str, message_id: str, assignment_id: object) -> bool:
+async def is_agent_teams_post(redis: Any, team_id: str, channel_id: str, message_id: str, assignment_id: object) -> bool:
     """The lookup of the Teams channel poller."""
     return await is_agent_post(redis, _CHANNEL_PROVIDER, team_id, channel_id, message_id, assignment_id=assignment_id)

@@ -162,11 +162,11 @@ async def test_a_work_item_ask_naming_a_space_gets_the_apps_card(monkeypatch):
 
 
 def _caller(answers: list, calls: list):
-    def factory(sender, integration, provider="microsoft"):
+    def factory(sender, integration):
         @asynccontextmanager
         async def context():
             async def call(tool, arguments):
-                calls.append((sender, integration, provider, tool, arguments))
+                calls.append((sender, integration, tool, arguments))
                 return answers.pop(0)
 
             yield call
@@ -187,8 +187,8 @@ async def test_where_the_app_is_not_the_google_integration_posts_the_answer_link
         db, _decision(), item, caller=_caller([(True, "Message sent to spaces/ROOM.")], calls)
     )
     assert sent
-    ((sender, integration, provider, tool, arguments),) = calls
-    assert (integration, provider, tool) == ("Google", "google", "send_google_chat_message")
+    ((sender, integration, tool, arguments),) = calls
+    assert (integration, tool) == ("Google", "send_google_chat_message")
     assert sender.created_by_agent_id == AGENT
     assert arguments == {"space_name": "spaces/ROOM", "message": f"links for {RECIPIENT}"}
     (event,) = db.added
@@ -379,9 +379,9 @@ async def test_the_end_notification_goes_as_the_app_and_falls_back_to_the_user(m
     post = AsyncMock(return_value={"name": "spaces/ROOM/messages/1"})
     monkeypatch.setattr(cards, "post_message", post)
     item = _item({"channel": "google_chat", "space": "spaces/ROOM"})
-    await notify._send_teams_dm(item, notify.notify_spec(item.payload), "done")
+    await notify.send_notification(item, notify.notify_spec(item.payload), "done")
     assert post.await_args.args == ("tok", "spaces/ROOM", {"text": "done"})
 
     post.return_value = None
     with pytest.raises(notify.PermanentNotifyError, match="no Google integration"):
-        await notify._send_teams_dm(item, notify.notify_spec(item.payload), "done")
+        await notify.send_notification(item, notify.notify_spec(item.payload), "done")
