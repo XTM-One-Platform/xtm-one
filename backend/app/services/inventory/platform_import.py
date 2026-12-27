@@ -380,6 +380,8 @@ class ImportPlan:
     software_rows: int = 0
     #: Devices whose software read failed: :func:`store_endpoint_software` keeps their stored software.
     software_unread: set[str] = field(default_factory=set)
+    #: #6836: the names of the first ``SAMPLE_SIZE`` of them, said on the run beside their count.
+    software_unread_names: list[str] = field(default_factory=list)
     #: Why the software read failed for those devices (empty: every read answered).
     software_error: str = ""
     #: Name and identity key per repository id; dependencies matched to OpenCTI after the save.
@@ -855,6 +857,13 @@ MULTI_SOURCE_SECTIONS: frozenset[str] = frozenset({"assets"})
 _ALWAYS_LOCAL: frozenset[str] = frozenset({"business_service", "asset_names"})
 
 
+def _unread_names(read: ReadResult) -> list[str]:
+    """#6836: the names of the rows whose software read failed, ``SAMPLE_SIZE`` at most, in name order."""
+    if not read.software_unread:
+        return []
+    return sorted(r.name for r in read.rows if r.external_id in read.software_unread)[:SAMPLE_SIZE]
+
+
 def plan_import(
     profile: OrganizationProfile,
     section: str,
@@ -887,6 +896,7 @@ def plan_import(
         software=read.software,
         software_rows=read.software_rows,
         software_unread=read.software_unread,
+        software_unread_names=_unread_names(read),
         software_error=read.software_error,
         repositories=read.repositories,
     )
@@ -1093,6 +1103,7 @@ def plan_record_import(
         software=read.software,
         software_rows=read.software_rows,
         software_unread=read.software_unread,
+        software_unread_names=_unread_names(read),
         software_error=read.software_error,
         repositories=read.repositories,
         organization_id=organization_id,
