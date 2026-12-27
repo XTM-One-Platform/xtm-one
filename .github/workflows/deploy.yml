@@ -116,7 +116,7 @@ jobs:
         with:
           ref: ${{ needs.target.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       # The wheel cache the CI workflow saves from main (see ci.yml).
@@ -235,7 +235,7 @@ jobs:
             docker logs --tail 100 rustfs || true
             exit 1
           fi
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - name: Install uv
