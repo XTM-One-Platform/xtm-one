@@ -2460,10 +2460,7 @@
         "update_microsoft_channel_message": 1,
         "update_microsoft_chat_message": 1,
         "work_item_teams_not_sent": 1
-      },
-      "phrase_lists": [
-        "_PERMANENT"
-      ]
+      }
     },
     "services/xtm_license.py": {
       "family": "suite_products",
