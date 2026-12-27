@@ -274,7 +274,11 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
   // A CTEM viewer reads why, never gets the next action (#5130).
   const { decide } = useCtemRights();
   const dialog = open && decide ? NEXT_ACTION_DIALOG[attention.next] : undefined;
-  const due = c.sla_provisional ? c.due_at : (c.sla_due_at ?? c.due_at);
+  // One date on every page (#6869): `due_at`, and what it is. An indicative SLA is named by the header chip alone.
+  const due = c.due_at;
+  const dueLabel =
+    c.due_source === "chosen" ? t_i18n("Due date (chosen)") : c.due_source === "sla" && !c.sla_provisional ? t_i18n("Due date (SLA)") : t_i18n("Due date");
+  const slaBeside = c.due_source === "chosen" && !c.sla_provisional ? c.sla_due_at : null;
 
   return (
     <Card data-testid="ctem-case-attention-now" data-case-type={type}>
@@ -368,7 +372,12 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseDetail; now
           {/* The case due date; an unproven case's indicative SLA stays in the header chip (#4312, UX r1 B2). */}
           {due && (
             <span data-testid="ctem-case-due">
-              {t_i18n("Due date")} <DateTimeCell value={due} />
+              {dueLabel} <DateTimeCell value={due} />
+            </span>
+          )}
+          {slaBeside && (
+            <span data-testid="ctem-case-due-sla">
+              {t_i18n("SLA")} <DateTimeCell value={slaBeside} />
             </span>
           )}
         </p>

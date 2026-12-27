@@ -2389,6 +2389,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     from app.services.work_item_case_decision_fold import settle_refiled_after_answer
 
                     await settle_refiled_after_answer(case.id)
+                from app.services.ctem_case_due import due_of
+
                 return _dump(
                     {
                         "updated": {
@@ -2398,7 +2400,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "owner_user_id": str(case.owner_user_id) if case.owner_user_id else None,
                             # A team owns a case alone (#5271): its group id, the person then null.
                             "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
-                            "due_at": case.due_at,
+                            "due_at": due_of(case),
                             "changed": sorted(
                                 name
                                 for name, value in (
@@ -5458,7 +5460,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "reason_by": {"type": "string"},
                     "owner_user_id": {"type": "string"},
                     "owner_group_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset"},
+                    "due_at": {
+                        "type": "string",
+                        "description": "ISO-8601; UTC if no offset. It then stays when the SLA moves",
+                    },
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},

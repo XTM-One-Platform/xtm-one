@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -132,6 +132,28 @@ def _field_value(row: dict[str, Any] | None, value: str) -> Any:
         except ValueError:
             return value
     return value
+
+
+def _as_text(value: Any) -> str:
+    """A Jira field value as one text (#6865), the same for the shape sent and the shape read: ``""`` when empty."""
+    if isinstance(value, dict):
+        if value.get("type") == "doc":
+            from app.integrations.providers.jira._common import body_text
+
+            return body_text(value)
+        named = _as_text(value.get("value") or value.get("name"))
+        child = _as_text(value.get("child"))
+        return f"{named} > {child}" if child else named
+    if isinstance(value, list):
+        return ", ".join(sorted(text for item in value if (text := _as_text(item))))
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return "" if value is None else str(value).strip()
+
+
+#: The Jira name of the fields the case fills whose name in the sync is another (#6865).
+_JIRA_NAMES = {"due_date": "duedate"}
+_SYNC_NAMES = {name: ours for ours, name in _JIRA_NAMES.items()}
 
 
 class JiraAdapter:
@@ -556,6 +578,70 @@ class JiraAdapter:
             json={"fields": {"description": markdown_to_adf(draft.description)}},
         )
 
+    async def rewrite_parts(self, key: str, draft: TicketDraft, digests: Mapping[str, str]) -> list[str]:
+        """#6865: the parts of the description still as the sync wrote them (*digests*), every other node kept as is."""
+        from app.integrations.providers.jira._common import adf_to_marked_text, markdown_to_adf
+
+        issue = await self._issue_call(
+            key, "get", f"issue/{key}", f"read the description of {key}", params={"fields": "description"}
+        )
+        doc = (issue.get("fields") or {}).get("description")
+        if not isinstance(doc, dict):
+            return []
+        nodes, new = list(doc.get("content") or []), markdown_to_adf(draft.description)["content"]
+        changes = ownership.stale_parts(
+            [adf_to_marked_text(node) for node in nodes], [adf_to_marked_text(node) for node in new], digests
+        )
+        for _name, here, there in changes:
+            nodes[here] = new[there]
+        if changes:
+            await self._issue_call(
+                key,
+                "put",
+                f"issue/{key}",
+                f"refresh {key}",
+                json={"fields": {"description": {**doc, "content": nodes}}},
+            )
+        return [name for name, _here, _there in changes]
+
+    async def _case_fields(self, draft: TicketDraft) -> dict[str, Any]:
+        """The fields *draft* fills from the case, as Jira takes them: priority, due date, ``field_map`` values."""
+        fields: dict[str, Any] = {}
+        priority = await self.resolve_priority(draft)
+        if priority:
+            fields["priority"] = {"name": priority}
+        if draft.due_date:
+            fields["duedate"] = draft.due_date
+        return {**fields, **await self._mapped_fields(draft)}
+
+    async def fields_of(self, draft: TicketDraft) -> dict[str, str]:
+        """#6865: the fields *draft* fills from the case, each as :meth:`read_fields` reads it."""
+        return {_SYNC_NAMES.get(name, name): _as_text(v) for name, v in (await self._case_fields(draft)).items()}
+
+    async def read_fields(self, key: str, names: Collection[str]) -> dict[str, str]:
+        """#6865: what the fields *names* of :meth:`fields_of` hold now."""
+        wanted = {name: _JIRA_NAMES.get(name, name) for name in names}
+        issue = await self._issue_call(
+            key,
+            "get",
+            f"issue/{key}",
+            f"read the fields of {key}",
+            params={"fields": ",".join(sorted(wanted.values()))},
+        )
+        fields = issue.get("fields") or {}
+        return {name: _as_text(fields.get(jira_name)) for name, jira_name in wanted.items()}
+
+    async def rewrite_fields(self, key: str, draft: TicketDraft) -> tuple[str, ...]:
+        """#6865: the fields of *draft* alone; answers those the project refused, the others written."""
+        fields = await self._case_fields(draft)
+
+        async def _send(body: dict[str, Any]) -> Any:
+            if body:
+                await self._issue_call(key, "put", f"issue/{key}", f"update the fields of {key}", json={"fields": body})
+
+        _done, refused = await self._write(f"update the fields of {key}", _send, fields, set(fields))
+        return tuple(_SYNC_NAMES.get(name, name) for name in refused)
+
     async def rewrite_title(self, key: str, title: str) -> None:
         """#6695: the summary alone."""
         await self._issue_call(key, "put", f"issue/{key}", f"rename {key}", json={"fields": {"summary": title}})
@@ -577,7 +663,21 @@ class JiraAdapter:
 
     async def body_untouched(self, key: str) -> bool:
         """#6608: whether the issue's history, read whole, holds no change of its description since it was created."""
+        changed = await self._changed(key, until="description")
+        return changed is not None and "description" not in changed
+
+    async def changed_fields(self, key: str) -> set[str] | None:
+        """#6865: the fields of the issue changed since it was created, ``None`` when its history cannot tell."""
+        changed = await self._changed(key)
+        return None if changed is None or "" in changed else {_SYNC_NAMES.get(name, name) for name in changed}
+
+    async def _changed(self, key: str, *, until: str = "") -> set[str] | None:
+        """The ids of the fields the history of the issue changes, ``""`` for one it does not name by its id.
+
+        ``None`` when the history could not be read whole. *until* ends the read at the first change of that field.
+        """
         seen = 0
+        changed: set[str] = set()
         for _page in range(MAX_HISTORY_PAGES):
             page = await self._issue_call(
                 key,
@@ -588,18 +688,20 @@ class JiraAdapter:
             )
             entries = page.get("values")
             if not isinstance(entries, list):
-                return False
+                return None
             for entry in entries:
                 for item in entry.get("items") or []:
-                    if "description" in (item.get("fieldId"), str(item.get("field") or "").lower()):
-                        return False
+                    field = str(item.get("field") or "").lower()
+                    changed |= {str(item.get("fieldId") or ""), field}
+            if until in changed and until:
+                return changed
             seen += len(entries)
             total = page.get("total")
             if page.get("isLast") is True or (isinstance(total, int) and seen >= total):
-                return True
+                return changed
             if not entries:
-                return False
-        return False
+                return None
+        return None
 
     async def comment(self, key: str, text: str) -> None:
         from app.integrations.providers.jira._common import markdown_to_adf

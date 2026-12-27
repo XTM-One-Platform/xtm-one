@@ -67,6 +67,7 @@ from sqlalchemy.orm import aliased
 
 from app.core.json_sql import when_json_parseable
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
+from app.services.ctem_case_due import SLA_KIND
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -495,7 +496,7 @@ def _newer_than_stall() -> ColumnElement[bool]:
         .correlate(CtemCase)
         .scalar_subquery()
     )
-    return exists().where(later.case_id == CtemCase.id, later.kind != STALLED, later.at > last)
+    return exists().where(later.case_id == CtemCase.id, later.kind.not_in((STALLED, SLA_KIND)), later.at > last)
 
 
 async def stale_stall(
@@ -639,7 +640,10 @@ async def sweep_stalled(
 
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(hours=stall_hours())
-    recent = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.at > cutoff)
+    # An SLA date that moved is nobody working the case (#6869).
+    recent = exists().where(
+        CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind != SLA_KIND, CtemCaseEvent.at > cutoff
+    )
     case_id_text = cast(CtemCase.id, String)
     candidates = (
         (

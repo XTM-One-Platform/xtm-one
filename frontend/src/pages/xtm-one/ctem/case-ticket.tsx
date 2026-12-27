@@ -70,7 +70,7 @@ const SYNC_LABELS = {
  */
 const OUTDATED_LABELS = {
   kept: "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.",
-  waiting: "The case changed. The ticket's description is updated at a next sync.",
+  waiting: "The case changed. The ticket's description will be updated at an upcoming sync.",
   refused: "The case changed, but the ticketing system refused the new description. The next sync tries again.",
   no_assets: "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.",
 } as const;
