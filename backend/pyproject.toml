@@ -97,7 +97,7 @@ dependencies = [
   "opentelemetry-exporter-otlp-proto-http==1.35.0",
 
   # Logging
-  "structlog==25.5.0",
+  "structlog==26.1.0",
 
   # Channel adapters (optional — only needed if the channel is used)
   "discord.py>=2.4.0",  # Discord Gateway bot
