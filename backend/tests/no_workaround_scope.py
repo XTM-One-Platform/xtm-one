@@ -76,16 +76,32 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/connectors/kubernetes.py",
         "services/inventory/connectors/microsoft.py",
         "services/inventory/connectors/okta.py",
-        "services/inventory/connectors/openaev.py",
-        "services/inventory/connectors/opencrq.py",
         "services/inventory/connectors/opencrq_assets.py",
         "services/inventory/connectors/opencrq_links.py",
-        "services/inventory/connectors/opencti.py",
         "services/inventory/connectors/prisma.py",
         "services/inventory/connectors/runzero.py",
         "services/inventory/connectors/sentinelone.py",
         "services/inventory/connectors/snyk.py",
         "services/inventory/connectors/wiz.py",
+    ),
+    "adapter: one knowledge base source's reader, reached through kb_source_registry": (
+        "services/kb_source_drata.py",
+        "services/kb_source_github.py",
+        "services/kb_source_google_drive.py",
+        "services/kb_source_microsoft_drive.py",
+        "services/kb_source_notion.py",
+        "services/kb_source_notion_pages.py",
+    ),
+    "adapter: one source's published routes, mounted by main": (
+        "api/v1/datasets_github.py",
+        "api/v1/kb_import_github.py",
+        "api/v1/kb_import_google_drive.py",
+        "api/v1/kb_import_microsoft_drive.py",
+        "api/v1/kb_import_notion.py",
+    ),
+    "adapter: one code host's repositories, reached through repository_hosts": (
+        "services/repository_host_github.py",
+        "services/repository_host_gitlab.py",
     ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
@@ -195,7 +211,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "llm/model_limits.py",
         "services/flow_import_n8n_apps.py",
         "services/hitl_whitelist_platform.py",
-        "services/inventory/source_catalog.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
     ),
@@ -369,11 +384,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     ),
     "services/evaluation/bundle_review.py": frozenset({"x_opencti_aliases"}),
     "services/investigation_queriers.py": frozenset({"x_opencti_score"}),
-    # The ``source_name`` STIX gives an ATT&CK reference, and the two published datasets
-    # the extraction ships: MISP's galaxy clusters and the sectors of OpenCTI's datasets.
-    "services/stix_extraction/pipeline.py": frozenset(
-        {"misp_galaxy_aliases.json", "mitre-attack", "opencti_sectors.json"}
-    ),
     # The error details of the published google.rpc.Status, and the format markers
     # of an imported flow, dashboard or card.
     "llm/provider_errors.py": frozenset({"google.rpc.QuotaFailure", "google.rpc.RetryInfo"}),
@@ -384,9 +394,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     # The kinds of profile a contact slide links to.
     "services/presentation_layout_switch.py": frozenset({"GitHub", "LinkedIn", "github", "linkedin"}),
     "services/presentation_spec.py": frozenset({"github", "linkedin"}),
-    # The fix code every ticketing system answers with, GitHub included: stored on the cases
-    # and worded by the UI, so it keeps the name it was first given.
-    "integrations/ticketing.py": frozenset({"grant_jira_create_permission"}),
     # A kind of integration in the catalog's taxonomy, and the platform's own tool.
     "services/fleet_capability_slots.py": frozenset({"Vulnerability intelligence", "xdr"}),
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
@@ -436,7 +443,6 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "services/sandbox_workspace/detect.py": frozenset({"_NODE_CODEGEN", "_SCRIPT_STEP"}),
         "services/sandbox_workspace/reading.py": frozenset({"_DECLARATIONS"}),
         "services/skill_package_manager.py": frozenset({"_YAML_NON_STRING_WORDS"}),
-        "services/skill_source.py": frozenset({"_WEB_REF_MARKERS"}),
         "services/stix_extraction/iocs.py": frozenset({"_DEFANGED", "_PATTERNS"}),
         "services/structured_output.py": frozenset({"_LITERAL_WORDS", "_STRICT_UNSUPPORTED_KEYWORDS"}),
         "services/svg_raster.py": frozenset({"_CSS_BOUND_SAFE_PREFIXES", "_CSS_LENGTH", "_DATA_IMAGE"}),
@@ -495,36 +501,6 @@ KEPT: dict[str, dict[str, frozenset[str]]] = {
     "an answer imported, or stored before its run's failure was: its text is all there is of the run that wrote "
     "it (a run that raises is classified from its error)": {
         "services/evaluation/framing.py": frozenset({"_TRANSIENT_EXECUTION_KEYWORDS"}),
-    },
-    "a report somebody published, read for its facts: the word beside a number is all that says it is a version or "
-    "another kind of hash, and a table or a product name is told by how it is written": {
-        "services/stix_extraction/iocs.py": frozenset({"_NOT_A_FILE_DIGEST", "_VERSION"}),
-        "services/stix_extraction/pipeline.py": frozenset({"_PRODUCT_QUALIFIER", "_TABLE_WORDS"}),
-    },
-    "two texts compared word by word, no field naming what they share: the words that carry no subject are left out "
-    "of the count, and the count only ranks a suggestion, joins a twin filed in the same minutes or scores a benchmark": {
-        "evaluation_metrics/quality/families/stix_bundle/alignment.py": frozenset({"_GENERIC_WORDS"}),
-        "services/roi_suggest.py": frozenset({"_STOP_WORDS"}),
-        "services/work_item.py": frozenset({"_FILLER_WORDS"}),
-    },
-    "the table a run writes in its answer, the only record of the follow-ups it names: a run that files its own work "
-    "items uses the tool, and nothing marks an answer that holds the table instead": {
-        "services/action_register.py": frozenset({"_ACTION_REGISTER_RE", "_TITLE_HEADERS"}),
-    },
-    "an ask whose words want a typed value while no option declares it (`needs_text`): the missing declaration is "
-    "what is looked for, and the result is a warning to the agent that wrote it, never a refusal": {
-        "services/decision_ask.py": frozenset({"_TYPED_VALUE"}),
-    },
-    "ids a model wrote in its prose, taken out before a person reads it: the noun beside a short id is all that tells "
-    "it from a hash or a host name": {
-        "services/readable_ids.py": frozenset({"_NOUNS", "_PARENS_LEFT"}),
-    },
-    "a narration whose voice-over names no language: a named one always wins, and the speech model guesses otherwise": {
-        "services/video_studio/voice.py": frozenset({"_ENGLISH_WORDS"}),
-    },
-    "a decision stored before #4326, read once by the repair at boot: nothing on it says a breach filed it, and the "
-    "dates alone would also name the decisions a person filed after the breach": {
-        "services/work_item_case_decision_fold.py": frozenset({"_SLA_FRAMING"}),
     },
 }
 
