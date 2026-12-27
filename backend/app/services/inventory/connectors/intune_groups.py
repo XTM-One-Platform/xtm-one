@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.services.inventory.connectors import microsoft
-from app.services.inventory.connectors.reading import (
+from app.services.inventory.connectors.source_access import (
     MAX_MEMBERS_PER_GROUP,
     GroupRead,
     ReadClient,

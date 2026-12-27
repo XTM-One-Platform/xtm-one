@@ -12,7 +12,7 @@ from typing import Any
 
 from app.services.inventory.connectors import qualys, rapid7, tenable
 from app.services.inventory.connectors.microsoft import EndpointRead
-from app.services.inventory.connectors.reading import AssetReader, connection_status_of, credential_of
+from app.services.inventory.connectors.source_access import AssetReader, connection_status_of, credential_of
 
 _READERS: dict[str, AssetReader] = {tenable.TENABLE: tenable, qualys.QUALYS: qualys, rapid7.RAPID7: rapid7}
 SOURCES: tuple[str, ...] = tuple(_READERS)

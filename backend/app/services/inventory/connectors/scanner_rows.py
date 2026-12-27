@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.services.inventory.connectors.microsoft import EndpointRead, _hostname_and_fqdn, _text, os_family, taxonomy
-from app.services.inventory.connectors.reading import GroupRead, group_row, matches_search
+from app.services.inventory.connectors.source_access import GroupRead, group_row, matches_search
 from app.services.inventory.systems import without_publisher
 
 #: The fixed values of the two filters every scanner has.

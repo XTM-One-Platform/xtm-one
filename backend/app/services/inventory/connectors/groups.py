@@ -34,7 +34,7 @@ from app.services.inventory.connectors import (
     tenable,
     wiz,
 )
-from app.services.inventory.connectors.reading import (
+from app.services.inventory.connectors.source_access import (
     MAX_MEMBERS_PER_GROUP,
     GroupRead,
     GroupReader,

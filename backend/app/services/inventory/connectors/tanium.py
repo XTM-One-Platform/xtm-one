@@ -25,7 +25,7 @@ from app.services.inventory.connectors.microsoft import (
     os_family,
     taxonomy,
 )
-from app.services.inventory.connectors.reading import (
+from app.services.inventory.connectors.source_access import (
     MAX_MEMBERS_PER_GROUP,
     GroupRead,
     ReadClient,

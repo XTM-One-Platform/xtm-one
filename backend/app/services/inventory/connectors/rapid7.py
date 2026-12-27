@@ -16,7 +16,6 @@ from typing import Any
 from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import EndpointRead, _seen, _text
-from app.services.inventory.connectors.reading import GroupRead, SourceAccess
 from app.services.inventory.connectors.scanner_rows import (
     COVERAGE_FILTER_VALUES,
     MAX_PAGES,
@@ -28,6 +27,7 @@ from app.services.inventory.connectors.scanner_rows import (
     strings,
     tag_groups_read,
 )
+from app.services.inventory.connectors.source_access import GroupRead, SourceAccess
 
 logger = logging.getLogger(__name__)
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.inventory.connectors import crowdstrike, servicenow, tanium
-from app.services.inventory.connectors.reading import AssetReader, connection_status_of, credential_of
+from app.services.inventory.connectors.source_access import AssetReader, connection_status_of, credential_of
 
 _READER_OF: dict[str, AssetReader] = {
     tanium.TANIUM: tanium,
