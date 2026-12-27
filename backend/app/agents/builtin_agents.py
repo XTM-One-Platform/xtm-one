@@ -2895,16 +2895,31 @@ CTEM_LEARNED_SKILL_CONSOLIDATION_RULE = (
     "the person when one is present, otherwise on the case you are working on, and in your result."
 )
 
+#: The CTEM loop's gaps register: one shared state entry, list ``gaps``, one item per harness gap.
+CTEM_LOOP_GAPS_KEY = "ctem:loop:harness-gaps"
+#: How an entry of that register is identified and written (#6837), said once: the shared friction rule
+#: and the friction sweep's prompt both carry it. ``unique_by_json`` replaces a listed entry, count
+#: included, so it only guards two runs adding the same new gap.
+CTEM_GAPS_REGISTER_RULE = (
+    f"The loop's gaps register (shared state `{CTEM_LOOP_GAPS_KEY}`, list `gaps`) identifies a gap by `id`. "
+    "Read the whole list first (get_shared_state, path `gaps`, fields id, slug, tool, what) and "
+    "compare the tool and what went wrong. A gap already listed is only updated, never appended again, "
+    "which would reset its count: update_json matched on `id` (count +1, last_seen, the run id); an "
+    "entry with no `id` is matched on its slug, else on its tool and what, and the same update sets its `id` "
+    "and unsets slug. Only a new gap is appended: append_json with unique_by_json on `id` (id, tool, "
+    "what and evidence in one line each, first_seen, count 1)."
+)
+
 #: How every CTEM agent classifies its own frictions (#5540): a member disposing in its run
 #: read a product 500 as transient and accepted it, so the defect never reached the gaps register.
 CTEM_FRICTION_CLASSIFICATION_RULE = (
     "\n- Frictions: a tool error that is an HTTP 5xx, a server error, or a write reported failed "
     "while it was applied is a product defect: dispose it harness, shared_state, ref the fleet's "
-    "gaps register key (ctem:loop:harness-gaps), after writing the gap there (without shared state "
+    f"gaps register key ({CTEM_LOOP_GAPS_KEY}), after writing the gap there (without shared state "
     "tools, leave it undisposed: the loop's sweep files it); never "
     "platform_acceptable, never a memory telling later runs to work around it. platform_acceptable "
     "is only a rollout or restart resume and the call's own wrong argument; an expected not-found "
-    "(a read-back after a delete) is accepted."
+    f"(a read-back after a delete) is accepted. {CTEM_GAPS_REGISTER_RULE}"
 )
 
 #: The guardrails every seeded CTEM agent carries (#1837, gap ctem-seed-agent-hygiene):
@@ -4621,8 +4636,6 @@ CTEM_F1_ASSIGNMENTS.append(
 #: friction goes to the fleet's gaps register, never to a work item no inbox drains.
 CTEM_LOOP_FRICTIONS = "Fleet run left frictions undisposed"
 CTEM_LOOP_FRICTIONS_WINDOW_SECONDS = 120
-#: The CTEM loop's gaps register: one shared state entry, list ``gaps``, one item per harness gap.
-CTEM_LOOP_GAPS_KEY = "ctem:loop:harness-gaps"
 CTEM_F1_ASSIGNMENTS.append(
     {
         **_F1_RUN,
@@ -4649,11 +4662,8 @@ CTEM_F1_ASSIGNMENTS.append(
             "refused or wrong, an HTTP 5xx or a write reported failed, a sandbox or integration "
             "failure; unclear is harness), procedure, "
             "knowledge, persona_prompt_trigger, or platform_acceptable. A harness friction goes to "
-            f"the fleet's gaps register, shared state `{CTEM_LOOP_GAPS_KEY}`: read it first with "
-            "get_shared_state (path `gaps`, where_json on the tool); a gap already listed for the "
-            "same tool gets update_json (count +1, last_seen, the run id), a new one append_json on "
-            "`gaps` with unique_by_json on `id` (id, tool, what in one line, evidence in one line, "
-            "first_seen, count 1). Then dispose_friction with friction_class harness, disposition "
+            f"the fleet's gaps register. {CTEM_GAPS_REGISTER_RULE} "
+            "Then dispose_friction with friction_class harness, disposition "
             f"shared_state, ref `{CTEM_LOOP_GAPS_KEY}`. Never dispose a harness friction to a work "
             "item you or a member own: no inbox drains it and the gap would be lost. A "
             "platform_acceptable friction (a rollout resume, a call's own wrong argument) is "

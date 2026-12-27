@@ -30,6 +30,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+from collections import deque
 from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -76,6 +78,11 @@ _THROTTLED = "throttled, retry later"
 #: Concurrency of the second pass over the devices whose apps read stayed throttled:
 #: lower than the first pass, so the tenant's rate limit has room.
 _APP_RETRY_CONCURRENCY = 2
+#: #6836: how long that second pass goes on, checked before each device; one still throttled when it is spent is
+#: unread. The 12 reads observed (25 to 27 Dec 2026) logged their last throttled device within 2 minutes of the
+#: start of the pass, so 5 minutes leave more than twice that. No longer: the due syncs run one after the other,
+#: and a tenant that stays closed must not hold them.
+_APP_RETRY_BUDGET_S = 300.0
 #: Machines whose logged-on users are read for the owner (#4911), at most; the rest keep no owner, counted.
 MAX_OWNER_READS = 5000
 #: Why a Defender machine's owner is empty when the Device owner switch is on (#4911), as a tag and a reason.
@@ -785,21 +792,24 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
         result.rows = [intune_device_row(d, include_owner=include_owner) for d in devices]
         result.total, result.truncated = len(devices), cut
         sem = asyncio.Semaphore(_APP_CONCURRENCY)
-        throttled: list[dict[str, Any]] = []
+        throttled: deque[dict[str, Any]] = deque()
 
-        async def apps_of(row: dict[str, Any], *, last_pass: bool = False) -> None:
+        def unread(row: dict[str, Any], reason: str) -> None:
+            logger.info("Intune detected apps of %s unreadable: %s", row["external_id"], reason)
+            result.software_unread.add(row["external_id"])
+            result.software_error = result.software_error or reason
+
+        async def apps_of(row: dict[str, Any]) -> None:
             async with sem:
                 url = f"{GRAPH_BETA}/deviceManagement/managedDevices/{row['external_id']}/detectedApps"
                 apps, app_cut, app_err = await _paged(http, url, headers, INTUNE, MAX_APPS_PER_DEVICE, phase="software")
-            if app_err and not last_pass and app_err.endswith(_THROTTLED):
+            if app_err.endswith(_THROTTLED):
                 # Read again at the end of the run, slower, instead of keeping
                 # its old software (95 devices left unread on a tenant, 24 Nov 2026).
                 throttled.append(row)
                 return
             if app_err:
-                logger.info("Intune detected apps of %s unreadable: %s", row["external_id"], app_err)
-                result.software_unread.add(row["external_id"])
-                result.software_error = result.software_error or app_err
+                unread(row, app_err)
                 return
             software = intune_software(apps)
             result.software[row["external_id"]] = software
@@ -809,8 +819,17 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
         await asyncio.gather(*(apps_of(r) for r in result.rows if r["external_id"]))
         if throttled:
             logger.info("Intune: reading the detected apps of %d throttled devices again", len(throttled))
-            sem = asyncio.Semaphore(_APP_RETRY_CONCURRENCY)
-            await asyncio.gather(*(apps_of(r, last_pass=True) for r in throttled))
+            deadline = time.monotonic() + _APP_RETRY_BUDGET_S
+
+            async def read_again() -> None:
+                # #6836: a device throttled again goes back to the end of the queue: the pass starts while the
+                # tenant is still closed, and one try each left its first devices unread on every run.
+                while throttled and time.monotonic() < deadline:
+                    await apps_of(throttled.popleft())
+
+            await asyncio.gather(*(read_again() for _ in range(_APP_RETRY_CONCURRENCY)))
+            for row in throttled:
+                unread(row, f"{INTUNE}: {_THROTTLED}")
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Intune read failed: %s", format_exception_message(exc))
