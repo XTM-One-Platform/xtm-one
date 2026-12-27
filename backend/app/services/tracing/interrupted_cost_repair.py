@@ -118,6 +118,7 @@ async def _count_without_spans(db: AsyncSession, day: date) -> int:
 async def repair_day(db: AsyncSession, day: date) -> tuple[int, Decimal]:
     """Repair the traces of *day*, a commit per batch; how many, and the cost they gained."""
     from app.services.trace_storage import mark_daily_stats_stale
+    from app.services.tracing.local_sink import _cached_input_tokens
 
     priced = (
         select(LLMSpan.id)
@@ -169,6 +170,7 @@ async def repair_day(db: AsyncSession, day: date) -> tuple[int, Decimal]:
                     input_tokens=usage.input_tokens,
                     output_tokens=usage.output_tokens,
                     total_tokens=usage.total_tokens,
+                    cached_input_tokens=_cached_input_tokens(usage.usage_details),
                     metadata_json=_merged_metadata(usage.cost_basis(SOURCE_STORED_CALLS)),
                 )
                 .execution_options(synchronize_session=False)
