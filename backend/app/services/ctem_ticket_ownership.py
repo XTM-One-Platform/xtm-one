@@ -122,6 +122,12 @@ def references_in(text: str) -> set[str]:
     return {case + team for case in cases}
 
 
+def case_of_reference(text: str) -> str:
+    """The reference of the case a reference or a label starts with, ``""`` when it starts with none (#6871, pure)."""
+    found = _CASE_REFERENCE.match(text or "")
+    return found.group(0) if found else ""
+
+
 def proves_created(body: RemoteBody) -> bool:
     """Whether the ticket itself proves the sync opened it: its signature line and its stamp, both.
 

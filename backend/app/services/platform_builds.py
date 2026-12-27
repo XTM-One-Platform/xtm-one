@@ -809,6 +809,23 @@ ROLLOUT_UNRECORDED = "unrecorded"
 DRAIN_GRACE = timedelta(seconds=2 * TOUCH_INTERVAL_SECONDS + 90)
 
 
+async def runs_alone(db: AsyncSession, *, now: datetime | None = None) -> bool:
+    """Whether every process of the platform, worker included, runs the build of this one (#6871).
+
+    Read off ``last_seen_at``, which each process refreshes: no other build seen within :data:`DRAIN_GRACE`, newer or
+    older, and this one recorded for that long. For a write an older release would read wrongly: what it cannot rule
+    out, a build no row names yet, answers no.
+    """
+    moment = now or datetime.now(UTC)
+    rows = (
+        await db.scalars(select(PlatformBuild).order_by(PlatformBuild.last_seen_at.desc()).limit(_CLAIM_ROWS))
+    ).all()
+    own = [row for row in rows if _same_build(row.version, row.git_sha, *running_build())]
+    if not own or moment - min(_utc(row.first_seen_at) for row in own) < DRAIN_GRACE:
+        return False
+    return all(row in own or moment - _utc(row.last_seen_at) >= DRAIN_GRACE for row in rows)
+
+
 @dataclass(frozen=True)
 class Rollout:
     """Where the deployment of the newest recorded build stands, as the recorded builds and the process answering

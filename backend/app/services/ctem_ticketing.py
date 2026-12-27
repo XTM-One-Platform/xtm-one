@@ -1930,6 +1930,7 @@ def _target_extra(target: str) -> dict[str, str]:
 #: ``whole_check``: :data:`WHOLE_CHECK`.
 #: #6983: ``stands_for`` are the behaviours whose devices the ticket carries, its own first (:func:`stands_for`).
 #: #6871: ``reopen_asked_at`` is when the new ticket of a reopened case was asked, until it is known (:func:`_open_again`).
+#: ``labels_*``: where the removal of the labels per case stands (``ctem/ticketing/label_cleanup.py``).
 _ORIGIN_KEYS = (
     "adopted_from",
     "adopted",
@@ -1961,6 +1962,11 @@ _PIN_KEYS = (
     "title_noted",
     "description_outdated",
     "reopen_asked_at",
+    "labels_checked",
+    "labels_going",
+    "labels_tries",
+    "labels_refusals",
+    "labels_retry_at",
     *_ORIGIN_KEYS,
 )
 
@@ -4682,6 +4688,7 @@ async def sync_cases(
         counts["not_connected"] = 1
         return counts
     from app.services import ctem_ticket_behaviors as tb
+    from app.services.ctem.ticketing import label_cleanup
     from app.services.ctem_ticketing_targets import uses_team_behaviors
 
     behaviors = await tb.load(db, row.organization_id)
@@ -4705,6 +4712,7 @@ async def sync_cases(
     read_after = lap.started_at if lap is not None else None
     wrapped = False
     budget = DescriptionBudget()
+    cleanup = label_cleanup.LabelCleanup()
     cases = await _sync_batch(db, row.organization_id, cursor)
     for index, case in enumerate(cases):
         if deadline is not None and _monotonic() >= deadline:
@@ -4713,6 +4721,8 @@ async def sync_cases(
         counts["walked"] += 1
         if cursor is not None and case.id <= cursor:
             wrapped = True
+        if commit_each:
+            await label_cleanup.clean_case(db, case, behaviors, adapters, cleanup, now=now, deadline=deadline)
         if not has_sync_work(case, now, adopt=not routed):
             # #5456: a retired or detached ticket only, or a creation retry not due yet: no routing, no adapter.
             counts["skipped_no_ticket"] += 1
@@ -4764,6 +4774,8 @@ async def sync_cases(
         advanced = next_lap(lap, now, ended=bool(counts["lap_complete"]))
         if advanced is not None:
             await write_sync_lap(advanced)
+    if cleanup.done:
+        counts["labels_checked"] = cleanup.done
     counts["pass_ms"] = int((time.monotonic() - started) * 1000)
     return counts
 

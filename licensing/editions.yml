@@ -800,6 +800,7 @@ ce:
   - backend/app/integrations/providers/wordsmith  # a connector
   - backend/app/integrations/providers/legora  # a connector
   - backend/app/integrations/providers/workramp  # a connector
+  - backend/app/services/ctem  # the neutral CTEM code, as the ctem_*.py modules beside it
   - backend/app/services/inventory/connectors  # the inventory sources, one module per platform (#5251)
   - backend/app/services/vault
   - backend/app/services/xtm_one_authorship
