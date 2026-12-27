@@ -25621,5 +25621,11 @@
   "The NodeZero read finds a weakness with proof of exploitation on an asset": "NodeZero の読み取りで、アセット上に悪用の証拠がある弱点が見つかったとき",
   "The NodeZero read finds a weakness without proof of exploitation on an asset": "NodeZero の読み取りで、アセット上に悪用の証拠がない弱点が見つかったとき",
   "The Picus read finds a simulated attack that reached its objective on an asset": "Picus の読み取りで、アセット上で目的を達成した模擬攻撃が見つかったとき",
-  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "Picus の読み取りで、以前は阻止されていたが現在は阻止されない攻撃、または低下した防御スコアが見つかったとき"
+  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "Picus の読み取りで、以前は阻止されていたが現在は阻止されない攻撃、または低下した防御スコアが見つかったとき",
+  "Re-test result received": "再テストの結果を受信",
+  "Start not confirmed": "開始未確認",
+  "{count, plural, =0 {Planned on no asset ({where})} one {Planned on # asset ({where})} other {Planned on # assets ({where})}}": "{count, plural, other {# 件の資産で実行予定 ({where})}}",
+  "{count, plural, =0 {Planned on no asset} one {Planned on # asset} other {Planned on # assets}}": "{count, plural, other {# 件の資産で実行予定}}",
+  "{count, plural, =0 {Runs on no asset ({where})} one {Runs on # asset ({where})} other {Runs on # assets ({where})}}": "{count, plural, other {# 件の資産で実行中 ({where})}}",
+  "{count, plural, =0 {Runs on no asset} one {Runs on # asset} other {Runs on # assets}}": "{count, plural, other {# 件の資産で実行中}}"
 }
