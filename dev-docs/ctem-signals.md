@@ -850,7 +850,8 @@ the return reopens the panel on that source's row. Each integration is its own b
 (separated by a border), its overlap note directly under its own row. Every verified
 delivery is attributed to the integration it came on: the recording point stamps
 `xtm_integration_id` in the evidence and `merge_evidence` keeps every integration that saw
-the signal in `xtm_integrations`; the catch-up resync of a purge (Aikido, Dependabot) does
+the signal in `xtm_integrations` (the Sources table counts it on each of their rows,
+#6855); the catch-up resync of a purge (Aikido, Dependabot) does
 the same per integration. The dedupe key stays per provider and alert, so two integrations
 with a webhook on the same organization record one signal, seen twice; the source shows a
 note under both rows naming the organization so one webhook can be removed. The drawer
@@ -981,6 +982,15 @@ and grace, and the cancelled batch settled nothing).
 
 The Signals page reads one page at a time; it never downloads every signal.
 
+- **Counts per source (#6855).** The Sources table (`attribute_signals`) and Top
+  sources on the Overview (the `providers` of each `GET /ctem-signals/counts` row
+  grouped by `source`) count a signal once for each provider its source names, so
+  a provider with one added source reads the same figure as the Source filter over
+  the same window. The rows can add up to more than the signals tile, which counts
+  each signal once. A signal the attack-surface pass records again (a port that
+  closed and reopened) gains the provider that saw it this time in its
+  `source_provider` (`SignalInput.joins_sources`); any other re-sighting leaves
+  the stored source as it is.
 - **Several providers (#4013).** A source several providers saw in one pass
   (the attack-surface pass stores `shodan+censys`) is read as its providers:
   `provider_keys` splits it, the API adds `source.providers` (`["shodan",

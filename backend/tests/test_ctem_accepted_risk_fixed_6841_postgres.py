@@ -510,8 +510,9 @@ async def test_a_misplaced_finding_keeps_the_case(risk: _Risk) -> None:
 @pytest.mark.parametrize(
     ("software", "read_at", "closes"),
     [
-        pytest.param(("gnu", "bash", "5.2"), inventory.READ_SINCE, True, id="gone, read since"),
-        pytest.param(("gnu", "bash", "5.2"), inventory.READ_BEFORE, False, id="gone, read before"),
+        # #6862: no source is known to have listed it; a listed one that goes is test_ctem_accepted_presence_6862.
+        pytest.param(("gnu", "bash", "5.2"), inventory.READ_SINCE, False, id="not seen, read since"),
+        pytest.param(("gnu", "bash", "5.2"), inventory.READ_BEFORE, False, id="not seen, read before"),
         pytest.param(("linux", "kernel", "6.6.130"), inventory.READ_SINCE, True, id="on the fix"),
         pytest.param(("linux", "kernel", "6.6.100"), inventory.READ_SINCE, False, id="below the fix"),
         pytest.param(None, inventory.READ_SINCE, False, id="no software read"),
