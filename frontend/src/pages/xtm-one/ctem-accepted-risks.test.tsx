@@ -174,8 +174,8 @@ describe("the list", () => {
 
   it.each([
     [0, /^On .* the signals held are judged again\.$/],
-    [1, /^On .* 1 case reopens as New and the signals held are judged again\.$/],
-    [2, /^On .* 2 cases reopen as New and the signals held are judged again\.$/],
+    [1, /^On .*, 1 case reopens as New and the signals held are judged again\.$/],
+    [2, /^On .*, 2 cases reopen as New and the signals held are judged again\.$/],
   ])("promises a reopened case on a new end date only for the risks that have one: %i", async (cases, sentence) => {
     listed = [RISK, { ...RISK, id: CASE, title: "Another risk" }];
     post.mockResolvedValue({ changes: 2, refused: [], held: 0, judged_again: 0, more: false, reopens: 0, cases, widens: true });

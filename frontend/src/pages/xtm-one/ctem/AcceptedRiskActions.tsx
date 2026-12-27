@@ -68,7 +68,7 @@ function endDateLine(end: EndChoice, of: "case" | "signals" | number, { t_i18n, 
   const date = formatEndDay(intl, acceptanceEndOfDay(end.day));
   if (of === "case") return t_i18n("On {date} the case reopens as New and the signals held are judged again.", { date });
   if (typeof of === "number" && of > 0)
-    return t_i18n("{count, plural, one {On {date} # case reopens as New and the signals held are judged again.} other {On {date} # cases reopen as New and the signals held are judged again.}}", { count: of, date });
+    return t_i18n("{count, plural, one {On {date}, # case reopens as New and the signals held are judged again.} other {On {date}, # cases reopen as New and the signals held are judged again.}}", { count: of, date });
   return t_i18n("On {date} the signals held are judged again.", { date });
 }
 
