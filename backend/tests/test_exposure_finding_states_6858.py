@@ -47,6 +47,7 @@ def test_how_the_findings_of_a_source_close() -> None:
         "defender": "read",
     }
     assert FindingStates().how == "none"
+    assert states.closes_by("webhook", readers) == "", "a source that says nothing is not said to close"
 
 
 # ── the shared rule ─────────────────────────────────────────────────────

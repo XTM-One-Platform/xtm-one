@@ -66,11 +66,11 @@ def _declared() -> dict[str, FindingStates]:
 
 
 def closes_by(provider: str, readers: Iterable[str]) -> str:
-    """How the findings of *provider* close (pure): ``read``, ``check`` or ``none``."""
+    """How the findings of *provider* close: ``read``, ``check``, ``none``, or empty when it declares nothing."""
     if provider in readers:
         return "read"
     declared = _declared().get(provider)
-    return declared.how if declared is not None else "read"
+    return declared.how if declared is not None else ""
 
 
 async def _held(db: AsyncSession, organization_id: uuid.UUID, provider: str, integration_id: str) -> list[HeldFinding]:

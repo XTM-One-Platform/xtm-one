@@ -707,8 +707,10 @@ def shown_run(run: Mapping[str, Any], *, now: datetime | None = None) -> dict[st
     return out
 
 
-async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
+async def last_runs(db: AsyncSession, *, key: str = "last_run") -> dict[str, dict[str, Any]]:
     """Integration id to the last run its findings reader kept (#5219); an integration never read is absent.
+
+    *key* (#6858): the run of another pass, as :func:`record_run` kept it.
 
     #5314: a run left running past :data:`RUN_STALE_SECONDS` comes back with the interrupted error.
     """
@@ -721,7 +723,7 @@ async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
         return {}
     out: dict[str, dict[str, Any]] = {}
     for iid, state in rows:
-        run = state.get("last_run") if isinstance(state, dict) else None
+        run = state.get(key) if isinstance(state, dict) else None
         if isinstance(run, dict):
             out[str(iid).lower()] = shown_run(run)
     return out

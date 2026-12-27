@@ -37,6 +37,8 @@ export interface FindingDetailFields {
   first_seen_at?: string | null;
   last_seen_at?: string | null;
   fixed_at?: string | null;
+  /** When it left the open state, whatever it ended in (#6858). */
+  ended_at?: string | null;
   asset_key?: string | null;
   asset_id?: string | null;
   asset_name?: string | null;

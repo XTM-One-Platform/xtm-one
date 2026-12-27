@@ -467,9 +467,11 @@ export interface AssetFinding {
   title_bare?: string;
   kind: string;
   severity: string | null;
-  state: "open" | "fixed";
-  /** When its source stopped reporting it (#5287); null while open. */
+  state: "open" | "fixed" | "ignored" | "deleted";
+  /** When its source stopped reporting it (#5287); null while open, and when no fix is proven. */
   fixed_at: string | null;
+  /** When it left the open state, whatever it ended in (#6858). */
+  ended_at?: string | null;
   title: string | null;
   source_link: string | null;
   first_seen_at: string | null;
@@ -503,7 +505,7 @@ export interface AssetFindingPage {
   offset: number;
   limit: number;
   /** Every finding of the asset or group by state, the state filter aside. */
-  counts: { open: number; fixed: number };
+  counts: { open: number; fixed: number; ignored?: number; deleted?: number };
 }
 
 /** The page, sort, search and state filter of a findings table, as the API reads them. */

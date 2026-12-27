@@ -54,8 +54,10 @@ the most severe one still open (`external_id`), and `other_issues` maps the id o
 each other open one to its facts. Null, the usual case: one issue only.
 
 - A delivery adds its issue to the row; a whole read replaces the row's issues.
-- An issue its source closed leaves the row, which is fixed with its last one
-  (`mark_fixed_at_source`).
+- An issue its source closed leaves the row, which ends with its last one
+  (`mark_fixed_at_source`). `ended_issues` keeps what each became, so the row is
+  `fixed` only when all of them were, and one that opens again comes back to it
+  (`reopen_issues`).
 - An issue read under another key (an advisory that got its CVE, a key an older
   build wrote) takes its row with it before anything is closed: same id, same
   first sighting, never a false fix.
@@ -72,6 +74,40 @@ them once from the signals still kept.
 marks a finding fixed. Only an asset a sync read covered whole has its
 no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
 closes nothing.
+
+### Findings delivered one by one (#6858)
+
+A source with no full read never says what is missing. Its provider declares how
+its findings end (`register_finding_states`, `app/integrations/finding_states.py`):
+
+| Declared | Providers | How a finding ends |
+| --- | --- | --- |
+| `module` | Aikido, OpenAEV | The hourly check reads its state at the source. |
+| `closed_read` | Wiz | A pass of its own reads the closed ones. |
+| neither | OpenCTI | Nothing closes it, and the Sources page says so. |
+
+`tests/test_exposure_finding_states_6858.py` fails for a listener provider that is
+read whole by no reader and declares nothing.
+
+- **The check** (`services/exposure_finding_states`, background pass `exposure
+  finding states`) gives the reader the findings of one integration, reads with
+  that integration's credential, and writes the states through the paths a closing
+  or a reopening delivery takes (`end_at_source`, `reopen_at_source`), so the case
+  members follow. At most `MAX_READS` findings are read by id per integration and
+  run; the run, its counts by state and the finding the next one goes on after are
+  kept in `exposure_intake.state` under `state_check`.
+- **The rule of a reader**: a finding ends on the source's own word about it. Being
+  absent from a list only makes it read by its id. A failed read, an unknown id or an
+  answer about another flaw changes nothing. Aikido issue ids and issue group ids share
+  one number range, so an answer counts only when it names the finding's CVE, rule,
+  package or file. OpenAEV's 404 is a deletion only for an identity that lists findings.
+- **Ignored and deleted** are states of their own: they prove no fix. The finding
+  leaves `open`, destinations withdraw it, but its case is resolved
+  `closed_at_source` with no passed validation, an accepted risk stays, and the case's
+  asset table reads `no_data`. A snoozed issue stays open.
+- **Deliveries** go first when they come: Aikido `issue.ignored.manual`,
+  `issue.unignored` and `issue.unignored.manual`; OpenAEV `finding_updated` and
+  `finding_deleted`, written as OpenAEV reads the finding then.
 
 ### A source that drops a silent device's findings (#6632)
 
@@ -126,7 +162,8 @@ The state follows the source both ways: `fixed` with a `fixed_at` when a
 complete read no longer lists the finding or when the source names it
 resolved (`mark_fixed_at_source`) or a current record settles it, `open` again
 with `fixed_at` cleared when a read reports it again (the upsert writes `state` and `fixed_at` from the read).
-Nothing else writes `fixed`: there is no time-based close. Every findings
+Nothing else writes `fixed`: there is no time-based close. `fixed_at` holds the end
+of an `ignored` or `deleted` finding too; the API answers it as `ended_at`. Every findings
 table of the frontend draws this state through one shared column
 (`pages/xtm-one/ctem/finding-state.tsx`, "Finding state"): visible by
 default, sorted open first, exported, filtered, `fixed_at` in the chip's

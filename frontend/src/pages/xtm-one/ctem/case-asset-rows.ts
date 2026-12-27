@@ -70,6 +70,8 @@ const SOURCE_STATE_LABEL = {
   not_proven: "No longer listed (finding)",
   // #6698: the source only lists the asset; nothing was read open on it.
   listed: "Listed only (finding)",
+  ignored: "Ignored (finding)",
+  deleted: "Deleted (finding)",
   fixed: "Fixed (finding)",
   unread: "Could not be read",
 } as const satisfies Record<CtemCaseAssetSourceState, string>;
@@ -82,15 +84,17 @@ export function sourceStateLabel(source: Pick<CtemCaseAssetSource, "state" | "no
   return source.state === "not_proven" && source.not_assessed ? REPLACED_RECORD_LABEL : SOURCE_STATE_LABEL[source.state];
 }
 
-export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", listed: "neutral", unread: "neutral", fixed: "green" };
+export const SOURCE_STATE_TONE: Record<CtemCaseAssetSourceState, HotTone> = { open: "orange", not_proven: "yellow", listed: "neutral", unread: "neutral", ignored: "neutral", deleted: "neutral", fixed: "green" };
 
-/** Open first, then a finding not proven fixed, then an asset only listed, then a source that could not be read, then Fixed. */
-const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, listed: 2, unread: 3, fixed: 4 };
+/** Open first, then a finding not proven fixed, then an asset only listed, then a source that could not be read, then one that dropped the finding, then Fixed. */
+const SOURCE_STATE_RANK: Record<CtemCaseAssetSourceState, number> = { open: 0, not_proven: 1, listed: 2, unread: 3, ignored: 4, deleted: 5, fixed: 6 };
 
 /** What the sources of another product say of it, as a source state. */
 export const OTHER_PRODUCT_SOURCE_STATE = {
   exposed: "open",
   not_proven: "not_proven",
+  ignored: "ignored",
+  deleted: "deleted",
   fixed: "fixed",
 } as const satisfies Record<CtemCaseAssetOtherProduct["state"], CtemCaseAssetSourceState>;
 
@@ -103,6 +107,12 @@ export function sourcesByState(sources: readonly CtemCaseAssetSource[]): CtemCas
 function newestSeen(sources: readonly CtemCaseAssetSource[], state: CtemCaseAssetSourceState): string | null {
   const dates = sources.filter((s) => s.state === state).flatMap((s) => s.proven_at ?? s.last_seen ?? []);
   return dates.length > 0 ? dates.reduce((a, b) => (a > b ? a : b)) : null;
+}
+
+/** The source that ignored or deleted the finding of an asset nothing else reads (#6858), null when none did. */
+function droppedBy(row: CtemCaseAssetRow): { provider: string; state: "ignored" | "deleted" } | null {
+  for (const { provider, state } of sourcesByState(row.sources)) if (state === "ignored" || state === "deleted") return { provider, state };
+  return null;
 }
 
 /** Whether ISO stamp *a* is strictly before *b*; an unknown side never is. */
@@ -273,6 +283,8 @@ export const STATE_REASON = {
   silent: "No source has read the device since {date}",
   noSoftware: "The inventory lists no software on this device, so it cannot say whether the product is on it",
   noSource: "No source reports this product on the device",
+  ignored: "{source} ignored the finding: nothing proves it fixed",
+  deleted: "{source} deleted the finding: nothing proves it fixed",
   checkActive: "An active check by {source} proved the exposure",
   checkFailed: "A check by {source} proved the exposure",
   testFailed: "A test by {source} failed on this asset",
@@ -409,11 +421,14 @@ export function stateReason(
         ? { key: STATE_REASON.noProductFix, values: { count: affected.length, versions: list(affected) } }
         : { key: STATE_REASON.fixUnknown };
     }
-    case "no_data":
+    case "no_data": {
       if (severalAssets(row)) return { key: STATE_REASON.severalAssets, values: matches };
+      const dropped = droppedBy(row);
+      if (dropped) return { key: STATE_REASON[dropped.state], values: { source: source(dropped.provider) } };
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
       if (row.state_at) return { key: STATE_REASON.silent, values: { date: date(row.state_at) } };
       return { key: row.unread_reason === "no_software_listed" ? STATE_REASON.noSoftware : STATE_REASON.noSource };
+    }
     // The three states only a check gives (#6581); a row to check with no check at all has its own sentence.
     case "to_check": {
       const listed = row.sources.find((s) => s.state === "listed");
@@ -440,11 +455,16 @@ export const NO_DATA_SHORT = {
   // #6772: the inventory holds the device without any software, so a product missing from it proves nothing.
   no_software: "No software listed (no data reason)",
   no_source: "No source (no data reason)",
+  // #6858: its source dropped the finding, nothing else reads the asset.
+  ignored: "Ignored at the source (no data reason)",
+  deleted: "Deleted at the source (no data reason)",
 } as const;
 
 export function noDataShort(row: CtemCaseAssetRow): keyof typeof NO_DATA_SHORT | null {
   if (severalAssets(row) && (row.state === "no_data" || (row.state === "exposed" && row.version_status === "below_fixed"))) return "several_assets";
   if (row.state !== "no_data") return null;
+  const dropped = droppedBy(row);
+  if (dropped) return dropped.state;
   if (!row.in_inventory) return "not_in_inventory";
   if (row.state_at) return "silent";
   return row.unread_reason === "no_software_listed" ? "no_software" : "no_source";

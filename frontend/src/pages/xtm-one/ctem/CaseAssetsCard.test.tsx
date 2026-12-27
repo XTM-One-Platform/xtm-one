@@ -144,6 +144,10 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort(row("b", "no_data", { state_at: "2026-11-01T00:00:00Z" }))).toBe("silent");
     expect(noDataShort(row("c", "no_data", { state_at: null }))).toBe("no_source");
     expect(noDataShort(row("d", "exposed"))).toBeNull();
+    // #6858: dropped at its source, neither exposed nor fixed.
+    const ignored = row("e", "no_data", { in_inventory: false, sources: [{ ...row("e", "exposed").sources[0], state: "ignored" }] });
+    expect(noDataShort(ignored)).toBe("ignored");
+    expect(sourceStateLabel(ignored.sources[0])).toBe("Ignored (finding)");
   });
 
   it("says several inventory assets carry the name, never that one computer runs what is read (#6705)", () => {

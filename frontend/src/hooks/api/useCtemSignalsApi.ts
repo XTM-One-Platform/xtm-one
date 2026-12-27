@@ -979,6 +979,8 @@ export interface ExposureFindingRow {
   state: string;
   /** When its source stopped reporting it (#5287); null while open. */
   fixed_at: string | null;
+  /** When it left the open state, whatever it ended in (#6858). */
+  ended_at?: string | null;
   title: string | null;
   source_link: string | null;
   trigger_path: string | null;
@@ -1125,6 +1127,10 @@ export interface CtemAddedSource {
   assets_from_findings?: AssetsFromFindings;
   /** #5219: its provider has a findings reader of its own, apart from every inventory sync (the option applies). */
   findings_reader?: boolean;
+  /** #6858: how its findings close: a read of them all, an hourly check of each at the source, or never; empty: not said. */
+  findings_close?: "read" | "check" | "none" | "";
+  /** #6858: the last hourly check of its findings; null when none ran. */
+  last_check?: { finished_at: string; error: string } | null;
 }
 
 /** #5219: a source's "Assets from findings" option. */
