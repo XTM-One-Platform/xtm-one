@@ -52,6 +52,7 @@ import {
 import { useAgenticAIEnabled } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
+import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
 import { CASE_RUN_LINE, caseRunLine } from "@/lib/ctem-case-activity";
 import { auditChange, auditRows, personReason, reasonLabel, type AuditRow } from "@/lib/ctem-case-audit";
 import { CaseAuditTrail } from "./ctem/CaseAuditTrail";
@@ -64,6 +65,7 @@ import { CaseNextCheckLine } from "./ctem/case-next-check";
 import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
 import { CaseTicketChip, CaseTicketOpenButton, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
+import { CaseAcceptedRiskCard } from "./ctem/CaseAcceptedRiskCard";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
@@ -321,6 +323,7 @@ export default function CtemCaseDetail() {
   const loopState = useMemo(() => ({ sources: caseSources(registrations) }), [registrations]);
   const moduleUrls = useModuleBaseUrls();
   const update = useUpdateCtemCase(id);
+  const openAcceptedRisk = useOpenAcceptedRisk();
   const split = useSplitCtemCase();
   // The More actions menu shares the Cases bulk bar's dialogs (#1751): owner, due date and
   // Merge into another open case hit the same endpoints as the bulk bar. The 200-case list
@@ -612,9 +615,16 @@ export default function CtemCaseDetail() {
 
   const submit = (body: CtemCaseUpdate) =>
     update.mutate(body, {
-      onSuccess: () => {
+      onSuccess: (updated) => {
         setDialog(null);
-        toast({ title: t_i18n("Case updated"), variant: "success" });
+        // An acceptance says the end date stored and where the risk is found again (#6744).
+        const until = body.state === "accepted_risk" ? updated.accepted_until : null;
+        toast({
+          title: t_i18n("Case updated"),
+          description: until ? t_i18n("The risk is accepted until {date}.", { date: formatEndDay(intl, until) }) : undefined,
+          action: until ? { label: t_i18n("Open the accepted risk"), onClick: () => openAcceptedRisk(kase.id) } : undefined,
+          variant: "success",
+        });
       },
       // The API answers 422 with the rule in plain words (owner, reason, evidence, expiry).
       onError: (err) => setFormError(err.message),
@@ -955,33 +965,18 @@ export default function CtemCaseDetail() {
       <CaseAttentionNow c={kase} now={now} onChanged={() => void refetch()} />
 
       {kase.state === "accepted_risk" && (
-        <Card>
-          <CardContent className="space-y-1 p-4 content-base">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-medium">{t_i18n(CASE_STATE_LABEL.accepted_risk)}</div>
-              {/* #6126: the owner or a writer corrects the reason in their own words, without a reopen. */}
-              {ctemRights.decide && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-testid="ctem-case-edit-accepted-reason"
-                  onClick={() => {
-                    open("reason");
-                    setReason(kase.accepted_reason ?? "");
-                  }}
-                >
-                  {t_i18n("Edit reason")}
-                </Button>
-              )}
-            </div>
-            {kase.accepted_reason && <div className="text-default-secondary">{kase.accepted_reason}</div>}
-            {kase.accepted_until && (
-              <div className="text-default-secondary">
-                {t_i18n("Expires on {date}", { date: formatEndDay(intl, kase.accepted_until) })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <CaseAcceptedRiskCard
+          kase={kase}
+          // #6126: the owner or a writer corrects the reason in their own words, without a reopen.
+          onEditReason={
+            ctemRights.decide
+              ? () => {
+                  open("reason");
+                  setReason(kase.accepted_reason ?? "");
+                }
+              : undefined
+          }
+        />
       )}
 
       {/* #6307: one asset table replaces Issues, Findings, Affected assets and Named in evidence when the API serves it;
@@ -992,6 +987,7 @@ export default function CtemCaseDetail() {
       {assetTable && (
         <CaseAssetsCard
           table={assetTable}
+          headerCount={kase.aggregates_restricted === true ? null : kase.asset_count}
           titleGap={isOpenCaseState(kase.state) ? kase.title_version_gap : null}
         />
       )}
