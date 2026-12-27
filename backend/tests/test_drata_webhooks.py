@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -159,7 +160,7 @@ async def test_the_receiver_refuses_a_delivery_without_the_token(monkeypatch):
     from fastapi import HTTPException
 
     from app.api.v1 import webhooks
-    from app.integrations.webhook_adapter import webhook_adapter
+    from app.integrations.webhook_adapter import WebhookDelivery, webhook_adapter
 
     monkeypatch.setattr(webhooks, "_read_webhook_config", lambda enc, *, context: {dw.TOKEN_FIELD: TOKEN})
     dispatched: list[tuple] = []
@@ -173,8 +174,8 @@ async def test_the_receiver_refuses_a_delivery_without_the_token(monkeypatch):
     receive = webhook_adapter("drata").receive
     assert receive is not None
 
-    def delivery(headers):
-        request = SimpleNamespace(headers=headers)
+    def delivery(headers: dict[str, str]) -> WebhookDelivery:
+        request: Any = SimpleNamespace(headers=headers)
         return webhooks._webhook_delivery(INTEGRATION, "enc", request, b"", EVIDENCE, "integration=x")
 
     for headers in ({}, {"authorization": "Bearer wrong"}):

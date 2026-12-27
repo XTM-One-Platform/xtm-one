@@ -159,7 +159,7 @@ import uuid as _uuid_mod
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import String, cast, literal, select, union_all
@@ -1851,7 +1851,7 @@ def _read_webhook_config(extra_config_enc: str | None, *, context: str) -> dict:
         _refuse_unverifiable_delivery(context, exc.__cause__)
 
 
-def stored_webhook_secret(provider: str | None, config: dict) -> str | None:
+def stored_webhook_secret(provider: str | None, config: dict[str, Any]) -> str | None:
     """The secret a delivery to an integration of *provider* is verified with, read out of its *config*.
 
     ``webhook_secret``, or what the provider signs with
@@ -1878,7 +1878,8 @@ def _extract_event_key(request: Request, payload: dict) -> str:
     for _, adapter in webhook_adapters():
         reader = adapter.event_key
         if reader is not None and reader.claims(request.headers, payload):
-            return reader.read(request.headers, payload)
+            event_key: str = reader.read(request.headers, payload)
+            return event_key
     return payload.get("type", payload.get("action", "unknown"))
 
 
@@ -3202,7 +3203,8 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
 
 def _provider_label(provider: str) -> str:
     """The provider's name, as a log line reads it."""
-    return str(PROVIDER_CATALOG.get(provider, {}).get("name") or provider)
+    entry = PROVIDER_CATALOG.get(provider)
+    return str((entry.get("name") if isinstance(entry, dict) else None) or provider)
 
 
 def _event_batch(provider: str) -> EventBatch:
