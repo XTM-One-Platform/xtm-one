@@ -84,8 +84,10 @@ function shownResult<V extends { result: string; conclusive?: boolean | null; ev
 }
 
 /** The badge word of a validation reference: the reported result kept on an inconclusive pass (#2466). */
-function resultLabel(v: { result: string; reported_result?: string; evidence_type?: string; run?: { state?: string } | null }): string | null {
+function resultLabel(v: { result: string; reported_result?: string; evidence_type?: string; run?: { state?: string; reported?: string } | null }): string | null {
   if (validationProgress(v) === "unconfirmed") return START_NOT_CONFIRMED.label;
+  // The platform itself answered "inconclusive" (#6849): nothing passed.
+  if (v.result === "inconclusive" && v.run?.reported === "inconclusive") return RESULT_LABEL.inconclusive;
   if (isExposureProof(v) && v.result in EXPOSURE_RESULT_LABEL) return EXPOSURE_RESULT_LABEL[v.result as keyof typeof EXPOSURE_RESULT_LABEL];
   if (v.result === "inconclusive" && v.reported_result && v.reported_result in REPORTED_INCONCLUSIVE_LABEL) {
     return REPORTED_INCONCLUSIVE_LABEL[v.reported_result as keyof typeof REPORTED_INCONCLUSIVE_LABEL];
@@ -308,7 +310,8 @@ export function CaseValidation({
               const result = shownResult(v);
               const label = resultLabel({ ...v, result });
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
-              const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
+              // Not one whose own platform settled nothing (#6849): reading a version would not answer it.
+              const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation" && v.run?.reported !== "inconclusive";
               const scopeLine = validationScopeLine(v, t_i18n, validationProgress(v));
               // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
               const order = namedRunGroups(v.run_order);

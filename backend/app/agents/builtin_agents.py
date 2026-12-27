@@ -3435,9 +3435,10 @@ CTEM_PLATFORM_RETEST_RULE = (
 #: The result of such a re-test, and what it proves.
 CTEM_PLATFORM_RESULT_RULE = (
     "An event carrying `validation` instead of `openaev` is a re-test on that platform: write its result "
-    "with record_ctem_case_validation, the event's provider and ref, evidence_type validation, conclusive "
-    "false when it is inconclusive. A pass that shows a control stopping the attack is mitigation_only, "
-    "never a fix, and a patch or upgrade case still needs its version evidence."
+    "with record_ctem_case_validation, the event's provider and ref, evidence_type validation; an "
+    "inconclusive one as passed with conclusive false, which leaves the case open. A pass that shows a "
+    "control stopping the attack is mitigation_only, never a fix, and a patch or upgrade case still needs "
+    "its version evidence."
 )
 #: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
 #: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
