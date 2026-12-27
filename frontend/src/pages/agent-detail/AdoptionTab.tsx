@@ -18,6 +18,7 @@ import { useSearchParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Icon, type IconName } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DiffBadge } from "@/components/ui/diff-badge";
@@ -32,6 +33,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { useCostDataAvailability } from "@/hooks/useCostDataAvailability";
 import { useAgentAdoption } from "@/hooks/api/useAgentApi";
 import { useTraceAnalyticsSummary } from "@/hooks/api/useTraceApi";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CHANNEL_TYPE_LABELS, EVALUATION_CHART_COLORS, REFETCH_INTERVAL_SLOW } from "@/lib/constants";
 import { exactCompactCost, exactMetricValue, formatCompactCost, formatCompactNumber, formatShortDate } from "@/lib/utils";
@@ -86,6 +88,7 @@ function avgCostPerRequest(totalCost: number | undefined, requests: number | und
 
 /** Every active user of the window: client-side search and sort over the API's list. */
 function useUserColumns() {
+  const nf = useNumberFormat();
   return useMemo<DataTableColumn<AgentAdoptionUser>[]>(
     () => [
       {
@@ -99,7 +102,7 @@ function useUserColumns() {
       {
         key: "messages",
         header: "Messages",
-        cell: (row) => <span className="tabular-nums">{formatCompactNumber(row.messages)}</span>,
+        cell: (row) => <CompactFigure exact={nf.exactCount(row.messages)}>{nf.count(row.messages)}</CompactFigure>,
         sortValue: (row) => row.messages,
         align: "right",
         firstSort: "desc",
@@ -108,7 +111,7 @@ function useUserColumns() {
         key: "conversations",
         hideable: true,
         header: "Conversations",
-        cell: (row) => <span className="tabular-nums">{formatCompactNumber(row.conversations)}</span>,
+        cell: (row) => <CompactFigure exact={nf.exactCount(row.conversations)}>{nf.count(row.conversations)}</CompactFigure>,
         sortValue: (row) => row.conversations,
         align: "right",
         firstSort: "desc",
@@ -117,7 +120,7 @@ function useUserColumns() {
         key: "positive",
         hideable: true,
         header: "Positive",
-        cell: (row) => <span className="tabular-nums">{row.feedback_positive}</span>,
+        cell: (row) => <CompactFigure exact={nf.exactCount(row.feedback_positive)}>{nf.count(row.feedback_positive)}</CompactFigure>,
         sortValue: (row) => row.feedback_positive,
         align: "right",
         firstSort: "desc",
@@ -126,7 +129,7 @@ function useUserColumns() {
         key: "negative",
         hideable: true,
         header: "Negative",
-        cell: (row) => <span className="tabular-nums">{row.feedback_negative}</span>,
+        cell: (row) => <CompactFigure exact={nf.exactCount(row.feedback_negative)}>{nf.count(row.feedback_negative)}</CompactFigure>,
         sortValue: (row) => row.feedback_negative,
         align: "right",
         firstSort: "desc",
@@ -147,12 +150,13 @@ function useUserColumns() {
         sortValue: (row) => row.first_seen_at,
       },
     ],
-    [],
+    [nf],
   );
 }
 
 function DailyActivityChart({ daily }: { daily: AgentAdoption["daily"] }) {
   const { t_i18n } = useFormatter();
+  const nf = useNumberFormat();
   const usersLabel = t_i18n("Active users");
   const messagesLabel = t_i18n("Messages");
   const hasActivity = daily.some((point) => point.messages > 0);
@@ -183,8 +187,8 @@ function DailyActivityChart({ daily }: { daily: AgentAdoption["daily"] }) {
               <AreaChart data={daily} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border-elevation-subtle)" opacity={0.4} />
                 <XAxis dataKey="date" tickFormatter={(value) => formatShortDate(value)} tick={TICK} stroke="var(--border-elevation-subtle)" minTickGap={16} />
-                <YAxis allowDecimals={false} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
-                <Tooltip {...CHART_TOOLTIP_PROPS} labelFormatter={(label) => formatShortDate(String(label))} />
+                <YAxis allowDecimals={false} tickFormatter={(value) => nf.count(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
+                <Tooltip {...CHART_TOOLTIP_PROPS} labelFormatter={(label) => formatShortDate(String(label))} formatter={(value) => nf.exactCount(Number(value))} />
                 <Area type="monotone" dataKey="messages" name={messagesLabel} stroke={EVALUATION_CHART_COLORS[0]} fill={EVALUATION_CHART_COLORS[0]} fillOpacity={0.2} />
                 <Area type="monotone" dataKey="active_users" name={usersLabel} stroke={EVALUATION_CHART_COLORS[1]} fill={EVALUATION_CHART_COLORS[1]} fillOpacity={0.3} />
               </AreaChart>
@@ -197,19 +201,44 @@ function DailyActivityChart({ daily }: { daily: AgentAdoption["daily"] }) {
   );
 }
 
-/** A ranked message count: compact on the row, whole in its tooltip. */
-function useMessagesText(): { format: (value: number) => string; exact: (value: number) => string } {
+/** The counted nouns of the view: compact as drawn, whole in their tooltip. */
+function useCountTexts() {
   const { t_i18n } = useFormatter();
+  const nf = useNumberFormat();
+  const both = (write: (count: number, shown: string) => string) => ({
+    format: (value: number) => write(value, nf.count(value)),
+    exact: (value: number) => write(value, nf.exactCount(value)),
+  });
   return {
-    format: (value) =>
-      t_i18n("{count, plural, one {{shown} message} other {{shown} messages}}", { count: value, shown: formatCompactNumber(value) }),
-    exact: (value) => t_i18n("{count, plural, one {# message} other {# messages}}", { count: value }),
+    messages: both((count, shown) => t_i18n("{count, plural, one {{shown} message} other {{shown} messages}}", { count, shown })),
+    conversations: both((count, shown) =>
+      t_i18n("{count, plural, one {{shown} conversation} other {{shown} conversations}}", { count, shown }),
+    ),
+    users: both((count, shown) => t_i18n("{count, plural, one {{shown} user} other {{shown} users}}", { count, shown })),
   };
+}
+
+interface FigureWriter {
+  count: (value: number) => string;
+  cost: (value: number) => string;
+}
+
+/** A sentence holding figures: compact as drawn, exact in its tooltip on hover and keyboard focus. */
+function FigureText({ write, lines }: { write: (figure: FigureWriter) => string; lines?: 2 | 3 }) {
+  const nf = useNumberFormat();
+  return (
+    <TruncatedText
+      text={write({ count: nf.count, cost: formatCompactCost })}
+      full={write({ count: nf.exactCount, cost: (value) => exactCompactCost(value) ?? formatCompactCost(value) })}
+      lines={lines}
+      className="w-fit max-w-full"
+    />
+  );
 }
 
 function RankedUsersCard({ title, users, emptyLabel }: { title: string; users: AgentAdoptionUser[]; emptyLabel: string }) {
   const { t_i18n } = useFormatter();
-  const messages = useMessagesText();
+  const { messages, conversations } = useCountTexts();
   return (
     <Card>
       <CardHeader className="pb-2">
@@ -222,7 +251,8 @@ function RankedUsersCard({ title, users, emptyLabel }: { title: string; users: A
             label: user.name,
             title: user.email ?? user.name,
             value: user.messages,
-            detail: t_i18n("{count, plural, one {# conversation} other {# conversations}}", { count: user.conversations }),
+            detail: conversations.format(user.conversations),
+            detailExact: conversations.exact(user.conversations),
           }))}
           {...messages}
           emptyLabel={t_i18n(emptyLabel)}
@@ -242,11 +272,22 @@ function NotUsingCard({ adoption }: { adoption: AgentAdoption }) {
         <CardTitle className="content-base">{t_i18n("Not using it")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        <p className="content-compact text-default-secondary">
-          {adoption.audience_scope === "company"
-            ? t_i18n("Every user may use this agent: {count, plural, one {# has} other {# have}} not used it in this window.", { count })
-            : t_i18n("{count, plural, one {# person with access has} other {# people with access have}} not used it in this window.", { count })}
-        </p>
+        <div className="content-compact text-default-secondary">
+          <FigureText
+            lines={3}
+            write={(figure) =>
+              adoption.audience_scope === "company"
+                ? t_i18n("Every user may use this agent: {count, plural, one {{shown} has} other {{shown} have}} not used it in this window.", {
+                    count,
+                    shown: figure.count(count),
+                  })
+                : t_i18n("{count, plural, one {{shown} person with access has} other {{shown} people with access have}} not used it in this window.", {
+                    count,
+                    shown: figure.count(count),
+                  })
+            }
+          />
+        </div>
         {listed.length > 0 && (
           <ul className="max-h-56 space-y-1.5 overflow-y-auto" data-testid="adoption-not-using">
             {listed.map((user) => (
@@ -262,7 +303,9 @@ function NotUsingCard({ adoption }: { adoption: AgentAdoption }) {
           </ul>
         )}
         {count > listed.length && listed.length > 0 && (
-          <p className="content-caption text-default-secondary">{t_i18n("And {count} more.", { count: count - listed.length })}</p>
+          <div className="content-caption text-default-secondary">
+            <FigureText write={(figure) => t_i18n("And {count} more.", { count: figure.count(count - listed.length) })} />
+          </div>
         )}
       </CardContent>
     </Card>
@@ -301,7 +344,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
   const adoption = adoptionQuery.data;
   const summary = summaryQuery.data;
   const previousLabel = t_i18n(PREVIOUS_PERIOD_LABELS[period]);
-  const messages = useMessagesText();
+  const { messages, conversations, users } = useCountTexts();
   const costPerRequest = avgCostPerRequest(summary?.total_cost, summary?.trace_count);
 
   const periodPicker = (
@@ -358,9 +401,11 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           value={adoption.active_users}
           subtitle={
             <span className="inline-flex flex-wrap items-center gap-1.5">
-              {adoption.audience_scope === "company"
-                ? t_i18n("Every user may use it")
-                : t_i18n("of {count} with access", { count: formatCompactNumber(adoption.users_with_access) })}
+              {adoption.audience_scope === "company" ? (
+                t_i18n("Every user may use it")
+              ) : (
+                <FigureText write={(figure) => t_i18n("of {count} with access", { count: figure.count(adoption.users_with_access) })} />
+              )}
               <DiffBadge current={adoption.active_users} previous={adoption.prev_active_users} label={previousLabel} />
             </span>
           }
@@ -375,7 +420,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           icon={NEW_USERS_GLYPH}
           label="New users"
           value={adoption.new_users}
-          subtitle={t_i18n("{count} stopped using it", { count: formatCompactNumber(adoption.lapsed_users) })}
+          subtitle={<FigureText write={(figure) => t_i18n("{count} stopped using it", { count: figure.count(adoption.lapsed_users) })} />}
         />
         <StatCard
           icon={NOT_USING_GLYPH}
@@ -389,7 +434,7 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           value={adoption.messages}
           subtitle={
             <span className="inline-flex flex-wrap items-center gap-1.5">
-              {t_i18n("{count, plural, one {# conversation} other {# conversations}}", { count: adoption.conversations })}
+              <TruncatedText text={conversations.format(adoption.conversations)} full={conversations.exact(adoption.conversations)} />
               <DiffBadge current={adoption.messages} previous={adoption.prev_messages} label={previousLabel} />
             </span>
           }
@@ -398,20 +443,42 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           icon={MESSAGES_GLYPH}
           label="Avg messages / user"
           value={formatAverage(adoption.avg_messages_per_user)}
+          exact={exactMetricValue(adoption.avg_messages_per_user)}
           subtitle={
-            adoption.anonymous_messages > 0
-              ? t_i18n("{count, plural, one {Plus # anonymous message} other {Plus # anonymous messages}}", { count: adoption.anonymous_messages })
-              : t_i18n("Messages of identified users")
+            adoption.anonymous_messages > 0 ? (
+              <FigureText
+                write={(figure) =>
+                  t_i18n("{count, plural, one {Plus {shown} anonymous message} other {Plus {shown} anonymous messages}}", {
+                    count: adoption.anonymous_messages,
+                    shown: figure.count(adoption.anonymous_messages),
+                  })
+                }
+              />
+            ) : (
+              t_i18n("Messages of identified users")
+            )
           }
         />
         <StatCard
           icon={FEEDBACK_GLYPH}
           label="Satisfaction"
           value={formatShare(adoption.satisfaction_rate)}
-          subtitle={t_i18n("{ratings, plural, one {# rating} other {# ratings}}, {comments, plural, one {# comment} other {# comments}}", {
-            ratings,
-            comments: adoption.feedback_comments,
-          })}
+          subtitle={
+            <FigureText
+              lines={2}
+              write={(figure) =>
+                t_i18n(
+                  "{ratings, plural, one {{shownRatings} rating} other {{shownRatings} ratings}}, {comments, plural, one {{shownComments} comment} other {{shownComments} comments}}",
+                  {
+                    ratings,
+                    comments: adoption.feedback_comments,
+                    shownRatings: figure.count(ratings),
+                    shownComments: figure.count(adoption.feedback_comments),
+                  },
+                )
+              }
+            />
+          }
         />
         <StatCard
           icon={COST_GLYPH}
@@ -419,9 +486,16 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
           value={costDataAvailable ? (costPerRequest === null ? "—" : formatCompactCost(costPerRequest)) : <MaskedCost className="inline-flex" />}
           exact={costDataAvailable ? exactCompactCost(costPerRequest) : undefined}
           subtitle={
-            costDataAvailable && summary
-              ? t_i18n("{cost} over {count} requests", { cost: formatCompactCost(summary.total_cost), count: formatCompactNumber(summary.trace_count) })
-              : t_i18n("LLM cost of the agent's traces")
+            costDataAvailable && summary ? (
+              <FigureText
+                lines={2}
+                write={(figure) =>
+                  t_i18n("{cost} over {count} requests", { cost: figure.cost(summary.total_cost), count: figure.count(summary.trace_count) })
+                }
+              />
+            ) : (
+              t_i18n("LLM cost of the agent's traces")
+            )
           }
         />
         <StatCard
@@ -455,7 +529,8 @@ export function AdoptionTab({ agent }: { agent: Agent }) {
               key: row.channel,
               label: t_i18n(CHANNEL_TYPE_LABELS[row.channel] ?? row.channel),
               value: row.messages,
-              detail: t_i18n("{count, plural, one {# user} other {# users}}", { count: row.users }),
+              detail: users.format(row.users),
+              detailExact: users.exact(row.users),
             }))}
             {...messages}
             total={adoption.messages + adoption.anonymous_messages}

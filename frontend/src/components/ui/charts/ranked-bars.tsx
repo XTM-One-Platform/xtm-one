@@ -17,7 +17,9 @@ export interface RankedBarItem {
   title?: string;
   value: number;
   /** A figure beside the value (a count, a unit price). */
-  detail?: ReactNode;
+  detail?: string;
+  /** The unrounded text of `detail`: where the two differ, a tooltip shows it as it does for the value. */
+  detailExact?: string;
   onClick?: () => void;
   /** The page the row opens: a link, keyboard reachable. Wins over `onClick`. */
   href?: string;
@@ -55,9 +57,15 @@ export function RankedBars({ items, format, exact, total, barClassName = "bg-acc
       {items.map((item, index) => {
         const share = total && total > 0 ? item.value / total : null;
         const interactive = Boolean(item.href || item.onClick);
+        const shown = format(item.value);
+        const whole = exact(item.value);
+        // An inert row with a rounded figure is a tab stop itself: one stop, its tooltip naming every rounded figure.
+        const inertStop = !interactive && (shown !== whole || Boolean(item.detail && item.detailExact && item.detail !== item.detailExact));
+        const focusable = interactive || inertStop;
         const rowClassName = cn(
           "group block w-full space-y-1 rounded-sm text-left",
-          interactive && "cursor-pointer outline-none hover:bg-elevation-hover focus-visible:ring-2 focus-visible:ring-focus",
+          focusable && "outline-none focus-visible:ring-2 focus-visible:ring-focus",
+          interactive && "cursor-pointer hover:bg-elevation-hover",
         );
         const content = (
           <>
@@ -71,7 +79,7 @@ export function RankedBars({ items, format, exact, total, barClassName = "bg-acc
                     title={item.title || undefined}
                     className={cn(
                       "truncate content-compact font-medium",
-                      interactive && "group-focus-visible:whitespace-normal group-focus-visible:break-words",
+                      focusable && "group-focus-visible:whitespace-normal group-focus-visible:break-words",
                       item.active && "text-accent",
                     )}
                   >
@@ -80,13 +88,11 @@ export function RankedBars({ items, format, exact, total, barClassName = "bg-acc
                   {item.badge}
                 </span>
                 <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
-                  {item.detail && <span className="content-caption text-default-secondary">{item.detail}</span>}
-                  {/* Opens on the row's own focus; an inert row with a rounded figure gets one tab stop, the figure. */}
-                  <TruncatedText
-                    text={format(item.value)}
-                    full={exact(item.value)}
-                    className="content-compact font-semibold text-default-primary"
-                  />
+                  {/* Both open on the row's own focus, in one tooltip; each opens its own on hover. */}
+                  {item.detail && (
+                    <TruncatedText text={item.detail} full={item.detailExact} className="content-caption text-default-secondary" />
+                  )}
+                  <TruncatedText text={shown} full={whole} className="content-compact font-semibold text-default-primary" />
                   {share !== null && (
                     <span className="w-12 text-right content-caption text-default-secondary">
                       {formatShare(locale, share)}
@@ -113,7 +119,9 @@ export function RankedBars({ items, format, exact, total, barClassName = "bg-acc
                 {content}
               </button>
             ) : (
-              <div className={rowClassName}>{content}</div>
+              <div className={rowClassName} tabIndex={inertStop ? 0 : undefined}>
+                {content}
+              </div>
             )}
           </li>
         );

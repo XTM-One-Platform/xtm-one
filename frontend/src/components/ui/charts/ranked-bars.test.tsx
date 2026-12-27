@@ -72,13 +72,37 @@ describe("RankedBars", () => {
     expect(tips[0].textContent).toContain("1,086");
   });
 
-  it("makes the rounded figure of an inert row its one tab stop", async () => {
+  it("makes an inert row with a rounded figure one tab stop", async () => {
     const { container } = renderBars([{ key: "gone", label: "Deleted agent", value: 1_086 }]);
-    expect(tabStops(container)).toHaveLength(1);
-    act(() => screen.getByText("1.1K").focus());
+    const stops = tabStops(container);
+    expect(stops).toHaveLength(1);
+    act(() => (stops[0] as HTMLElement).focus());
     await nextFrame();
     const tips = await screen.findAllByRole("tooltip");
     expect(tips[0].textContent).toContain("1,086");
+  });
+
+  it("names a rounded detail and a rounded value in the one tooltip of the row", async () => {
+    const { container } = renderBars([
+      { key: "ann", label: "Ann", value: 1_234_567, detail: "12.3K conversations", detailExact: "12,345 conversations" },
+    ]);
+    const stops = tabStops(container);
+    expect(stops).toHaveLength(1);
+    act(() => (stops[0] as HTMLElement).focus());
+    await nextFrame();
+    const tips = await screen.findAllByRole("tooltip");
+    expect(tips[0].textContent).toContain("12,345 conversations");
+    expect(tips[0].textContent).toContain("1,234,567");
+  });
+
+  it("reaches a row whose detail alone is rounded", async () => {
+    const { container } = renderBars([{ key: "ann", label: "Ann", value: 921, detail: "1.1K users", detailExact: "1,086 users" }]);
+    const stops = tabStops(container);
+    expect(stops).toHaveLength(1);
+    act(() => (stops[0] as HTMLElement).focus());
+    await nextFrame();
+    const tips = await screen.findAllByRole("tooltip");
+    expect(tips[0].textContent).toContain("1,086 users");
   });
 
   it("opens no tooltip and adds no tab stop for an exact figure", async () => {
