@@ -553,21 +553,33 @@ export function assetRowsView(table: CtemCaseAssetTable, ask: AssetRowsAsk): Ass
   return { rows: everyRow || ask.showSettled ? table.rows : toActOn, settled: Math.max(listed, counted), everyRow };
 }
 
-/** The devices the table lists beyond the ones the case counts, per reason (#6596); `shown` is the count as drawn. @i18n-keys */
-const ADDED_ASSETS = {
-  finding_only_count: "{count, plural, one {{shown} asset named only by a finding} other {{shown} assets named only by a finding}}",
-  joined_count: "{count, plural, one {{shown} asset the inventory shows below the fixed version} other {{shown} assets the inventory shows below the fixed version}}",
-  validation_only_count: "{count, plural, one {{shown} asset named only by a validation} other {{shown} assets named only by a validation}}",
+/** Why a device that is not on the case is listed beside it (#6724). @i18n-keys */
+const ADDED_REASON = {
+  joined: "Below the fix in the inventory",
+  finding: "Named by a finding",
+  validation: "Named by a validation",
 } as const;
 
-/**
- * Why the table lists more devices than the header counts (#6693), as catalog keys with their counts. Empty when it
- * lists no more, and when the header's own number is not `member_count`: the sentence would explain another number.
- */
-export function addedAssets(table: CtemCaseAssetTable, headerCount: number | null | undefined): { key: string; count: number }[] {
-  if (!headerCount || table.member_count !== headerCount) return [];
-  return (Object.keys(ADDED_ASSETS) as (keyof typeof ADDED_ASSETS)[]).flatMap((reason) => {
-    const count = table[reason] ?? 0;
-    return count > 0 ? [{ key: ADDED_ASSETS[reason], count }] : [];
-  });
+/** The catalog key of what added *row*; null on a device the case's issues name. */
+export function addedReason(row: CtemCaseAssetRow): string | null {
+  if (row.joined) return ADDED_REASON.joined;
+  return row.added_by ? ADDED_REASON[row.added_by] : null;
+}
+
+/** What the close waits for on the devices that are not on the case (#6724), per count of `closing`. @i18n-keys */
+export const ADDED_CONDITION = {
+  added_joined: "{shown} the inventory reads below the fix",
+  added_finding: "{shown} with a finding still open",
+  added_validation: "{shown} no check has cleared",
+} as const;
+
+/** The table of the case's own devices, and the rows listed beside it (#6724). */
+export function splitByCase(table: CtemCaseAssetTable): { own: CtemCaseAssetTable; added: CtemCaseAssetRow[] } {
+  const added = table.rows.filter((r) => r.on_case === false);
+  return { own: added.length > 0 ? { ...table, rows: table.rows.filter((r) => r.on_case !== false) } : table, added };
+}
+
+/** The devices of the case still to act on: the server's count, else its unsettled rows. */
+export function toActOnCount(own: CtemCaseAssetTable): number {
+  return own.to_act_on ?? own.rows.filter((r) => !SETTLED_ROW_STATES.has(r.state)).length;
 }

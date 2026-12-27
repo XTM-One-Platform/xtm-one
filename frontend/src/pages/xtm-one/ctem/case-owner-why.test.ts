@@ -8,10 +8,12 @@ const t = (key: string, values?: Record<string, string | number>) =>
   key.replace(/\{(\w+)\}/g, (_, k: string) => String(values?.[k] ?? `{${k}}`));
 
 describe("ownerBasisSentences (#2571)", () => {
-  it("words an asset group owner with its share of the affected assets", () => {
+  it("words an asset group owner with its share of the devices of the case, never called affected (#6724)", () => {
     const [s] = ownerBasisSentences({ kind: "asset_group", name: "All MacOS x86_64", assets: 12, affected: 15 }, t);
     expect(s).toContain("All MacOS x86_64");
     expect(s).toContain("holds 12 of the");
+    expect(s).toMatch(/devices\}\} of the case\.$/);
+    expect(s).not.toMatch(/affected asset/);
   });
 
   it("words an asset group owner without the total when the API has none", () => {
@@ -23,7 +25,7 @@ describe("ownerBasisSentences (#2571)", () => {
     const [s] = ownerBasisSentences({ kind: "asset", assets: 3, affected: 5 }, t);
     expect(s).toMatch(/^Set as the owner of 3 of the \{affected, plural/);
     const [one] = ownerBasisSentences({ kind: "asset", assets: 1, affected: null }, t);
-    expect(one).toMatch(/^Set as the owner of \{assets, plural, one \{# affected asset\}/);
+    expect(one).toMatch(/^Set as the owner of \{assets, plural, one \{# device\}/);
   });
 
   it("names the primary asset", () => {

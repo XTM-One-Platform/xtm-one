@@ -15,10 +15,10 @@ import cardSource from "./CaseAssetsCard.tsx?raw";
 import rowsSource from "./case-asset-rows.ts?raw";
 import { assetLine, assetRowsView, closingCounts, exposingProduct, noDataShort, rowProviders, shortReason, sourceStateLabel, stateReason } from "./case-asset-rows";
 
-function draw(table: CtemCaseAssetTable, url = "/", headerCount: number | null = null) {
+function draw(table: CtemCaseAssetTable, url = "/") {
   return renderWithProviders(
     <MemoryRouter initialEntries={[url]}>
-      <CaseAssetsCard table={table} headerCount={headerCount} />
+      <CaseAssetsCard table={table} />
     </MemoryRouter>,
   );
 }
@@ -617,21 +617,16 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(screen.queryByTestId("ctem-case-title-version-gap")).toBeNull();
   });
 
-  it("keeps the title line and the sentence of the added assets on the same card, the title line first", () => {
+  it("keeps the title line and the total on the same card, the title line first", () => {
     renderWithProviders(
       <MemoryRouter>
-        <CaseAssetsCard
-          table={table([row("mac-01", "exposed"), row("mac-02", "exposed")], { member_count: 1, joined_count: 1 })}
-          headerCount={1}
-          titleGap={{ product: "macOS", named: "26.7.1", fixes: ["26.7.3"] }}
-        />
+        <CaseAssetsCard table={table([row("mac-01", "exposed")])} titleGap={{ product: "macOS", named: "26.7.1", fixes: ["26.7.3"] }} />
       </MemoryRouter>,
     );
     const title = screen.getByTestId("ctem-case-title-version-gap");
-    const added = screen.getByTestId("ctem-case-asset-table-added");
+    const total = screen.getByTestId("ctem-case-asset-table-total");
     expect(title).toHaveTextContent("The title names 26.7.1; the macOS fix recorded on this case is 26.7.3.");
-    expect(added).toHaveTextContent("The issues of the case name 1 asset; the table also lists 1 asset the inventory shows below the fixed version.");
-    expect(title.compareDocumentPosition(added) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(title.compareDocumentPosition(total) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("places the label colon from the catalog, with a no-break space in French", () => {
@@ -777,48 +772,112 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     });
   });
 
-  describe("says why the table lists more assets than the header (#6693)", () => {
-    const added = (extra: Partial<CtemCaseAssetTable>, headerCount: number | null = 5) => {
-      const { unmount } = draw(
-        table([row("a", "exposed")], { member_count: 5, joined_count: 0, finding_only_count: 0, validation_only_count: 0, ...extra }),
-        "/",
-        headerCount,
-      );
-      const text = screen.queryByTestId("ctem-case-asset-table-added")?.textContent ?? null;
+  describe("counts the devices of the case alone, the others in a group of their own (#6724)", () => {
+    const GROUP = "ctem-case-asset-added";
+    const beside = (name: string, state: CtemCaseAssetRowState, extra: Partial<CtemCaseAssetRow> = {}) => row(name, state, { on_case: false, joined: true, ...extra });
+    const own = [row("m-1", "exposed"), row("m-2", "fixed"), row("m-3", "fixed")];
+    const added = (total: number, extra = {}) => ({ total, more: 0, to_act_on: total, unread: false, ...extra });
+    const closing = (extra = {}) => ({ counts: { exposed: 1 }, closable: true, ...extra });
+    const two = (extra: Partial<CtemCaseAssetTable> = {}) =>
+      table([...own, beside("j-1", "exposed"), beside("f-1", "exposed", { joined: false, added_by: "finding" })], {
+        total: 3,
+        to_act_on: 1,
+        added: added(2),
+        closing: closing({ added_left: 2, added_holding: 2, added_joined: 1, added_finding: 1 }),
+        ...extra,
+      });
+    const names = (id: string) => screen.queryAllByTestId(id).map((r) => r.querySelector("td")?.textContent);
+    const totalText = () => screen.getByTestId("ctem-case-asset-table-total").textContent;
+
+    it.each(["/", "/?at_apart=1", "/?at_q=m-2", "/?at_f_state=fixed", "/?at_f_source=intune"])("gives one total whatever is shown, at %s", (url) => {
+      draw(two(), url);
+      expect(totalText()).toBe("3 devices on this case, 1 to act on");
+      expect(screen.getByText("Not on this case (2)")).toBeTruthy();
+      expect(names("ctem-case-asset-row")).not.toContain("j-1");
+    });
+
+    it("lists the others with what added each, open while one is to act on", () => {
+      draw(two());
+      expect(names("ctem-case-asset-row")).toEqual(["m-1"]);
+      expect(names("ctem-case-asset-added-row").sort()).toEqual(["f-1", "j-1"]);
+      const group = within(screen.getByTestId(GROUP));
+      expect((screen.getByTestId(GROUP) as HTMLDetailsElement).open).toBe(true);
+      expect(group.getByText("Below the fix in the inventory")).toBeTruthy();
+      expect(group.getByText("Named by a finding")).toBeTruthy();
+      expect(screen.getByTestId("ctem-case-asset-added-note").textContent).toMatch(/not on the case's ticket, and a risk accepted on the case does not cover them\.$/);
+    });
+
+    it("folds the group once nothing in it is to act on, and draws none when nothing is added", () => {
+      const { unmount } = draw(table([...own, beside("l-1", "fixed", { joined: false, added_by: "validation" })], { total: 3, added: added(1, { to_act_on: 0 }) }));
+      expect((screen.getByTestId(GROUP) as HTMLDetailsElement).open).toBe(false);
+      expect(screen.getByTestId("ctem-case-asset-added-note").textContent).toMatch(/^1 device no issue/);
       unmount();
-      return text;
-    };
+      draw(table([row("m-1", "exposed")], { added: added(0) }));
+      expect(screen.queryByTestId(GROUP)).toBeNull();
+      expect(totalText()).toBe("1 device on this case, 1 to act on");
+    });
 
-    it("names each reason with its count", () => {
-      expect(added({ finding_only_count: 1 })).toBe("The issues of the case name 5 assets; the table also lists 1 asset named only by a finding.");
-      expect(added({ joined_count: 2 })).toContain("2 assets the inventory shows below the fixed version");
-      expect(added({ validation_only_count: 1 })).toContain("1 asset named only by a validation");
-      expect(added({ finding_only_count: 1, joined_count: 2, validation_only_count: 3 })).toMatch(
-        /1 asset named only by a finding, 2 assets .*, and 3 assets named only by a validation\.$/,
+    it("names the two groups in the closing line", () => {
+      draw(two());
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(
+        "What closes this case: Closes when the sources stop reporting it on 1 device. The close also waits for 2 devices not on this case: 1 the inventory reads below the fix and 1 with a finding still open.",
       );
     });
 
-    it("draws its numbers compact from 1,000, the exact ones in its tooltip (UX r1 B1 on #6702)", async () => {
-      const large = { member_count: 1240, joined_count: 1248, finding_only_count: 12000 };
-      expect(added(large, 1240)).toBe(
-        "The issues of the case name 1.2K assets; the table also lists 12K assets named only by a finding and 1.2K assets the inventory shows below the fixed version.",
+    it.each([
+      [{ added_holding: 1, added_joined: 1 }, /Every device of the case is fixed, not affected or accepted\. The close also waits for 1 device not on this case/],
+      [{ added_free: 1 }, /Every device of the case .*: the case closes at its next check\. 1 device not on this case does not hold the close\.$/],
+      [{}, /Every device is fixed, not affected or accepted: the case closes at its next check\.$/],
+    ])("never says the case closes while a device beside it holds it, %o", (counts, said) => {
+      draw(table([row("m-1", "fixed")], { closing: { counts: {}, closable: true, ...counts } }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(said);
+    });
+
+    it("asks a person for the devices beside the case no fix settles", () => {
+      draw(table([row("m-1", "fixed")], { closing: { counts: {}, closable: false, added_holding: 1, added_joined: 1, added_unsettled: 1 } }));
+      expect(screen.getByTestId("ctem-case-asset-closing").getAttribute("data-closable")).toBe("false");
+      expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain("Read the devices that are not on this case again");
+    });
+
+    it("says an accepted risk does not cover them, and what a closed case leaves", () => {
+      const { unmount } = draw(two({ closing: closing({ accepted: true, accepted_until: null, added_left: 2 }) }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/The acceptance does not cover 2 devices not on this case, still to act on\.$/);
+      unmount();
+      draw(two({ closing: closing({ added_left: 1 }) }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/1 device not on this case is still to act on\.$/);
+    });
+
+    it("says the group was not read past the cap, never 0", () => {
+      draw(table([row("m-1", "exposed")], { total: 8, to_act_on: 8, added: added(0, { unread: true }) }));
+      expect(totalText()).toBe("8 devices on this case, 8 to act on");
+      expect(screen.getByTestId("data-table-total").textContent).toMatch(/8/);
+      expect(screen.getByTestId("ctem-case-asset-added-unread").textContent).toMatch(/were not looked for/);
+      expect(screen.queryByTestId(GROUP)).toBeNull();
+    });
+
+    it("draws its numbers compact from 1,000, the exact ones in a tooltip", async () => {
+      draw(two({ total: 1240, to_act_on: 1100, added: added(1248) }));
+      expect(totalText()).toContain("1.2K devices on this case, 1.1K to act on");
+      expect(screen.getByText("Not on this case (1.2K)")).toBeTruthy();
+      fireEvent.focus(within(screen.getByTestId("ctem-case-asset-table-total")).getByLabelText("Exact numbers"));
+      expect((await screen.findAllByText("1,240 devices on this case, 1,100 to act on")).length).toBeGreaterThan(0);
+    });
+
+    it("reads every row as the case's on an older API", () => {
+      draw(table([row("a", "exposed"), row("b", "exposed")]));
+      expect(totalText()).toBe("2 devices on this case, 2 to act on");
+      expect(screen.queryByTestId(GROUP)).toBeNull();
+    });
+
+    it.each(["fr", "es", "ja"] as const)("is written in %s", (locale) => {
+      renderWithProviders(
+        <MemoryRouter>
+          <CaseAssetsCard table={two()} />
+        </MemoryRouter>,
+        { locale },
       );
-      draw(table([row("a", "exposed")], large), "/", 1240);
-      fireEvent.focus(screen.getByLabelText("Exact numbers"));
-      expect((await screen.findAllByText(/name 1,240 assets; .* 12,000 assets .* 1,248 assets/)).length).toBeGreaterThan(0);
-    });
-
-    it("has no exact numbers to give under 1,000", () => {
-      draw(table([row("a", "exposed")], { member_count: 5, joined_count: 999 }), "/", 5);
-      expect(screen.getByTestId("ctem-case-asset-table-added").textContent).toContain("999 assets");
-      expect(screen.queryByLabelText("Exact numbers")).toBeNull();
-    });
-
-    it("says nothing on equal counts, or when the header shows another number or none", () => {
-      expect(added({})).toBeNull();
-      expect(added({ finding_only_count: 1 }, 4)).toBeNull();
-      expect(added({ finding_only_count: 1 }, null)).toBeNull();
-      expect(added({ finding_only_count: 1, member_count: undefined })).toBeNull();
+      const text = screen.getByTestId("ctem-case-asset-table").textContent ?? "";
+      for (const english of ["on this case", "The close also", "Named by", "Below the fix", "Why it is"]) expect(text).not.toContain(english);
     });
   });
 

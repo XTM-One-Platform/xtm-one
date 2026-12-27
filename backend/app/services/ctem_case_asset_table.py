@@ -926,22 +926,35 @@ def holds_close(row: Mapping[str, Any], *, led_by_checks: bool = False) -> bool:
     return led_by_checks
 
 
+#: The counts :func:`_added_sentence` gives of the devices the close waits for, or not.
+_ADDED_COUNTS = ("added_holding", "added_joined", "added_finding", "added_validation", "added_free")
+
+
 def _added_sentence(
     added: list[Mapping[str, Any]], *, joined_more: int, led_by_checks: bool, closed: bool
-) -> tuple[str, int]:
-    """What the closing line says of the devices that are not on the case, and how many hold the close (pure, #6724)."""
+) -> tuple[str, dict[str, int]]:
+    """What the closing line says of the devices that are not on the case, and its counts (pure, #6724).
+
+    ``added_holding`` is how many the close waits for, split by what added them (``added_joined``, ``added_finding``,
+    ``added_validation``); ``added_free`` is how many it does not wait for, the old readings set aside left out.
+    ``added_left`` is how many are still to act on, whatever they hold.
+    """
     left = [r for r in added if r["state"] not in SETTLED_STATES]
+    counts = {"added_left": len(left) + joined_more, **dict.fromkeys(_ADDED_COUNTS, 0)}
     if closed:
-        count = len(left) + joined_more
+        count = counts["added_left"]
         verb = "is" if count == 1 else "are"
-        return (f" {_devices(count)} not on this case {verb} still to act on." if count else ""), 0
+        return (f" {_devices(count)} not on this case {verb} still to act on." if count else ""), counts
     holding = [r for r in left if holds_close(r, led_by_checks=led_by_checks)]
+    counts["added_joined"] = sum(1 for r in holding if r.get("joined")) + joined_more
+    counts["added_finding"] = sum(1 for r in holding if r.get("added_by") == ADDED_BY_FINDING)
+    counts["added_validation"] = sum(1 for r in holding if r.get("added_by") == ADDED_BY_VALIDATION)
     why = [
-        (sum(1 for r in holding if r.get("joined")) + joined_more, "the inventory reads below the fix"),
-        (sum(1 for r in holding if r.get("added_by") == ADDED_BY_FINDING), "a finding is still open on"),
-        (sum(1 for r in holding if r.get("added_by") == ADDED_BY_VALIDATION), "a check has not cleared"),
+        (counts["added_joined"], "the inventory reads below the fix"),
+        (counts["added_finding"], "a finding is still open on"),
+        (counts["added_validation"], "a check has not cleared"),
     ]
-    count = sum(n for n, _why in why)
+    count = counts["added_holding"] = sum(n for n, _why in why)
     text = ""
     if count:
         reasons = ", ".join(f"{n} {reason}" for n, reason in why if n)
@@ -952,7 +965,8 @@ def _added_sentence(
     )
     if free:
         text += f" {_devices(free)} not on this case {'does' if free == 1 else 'do'} not hold the close."
-    return text, count
+    counts["added_free"] = free
+    return text, counts
 
 
 def hold_when_alone(rows: Iterable[dict[str, Any]]) -> None:
@@ -1012,9 +1026,10 @@ def closing(
     """
     every_row = list(rows)
     rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
-    apart_text, added_holding = _added_sentence(
+    apart_text, added_counts = _added_sentence(
         added, joined_more=joined_more, led_by_checks=led_by_checks, closed=case_state in _CLOSED_STATES
     )
+    added_holding = added_counts["added_holding"]
     checks: dict[str, Any] | None = {**check_counts(rows), "closed": False, "unproven": 0} if led_by_checks else None
     past_cap = max(0, int(not_listed or 0))
     past_cap_blocker = (
@@ -1059,7 +1074,10 @@ def closing(
             "decision": None,
             "accepted": True,
             "accepted_until": until,
-            "added_holding": 0,
+            # An accepted case waits for no device: what it does not cover is still to act on.
+            **added_counts,
+            **dict.fromkeys(_ADDED_COUNTS, 0),
+            "added_unsettled": 0,
             "not_listed": past_cap,
             "checks": checks,
         }
@@ -1186,10 +1204,11 @@ def closing(
     unsettled = sum(
         1
         for r in added
-        if r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
+        if case_state not in _CLOSED_STATES
+        and r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
         and holds_close(r, led_by_checks=led_by_checks)
     )
-    if unsettled and case_state not in _CLOSED_STATES:
+    if unsettled:
         closable = False
         blockers.append(f"{_devices(unsettled)} not on this case to settle")
         decision = decision or "read the devices that are not on this case again, or accept the risk on them"
@@ -1205,7 +1224,8 @@ def closing(
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
-        "added_holding": added_holding,
+        **added_counts,
+        "added_unsettled": unsettled,
         "not_listed": past_cap,
         "checks": checks,
     }
