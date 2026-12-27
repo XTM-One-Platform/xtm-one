@@ -591,7 +591,7 @@ async def sync_software(
     Runs after a rebuild wrote the installations (the caller commits). Answers
     counts: ``software``, ``versions``, ``dependencies`` written and ``removed``.
     """
-    _invalidate_for_write(db, organization_id)
+    invalidate_for_write(db, organization_id)
     # Plain rows, never ORM objects (#4191 S4): one object per installation, then one dirty attribute each,
     # held the event loop through the flush hooks (~0.8 s on 24,000 installations). Links are written below
     # with one bulk UPDATE of the rows that change.
@@ -1392,7 +1392,7 @@ def _after_commit(organization_id: uuid.UUID) -> None:
     task.add_done_callback(_generation_bumps.discard)
 
 
-def _invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
+def invalidate_for_write(db: AsyncSession, organization_id: uuid.UUID) -> None:
     """Drop the cached answers now and again once *db* commits the write (#6248), and move the
     store's generation (:func:`store_generation`) at the commit (#6276).
 
@@ -1729,7 +1729,7 @@ async def create_software(
     import read it from (``openaev``, #5261); no installation backs it either way,
     so a rebuild keeps it.
     """
-    _invalidate_for_write(db, organization_id)
+    invalidate_for_write(db, organization_id)
     product = _cut(product, 200)
     if not product:
         raise SoftwareError("product is required")
@@ -1802,7 +1802,7 @@ async def update_software(
     A synced software is read-only but for its CPE override (422 for any other
     field): its name, type and versions come from its sources.
     """
-    _invalidate_for_write(db, organization_id)
+    invalidate_for_write(db, organization_id)
     soft = await _software(db, organization_id, software_id)
     unknown = set(changes) - set(EDITABLE_FIELDS)
     if unknown:
@@ -1890,7 +1890,7 @@ def _is_component_of(component: Mapping[str, Any], soft: OrganizationSoftware) -
 
 async def delete_software(db: AsyncSession, organization_id: uuid.UUID, software_id: uuid.UUID) -> dict[str, Any]:
     """Delete a hand-typed software and its hand attachments (422 for a synced one); the caller rebuilds."""
-    _invalidate_for_write(db, organization_id)
+    invalidate_for_write(db, organization_id)
     soft = await _software(db, organization_id, software_id)
     if soft.origin != "manual":
         raise SoftwareError("A synced software cannot be deleted; it goes when no source reports it")
@@ -1941,7 +1941,7 @@ async def attach_software(
     Attaching the same version again changes nothing; a synced software is
     attached by its sources only (422).
     """
-    _invalidate_for_write(db, organization_id)
+    invalidate_for_write(db, organization_id)
     from datetime import UTC
     from datetime import datetime as _dt
 
@@ -2051,7 +2051,7 @@ async def detach_software(
 
     404 when the asset holds no hand attachment of that software; the caller rebuilds.
     """
-    _invalidate_for_write(db, organization_id)
+    invalidate_for_write(db, organization_id)
     from app.services.inventory.asset_store import HAND_SOFTWARE_FORMAT
 
     soft = await _software(db, organization_id, software_id)

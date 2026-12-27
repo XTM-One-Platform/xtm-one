@@ -8,24 +8,27 @@ leave the canonical store equal to a full rebuild from the same records.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
 from app.models.organization_asset import (
     OrganizationAsset,
+    OrganizationAssetSoftware,
     OrganizationAssetSource,
+    OrganizationSoftware,
 )
 from app.models.organization_profile import OrganizationProfileRecord
 from app.services.inventory import asset_records as records
 from app.services.inventory import asset_store as store
-from tests.scratch_database import ALL_TABLES, scratch_database
+from app.services.inventory import software_store
+from tests.scratch_database import ALL_TABLES, ScratchDatabase, scratch_database
 
 pytestmark = pytest.mark.integration
 
@@ -444,45 +447,137 @@ async def test_a_source_purge_planned_on_the_read_profile_keeps_the_row_writes_o
     assert [a.name for a in after.assets_exposure] == ["db-01"]
 
 
-async def test_on_2000_assets_one_row_write_stays_under_500_ms_and_a_bulk_delete_of_50_under_2_s() -> None:
-    """The #1543 acceptance, measured on PostgreSQL: a row write refreshes its cluster, never the organization."""
-    import time
+@contextmanager
+def _sent(db: ScratchDatabase) -> Iterator[list[tuple[str, int]]]:
+    """Each statement sent to the database, with the rows it returned or wrote."""
+    sent: list[tuple[str, int]] = []
 
+    def record(_conn: Any, cursor: Any, sql: str, parameters: Any, _context: Any, many: bool) -> None:
+        sent.append((sql, len(parameters) if many else max(cursor.rowcount, 0)))
+
+    event.listen(db.engine.sync_engine, "after_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(db.engine.sync_engine, "after_cursor_execute", record)
+
+
+CHROME = {"vendor": "Google", "product": "Chrome", "version": "140.0"}
+
+
+async def _write_costs(size: int) -> dict[str, tuple[int, int]]:
+    """The statements and the rows of each kind of write on a fleet of *size* synced hosts.
+
+    The first 100 hosts have no software, the others have some. The hand record shares its serial with one of
+    the first, so its identity cluster holds two records.
+    """
     fleet = [
-        {"name": f"host-{i:04d}", "category": "host", "source": "intune", "external_id": f"d-{i}", "serial": f"SN-{i}"}
-        for i in range(2000)
+        {
+            "name": f"host-{i:04d}",
+            "category": "host",
+            "source": "intune",
+            "external_id": f"d-{i}",
+            "serial": f"SN-{i}",
+            "software": [] if i < 100 else [CHROME],
+        }
+        for i in range(size)
     ]
-    async with _database() as sessions, sessions() as session:
+    costs: dict[str, tuple[int, int]] = {}
+    async with (
+        scratch_database("orgrecords", tables=ALL_TABLES, extensions=("vector",)) as db,
+        db.sessions() as session,
+    ):
         org = await _primary(session, fleet)
         await records.ensure_records(session, org)
         await session.commit()
-        # Each write is timed over three create / update / delete cycles and its best run is kept:
-        # the first call of a statement pays its compilation and a shared CI runner stalls now and
-        # then, neither of which is the cost of the write (skill: no flaky timing test).
-        runs: dict[str, list[float]] = {"create": [], "update": [], "delete": []}
-        for _cycle in range(3):
-            started = time.perf_counter()
-            record = await records.create_record(session, org, HAND, origin="form", actor="form:u")
-            await session.commit()
-            runs["create"].append(time.perf_counter() - started)
-            started = time.perf_counter()
-            await records.update_record(
-                session, org, record.id, {"criticality": "high"}, origin="form", actor="form:u", if_match=1
-            )
-            await session.commit()
-            runs["update"].append(time.perf_counter() - started)
-            started = time.perf_counter()
-            await records.delete_records(session, org, [record.id], origin="form", actor="form:u")
-            await session.commit()
-            runs["delete"].append(time.perf_counter() - started)
-        timings: dict[str, float] = {name: min(values) for name, values in runs.items()}
-        ids = [r.id for r in await records.asset_rows(session, org, limit=50)]
-        started = time.perf_counter()
-        # The fleet is synced (intune): its sync deletes them, a person's delete would skip them (#1729).
-        await records.delete_records(session, org, ids, origin="sync:s", actor="sync:s")
+        stored = await records.asset_rows(session, org, source="intune")
+        bulk = [r.id for r in stored if r.external_id in {f"d-{i}" for i in range(10, 60)}]
+        assert (len(stored), len(bulk)) == (size, 50)
         await session.commit()
-        timings["bulk_delete_50"] = time.perf_counter() - started
-    print("timings #1543:", {k: round(v * 1000) for k, v in timings.items()})  # noqa: T201 - pasted in the PR
-    assert len(ids) == 50
-    assert max(timings["create"], timings["update"], timings["delete"]) < 0.5, timings
-    assert timings["bulk_delete_50"] < 2.0, timings
+        with _sent(db) as sent:
+
+            async def cost(name: str, write: Awaitable[Any]) -> Any:
+                sent.clear()
+                answer = await write
+                await session.commit()
+                costs[name] = (len(sent), sum(rows for _sql, rows in sent))
+                return answer
+
+            hand = {**HAND, "serial": "SN-7"}
+            record = await cost("create", records.create_record(session, org, hand, origin="form", actor="form:u"))
+            record_id = record.id
+            await cost(
+                "update",
+                records.update_record(session, org, record_id, {"criticality": "high"}, origin="form", actor="form:u"),
+            )
+            await cost("delete", records.delete_records(session, org, [record_id], origin="form", actor="form:u"))
+            # The fleet is synced (intune): its sync deletes them, a person's delete would skip them (#1729).
+            await cost("bulk delete", records.delete_records(session, org, bulk, origin="sync:s", actor="sync:s"))
+            await cost("rebuild", records.rebuild_from_records(session, org))
+    return costs
+
+
+async def test_a_row_write_sends_the_same_statements_and_rows_on_a_fleet_three_times_larger() -> None:
+    """The #1543 acceptance: a row write refreshes its cluster, never the organization (#6822).
+
+    Counted, not timed: a duration measures the runner too. The rebuild is the control, a refresh of the whole
+    organization shows in the same count. A write to an asset that has software is not covered: it derives the
+    software entity from every installation of the organization.
+    """
+    small, large = await _write_costs(200), await _write_costs(600)
+    assert large.pop("rebuild")[1] - small.pop("rebuild")[1] >= 400
+    assert set(small) == {"create", "update", "delete", "bulk delete"}
+    assert large == small
+
+
+async def test_the_software_follows_the_writes_of_the_assets_that_have_some_and_stands_on_the_others() -> None:
+    """#6822: the software sync is skipped only when no asset of the write has, or had, an installation."""
+
+    async def products(session: AsyncSession) -> list[tuple[str, int]]:
+        linked = (await session.execute(select(OrganizationAssetSoftware.software_version_id))).scalars().all()
+        assert None not in linked
+        rows = (await session.execute(select(OrganizationSoftware.product))).scalars().all()
+        return [(product, len(linked)) for product in sorted(rows)]
+
+    async with _database() as sessions, sessions() as session:
+        org = await _primary(session, [SYNCED])
+        plain = await records.create_record(session, org, HAND, origin="form", actor="form:u")
+        plain_id = plain.id
+        await session.commit()
+        assert await products(session) == []
+        first = await records.create_record(
+            session,
+            org,
+            {"name": "db-01", "category": "host", "serial": "SN-1", "software": [CHROME]},
+            origin="form",
+            actor="form:u",
+        )
+        first_id = first.id
+        await session.commit()
+        assert await products(session) == [("Chrome", 1)]
+        await records.update_record(session, org, plain_id, {"criticality": "high"}, origin="form", actor="form:u")
+        await session.commit()
+        assert await products(session) == [("Chrome", 1)]
+        await records.update_record(session, org, plain_id, {"software": [CHROME]}, origin="form", actor="form:u")
+        await session.commit()
+        assert await products(session) == [("Chrome", 2)]
+        await records.update_record(session, org, plain_id, {"software": []}, origin="form", actor="form:u")
+        await session.commit()
+        assert await products(session) == [("Chrome", 1)]
+        await records.delete_records(session, org, [first_id], origin="form", actor="form:u")
+        await session.commit()
+        assert await products(session) == []
+
+
+async def test_a_write_without_software_still_drops_what_is_cached_from_the_inventory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#6276: the matcher stack is keyed on the store generation, which every inventory write moves at its commit."""
+    moved: list[uuid.UUID] = []
+    async with _database() as sessions, sessions() as session:
+        org = await _primary(session, [SYNCED])
+        monkeypatch.setattr(software_store, "_after_commit", moved.append)
+        await records.create_record(session, org, HAND, origin="form", actor="form:u")
+        assert moved == []
+        await session.commit()
+    assert moved == [org]
