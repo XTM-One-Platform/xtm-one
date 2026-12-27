@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
     from app.services.ctem_accepted_risks import Acceptance
     from app.services.ctem_case_loop import PendingEvents
     from app.services.ctem_case_split_inherit import Inheritance
+
+logger = logging.getLogger(__name__)
 
 #: Most cases one list page returns.
 MAX_PAGE = 200
@@ -342,7 +345,8 @@ async def apply_recompute(
         # A patch case is fixed in the inventory once every asset runs its product's fix or later (#3885).
         known_fix = bool(c.fixed_version) or bool(ctem_case_versions.patch_products(c))
         if (
-            c.state in (*OPEN_STATES, "resolved")
+            # #6841: an accepted patch case is proven by the unaffected pass, which dates each device's reading.
+            (c.state in (*OPEN_STATES, "resolved") or (c.state == "accepted_risk" and c.remediation_kind == "upgrade"))
             and known_fix
             and running is not None
             and ctem_case_versions.all_on_fixed(running)
@@ -495,7 +499,11 @@ async def apply_recompute(
             db.add(_event(case.id, actor, "issue_closed", issue=member_id, evidence=evidence, at=now))
         if plan.add or plan.reopen or plan.resolve or plan.add_keys:
             counts["updated"] += 1
-        if plan.new_state and case.state == planned_from:
+        if (
+            plan.new_state
+            and case.state == planned_from
+            and not await _keeps_acceptance(db, case, plan, now=now, events=events)
+        ):
             db.add(
                 _event(
                     case.id,
@@ -515,9 +523,14 @@ async def apply_recompute(
                 case.resolution_kind = "fixed" if fixed else rules.CLOSED_AT_SOURCE_KIND
             elif plan.new_state in OPEN_STATES:
                 case.resolution_kind = None
-            closing = plan.new_state == "resolved" and case.state in OPEN_STATES
+            closing = plan.new_state == "resolved" and case.state in (*OPEN_STATES, "accepted_risk")
             case.state = plan.new_state
             case.state_since = now
+            if planned_from == "accepted_risk":
+                from app.services.ctem_accepted_risk_fixed import end_entry
+
+                case.accepted_reason = case.accepted_until = None
+                await end_entry(db, case, actor=rules.SYSTEM_ACTOR, at=now, evidence=plan.evidence or "")
             _state_event(case, events, now)
             if closing:
                 # A system close waits on nobody, as the loop's and a person's (#3560); a reopen cancels nothing.
@@ -544,6 +557,26 @@ async def apply_recompute(
     counts["no_known_fix"] = len(grouping.no_known_fix)
     counts["not_affected"] = len(grouping.not_affected)
     return counts
+
+
+async def _keeps_acceptance(
+    db: AsyncSession, case: CtemCase, plan: rules.CasePlan, *, now: datetime, events: PendingEvents | None
+) -> bool:
+    """Whether the state *plan* gives *case* is not written, for its accepted risk (#6841).
+
+    An accepted case resolves only once all its entry covers is proven fixed; one resolved that way whose issues
+    return with nothing new goes back under the same entry (written here).
+    """
+    from app.services import ctem_accepted_risk_fixed as fixed
+
+    if case.state == "accepted_risk":
+        await db.flush()
+        in_inventory = plan.evidence == rules.FIXED_IN_INVENTORY
+        why = await fixed.not_proven(db, case, now=now, inventory=in_inventory)
+        if why:
+            logger.info("CTEM #6841: case %s stays accepted: %s", case.id, why)
+        return bool(why)
+    return case.state == "resolved" and await fixed.restore(db, case, now=now, events=events)
 
 
 async def remap_members(
@@ -787,8 +820,13 @@ async def _case_of_signal(
         return await loop.open_from_signal(db, signal, vertical=vertical, events=events, now=opened_at)
 
 
-async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -> int:
-    """Return every case whose accepted risk expired to ``new``; answers how many."""
+async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None, events: Any = None) -> int:
+    """Return every case whose accepted risk expired to ``new``, or resolve it when nothing is left to fix (#6841).
+
+    How many moved. The caller commits, then publishes *events*.
+    """
+    from app.services.ctem_accepted_risk_fixed import EXPIRED, close_if_fixed
+
     now = now or datetime.now(UTC)
     rows = (
         await db.execute(
@@ -798,8 +836,17 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
         )
     ).scalars()
     expired = 0
-    for case in rows:
+    for case in list(rows):
         if not rules.expired_acceptance(case.state, case.accepted_until, now):
+            continue
+        try:
+            async with db.begin_nested():
+                fixed = await close_if_fixed(db, case, now=now, events=events)
+        except Exception:  # not read is not fixed: the case reopens, as its date says
+            logger.warning("CTEM #6841: case %s not read at its end date", case.id, exc_info=True)
+            fixed = False
+        if fixed:
+            expired += 1
             continue
         db.add(
             _event(
@@ -808,7 +855,7 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
                 "state",
                 from_value="accepted_risk",
                 to_value="new",
-                reason="accepted risk expired",
+                reason=EXPIRED,
                 at=now,
             )
         )

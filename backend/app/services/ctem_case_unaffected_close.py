@@ -788,7 +788,8 @@ async def _case_batch(db: AsyncSession, after: uuid.UUID | None) -> list[CtemCas
     """One batch of open non-demo patch cases, in id order after *after*."""
     query = select(CtemCase).where(
         CtemCase.remediation_kind == "patch",
-        CtemCase.state.in_(OPEN_STATES),
+        # #6841: an accepted risk too, on a stricter proof (:func:`_accepted_hold`).
+        CtemCase.state.in_((*OPEN_STATES, "accepted_risk")),
         CtemCase.demo.is_(False),
         CtemCase.validation_plan.is_(False),
     )
@@ -805,6 +806,27 @@ async def case_history(db: AsyncSession, case_id: uuid.UUID) -> list[CtemCaseEve
     kinds = ("note", loop.RELEVANCE_KIND, loop.EXPOSURE_READ_KIND, "gate", "validation", "evidence_request")
     query = select(CtemCaseEvent).where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind.in_(kinds))
     return sorted((await db.execute(query)).scalars().all(), key=event_time)
+
+
+async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdict], *, now: datetime) -> str | None:
+    """What keeps an accepted *case* no member of which is exposed (#6841), ``None`` when the fix is proven.
+
+    Every device must be read whole after the acceptance, and seen by a source since: a stale device, one its source
+    no longer returns, or a reading older than the decision says nothing of the fix.
+    """
+    from app.services import ctem_accepted_risk_fixed as fixed
+    from app.services.ctem_case_assets import asset_key
+
+    since = _aware(case.state_since)
+    if since is None or any(v.verdict != NOT_AFFECTED or not v.asset_id for v in verdicts):
+        return "a device is not proven fixed"
+    read = await _read_times(db, case, verdicts)
+    seen = await _last_seen(db, [v.asset_id for v in verdicts])
+    for v in verdicts:
+        contact = seen.get(v.asset_id)
+        if not _newer(read.get(asset_key(v.name)), since) or contact is None or not _newer(contact[1], since):
+            return f"{v.name} was not read since the risk was accepted"
+    return await fixed.left_open(db, case, now=now, checked=True) or await fixed.unproven_closes(db, case)
 
 
 async def _settle_case(
@@ -836,6 +858,10 @@ async def _settle_case(
     verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
     if not settles(verdicts):
         return False
+    accepted = case.state == "accepted_risk"
+    if accepted and (why := await _accepted_hold(db, case, verdicts, now=now)):
+        logger.info("CTEM case %s stays accepted: %s", case.id, why)
+        return False
     rows = await case_history(db, case.id)
     # #6306: an open evidence request about a host outside the members keeps the case open.
     if hosts := unweighed_hosts([e for e in rows if e.kind == "evidence_request"], verdicts):
@@ -843,7 +869,8 @@ async def _settle_case(
         return False
     if why := await close_hold(db, case, rows, verdicts, now=now):
         logger.info("CTEM case %s stays open: %s", case.id, why)
-        await _note_held(db, case, why, now=now)
+        if not accepted:
+            await _note_held(db, case, why, now=now)
         return False
     if await retire._preconditions_owed(db, case.id):
         return False
@@ -863,11 +890,15 @@ async def _settle_case(
         await retire.propose_close(db, case, reason=reason, evidence=EVIDENCE, resolution=RESOLUTION, now=now)
         return False
     locked = await loop.locked_case(db, case.id)
-    if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
+    if locked is None or locked.validation_plan:
+        return False
+    if locked.state not in OPEN_STATES and not (accepted and locked.state == "accepted_risk"):
         return False
     recorded: list[Any] = []
     unrecorded = await side.record_pending_before_close(db, locked, actor=rules.SYSTEM_ACTOR, now=now, pending=recorded)
     side.merge_pending(events, recorded)
+    if unrecorded and accepted:
+        return False  # #6841: an accepted risk files no card; the next sweep tries again.
     if unrecorded:
         await retire.propose_close(
             db,
@@ -893,6 +924,10 @@ async def _settle_case(
         )
     db.add(loop._transition(locked, "resolved", now, reason=reason, evidence=evidence))
     locked.resolution_kind = RESOLUTION
+    if accepted:
+        from app.services.ctem_accepted_risk_fixed import end_entry
+
+        await end_entry(db, locked, actor=rules.SYSTEM_ACTOR, at=now, evidence=evidence)
     cancelled = await retire._cancel_decisions(db, locked, evidence=evidence[:1000], subject=reason, now=now)
     logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", locked.id, reason, cancelled)
     if events is not None:
