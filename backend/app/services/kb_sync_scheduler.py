@@ -710,7 +710,7 @@ async def execute_sync_source(
     caller's *db* session is used only for lightweight status updates.
 
     All log records emitted during the sync — including the deep
-    provider-level warnings in ``kb_sync.py`` — carry ``kb_id`` /
+    provider-level warnings of ``kb_source_*.py`` — carry ``kb_id`` /
     ``kb_name`` / ``sync_source_id`` / ``source_type`` structured fields
     via :func:`kb_sync_log_context` so they are actionable without
     grepping the database.

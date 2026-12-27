@@ -29,6 +29,7 @@ from app.models.custom_tool_source import CUSTOM_TOOL_SOURCE_INTERVALS, CustomTo
 from app.models.user import User
 from app.services import custom_tool_sources as sync
 from app.services import custom_tool_tests
+from app.services.repository_host_base import RepoReader
 from tests.scratch_database import ALL_TABLES, scratch_database
 
 # ---------------------------------------------------------------------------
@@ -121,7 +122,7 @@ tests:
 """
 
 
-def _github_reader(trees: dict[str, dict], requests: list[str]) -> sync.RepoReader:
+def _github_reader(trees: dict[str, dict], requests: list[str]) -> RepoReader:
     """A GitHub reader whose API answers ``git/trees/{sha}`` from *trees*."""
     import httpx
 
