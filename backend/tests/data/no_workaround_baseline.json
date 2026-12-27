@@ -267,25 +267,6 @@
         "app.integrations.providers.microsoft"
       ]
     },
-    "api/v1/integration_notifications.py": {
-      "family": "integration_events",
-      "literals": {
-        "/notifications/linkedin": 2,
-        "/notifications/microsoft": 1,
-        "/notifications/slack": 1,
-        "X-Slack-Request-Timestamp": 1,
-        "X-Slack-Signature": 1,
-        "linkedin": 6,
-        "linkedin-unverified": 1,
-        "linkedin_comment": 4,
-        "linkedin_like": 1,
-        "linkedin_mention": 1,
-        "linkedin_share": 1,
-        "linkedin_social_action": 3,
-        "microsoft": 3,
-        "new_teams_message": 1
-      }
-    },
     "api/v1/integration_openapi.py": {
       "family": "integration_connection",
       "literals": {

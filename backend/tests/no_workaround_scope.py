@@ -107,6 +107,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/whatsapp_inbound.py",
         "services/wordsmith_webhooks.py",
     ),
+    "adapter: the push receivers of Microsoft Graph, Slack and LinkedIn, one published URL and wire format each": (
+        "api/v1/integration_notifications.py",
+    ),
     "adapter: one messaging vendor's cards and formatting": (
         "services/decision_graph_card_tool.py",
         "services/decision_graph_cards.py",
