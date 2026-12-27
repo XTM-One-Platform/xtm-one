@@ -10,6 +10,7 @@ import logging
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
+from types import MappingProxyType
 from typing import Any
 
 import anthropic
@@ -758,7 +759,22 @@ class AnthropicProvider(BaseLLMProvider):
     default_model = "claude-sonnet-5"
     model_id_prefixes = ("claude-",)
     transport_errors = (anthropic.APIConnectionError,)
-    outage_error_codes = ("overloaded_error", "timeout_error")
+    timeout_errors = (anthropic.APITimeoutError,)
+    # An ``error`` event mid-stream carries the stream's own 200.
+    error_code_statuses = MappingProxyType(
+        {
+            "invalid_request_error": 400,
+            "authentication_error": 401,
+            "billing_error": 402,
+            "permission_error": 403,
+            "not_found_error": 404,
+            "request_too_large": 413,
+            "rate_limit_error": 429,
+            "api_error": 500,
+            "timeout_error": 504,
+            "overloaded_error": 529,
+        }
+    )
     # The request-wide PDF cap ("A maximum of 600 PDF pages may be provided"):
     # the attachments of the conversation, not one file, are too large.
     size_refusal_wordings = ("pdf pages may be provided",)

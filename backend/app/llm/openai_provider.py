@@ -10,6 +10,7 @@ import logging
 import math
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -48,7 +49,7 @@ from app.llm.openai_compat import (
     openai_function_tools,
     openai_reasoning_text,
 )
-from app.llm.openai_responses import responses_chat
+from app.llm.openai_responses import ResponsesStreamError, responses_chat
 from app.llm.speech import OpenAISpeechMixin
 from app.llm.video import OpenAIVideosMixin
 from app.tools.base import ToolCall, ToolDefinition
@@ -151,7 +152,19 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     max_output_tokens = 16_384
     model_id_prefixes = ("gpt-", "o1-", "o3-", "o4-", "chatgpt-")
     transport_errors = (openai.APIConnectionError,)
-    outage_error_codes = ("server_is_overloaded",)
+    timeout_errors = (openai.APITimeoutError,)
+    stream_errors = (openai.APIError, ResponsesStreamError)
+    error_code_statuses = MappingProxyType(
+        {
+            "invalid_request_error": 400,
+            "context_length_exceeded": 400,
+            "invalid_api_key": 401,
+            "rate_limit_exceeded": 429,
+            "insufficient_quota": 429,
+            "server_error": 500,
+            "server_is_overloaded": 503,
+        }
+    )
     default_embedding_model = "text-embedding-3-large"
     default_image_model = "gpt-image-1"
     default_video_model = "sora-2"

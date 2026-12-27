@@ -862,13 +862,6 @@
         "microsoft": 1
       }
     },
-    "services/assignment_engine.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_CREDENTIAL_FAILURE_RE",
-        "_TRANSIENT_LLM_KEYWORDS"
-      ]
-    },
     "services/assignment_helpers.py": {
       "family": "messaging_channels",
       "literals": {
@@ -1329,13 +1322,6 @@
       "literals": {
         "microsoft": 2
       }
-    },
-    "services/failure_causes.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_HEURISTIC_KEYWORDS",
-        "_STATUS_IN_MESSAGE_RE"
-      ]
     },
     "services/fleet_about.py": {
       "family": "free_text_words",
@@ -2529,20 +2515,6 @@
         "opencti": 1,
         "x_opencti_labels": 1
       }
-    },
-    "tools/agent_loop.py": {
-      "family": "agent_loop_phrases",
-      "phrase_lists": [
-        "_ACTION_INTENT_RE",
-        "_HANDBACK_RE"
-      ]
-    },
-    "tools/base.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_AUTH_FAILURE_KEYWORDS",
-        "_RATE_LIMIT_KEYWORDS"
-      ]
     }
   }
 }

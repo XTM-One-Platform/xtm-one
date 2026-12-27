@@ -2,8 +2,8 @@
 
 The point of the feature is precision, so the tests are mostly about precision:
 that a cause reached from a status code is marked STRUCTURAL, that the same
-cause reached from a substring is marked HEURISTIC, and that the ordering
-between the two never lets a keyword overrule a structural fact. Phase 2 will
+cause inferred from the words a refusal carries is marked HEURISTIC, and that
+the words of any other error accuse nobody. Phase 2 will
 bill on the first kind and not the second, so the distinction has to hold under
 test, not just under review.
 """
@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+import httpx
 import pytest
 
 from app.services.failure_causes import (
@@ -26,6 +29,7 @@ from app.services.failure_causes import (
     FailureDetermination,
     classify_run_failure,
 )
+from tests import provider_sdk_errors as sdk
 
 
 class _StatusError(Exception):
@@ -211,13 +215,61 @@ def test_connection_error_type_is_structural():
     assert result.determination is FailureDetermination.STRUCTURAL
 
 
-# ── Heuristics, and their place in the order ─────────────────────────────────
+@pytest.mark.parametrize(
+    ("make", "expected"),
+    [
+        # A request the network or its time limit ended, in each SDK's own type.
+        (sdk.anthropic_unreachable, FailureCause.PROVIDER_CONNECTION_FAILED),
+        (sdk.openai_unreachable, FailureCause.PROVIDER_CONNECTION_FAILED),
+        (lambda: sdk.anthropic_unreachable(httpx.ReadTimeout), FailureCause.PROVIDER_TIMEOUT),
+        (lambda: sdk.openai_unreachable(httpx.ReadTimeout), FailureCause.PROVIDER_TIMEOUT),
+        # An error event mid-stream: no status of its own, the code says which.
+        (lambda: sdk.anthropic_stream_error("rate_limit_error", "Too many tokens"), FailureCause.PROVIDER_RATE_LIMITED),
+        (lambda: sdk.anthropic_stream_error("overloaded_error", "混雑"), FailureCause.PROVIDER_OVERLOADED),
+        (lambda: sdk.anthropic_stream_error("authentication_error", "no"), FailureCause.PROVIDER_AUTH_REJECTED),
+        (lambda: sdk.anthropic_stream_error("invalid_request_error", "no"), FailureCause.MODEL_REJECTED_REQUEST),
+        (lambda: sdk.openai_stream_error("Sorry", code="server_error"), FailureCause.PROVIDER_OVERLOADED),
+        (lambda: sdk.openai_stream_error("quota", code="insufficient_quota"), FailureCause.PROVIDER_RATE_LIMITED),
+        (
+            lambda: sdk.openai_stream_error("key", code="invalid_api_key", type="invalid_request_error"),
+            FailureCause.PROVIDER_AUTH_REJECTED,
+        ),
+        # A proxy sends the status as the code, whatever type it names beside it.
+        (lambda: sdk.openai_stream_error("x", code=429, type="server_error"), FailureCause.PROVIDER_RATE_LIMITED),
+        (lambda: sdk.openai_stream_error("x", code="504"), FailureCause.PROVIDER_TIMEOUT),
+        # An event that names nothing: the provider failed while it answered.
+        (lambda: sdk.openai_stream_error("Something broke"), FailureCause.PROVIDER_OVERLOADED),
+        # botocore reads every event of a stream as a 400.
+        (lambda: sdk.bedrock_stream_error("throttlingException", "x"), FailureCause.PROVIDER_RATE_LIMITED),
+        (lambda: sdk.bedrock_stream_error("internalServerException", "x"), FailureCause.PROVIDER_OVERLOADED),
+        (lambda: sdk.bedrock_stream_error("validationException", "x"), FailureCause.MODEL_REJECTED_REQUEST),
+        # Google's status is the error's code.
+        (lambda: sdk.gemini_error(403, "PERMISSION_DENIED", "x"), FailureCause.PROVIDER_AUTH_REJECTED),
+        (lambda: sdk.gemini_error(429, "RESOURCE_EXHAUSTED", "x"), FailureCause.PROVIDER_RATE_LIMITED),
+        (lambda: sdk.gemini_error(504, "DEADLINE_EXCEEDED", "x"), FailureCause.PROVIDER_TIMEOUT),
+        # The gateway's 502 for what the upstream answered is the upstream's answer.
+        (lambda: sdk.gateway_upstream_error("429 x", retryable=True), FailureCause.PROVIDER_RATE_LIMITED),
+        (lambda: sdk.gateway_upstream_error("401 x", retryable=False), FailureCause.PROVIDER_AUTH_REJECTED),
+        (lambda: sdk.gateway_upstream_error("400 x", retryable=False), FailureCause.MODEL_REJECTED_REQUEST),
+    ],
+)
+def test_an_error_of_a_provider_is_read_from_its_structure(
+    make: Callable[[], BaseException], expected: FailureCause
+) -> None:
+    result = classify_run_failure(make())
+    assert result.cause is expected
+    assert result.determination is FailureDetermination.STRUCTURAL
 
 
-def test_keyword_match_is_tagged_heuristic():
-    result = classify_run_failure(Exception("the model is overloaded, try later"))
-    assert result.cause is FailureCause.PROVIDER_OVERLOADED
-    assert result.determination is FailureDetermination.HEURISTIC
+def test_a_rate_limit_that_counts_tokens_is_no_long_conversation() -> None:
+    """The user is told to wait, not to start a new conversation."""
+    from app.api.v1.chat import _friendly_error_message
+
+    told = _friendly_error_message(sdk.anthropic_stream_error("rate_limit_error", "Too many tokens per minute"))
+    assert "wait a moment" in told
+
+
+# ── What the words of an error decide, and what they never do ──────────────────
 
 
 def test_structural_status_wins_over_a_contradicting_message():
@@ -243,64 +295,46 @@ def test_pre_model_failure_is_not_attributed_to_a_provider():
 
 def test_llm_resolved_none_is_not_read_as_a_negative():
     """A site that does not observe the signal must not have one inferred."""
-    result = classify_run_failure(Exception("overloaded"), FailureContext())
-    assert result.cause is FailureCause.PROVIDER_OVERLOADED
-
-
-def test_a_platform_quota_refusal_is_not_blamed_on_the_provider():
-    """A re-raised copy of our OWN refusal must not read as provider weather.
-
-    ``QuotaExceededError`` is caught structurally, but a stringified copy of it
-    — crossing a process boundary, arriving through the dead-letter path — used
-    to hit a bare ``"quota"`` keyword and claim the provider rate-limited us,
-    pointing the reader at the wrong owner entirely.
-    """
-    result = classify_run_failure(Exception("agentic quota exceeded: 100/100 (month)"))
-    assert result.cause is not FailureCause.PROVIDER_RATE_LIMITED
+    result = classify_run_failure(Exception("kaboom"), FailureContext())
+    assert result.cause is FailureCause.UNKNOWN
 
 
 @pytest.mark.parametrize(
     "message",
     [
-        "insufficient_quota: you exceeded your current quota",
-        "Quota exceeded for quota metric 'Generate requests'",
+        "agentic quota exceeded: 100/100 (month)",
+        "GitHub answered 503 Service Unavailable",
+        "connection reset by the database",
+        "the export timed out",
+        "Error code: 529 - overloaded",
+        "request took 503 ms",
+        "connect to port 443 failed",
     ],
 )
-def test_provider_quota_wording_still_reads_as_rate_limited(message):
-    """Tightening the keyword must not lose the provider-side phrasings."""
-    assert classify_run_failure(Exception(message)).cause is (FailureCause.PROVIDER_RATE_LIMITED)
-
-
-@pytest.mark.parametrize(
-    "message",
-    ["request took 503 ms", "trimmed to 512 tokens", "connect to port 443 failed"],
-)
-def test_a_bare_number_is_not_read_as_an_http_status(message):
-    """Numbers that merely look like statuses must not pollute the sample.
-
-    Harmless for billing — everything the message ladder produces is HEURISTIC
-    and barred from the phase-2 table by construction — but phase 2 is meant to
-    be *decided from* this distribution, and a mislabelled row is worse there
-    than an unlabelled one.
-    """
+def test_the_words_of_an_error_accuse_no_provider(message: str) -> None:
+    """An error with no type, status or code of a provider did not come from one:
+    our own quota, a tool, the database. Naming the provider points the reader at
+    the wrong owner, so it stays unattributed."""
     result = classify_run_failure(Exception(message))
     assert result.cause is FailureCause.UNKNOWN
+    assert result.determination is FailureDetermination.UNATTRIBUTED
 
 
-_CREDIT_BALANCE_400 = (
-    "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
-    "'message': 'Your credit balance is too low to access the Anthropic API. "
-    "Please go to Plans & Billing to upgrade or purchase credits.'}}"
-)
+def _dry_account() -> Exception:
+    return sdk.anthropic_error(
+        400,
+        "invalid_request_error",
+        "Your credit balance is too low to access the Anthropic API. "
+        "Please go to Plans & Billing to upgrade or purchase credits.",
+    )
 
 
 def test_a_400_naming_an_exhausted_account_is_the_accounts_refusal():
     """Some providers send an account out of credit as a 400: the account's
     state, not the request. The status is structural, the reading is not."""
-    result = classify_run_failure(_StatusError(400, _CREDIT_BALANCE_400))
+    result = classify_run_failure(_dry_account())
     assert result.cause is FailureCause.PROVIDER_AUTH_REJECTED
     assert result.determination is FailureDetermination.HEURISTIC
-    assert classify_run_failure(Exception(_CREDIT_BALANCE_400)).cause is (FailureCause.PROVIDER_AUTH_REJECTED)
 
 
 def test_a_plain_400_and_a_429_out_of_quota_keep_their_causes():
@@ -326,37 +360,21 @@ def test_a_4xx_echoing_a_billing_name_stays_a_rejected_request(status, message):
     assert result.determination is FailureDetermination.STRUCTURAL
 
 
-def test_a_status_less_rejected_request_naming_billing_stays_a_rejected_request():
-    """Through the message ladder: the same rule without a status."""
-    message = "invalid_request_error: Invalid schema for function 'get_billing_info'"
-    assert classify_run_failure(Exception(message)).cause is FailureCause.MODEL_REJECTED_REQUEST
-
-
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
-        ("Error code: 529 - overloaded", FailureCause.PROVIDER_OVERLOADED),
-        ("status code: 503", FailureCause.PROVIDER_OVERLOADED),
-        ("HTTP 429 returned by the gateway", FailureCause.PROVIDER_RATE_LIMITED),
-        (
-            "Error code: 402 - {'error': {'message': 'Retry after in-flight requests settle, or add credits', "
-            "'code': 402, 'metadata': {'reason': 'in_flight_budget_exhausted'}}}",
-            FailureCause.PROVIDER_AUTH_REJECTED,
-        ),
-    ],
-)
-def test_status_like_context_is_still_read_from_the_message(message, expected):
-    """The cases the tightened pattern must keep catching."""
-    result = classify_run_failure(Exception(message))
-    assert result.cause is expected
-    assert result.determination is FailureDetermination.HEURISTIC
-
-
-def test_tools_array_too_long_reads_as_a_tool_overflow():
-    result = classify_run_failure(Exception("tools: array too long: 200 > 128"))
-    assert result.cause is FailureCause.CONTEXT_OVERFLOW
-    assert result.detail == TOOL_OVERFLOW_DETAIL
-    assert result.determination is FailureDetermination.HEURISTIC
+def test_a_tool_list_or_a_conversation_too_long_is_told_apart_by_its_code() -> None:
+    tools = sdk.openai_error(400, "Lista demasiado larga", code="array_above_max_length", param="tools")
+    result = classify_run_failure(tools)
+    assert (result.cause, result.detail) == (FailureCause.CONTEXT_OVERFLOW, TOOL_OVERFLOW_DETAIL)
+    assert result.determination is FailureDetermination.STRUCTURAL
+    for exc in (
+        sdk.openai_error(400, "長すぎます", code="context_length_exceeded", type="invalid_request_error"),
+        sdk.openai_stream_error("too long", code="context_length_exceeded"),
+    ):
+        result = classify_run_failure(exc)
+        assert result.cause is FailureCause.CONTEXT_OVERFLOW
+        assert result.detail != TOOL_OVERFLOW_DETAIL
+    # The same code on another list is the request's own mistake.
+    stop = sdk.openai_error(400, "too many stops", code="array_above_max_length", param="stop")
+    assert classify_run_failure(stop).cause is FailureCause.MODEL_REJECTED_REQUEST
 
 
 # ── The unattributed bucket ──────────────────────────────────────────────────
@@ -589,7 +607,7 @@ class _FakeSpan:
         pass
 
 
-def _end_trace_capturing(**kwargs):
+def _end_trace_capturing(**kwargs: Any) -> tuple[Any, dict[str, Any]]:
     """Run ``end_trace`` with the dispatcher stubbed, returning the TraceData."""
     from unittest.mock import patch
 
@@ -625,9 +643,9 @@ def test_end_trace_records_the_determination_in_metadata():
     """The determination rides on the metadata rather than in its own column —
     and it must MERGE, not replace: the creation-time metadata (here the quota
     accounting) is what the Trace Explorer's other panels read."""
-    trace_data, _ctx = _end_trace_capturing(error="boom", failure=classify_run_failure(Exception("overloaded")))
+    trace_data, _ctx = _end_trace_capturing(error="boom", failure=classify_run_failure(_dry_account()))
     assert trace_data.metadata["failure_determination"] == "heuristic"
-    assert trace_data.metadata["failure_cause"] == "provider_overloaded"
+    assert trace_data.metadata["failure_cause"] == "provider_auth_rejected"
     assert trace_data.metadata["quota_reason"] == "charged"
 
 

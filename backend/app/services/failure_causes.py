@@ -30,18 +30,20 @@ A classification carries **how it was reached**, not only *what* it says:
 * :attr:`FailureDetermination.STRUCTURAL` — read off a type, an exception
   class, an HTTP status code, or an engine state. Reproducible, and stable
   under provider wording changes.
-* :attr:`FailureDetermination.HEURISTIC` — reached by matching substrings in
-  ``str(exc)``. Useful for observability, and **never** trustworthy enough to
-  drive a billing decision: at the scale of a real taxonomy a rule built out
-  of 80 substrings rots.
+* :attr:`FailureDetermination.HEURISTIC` — an inference: the words a provider
+  declares for a refusal its API gives no code, an account out of credit named
+  in a 400, a refusal that names no file on a turn that carried some. Useful
+  for observability, and **never** trustworthy enough to drive a billing
+  decision. The words of an error are read nowhere else: one that carries no
+  type, status or code of a provider is ``UNATTRIBUTED``.
 * :attr:`FailureDetermination.UNATTRIBUTED` — we do not know. Always paired
   with :attr:`FailureCause.UNKNOWN`.
 
 Phase 2 (billing on the cause) is expected to admit only ``STRUCTURAL``
 classifications into its cause → bucket table, which is why the determination
 is persisted next to the cause rather than derived from it: the SAME cause can
-be reached either way (a 429 read off ``exc.status_code`` is structural; the
-same 429 recognised by the word "rate limit" in a stringified error is not).
+be reached either way (a 413 is structural; the same size refused with a 400
+that only its words tell apart is not).
 
 Nothing here changes what a failure *costs*. Phase 1 measures only.
 """
@@ -50,7 +52,6 @@ from __future__ import annotations
 
 import importlib
 import logging
-import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -68,6 +69,7 @@ __all__ = [
     "FailureDetermination",
     "PipelineToolFailedError",
     "classify_run_failure",
+    "is_passing_provider_failure",
     "last_provider_failure",
 ]
 
@@ -305,10 +307,10 @@ def _heuristic(cause: FailureCause, detail: str | None = None) -> FailureClassif
 
 
 # ── Structural HTTP status → cause ───────────────────────────────────────
-# Read off the provider SDK exception, never off its message. Anthropic's and
-# OpenAI's ``APIStatusError`` both expose ``.status_code``; ``httpx`` exposes
-# ``.response.status_code``. Stringifying those and grepping the result is the
-# precision leak this table exists to close.
+# Read off the provider SDK exception, never off its message, by
+# ``app.llm.router.answered_status``: the status of the answer, the upstream's own
+# behind the gateway, or the one a provider declares for the code of an error
+# event mid-stream.
 _STATUS_CAUSES: dict[int, FailureCause] = {
     400: FailureCause.MODEL_REJECTED_REQUEST,
     401: FailureCause.PROVIDER_AUTH_REJECTED,
@@ -327,87 +329,6 @@ _STATUS_CAUSES: dict[int, FailureCause] = {
     504: FailureCause.PROVIDER_TIMEOUT,
     529: FailureCause.PROVIDER_OVERLOADED,
 }
-
-# ── Heuristic ladder ─────────────────────────────────────────────────────
-# Last resort, for providers that surface a plain ``Exception`` with no status
-# code at all (several self-hosted gateways, and every error that arrives as a
-# bare string through an SDK we do not special-case). Anything matched here is
-# tagged HEURISTIC and is therefore barred from billing by construction.
-_HEURISTIC_KEYWORDS: tuple[tuple[FailureCause, tuple[str, ...]], ...] = (
-    (
-        FailureCause.CONTEXT_OVERFLOW,
-        (
-            "prompt is too long",
-            "too many tokens",
-            "maximum context length",
-            "context_length_exceeded",
-            "context window",
-        ),
-    ),
-    (
-        FailureCause.MODEL_REJECTED_REQUEST,
-        ("invalid_request_error", "unsupported model"),
-    ),
-    (
-        FailureCause.PROVIDER_RATE_LIMITED,
-        (
-            "rate limit",
-            "rate_limit",
-            "rate-limit",
-            "too many requests",
-            # Provider-side quota wording ONLY. A bare "quota" would claim
-            # "the provider rate-limited us" for the platform refusing the run
-            # itself — ``QuotaExceededError`` is caught structurally above, but
-            # any re-raised or re-stringified copy of that refusal (crossing a
-            # process boundary, arriving through the dead-letter path) would
-            # land here and point the reader at the wrong owner, which is the
-            # one thing the taxonomy exists to prevent.
-            "insufficient_quota",  # OpenAI
-            "quota exceeded for",  # Vertex / Gemini phrasing
-            "resource exhausted",
-            "resource_exhausted",
-            "throttl",  # AWS Bedrock "throttling" / "throttled"
-        ),
-    ),
-    (
-        FailureCause.PROVIDER_OVERLOADED,
-        (
-            "overloaded",
-            "service unavailable",
-            "temporarily unavailable",
-            "internal server error",
-            "bad gateway",
-        ),
-    ),
-    (
-        FailureCause.PROVIDER_AUTH_REJECTED,
-        ("unauthorized", "authentication", "invalid api key", "permission denied"),
-    ),
-    (
-        FailureCause.PROVIDER_TIMEOUT,
-        ("timeout", "timed out", "deadline exceeded"),
-    ),
-    (
-        FailureCause.PROVIDER_CONNECTION_FAILED,
-        ("connection error", "api connection", "connection reset", "connection refused"),
-    ),
-)
-
-# HTTP status codes embedded in a message, e.g. "Error code: 529". Kept
-# separate from the keyword ladder because a number is a weaker signal than a
-# phrase — it is only consulted once every phrase has missed, and it is still
-# a heuristic: the digits may belong to a tool payload the provider echoed.
-#
-# The status-like prefix is required rather than optional. A bare three-digit
-# match also fires on "request took 503 ms", "512 tokens" and "port 443" —
-# harmless for billing (everything matched here is HEURISTIC, and therefore
-# barred from the phase-2 table by construction) but not harmless for the
-# distribution, which is the thing phase 2 is meant to be *decided from*.
-# Mislabelled rows in the sample are worse than unlabelled ones.
-_STATUS_IN_MESSAGE_RE = re.compile(
-    r"(?:status(?:\s*code)?|error\s*code|http)\D{0,3}(4\d{2}|5\d{2})(?![\d,.])",
-    re.IGNORECASE,
-)
 
 
 def exception_status_code(exc: BaseException) -> int | None:
@@ -695,8 +616,29 @@ def _names_an_exhausted_account(exc: BaseException) -> bool:
     return any(keyword in message for keyword in ACCOUNT_EXHAUSTED_KEYWORDS)
 
 
+def _provider_status(exc: BaseException) -> int | None:
+    try:
+        from app.llm.router import answered_status
+    except Exception:  # pragma: no cover - defensive
+        return exception_status_code(exc)
+    return answered_status(exc)
+
+
+def _classify_overflow(exc: BaseException) -> FailureClassification | None:
+    """A conversation or a tool list longer than the model takes, by the code of the refusal."""
+    try:
+        from app.llm.router import overflowed_part
+    except Exception:  # pragma: no cover - defensive
+        return None
+    part = overflowed_part(exc)
+    if part is None:
+        return None
+    detail = TOOL_OVERFLOW_DETAIL if part == "tools" else "context_overflow"
+    return _structural(FailureCause.CONTEXT_OVERFLOW, detail)
+
+
 def _classify_by_status(exc: BaseException) -> FailureClassification | None:
-    status = exception_status_code(exc)
+    status = _provider_status(exc)
     if status is None:
         return None
     # A size refused with another status: Anthropic's PDF page cap and Gemini's payload limit are 400s.
@@ -713,25 +655,28 @@ def _classify_by_status(exc: BaseException) -> FailureClassification | None:
         )
     if cause is None:
         return None
-    if cause is FailureCause.MODEL_REJECTED_REQUEST and _names_an_exhausted_account(exc):
-        # The status is structural, the account reading is not.
-        return _heuristic(FailureCause.PROVIDER_AUTH_REJECTED, _exception_label(exc, status))
+    if cause is FailureCause.MODEL_REJECTED_REQUEST:
+        if overflow := _classify_overflow(exc):
+            return overflow
+        if _names_an_exhausted_account(exc):
+            # The status is structural, the account reading is not.
+            return _heuristic(FailureCause.PROVIDER_AUTH_REJECTED, _exception_label(exc, status))
     return _structural(cause, _exception_label(exc, status))
 
 
 def _classify_by_type(exc: BaseException) -> FailureClassification | None:
-    """Standard-library / transport exception types, matched on the class."""
+    """Standard-library, transport and provider SDK exception types, matched on the class."""
     if isinstance(exc, TimeoutError):
         return _structural(FailureCause.PROVIDER_TIMEOUT, _exception_label(exc))
     if isinstance(exc, ConnectionError):
         return _structural(FailureCause.PROVIDER_CONNECTION_FAILED, _exception_label(exc))
     try:
-        import httpx
-    except Exception:  # pragma: no cover - httpx is a hard dependency
+        from app.llm.router import is_transport_error, ran_out_of_time
+    except Exception:  # pragma: no cover - defensive
         return None
-    if isinstance(exc, httpx.TimeoutException):
+    if ran_out_of_time(exc):
         return _structural(FailureCause.PROVIDER_TIMEOUT, _exception_label(exc))
-    if isinstance(exc, httpx.TransportError):
+    if is_transport_error(exc):
         return _structural(FailureCause.PROVIDER_CONNECTION_FAILED, _exception_label(exc))
     return None
 
@@ -742,35 +687,30 @@ def _classify_by_type(exc: BaseException) -> FailureClassification | None:
 TOOL_OVERFLOW_DETAIL = "tool_overflow"
 
 
-def _classify_by_message(exc: BaseException) -> FailureClassification | None:
-    message = str(exc).lower()
-    if not message:
-        return None
-    # Tool-dominated overflow arriving as a provider validation error rather
-    # than as our own ``ContextOverflowError`` — the model refuses the *tools*
-    # array, not the conversation. Needs both terms, so it cannot ride the
-    # single-keyword ladder below.
-    if "array too long" in message and "tools" in message:
-        return _heuristic(FailureCause.CONTEXT_OVERFLOW, TOOL_OVERFLOW_DETAIL)
-    for cause, keywords in _HEURISTIC_KEYWORDS:
-        if any(keyword in message for keyword in keywords):
-            return _heuristic(_unless_account_exhausted(cause, exc), _exception_label(exc))
-    match = _STATUS_IN_MESSAGE_RE.search(message)
-    if match:
-        status = int(match.group(1))
-        cause = _STATUS_CAUSES.get(status)
-        if cause is None and 500 <= status < 600:
-            cause = FailureCause.PROVIDER_OVERLOADED
-        if cause is not None:
-            return _heuristic(_unless_account_exhausted(cause, exc), f"{_exception_label(exc)} status~{status}")
-    return None
+#: The provider's weather: minutes later the same call may pass. No time limit
+#: reached: the same call may well reach it again.
+_PASSING_CAUSES = frozenset(
+    {
+        FailureCause.PROVIDER_RATE_LIMITED,
+        FailureCause.PROVIDER_OVERLOADED,
+        FailureCause.PROVIDER_CONNECTION_FAILED,
+    }
+)
 
 
-def _unless_account_exhausted(cause: FailureCause, exc: BaseException) -> FailureCause:
-    """A rejected request whose message names an exhausted account is the account's refusal."""
-    if cause is FailureCause.MODEL_REJECTED_REQUEST and _names_an_exhausted_account(exc):
-        return FailureCause.PROVIDER_AUTH_REJECTED
-    return cause
+def is_passing_provider_failure(exc: BaseException) -> bool:
+    """Whether a model provider failed for a reason that passes: a rate limit, an overload, a lost connection.
+
+    An exhausted failover chain passes when one of its models failed so, unless
+    the chain says that asking again cannot help (the content was declined, the
+    request is too large).
+    """
+    cause = classify_run_failure(exc).cause
+    if cause in _PASSING_CAUSES:
+        return True
+    if cause is FailureCause.REQUEST_TOO_LARGE or getattr(exc, "content_declined", False):
+        return False
+    return any(is_passing_provider_failure(leg) for _, leg in getattr(exc, "failures", None) or ())
 
 
 def classify_run_failure(
@@ -784,9 +724,9 @@ def classify_run_failure(
     explicit :attr:`FailureCause.UNKNOWN` rather than a plausible guess.
 
     Order is precision-first — context signals the site *observed*, then our
-    own exception classes, then a status code read off the SDK exception, then
-    exception types, and only then the message. The first four are structural;
-    the last is not, and is tagged accordingly.
+    own exception classes, then the status the provider answered with, then
+    exception types. An error that carries none of them is not attributed: its
+    words may be a tool's, a database's or a document's as well as a provider's.
     """
     context = ctx or FailureContext()
 
@@ -808,7 +748,6 @@ def classify_run_failure(
         # see the function's docstring.
         lambda e: _classify_before_model_call(e, context),
         _classify_request_too_large,
-        _classify_by_message,
     ):
         try:
             result = step(exc)

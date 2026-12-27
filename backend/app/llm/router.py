@@ -765,31 +765,45 @@ def _code_of_413(exc: BaseException) -> str | None:
     return code if isinstance(code, str) else None
 
 
-def _error_codes(exc: BaseException) -> frozenset[str]:
-    """Every machine code *exc* carries, lower-cased: the SDK error's, its body's, botocore's ``Error.Code``."""
+def _error_codes(exc: BaseException) -> tuple[str, ...]:
+    """Every machine code *exc* carries, lower-cased, the precise ones before the ``type`` they belong to:
+    the SDK error's, its body's, botocore's ``Error.Code``."""
     body = gateway_error_envelope(error_body(exc))
     response = getattr(exc, "response", None)
     aws = response.get("Error") if isinstance(response, Mapping) else None
     values = (
         getattr(exc, "code", None),
-        getattr(exc, "type", None),
         body.get("code"),
-        body.get("type"),
         aws.get("Code") if isinstance(aws, Mapping) else None,
+        getattr(exc, "type", None),
+        body.get("type"),
     )
-    return frozenset(value.lower() for value in values if isinstance(value, str))
+    return tuple(str(value).lower() for value in values if value and isinstance(value, str | int))
 
 
-def _answered_status(exc: BaseException) -> int | None:
+def answered_status(exc: BaseException) -> int | None:
     """The HTTP status the model's provider answered with, ``None`` when it answered nothing.
 
-    The upstream's own when the gateway relays it, and a proxy's when its stream
-    says it as the error's code (``502``, ``"503"``).
+    The upstream's own when the gateway relays it. An error event of a stream has
+    no status of its own (the SDK gives none, the stream's 200, or botocore's 400):
+    it is the one the provider declares for the event's code
+    (``error_code_statuses``), or the code itself when a proxy sends a status there
+    (``502``, ``"503"``). An event that names no code is the provider failing while
+    it answered: a 500.
     """
     status = gateway_upstream_status(exc) or error_status(exc) or exception_status_code(exc)
-    if status is not None:
+    in_stream = type(exc) in _STREAM_ERRORS
+    if status is not None and status >= 400 and not in_stream:
         return status
-    return next((int(code) for code in _error_codes(exc) if re.fullmatch(r"[1-5]\d\d", code)), None)
+    codes = _error_codes(exc)
+    for code in codes:
+        if re.fullmatch(r"[1-5]\d\d", code):
+            return int(code)
+        if code in _ERROR_CODE_STATUSES:
+            return _ERROR_CODE_STATUSES[code]
+    if status is None and in_stream and not codes:
+        return 500
+    return status
 
 
 #: A request over the size a provider takes, as its code: Anthropic's and the AI Gateway's.
@@ -805,7 +819,7 @@ def _is_size_error(exc: BaseException) -> bool:
     text = str(exc).lower()
     if _SIZE_CODE in codes or _SIZE_CODE in text:
         return True
-    status = _answered_status(exc)
+    status = answered_status(exc)
     if status == 413:
         return _RATE_LIMIT_CODE not in codes
     return status in _REFUSED_REQUEST_STATUSES and any(wording in text for wording in _SIZE_REFUSAL_WORDINGS)
@@ -853,7 +867,7 @@ def is_provider_unavailable_error(exc: BaseException) -> bool:
     Read from the error's type, HTTP status and code, never from its words: an
     error that carries none of them did not come from a provider. What one
     provider's SDK or API says its own way, its class declares
-    (``transport_errors``, ``outage_error_codes``).
+    (``transport_errors``, ``error_code_statuses``).
     """
     # A model refused the input: it answered, even as the gateway's 502.
     if input_rejection(exc) is not None:
@@ -873,13 +887,39 @@ def is_provider_unavailable_error(exc: BaseException) -> bool:
     codes = _error_codes(exc)
     if _RATE_LIMIT_CODE in codes:
         return False
-    # Before the status: a stream's error event carries the stream's own 200.
-    if codes & _OUTAGE_ERROR_CODES:
+    # Before the status: a proxy may answer a provider's overload with another one.
+    if any(_ERROR_CODE_STATUSES.get(code) in _OUTAGE_STATUSES for code in codes):
         return True
-    status = _answered_status(exc)
+    status = answered_status(exc)
     if status is not None:
         return status in _OUTAGE_STATUSES
-    return isinstance(exc, (ConnectionError, TimeoutError, OSError, httpx.TransportError, *_TRANSPORT_ERRORS))
+    return isinstance(exc, OSError) or is_transport_error(exc)
+
+
+def is_transport_error(exc: BaseException) -> bool:
+    """Whether *exc* is a call the network or its time limit ended: no connection, a cut one, a timeout."""
+    return isinstance(exc, (ConnectionError, TimeoutError, httpx.TransportError, *_TRANSPORT_ERRORS))
+
+
+def ran_out_of_time(exc: BaseException) -> bool:
+    """Whether *exc* is a call nobody answered within its time limit."""
+    return isinstance(exc, (TimeoutError, httpx.TimeoutException, *_TIMEOUT_ERRORS))
+
+
+#: A conversation longer than the model reads, and a list longer than it takes: the codes
+#: of OpenAI's API, which every server speaking its format answers with.
+_CONTEXT_CODE = "context_length_exceeded"
+_LIST_TOO_LONG_CODE = "array_above_max_length"
+
+
+def overflowed_part(exc: BaseException) -> str | None:
+    """What of a refused request is longer than the model takes, by the error's code: ``"conversation"``,
+    ``"tools"`` (its ``param`` names them), or ``None``."""
+    codes = _error_codes(exc)
+    if _CONTEXT_CODE in codes:
+        return "conversation"
+    param = getattr(exc, "param", None) or gateway_error_envelope(error_body(exc)).get("param")
+    return "tools" if _LIST_TOO_LONG_CODE in codes and param == "tools" else None
 
 
 class EmbeddingConfigurationError(ValueError):
@@ -936,13 +976,20 @@ EMBEDDING_ONLY_PROVIDERS: frozenset[str] = frozenset(
 )
 
 #: What each provider's errors say its own way, as its class declares it: read by
-#: :func:`is_provider_unavailable_error` and :func:`is_request_too_large_error`.
+#: :func:`answered_status`, :func:`is_provider_unavailable_error` and
+#: :func:`is_request_too_large_error`.
 _TRANSPORT_ERRORS: tuple[type[BaseException], ...] = tuple(
     {error for cls in PROVIDER_MAP.values() for error in cls.transport_errors}
 )
-_OUTAGE_ERROR_CODES: frozenset[str] = frozenset(
-    code.lower() for cls in PROVIDER_MAP.values() for code in cls.outage_error_codes
+_TIMEOUT_ERRORS: tuple[type[BaseException], ...] = tuple(
+    {error for cls in PROVIDER_MAP.values() for error in cls.timeout_errors}
 )
+_STREAM_ERRORS: frozenset[type[BaseException]] = frozenset(
+    error for cls in PROVIDER_MAP.values() for error in cls.stream_errors
+)
+_ERROR_CODE_STATUSES: dict[str, int] = {
+    code.lower(): status for cls in PROVIDER_MAP.values() for code, status in cls.error_code_statuses.items()
+}
 _SIZE_REFUSAL_WORDINGS: frozenset[str] = frozenset(
     wording.lower() for cls in PROVIDER_MAP.values() for wording in cls.size_refusal_wordings
 )

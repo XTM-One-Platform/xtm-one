@@ -46,12 +46,13 @@ from tests import app_sources
 from tests.no_workaround_scope import (
     CORE_LAYERS,
     DECLARED,
+    KEPT,
     NOT_A_VENDOR,
     NOT_WORKAROUNDS,
     REGISTRATION_POINTS,
     declared_reason,
     is_core,
-    not_workarounds,
+    not_open,
 )
 
 APP = app_sources.APP_DIR
@@ -162,11 +163,11 @@ def _vendor_imports(relative: str) -> set[str]:
 
 
 def _phrase_lists(relative: str) -> set[str]:
-    return _phrase_lists_in(_checked(relative)) - not_workarounds(relative)
+    return _phrase_lists_in(_checked(relative)) - not_open(relative)
 
 
 def _word_lists(relative: str) -> set[str]:
-    return _word_lists_in(_checked(relative)) - _phrase_lists(relative) - not_workarounds(relative)
+    return _word_lists_in(_checked(relative)) - _phrase_lists(relative) - not_open(relative)
 
 
 def _package_of(relative: str) -> str:
@@ -521,7 +522,7 @@ def test_every_declaration_still_names_something() -> None:
     for relative, literals in NOT_A_VENDOR.items():
         found = _vendor_literals_in(_checked(relative), prose=is_core(relative))
         empty += [f"{relative}: {literal!r}" for literal in sorted(literals - set(found))]
-    for modules in NOT_WORKAROUNDS.values():
+    for modules in (*NOT_WORKAROUNDS.values(), *KEPT.values()):
         for relative, lists in modules.items():
             module = _checked(relative)
             empty += [

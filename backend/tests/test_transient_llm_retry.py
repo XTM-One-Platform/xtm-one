@@ -8,70 +8,92 @@ jittered delay so the retry never lands in the same rate-limit window.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
+import httpx
 import pytest
 
 from app.core.config import settings
-from app.services.assignment_engine import (
-    _is_transient_llm_failure,
-    _transient_retry_delay_seconds,
-)
+from app.llm.base import ContextOverflowError, ModelDeclinedError
+from app.llm.router import AllProvidersFailedError
+from app.services.assignment_engine import _transient_retry_delay_seconds
+from app.services.failure_causes import PipelineToolFailedError, is_passing_provider_failure
+from app.services.quota import QuotaExceededError
+from tests import provider_sdk_errors as sdk
 
 # ---------------------------------------------------------------------------
-# Classifier
+# Which failures pass, read from the exception the run died on
 # ---------------------------------------------------------------------------
 
+_RATE_LIMITED = sdk.openai_error(429, "Trop de demandes", code="rate_limit_exceeded")
+_REFUSED = sdk.openai_error(400, "Unsupported value", type="invalid_request_error")
+_DECLINED = ModelDeclinedError(model="m", category="cyber")
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        # Anthropic SDK strings after retry_llm_call + failover exhaustion
-        "Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error'}}",
-        "Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error'}}",
-        "Error code: 500 - internal server error",
-        # OpenAI-style
-        "Error code: 429 - You exceeded your current quota, please check your plan",
-        "insufficient_quota: You exceeded your current quota",
-        "Connection error.",
-        "APIConnectionError: api connection failed",
-        # Gemini-style
-        "429 RESOURCE_EXHAUSTED. Quota exceeded for quota metric",
-        "503 The service is temporarily unavailable",
-        # Bedrock-style
-        "ThrottlingException: Rate exceeded",
-        "Too many requests, please wait before trying again",
-        # Generic gateway
-        "502 Bad Gateway",
-        "Service Unavailable",
-    ],
-)
-def test_transient_provider_errors_are_detected(error: str):
-    assert _is_transient_llm_failure(error) is True
+PASSING: dict[str, Callable[[], BaseException]] = {
+    "anthropic 429": lambda: sdk.anthropic_error(429, "rate_limit_error", "Slow down"),
+    "anthropic 529": lambda: sdk.anthropic_error(529, "overloaded_error", "Overloaded"),
+    "anthropic 500": lambda: sdk.anthropic_error(500, "api_error", "Internal server error"),
+    "anthropic overloaded mid-stream": lambda: sdk.anthropic_stream_error("overloaded_error", "Overloaded"),
+    "anthropic unreachable": sdk.anthropic_unreachable,
+    "openai 429 in French": lambda: _RATE_LIMITED,
+    "openai out of quota": lambda: sdk.openai_error(429, "You exceeded your quota", code="insufficient_quota"),
+    "openai unreachable": sdk.openai_unreachable,
+    "openai server error mid-stream": lambda: sdk.openai_stream_error("Sorry", code="server_error"),
+    "a proxy's 502 page": lambda: sdk.openai_page_error(502, "<html>502 Bad Gateway</html>"),
+    "gateway relaying a 429": lambda: sdk.gateway_upstream_error("429 Too Many Requests", retryable=True),
+    "gemini 429": lambda: sdk.gemini_error(429, "RESOURCE_EXHAUSTED", "Quota exceeded for quota metric"),
+    "gemini 503": lambda: sdk.gemini_error(503, "UNAVAILABLE", "This model is busy."),
+    "bedrock 429": lambda: sdk.bedrock_error(429, "ThrottlingException", "Rate exceeded"),
+    "bedrock throttled mid-stream": lambda: sdk.bedrock_stream_error("throttlingException", "Too many requests"),
+    "a stream cut by the network": lambda: httpx.RemoteProtocolError("peer closed connection"),
+    "a chain whose first model was rate-limited": lambda: AllProvidersFailedError(
+        [("first", _RATE_LIMITED), ("last", _REFUSED)]
+    ),
+    "a chain that ended on a decline after a rate limit": lambda: AllProvidersFailedError(
+        [("first", _RATE_LIMITED), ("last", _DECLINED)]
+    ),
+}
+
+LASTING: dict[str, Callable[[], BaseException]] = {
+    "openai 401": lambda: sdk.openai_error(401, "Incorrect API key", code="invalid_api_key"),
+    "openai 400": lambda: _REFUSED,
+    "openai 413": lambda: sdk.openai_error(413, "too big"),
+    "anthropic dry account": lambda: sdk.anthropic_error(
+        400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API."
+    ),
+    "gateway relaying a 400": lambda: sdk.gateway_upstream_error("400 Bad Request", retryable=False),
+    "gateway relaying a 401": lambda: sdk.gateway_upstream_error("401 Unauthorized", retryable=False),
+    "openai timeout": lambda: sdk.openai_unreachable(httpx.ReadTimeout),
+    "a declined turn": lambda: _DECLINED,
+    "a conversation too long": lambda: ContextOverflowError(
+        estimated_tokens=12_429, context_window=8_192, model="gpt-4"
+    ),
+    "the platform's own quota": lambda: QuotaExceededError("agentic", limit=100, current=100, period="month"),
+    "a chain whose models all refused": lambda: AllProvidersFailedError([("first", _REFUSED), ("last", _REFUSED)]),
+    # The chain says so itself: asking the same models again gets the same decline.
+    "a chain declined before its last model failed": lambda: AllProvidersFailedError(
+        [("first", _DECLINED), ("last", _RATE_LIMITED)]
+    ),
+    "a chain stopped by the size of the request": lambda: AllProvidersFailedError(
+        [("first", _RATE_LIMITED), ("last", sdk.openai_error(413, "too big"))]
+    ),
+    # What is no provider's failure, whatever its words.
+    "a pipeline tool that names a 503": lambda: PipelineToolFailedError(
+        "GitHub answered 503 Service Unavailable", error_code="prepare"
+    ),
+    "a bug that names a rate limit": lambda: KeyError("rate limit"),
+    "a token count": lambda: ValueError("the context window is 429,000 tokens"),
+}
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        None,
-        "",
-        "Assignment is disabled",
-        "Agent not found or disabled",
-        "Error code: 401 - invalid api key",
-        "Error code: 400 - bad request",
-        "KeyError: 'foo'",
-        # Token counts in overflow errors must never look like status codes
-        "Context overflow: the input (~12,429 tokens) exceeds the model's context window (8,192 tokens for gpt-4).",
-        "Tool overflow: the agent's tools (~1,500 tokens) exceed the model's "
-        "context window (429,000 tokens for claude).",
-        "Request too large: the assignment's accumulated context exceeds the provider's payload limit.",
-    ],
-)
-def test_non_transient_errors_are_not_detected(error: str | None):
-    assert _is_transient_llm_failure(error) is False
+@pytest.mark.parametrize("make", PASSING.values(), ids=PASSING.keys())
+def test_a_failure_of_the_provider_that_passes_is_retried(make: Callable[[], BaseException]) -> None:
+    assert is_passing_provider_failure(make()) is True
 
 
-def test_standalone_status_code_still_matches_next_to_punctuation():
-    assert _is_transient_llm_failure("HTTP 429: slow down") is True
-    assert _is_transient_llm_failure("(status 503)") is True
+@pytest.mark.parametrize("make", LASTING.values(), ids=LASTING.keys())
+def test_a_failure_that_lasts_is_not(make: Callable[[], BaseException]) -> None:
+    assert is_passing_provider_failure(make()) is False
 
 
 # ---------------------------------------------------------------------------

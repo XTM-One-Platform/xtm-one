@@ -14,7 +14,8 @@ what it still holds is in ``data/no_workaround_baseline.json``. Inside a checked
 module, only what is named below with its reason is left out: a place where
 adapters register (:data:`REGISTRATION_POINTS`), a literal that is no vendor
 (:data:`NOT_A_VENDOR`) and a list that decides nothing from what somebody wrote
-(:data:`NOT_WORKAROUNDS`).
+(:data:`NOT_WORKAROUNDS`). A list that does read what somebody wrote and stays,
+because no fact answers in its place, is in :data:`KEPT` with what was looked for.
 """
 
 from __future__ import annotations
@@ -461,9 +462,25 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
 }
 
 
-def not_workarounds(relative: str) -> frozenset[str]:
-    """The lists of *relative* declared as deciding nothing from what somebody wrote."""
-    return frozenset().union(*(modules.get(relative, frozenset()) for modules in NOT_WORKAROUNDS.values()))
+#: Why it stays -> module -> the lists that read what somebody wrote. Never a way
+#: out for a new list: each was read against every fact the platform holds first (#6761).
+KEPT: dict[str, dict[str, frozenset[str]]] = {
+    "a refused call of a tool server: MCP answers with free text and `isError`, no status and no code, and without "
+    "the words a dead credential is called again until the server blocks it": {
+        "services/assignment_engine.py": frozenset({"_CREDENTIAL_FAILURE_RE"}),
+        "tools/base.py": frozenset({"_AUTH_FAILURE_KEYWORDS", "_RATE_LIMIT_KEYWORDS"}),
+    },
+    "an answer that announces work and stops: the loop holds no fact that tells it from a finished one, and asking "
+    "the model would add a call at the end of nearly every turn": {
+        "tools/agent_loop.py": frozenset({"_ACTION_INTENT_RE", "_HANDBACK_RE"}),
+    },
+}
+
+
+def not_open(relative: str) -> frozenset[str]:
+    """The lists of *relative* declared with a reason, in :data:`NOT_WORKAROUNDS` or :data:`KEPT`."""
+    declared = (*NOT_WORKAROUNDS.values(), *KEPT.values())
+    return frozenset().union(*(modules.get(relative, frozenset()) for modules in declared))
 
 
 def is_core(relative: str) -> bool:
