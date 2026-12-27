@@ -25476,7 +25476,6 @@
   "Read only: an administrator can change it.": "Lecture seule : un administrateur peut le modifier.",
   "The decision": "La décision",
   "What it covers": "Ce qu'il couvre",
-  "Signals held now ({count, number})": "Signaux retenus actuellement ({count, number})",
   "No signal is held now.": "Aucun signal n'est retenu actuellement.",
   "What is accepted": "Ce qui est accepté",
   "Accepted risk not found": "Risque accepté introuvable",
@@ -25488,7 +25487,6 @@
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "Quelqu'un a modifié ce risque accepté pendant que vous l'aviez ouvert. Rien n'a été enregistré : fermez cette fenêtre et relisez-le.",
   "It never ends by itself: a person ends it.": "Il ne prend jamais fin seul : une personne y met fin.",
   "On {date} their cases reopen as New and the signals held are judged again.": "Le {date}, leurs cas rouvrent à l'état Nouveau et les signaux retenus sont réévalués.",
-  "{count, plural, =0 {No signal is held now.} one {# signal held is judged again: another case may open.} other {# signals held are judged again: other cases may open.}}": "{count, plural, =0 {Aucun signal n'est retenu actuellement.} one {# signal retenu est réévalué : un autre cas peut s'ouvrir.} other {# signaux retenus sont réévalués : d'autres cas peuvent s'ouvrir.}}",
   "{count, plural, =0 {No current signal is concerned.} one {# current signal is concerned.} other {# current signals are concerned.}}": "{count, plural, =0 {Aucun signal actuel n'est concerné.} one {# signal actuel est concerné.} other {# signaux actuels sont concernés.}}",
   "{count, plural, one {# open case holds them: it stays open.} other {# open cases hold them: they stay open.}}": "{count, plural, one {# cas ouvert les contient : il reste ouvert.} other {# cas ouverts les contiennent : ils restent ouverts.}}",
   "It applies to what arrives from now on.": "Il s'applique à ce qui arrive à partir de maintenant.",
@@ -25497,7 +25495,6 @@
   "Nothing reopens now.": "Rien ne rouvre maintenant.",
   "No signal held is judged again.": "Aucun signal retenu n'est réévalué.",
   "Signals and cases do not change.": "Les signaux et les cas ne changent pas.",
-  "There are more signals than were compared: these figures are minimums.": "Il y a plus de signaux que ceux comparés : ces chiffres sont des minimums.",
   "What this does": "Effet de cette action",
   "Flaws, products or findings": "Failles, produits ou constats",
   "A CVE id, or a name exactly as your sources write it. Press Enter after each.": "Un identifiant CVE, ou un nom tel que vos sources l'écrivent. Appuyez sur Entrée après chacun.",
@@ -25561,5 +25558,12 @@
   "In the last 30 days": "Ces 30 derniers jours",
   "In the last 90 days": "Ces 90 derniers jours",
   "More than 90 days ago": "Il y a plus de 90 jours",
-  "The risk is accepted until {date}.": "Le risque est accepté jusqu'au {date}."
+  "The risk is accepted until {date}.": "Le risque est accepté jusqu'au {date}.",
+  "Signals held now ({count})": "Signaux retenus actuellement ({count})",
+  "Too many signals are held to compare them all: some may be judged again.": "Trop de signaux sont retenus pour tous les comparer : certains peuvent être réévalués.",
+  "{count, plural, one {{shown} signal held is judged again: another case may open.} other {{shown} signals held are judged again: other cases may open.}}": "{count, plural, one {{shown} signal retenu est réévalué : un autre cas peut s'ouvrir.} other {{shown} signaux retenus sont réévalués : d'autres cas peuvent s'ouvrir.}}",
+  "{count, plural, one {At least {shown} signal held is judged again: another case may open.} other {At least {shown} signals held are judged again: other cases may open.}}": "{count, plural, one {Au moins {shown} signal retenu est réévalué : un autre cas peut s'ouvrir.} other {Au moins {shown} signaux retenus sont réévalués : d'autres cas peuvent s'ouvrir.}}",
+  "{count, plural, one {At least # current signal is concerned.} other {At least # current signals are concerned.}}": "{count, plural, one {Au moins # signal actuel est concerné.} other {Au moins # signaux actuels sont concernés.}}",
+  "There are too many current signals to compare them all: some may be concerned.": "Il y a trop de signaux actuels pour tous les comparer : certains peuvent être concernés.",
+  "{count, plural, one {At least # open case holds them: it stays open.} other {At least # open cases hold them: they stay open.}}": "{count, plural, one {Au moins # cas ouvert les contient : il reste ouvert.} other {Au moins # cas ouverts les contiennent : ils restent ouverts.}}"
 }
