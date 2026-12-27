@@ -93,8 +93,8 @@ dependencies = [
   # dependency and the OTLP HTTP exporter is guaranteed present.
   # Held at 1.35.x: pycti pins opentelemetry-sdk~=1.35.0 (checked at 7.261215.0), which
   # blocks fastapi 0.168+ and langfuse 4.18+ (they need OTel >= 1.44 / 1.45).
-  "opentelemetry-sdk==1.35.0",
-  "opentelemetry-exporter-otlp-proto-http==1.35.0",
+  "opentelemetry-sdk==1.46.2",
+  "opentelemetry-exporter-otlp-proto-http==1.46.2",
 
   # Logging
   "structlog==25.5.0",
