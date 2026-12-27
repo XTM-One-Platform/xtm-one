@@ -713,10 +713,12 @@ def form_labels(form: dict) -> set[str]:
 @cache
 def platform_forms() -> list[dict]:
     """Each platform's description, validated, in :data:`PLATFORM_SOURCES` order."""
-    from . import PLATFORM_NAMES, PLATFORM_SOURCES, openaev, opencrq, opencti
+    from . import PLATFORM_NAMES, PLATFORM_SOURCES, platform_adapter
 
-    built = {"opencti": opencti.form, "openaev": openaev.form, "opencrq": opencrq.form}
-    return [{"source": s, "name": PLATFORM_NAMES[s], "form": validate_form(built[s]())} for s in PLATFORM_SOURCES]
+    return [
+        {"source": s, "name": PLATFORM_NAMES[s], "form": validate_form(platform_adapter(s).form())}
+        for s in PLATFORM_SOURCES
+    ]
 
 
 __all__ = ["FORM_VERSION", "FormError", "form_labels", "platform_forms", "validate_form"]

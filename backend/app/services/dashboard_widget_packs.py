@@ -218,15 +218,6 @@ async def create_pack(
     return pack
 
 
-_ORIGINS = {
-    "xtm-one-pack": "upload",
-    "opencti-dashboard": "opencti",
-    "opencti-custom-view": "opencti",
-    "opencti-widget": "opencti",
-    "openaev-dashboard": "openaev",
-}
-
-
 async def import_pack(
     db: AsyncSession, *, user_id: uuid.UUID, data: bytes, filename: str = "", name: str | None = None
 ) -> DashboardWidgetPack:
@@ -246,7 +237,7 @@ async def import_pack(
         name=name or parsed.name,
         description=parsed.description,
         widgets=parsed.widgets,
-        origin=_ORIGINS.get(parsed.origin, "upload"),
+        origin=parsed.source or "upload",
         source_meta=meta,
         inputs=parsed.inputs,
     )

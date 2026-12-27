@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAgents } from "@/hooks/api/useAgentApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
 import {
@@ -30,7 +31,7 @@ import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
 import { ANALYTICS_ERRORS_LIMIT, PLATFORM_DEFAULT_MODEL_FILTER_VALUE } from "@/lib/constants";
-import { formatCompactNumber, formatModelLabel, formatShortDate } from "@/lib/utils";
+import { formatModelLabel, formatShortDate } from "@/lib/utils";
 import { AnalyticsFilters, type CsvFilterKey } from "@/pages/analytics/AnalyticsFilters";
 import { BreakdownCard } from "@/pages/analytics/BreakdownCard";
 import { getStackKeys, pivotCostSeries, pivotVolumeSeries, windowDays } from "@/pages/analytics/chart-data";
@@ -43,7 +44,7 @@ import {
   type Breakdown,
 } from "@/pages/analytics/constants";
 import { ErrorsCard } from "@/pages/analytics/ErrorsCard";
-import { formatCount, formatLatency, formatUsd } from "@/pages/analytics/format";
+import { exactCount, exactLatency, exactUsd, formatCount, formatLatency, formatUsd } from "@/pages/analytics/format";
 import { KpiStrip } from "@/pages/analytics/KpiStrip";
 import { OutcomesTab } from "@/pages/analytics/OutcomesTab";
 import { RankingCard, type RankingMetric } from "@/pages/analytics/RankingCard";
@@ -70,22 +71,22 @@ const METRIC_NAMES = {
 } as const;
 
 const AGENT_METRICS: RankingMetric<TraceAnalyticsCostByAgentItem>[] = [
-  { key: "cost", label: METRIC_NAMES.cost, value: (item) => item.total_cost, format: formatUsd, additive: true, cost: true },
-  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.trace_count, format: formatCount, additive: true },
-  { key: "perTrace", label: METRIC_NAMES.perTrace, value: (item) => item.avg_cost_per_trace, format: formatUsd, additive: false, cost: true },
-  { key: "latency", label: METRIC_NAMES.latency, value: (item) => item.avg_duration_ms, format: formatLatency, additive: false },
+  { key: "cost", label: METRIC_NAMES.cost, value: (item) => item.total_cost, format: formatUsd, exact: exactUsd, additive: true, cost: true },
+  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.trace_count, format: formatCount, exact: exactCount, additive: true },
+  { key: "perTrace", label: METRIC_NAMES.perTrace, value: (item) => item.avg_cost_per_trace, format: formatUsd, exact: exactUsd, additive: false, cost: true },
+  { key: "latency", label: METRIC_NAMES.latency, value: (item) => item.avg_duration_ms, format: formatLatency, exact: exactLatency, additive: false },
 ];
 
 const MODEL_METRICS: RankingMetric<TraceAnalyticsCostByModelItem>[] = [
-  { key: "cost", label: METRIC_NAMES.cost, value: (item) => item.total_cost, format: formatUsd, additive: true, cost: true },
-  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.trace_count, format: formatCount, additive: true },
-  { key: "tokens", label: METRIC_NAMES.tokens, value: (item) => item.input_tokens + item.output_tokens, format: formatCount, additive: true },
+  { key: "cost", label: METRIC_NAMES.cost, value: (item) => item.total_cost, format: formatUsd, exact: exactUsd, additive: true, cost: true },
+  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.trace_count, format: formatCount, exact: exactCount, additive: true },
+  { key: "tokens", label: METRIC_NAMES.tokens, value: (item) => item.input_tokens + item.output_tokens, format: formatCount, exact: exactCount, additive: true },
 ];
 
 const PEOPLE_METRICS: RankingMetric<TraceAnalyticsCostByUserItem>[] = [
-  { key: "cost", label: METRIC_NAMES.cost, value: (item) => item.total_cost, format: formatUsd, additive: true, cost: true },
-  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.trace_count, format: formatCount, additive: true },
-  { key: "tokens", label: METRIC_NAMES.tokens, value: (item) => item.total_tokens, format: formatCount, additive: true },
+  { key: "cost", label: METRIC_NAMES.cost, value: (item) => item.total_cost, format: formatUsd, exact: exactUsd, additive: true, cost: true },
+  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.trace_count, format: formatCount, exact: exactCount, additive: true },
+  { key: "tokens", label: METRIC_NAMES.tokens, value: (item) => item.total_tokens, format: formatCount, exact: exactCount, additive: true },
 ];
 
 interface SourceTotal {
@@ -93,7 +94,7 @@ interface SourceTotal {
   count: number;
 }
 const SOURCE_METRICS: RankingMetric<SourceTotal>[] = [
-  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.count, format: formatCount, additive: true },
+  { key: "traces", label: METRIC_NAMES.traces, value: (item) => item.count, format: formatCount, exact: exactCount, additive: true },
 ];
 
 const ALLOWED_SOURCES = new Set<string>(Object.keys(SOURCE_LABELS));
@@ -391,7 +392,10 @@ export default function Analytics() {
           {summary && summary.unknown_cost_trace_count > 0 ? (
             <p className="inline-flex items-center gap-1.5 content-compact text-feedback-warning-primary">
               <AlertTriangle className="h-3.5 w-3.5" />
-              {t_i18n("{count} traces with unknown cost", { count: formatCompactNumber(summary.unknown_cost_trace_count) })}
+              <TruncatedText
+                text={t_i18n("{count} traces with unknown cost", { count: formatCount(summary.unknown_cost_trace_count) })}
+                full={t_i18n("{count} traces with unknown cost", { count: exactCount(summary.unknown_cost_trace_count) })}
+              />
             </p>
           ) : null}
 

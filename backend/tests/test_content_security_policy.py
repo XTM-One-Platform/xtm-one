@@ -828,7 +828,39 @@ def test_the_office_add_in_is_report_only_and_framable_by_its_hosts(route):
     assert policy is not None
     assert policy.always_report_only
     assert policy.frame_ancestors == "any"
-    assert "https://appsforoffice.microsoft.com" in policy.sources["script-src"]
+    assert policy.sources["script-src"] == ("https://appsforoffice.microsoft.com", "https://ajax.aspnetcdn.com")
+    assert policy.sources["connect-src"] == (
+        "https://*.office.events.data.microsoft.com",
+        "https://browser.pipe.aria.microsoft.com",
+    )
+    assert {name: policy.sources[name] for name in csp.GOOGLE_FONTS_SOURCES} == csp.GOOGLE_FONTS_SOURCES
+
+
+def test_the_office_add_in_is_served_from_the_first_build_there(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from starlette.routing import Mount
+    from starlette.staticfiles import StaticFiles
+
+    from app.services import office_addin
+
+    backend = Path(__file__).resolve().parents[1]
+    expected = (backend / "office_addin_dist", backend.parent / "apps" / "microsoft-office" / "dist")
+    assert expected == office_addin.DIST_DIRS
+    image, local = tmp_path / "image", tmp_path / "local"
+    monkeypatch.setattr(office_addin, "DIST_DIRS", (image, local))
+
+    def mounted() -> list[str]:
+        application = FastAPI()
+        office_addin.mount_office_addin(application)
+        mounts = [route for route in application.routes if isinstance(route, Mount) and route.path == "/office"]
+        return [str(mount.app.directory) for mount in mounts if isinstance(mount.app, StaticFiles)]
+
+    assert mounted() == []
+    local.mkdir()
+    assert mounted() == [str(local)]
+    image.mkdir()
+    assert mounted() == [str(image)]
 
 
 # -- registered platforms (frame-ancestors) ----------------------------------

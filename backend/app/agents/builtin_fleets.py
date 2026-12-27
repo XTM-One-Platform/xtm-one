@@ -147,6 +147,17 @@ _LOOP_MEMBERS: list[dict[str, Any]] = [
     *_folded(RISK_BUDGET_DESK_FLEET, "Risk desk"),
 ]
 
+#: Built-in agents of 1.261102.0 that a seeded fleet folds in as members (#9188). A
+#: run of theirs nobody in the fleet started resolves as in 1.261102.0.
+PRE_EXISTING_FLEET_MEMBERS: frozenset[str] = frozenset(
+    {
+        "openaev-scenario-creator",
+        "opencti-threat-hunt-creator",
+        "opencti-detection-rule-converter",
+        *(m["agent"] for m in _POSTURE_MEMBERS if m["agent"] != _POSTURE),
+    }
+)
+
 #: 1. CTEM loop, the generic fleet (CTEM-31): every trigger path, end to end on
 #: a case. The former F1 threat response is its core; F4 posture and the three
 #: single-product desks are folded in as roles, so each module keeps its

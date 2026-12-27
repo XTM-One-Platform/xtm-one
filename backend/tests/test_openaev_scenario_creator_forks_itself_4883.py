@@ -1,7 +1,7 @@
 """The Scenario Creator forks an existing action itself (#4883).
 
 The Payload Creator's arsenal tool refuses ``fork`` and ``duplicate`` on every
-engagement (``_OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS``), so a Scenario
+engagement (``LibraryTool.withheld_from_author``), so a Scenario
 Creator that asked it "for a fork with a cleanup command" got an ORIGINAL
 replica of the source command instead: no ``ai-fork-src`` lineage, a new
 unlinked copy on every build. The Scenario Creator is the orchestrator of its
@@ -13,10 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.services.builtin_tools.filtering import (
-    _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS,
-    is_openaev_arsenal_advisory_agent,
-)
+from app.integrations.providers.openaev.run_policy import RUN_POLICY
+from app.services.builtin_tools.filtering import is_arsenal_author_agent
 
 _PERSONAS = Path(__file__).resolve().parents[1] / "app/agents/seed_data/agent_persona"
 
@@ -45,6 +43,6 @@ def test_payload_creator_answers_a_fork_request_with_a_fork_decision() -> None:
 
 
 def test_the_fork_stays_out_of_the_payload_creator_and_open_to_the_scenario_creator() -> None:
-    assert {"fork", "duplicate"} <= _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS
-    assert is_openaev_arsenal_advisory_agent("openaev-payload-creator", is_builtin=True)
-    assert not is_openaev_arsenal_advisory_agent("openaev-scenario-creator", is_builtin=True)
+    assert {"fork", "duplicate"} <= RUN_POLICY.library.withheld_from_author
+    assert is_arsenal_author_agent("openaev-payload-creator", is_builtin=True)
+    assert not is_arsenal_author_agent("openaev-scenario-creator", is_builtin=True)

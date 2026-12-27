@@ -88,7 +88,7 @@ def platform(monkeypatch):
 
     monkeypatch.setattr(_http, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     monkeypatch.setattr("app.services.integration_tools._get_token", token)
-    monkeypatch.setattr(dashboard_publish, "_enforce_rate", no_limit)
+    monkeypatch.setattr(dashboard_publish, "enforce_publish_rate", no_limit)
     return seen, answers
 
 
@@ -413,7 +413,7 @@ async def test_a_publication_past_its_budget_reads_nothing(dashboard_studio_enab
     async def _refused(_user_id):
         raise dashboard_publish.PublishError("Too many publications in a minute: try again shortly.")
 
-    monkeypatch.setattr(dashboard_publish, "_enforce_rate", _refused)
+    monkeypatch.setattr(dashboard_publish, "enforce_publish_rate", _refused)
     async with _world() as (scratch, ids):
         board = await _saved_board(scratch, ids)
         async with _client(scratch.sessions, ids["owner"]) as client:
@@ -549,7 +549,7 @@ def hub(monkeypatch):
     monkeypatch.setattr(hub_module, "xtm_hub_graphql", fake)
     monkeypatch.setattr(hub_module, "_token_support_error", tokens_accepted)
     monkeypatch.setattr("app.services.integration_tools._get_token", token)
-    monkeypatch.setattr(dashboard_publish, "_enforce_rate", no_limit)
+    monkeypatch.setattr(dashboard_publish, "enforce_publish_rate", no_limit)
     return fake
 
 

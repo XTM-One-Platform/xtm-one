@@ -276,11 +276,11 @@ async def get_investigation(
     # truncated read reports `all_succeeded` for a run whose failure sits past
     # the cap — the one aggregate this feature is built to keep honest.
     summary = (await _run_summaries(db, [run_id]))[run_id]
-    from app.services.investigation_opencti import opencti_record_request
-    from app.services.investigation_pack_resolver import visible_opencti_integration
+    from app.services.investigation_opencti import PRODUCT, opencti_record_request
+    from app.services.investigation_pack_resolver import visible_registered_integration
     from app.services.investigation_report_status import report_status, reports_being_written
 
-    opencti = await visible_opencti_integration(db, user)
+    opencti = await visible_registered_integration(db, user, PRODUCT)
     writing = await reports_being_written([investigation.id])
     record = None
     if opencti is not None and investigation.report:

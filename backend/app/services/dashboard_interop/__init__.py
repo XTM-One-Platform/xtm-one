@@ -13,14 +13,17 @@
 
 """Moving dashboards and widgets between XTM One, OpenCTI and OpenAEV.
 
-Pure conversions, no I/O: the routes and the agent tools read the files and
-call the platforms; these modules only turn one format into another.
+Pure conversions, no I/O: the routes and the agent tools read the files; these
+modules only turn one format into another.
 
 * :mod:`.pack_format` - the XTM One widget pack file;
 * :mod:`.opencti` - OpenCTI dashboard and widget exports (``openCTI_version``,
   a base64 manifest) to widgets, and widgets back to an OpenCTI export;
 * :mod:`.openaev` - OpenAEV dashboard exports (a ZIP holding a JSON:API
   document) to widgets, and widgets back to an OpenAEV export;
+* :mod:`.publishing` - what a platform's publisher is (the file it imports, the call
+  that sends it), and :mod:`.opencti_publish` / :mod:`.openaev_publish`, the only
+  modules here that call a platform;
 * :mod:`.layout` - OpenCTI's and OpenAEV's 12-column grid to the dashboard's
   widths, and back;
 * :func:`parse_any` - a file of any of these formats, recognised by content.
@@ -40,6 +43,8 @@ import io
 import json
 import zipfile
 from dataclasses import dataclass, field
+
+from app.core.suite_products import ProductId
 
 #: An uploaded file (a pack, an export) may not exceed this.
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -86,6 +91,8 @@ class ParsedWidgets:
     #: The inputs the widgets read (``$token$`` in their filters), checked as a definition's, unbound: an
     #: OpenCTI custom view's "current entity".
     inputs: list[dict] = field(default_factory=list)
+    #: The platform that exported the file; ``None`` for a pack.
+    source: ProductId | None = None
 
 
 def loads_bounded(data: bytes | str, *, what: str, limit: int = MAX_DOCUMENT_BYTES) -> object:

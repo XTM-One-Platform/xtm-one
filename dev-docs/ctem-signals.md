@@ -784,7 +784,15 @@ listener has no switch in the model: it runs while its integration is
 connected, and the panel says so. The PIR playbook shows its state and points
 to the PIR field. A provider with no integration here gets Connect.
 
-Every connected source has "Use on this path": the per path exclusion
+Every connected source has "Use on this path", written by
+`POST /api/v1/ctem-signals/routes/use` `{trigger_path, source_key, used}`
+(`services/ctem_signal_path_use`, administrators, #6987). Once the organization
+holds a route or an added source, the switch removes the routes of the source on
+the path, or writes them (the integrations the source already uses, else each
+added integration of its provider, its connected ones being added first when
+none is) and clears an older exclusion of the profile. The answer's `used` is
+the state read back, and the page reports success only on it. Before any route
+exists, the switch writes the profile: the per path exclusion
 `signal_sources.excluded` of the organization profile, `{path: ["provider:kind"]}`
 (`SignalSourcesSettings`, validated against `PATH_SOURCES`). An excluded source
 is not bound on that path (`bound` false, `excluded` true, `available` true:

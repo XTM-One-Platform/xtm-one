@@ -66,12 +66,6 @@ _MEMORY_SCREEN_MAX_PENDING = 256
 # How long shutdown waits for pending screens before cancelling them.
 _MEMORY_SCREEN_DRAIN_SECS = 5.0
 
-# ``AuditLog.user_id`` is NOT NULL, and a write no user made (an unattended
-# assignment run, an autonomous run's agent-level write) has no user for
-# ``log_security_event`` to resolve: its match is recorded under this system
-# actor, anchored on the agent's owner.
-_MEMORY_GUARD_AUDIT_ACTOR = "nova_guard"
-
 
 @dataclass
 class _ScreenPool:
@@ -115,31 +109,39 @@ async def _audit_memory_write_match(
     owner_id: uuid.UUID | None,
     details: dict[str, Any],
 ) -> None:
-    """Record a Nova match on a memory write, with or without an acting user."""
+    """Record a guard's match on a memory write, with or without an acting user.
+
+    ``AuditLog.user_id`` is NOT NULL, and a write no user made (an unattended
+    assignment run, an autonomous run's agent-level write) has no user for
+    ``log_security_event`` to resolve: its match is recorded under the guard's
+    system actor, anchored on the agent's owner.
+    """
     from app.core.utils import safe_uuid
     from app.services.audit import log_security_event, log_system_audit
+    from app.services.nova_guard import NOVA_GUARD_AUDIT_ACTOR, NOVA_MATCH_SUMMARY
 
-    event = {
+    event: dict[str, Any] = {
         "action": "security_alert",
         "entity_type": "security",
         "entity_id": agent_id,
         "entity_name": f"agent:{agent_id}",
-        "summary": "Nova rule match",
+        "summary": NOVA_MATCH_SUMMARY,
         "details": details,
     }
     if safe_uuid(user_id) is not None:
         # A user deleted since the write is anchored on the owner too.
         await log_security_event(
-            db, user_id=user_id, system_actor=_MEMORY_GUARD_AUDIT_ACTOR, anchor_agent_id=agent_id, **event
+            db, user_id=user_id, system_actor=NOVA_GUARD_AUDIT_ACTOR, anchor_agent_id=agent_id, **event
         )
         return
     if owner_id is None:
         logger.warning(
-            "Nova rule match on a memory write of agent %s, which has no owner to anchor its audit entry on",
+            "%s on a memory write of agent %s, which has no owner to anchor its audit entry on",
+            NOVA_MATCH_SUMMARY,
             agent_id,
         )
         return
-    await log_system_audit(db, actor=_MEMORY_GUARD_AUDIT_ACTOR, anchor_user_id=owner_id, **event)
+    await log_system_audit(db, actor=NOVA_GUARD_AUDIT_ACTOR, anchor_user_id=owner_id, **event)
 
 
 async def _screen_memory_write(content: str, *, agent_id: str, user_id: str, source: str) -> None:
@@ -160,10 +162,10 @@ async def _screen_memory_write(content: str, *, agent_id: str, user_id: str, sou
     from app.core.utils import safe_uuid
     from app.services.integration_state import any_provider_connected
     from app.services.nova_engine import evaluate_prompt
-    from app.services.nova_guard import worst_action
+    from app.services.nova_guard import GUARD_PROVIDER, NOVA_GUARD_AUDIT_ACTOR, worst_action
 
     async with async_session() as read_db:
-        if not await any_provider_connected(read_db, "nova"):
+        if not await any_provider_connected(read_db, GUARD_PROVIDER):
             return
         owner_id = await _agent_owner_id(read_db, agent_id) if safe_uuid(user_id) is None else None
 
@@ -179,7 +181,7 @@ async def _screen_memory_write(content: str, *, agent_id: str, user_id: str, sou
             agent_id=agent_id,
             owner_id=owner_id,
             details={
-                "source": "nova_guard",
+                "source": NOVA_GUARD_AUDIT_ACTOR,
                 "surface": "memory_write",
                 "memory_source": source,
                 "rules": [m.rule_name for m in matches],

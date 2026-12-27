@@ -51,7 +51,7 @@ PLATFORM_INTERNAL = {
     "api/v1/channel_bots.py": "channel bot credentials checked against Slack / Teams / Telegram APIs",
     "api/v1/datasets.py": "dataset import from the public Hugging Face API",
     "api/v1/hooks.py": "platform event hooks the administrator registered",
-    "api/v1/llm_proxy.py": "the LLM proxy forwards to the platform's own model providers",
+    "api/v1/llm_proxy_messages.py": "the LLM proxy forwards to the platform's own model providers",
     "api/v1/mcp_servers.py": "MCP configuration import from a public URL, SSRF-checked",
     "api/v1/settings.py": "LLM provider validation, against the platform's model providers",
     "channels/discord.py": "the Discord channel adapter (platform-hosted bot)",

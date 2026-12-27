@@ -43,6 +43,7 @@ from typing import Any, get_origin
 
 from pydantic import BaseModel
 
+from app.models.organization import MODULE_LINKS
 from app.services.organization.profile import CONTRACT_FIELDS, OrganizationProfile
 
 #: List fields of the profile that are identity or bookkeeping, never a category.
@@ -266,7 +267,7 @@ def tracked_rows(organizations: list[Any]) -> list[dict[str, Any]]:
             "relationship": o.relationship,
             "criticality": o.criticality,
             "monitoring": o.monitoring,
-            "opencti_organization_id": getattr(o, "opencti_organization_id", None),
+            **{link: getattr(o, link, None) for link in MODULE_LINKS},
         }
         for o in organizations
         if getattr(o, "role", None) == "tracked"

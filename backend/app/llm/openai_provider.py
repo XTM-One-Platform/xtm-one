@@ -50,6 +50,7 @@ from app.llm.openai_compat import (
     openai_reasoning_text,
 )
 from app.llm.openai_responses import ResponsesStreamError, responses_chat
+from app.llm.provider_forms import IMAGES, PDF, NativeFiles, RelayForm
 from app.llm.speech import OpenAISpeechMixin
 from app.llm.video import OpenAIVideosMixin
 from app.tools.base import ToolCall, ToolDefinition
@@ -140,6 +141,13 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     """Wraps the OpenAI SDK for chat completions with tool calling (and Sora video, ``app.llm.video``; speech, ``app.llm.speech``)."""
 
     provider_name = "openai"
+    display_name = "OpenAI"
+    # OpenAI documents 100 PDF pages per request (its newer docs cap only bytes).
+    native_files = NativeFiles(
+        kinds=frozenset({IMAGES, PDF}), pdf_pages=100, pdf_bytes=32 * 1024 * 1024, uncounted_pdf_as_text=True
+    )
+    relay_form = RelayForm(native_pdf=True)
+    transcribes = True
     # OpenAI serves its decision models on the Decisions API.
     decisions_api = DECISIONS_OPENAI
     # Each model of the account's listing is asked (decision_listing).

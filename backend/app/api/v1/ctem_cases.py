@@ -2074,7 +2074,6 @@ async def relink_ctem_case_ticket(
         db,
         case,
         events=pending,
-        base_url=getattr(settings, "frontend_url", "") or "",
         relink_key=key,
         recreate=not key,
         # #6225: the case page's relink is an explicit replace: the old ticket is retired.
@@ -2126,7 +2125,6 @@ async def open_ctem_case_ticket(
         case,
         create=True,
         events=pending,
-        base_url=getattr(settings, "frontend_url", "") or "",
         by_person=True,
         preconditions=await ticketing.remediation_preconditions(db, case.id),
         # #6637: the approved steps, none when the newest Mobilize answer refused or was written in words.

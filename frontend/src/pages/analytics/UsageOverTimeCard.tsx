@@ -4,10 +4,11 @@ import { useMemo, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartCard, ChartPlaceholder } from "@/components/ui/charts/chart-card";
-import { ChartScroller, PINNED_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
+import { ChartScroller, PINNED_AXIS_WIDTH, PINNED_COST_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { MaskedCost, COST_DATA_UNAVAILABLE_I18N_KEY } from "@/components/ui/masked-cost";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { EVALUATION_CHART_COLORS } from "@/lib/constants";
 import { cn, formatModelLabel } from "@/lib/utils";
@@ -26,7 +27,7 @@ import {
   type TimeBucket,
 } from "@/pages/analytics/chart-data";
 import { sourceLabel } from "@/pages/analytics/constants";
-import { formatBucketLabel, formatCount, formatUsd } from "@/pages/analytics/format";
+import { exactCount, exactUsd, formatBucketLabel, formatCount, formatUsd } from "@/pages/analytics/format";
 import { drawValueLabel } from "@/pages/analytics/value-label";
 import type { TraceAnalyticsCostOverTimeResponse, TraceAnalyticsVolumeOverTimeResponse } from "@/types";
 
@@ -99,8 +100,10 @@ export default function UsageOverTimeCard({
     const value = Number(row[TOTAL_KEY]) || 0;
     return !best || value > best.value ? { date: row.date, value } : best;
   }, null);
-  // One scale for the header, the axis, the figures over the bars, the tooltip and the legend.
+  // One scale for the header, the axis, the figures over the bars and the legend; the tooltips name the exact figure.
   const format = metric === "cost" ? formatUsd : formatCount;
+  const exact = metric === "cost" ? exactUsd : exactCount;
+  const axisWidth = metric === "cost" ? PINNED_COST_AXIS_WIDTH : PINNED_AXIS_WIDTH;
   // The figures are laid out from the room each bucket really has and the longest figure.
   const longest = longestFigure(drawn.map((row) => format(Number(row[TOTAL_KEY]) || 0)));
   const labels = valueLabelLayout(drawn.length, { plotWidth, longest, boxWidth: plotWidth });
@@ -150,7 +153,7 @@ export default function UsageOverTimeCard({
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={drawn} margin={{ ...margin, right: 0 }}>
           <XAxis dataKey="date" tick={false} axisLine={false} tickLine={false} height={X_AXIS_HEIGHT} />
-          <YAxis tickFormatter={(value) => format(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_AXIS_WIDTH} />
+          <YAxis tickFormatter={(value) => format(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={axisWidth} />
           {barKeys.map((key) => (
             <Bar key={key} dataKey={key} stackId="usage" fill="transparent" isAnimationActive={false} />
           ))}
@@ -169,6 +172,7 @@ export default function UsageOverTimeCard({
           minWidth={labels.minWidth}
           heightClassName="h-[300px]"
           axis={axis}
+          axisWidth={axisWidth}
           testId="usage-over-time-scroller"
           onPlotWidth={setPlotWidth}
         >
@@ -189,8 +193,13 @@ export default function UsageOverTimeCard({
                     so the clip above never cuts it and it never reaches below the chart. */}
                 <Tooltip
                   {...CHART_TOOLTIP_PROPS}
-                  labelFormatter={(value) => formatBucketLabel(String(value), bucket)}
-                  formatter={(value, key) => [format(Number(value)), key === TOTAL_KEY ? t_i18n("Total") : label(String(key))]}
+                  // The figure over a stack is its total, which no series of the tooltip carries: the date names it.
+                  labelFormatter={(value, payload) => {
+                    const date = formatBucketLabel(String(value), bucket);
+                    const total = payload?.[0]?.payload?.[TOTAL_KEY];
+                    return view === "total" || total == null ? date : `${date} - ${t_i18n("Total")} ${exact(Number(total))}`;
+                  }}
+                  formatter={(value, key) => [exact(Number(value)), key === TOTAL_KEY ? t_i18n("Total") : label(String(key))]}
                   cursor={{ fill: "color-mix(in srgb, var(--text-default-primary) calc(0.06 * 100%), transparent)" }}
                 />
                 {barKeys.map((key, index) => (
@@ -226,7 +235,11 @@ export default function UsageOverTimeCard({
                 >
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color(key) }} aria-hidden />
                   <span className="max-w-[180px] truncate">{label(key)}</span>
-                  <span className="tabular-nums text-default-secondary">{format(totals[key] ?? 0)}</span>
+                  <TruncatedText
+                    text={format(totals[key] ?? 0)}
+                    full={exact(totals[key] ?? 0)}
+                    className="shrink-0 tabular-nums text-default-secondary"
+                  />
                 </button>
               </li>
             ))}
@@ -244,15 +257,24 @@ export default function UsageOverTimeCard({
       isFetching={isFetching && !isLoading}
       summary={
         !isLoading && !masked && drawn.length > 0 ? (
-          <span>
-            {t_i18n("{total} in the window", { total: format(windowTotal) })}
+          <div className="flex flex-wrap items-center gap-x-1">
+            <TruncatedText
+              text={t_i18n("{total} in the window", { total: format(windowTotal) })}
+              full={t_i18n("{total} in the window", { total: exact(windowTotal) })}
+            />
             {peak && peak.value > 0 && (
-              <span className="text-default-disabled">
-                {" - "}
-                {t_i18n("peak {value} ({date})", { value: format(peak.value), date: formatBucketLabel(peak.date, bucket) })}
-              </span>
+              <>
+                <span className="text-default-disabled" aria-hidden>
+                  -
+                </span>
+                <TruncatedText
+                  text={t_i18n("peak {value} ({date})", { value: format(peak.value), date: formatBucketLabel(peak.date, bucket) })}
+                  full={t_i18n("peak {value} ({date})", { value: exact(peak.value), date: formatBucketLabel(peak.date, bucket) })}
+                  className="text-default-disabled"
+                />
+              </>
             )}
-          </span>
+          </div>
         ) : undefined
       }
       actions={

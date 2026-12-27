@@ -35,6 +35,7 @@ from google.genai import errors as genai_errors
 from app.core.utils import format_exception_message
 from app.llm.base import BaseLLMProvider
 from app.llm.gemini_provider import _VIDEO_TRANSPORT_ERRORS, GeminiProvider
+from app.llm.provider_forms import RelayForm
 from app.llm.video import VideoGenerationError
 
 #: The region a key names none for: the one Vertex AI serves Veo 3.1 from.
@@ -120,6 +121,10 @@ class VertexAIProvider(GeminiProvider):
     """Veo on Vertex AI, authenticated with a service account key."""
 
     provider_name = "vertex_ai"
+    display_name = ""
+    # Vertex serves models of several families: behind another server, only a
+    # model's own name says whose form its request takes.
+    relay_form = RelayForm()
     only_capability = "video"
     default_model = None
     model_id_prefixes = ()

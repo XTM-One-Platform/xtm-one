@@ -59,7 +59,7 @@ function renderCard() {
                 itemKey={(item) => item.agent_id}
                 itemLabel={(item) => topAgentLabel(item, t)}
                 itemTitle={(item) => topAgentLabel(item, t)}
-                metrics={[{ key: "cost", label: "Cost", value: (item) => item.total_cost, format: String, additive: true }]}
+                metrics={[{ key: "cost", label: "Cost", value: (item) => item.total_cost, format: String, exact: String, additive: true }]}
                 costDataAvailable
                 isLoading={false}
                 emptyLabel="none"
@@ -109,6 +109,26 @@ describe("Top agents rows", () => {
     }
     // The openable row: the title sits on the label inside the link.
     expect(screen.getByRole("link").querySelector("[title='Shared Bot']")).toBeTruthy();
+  });
+
+  it("names the exact total of a rounded summary", async () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <RankingCard
+          title="Top agents"
+          icon={Bot}
+          items={ROWS}
+          itemKey={(item) => item.agent_id}
+          itemLabel={(item) => item.agent_name}
+          metrics={[{ key: "cost", label: "Cost", value: (item) => item.total_cost, format: () => "$6K", exact: () => "$6,012.00", additive: true }]}
+          costDataAvailable
+          isLoading={false}
+          emptyLabel="none"
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.pointerMove(screen.getByText("$6K across 3 rows"), { pointerType: "mouse" });
+    expect((await screen.findAllByRole("tooltip"))[0].textContent).toContain("$6,012.00 across 3 rows");
   });
 
   it("navigates on click and never touches the dashboard filters", () => {

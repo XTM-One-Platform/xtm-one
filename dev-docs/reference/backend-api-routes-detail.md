@@ -97,7 +97,7 @@ One row per router `app/main.py` registers (`File` is relative to `backend/app/a
 | `/api/v1/public/catalog/*` | `v1/public_catalog.py` | Filigran AI Catalog — browse & clone published entities (`is_public_catalog=True`) | Authenticated |
 | `/api/v1/public/presentations/{token}` | `v1/presentation_public.py` | A presentation's public link: deck, assets, PDF | Public (the token) |
 | `/api/v1/public/videos/{token}` | `v1/video_public.py` | A video's public link: its title and current render (`PublicVideoResponse`), `/media/{video,poster,captions}` by byte ranges, `?download=true` when the link allows it. An unknown, regenerated or disabled token, a deleted video, the admin switch or `VIDEO_STUDIO` off: the same 404; `no-store` + `no-referrer`, rate limited per client address | Public (the token) |
-| `/v1/*`                  | `v1/llm_proxy.py`      | LLM proxy: OpenAI-compatible models list + chat completions, Anthropic-compatible messages + token count | API key auth |
+| `/v1/*`                  | `v1/llm_proxy.py`, `v1/llm_proxy_messages.py` | LLM proxy: OpenAI-compatible models list + chat completions, Anthropic-compatible messages + token count | API key auth |
 | `/mcp/user`              | `v1/mcp_endpoint.py`   | MCP agent endpoint — user mode (Streamable HTTP, exposes user-selected agents) | API key auth (`fcp-...`) |
 | `/mcp/global`            | `v1/mcp_endpoint.py`   | MCP agent endpoint — global mode (Streamable HTTP, exposes admin-selected agents) | MCP key auth (`mcp-...`) |
 | `/mcp/opencti`, `/mcp/openaev`, `/mcp/opencrq` | `v1/mcp_platform.py` | Platform MCP servers: the registered platform's business tools | Bearer: `fcp-...` key or OAuth 2.1 access token |

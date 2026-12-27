@@ -951,7 +951,7 @@ ASSIGNMENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "trigger_config": (
             "Copied by the route without the publisher's webhook signing secret "
             "(webhook clones get a fresh one, SEC-5) and without the keys that "
-            "name the publisher's rows (TRIGGER_CONFIG_INTERNAL_ID_KEYS); the "
+            "name the publisher's rows (trigger_config_internal_id_keys); the "
             "polled integration is kept only when the clone binds it."
         ),
         "tool_sources": (
@@ -1039,7 +1039,8 @@ def rekey_id_list(value: Any, id_map: Mapping[str, str]) -> list[str] | None:
 # trigger's own settings. The keys that name a row of THIS instance by id are
 # handled by name instead, and ``tests/test_catalog_public_download.py`` pins
 # every key the frontend's ``TriggerConfig`` writes against the two
-# collections below, so a new id-bearing key cannot ship without a decision.
+# collections below, so a new id-bearing key cannot ship without a decision;
+# a trigger provisioner states its own key (``trigger_config_internal_id_keys``).
 
 #: ``trigger_config`` keys that name a row of this instance, with the reason
 #: they must not follow a copy into another account. Absent, each falls back to
@@ -1064,23 +1065,21 @@ TRIGGER_CONFIG_INTERNAL_ID_KEYS: Mapping[str, str] = MappingProxyType(
         "fired_at": (
             "When this instance's one-off watch fired, read with fired_event_id; absent, the copy's watch is armed."
         ),
-        "opencti_provisioning": (
-            "The ids of the trigger and notifier this instance provisioned in "
-            "OpenCTI (services/opencti_trigger_provisioning.py); absent, the "
-            "copy's provisioning tick creates its own from provision."
-        ),
-        "openaev_provisioning": (
-            "The ids of the objects this instance provisioned in OpenAEV "
-            "(services/openaev_trigger_provisioning.py); absent, the copy's "
-            "provisioning tick creates its own from provision."
-        ),
-        "jira_webhook": (
-            "The ids of the Jira dynamic webhook this instance registered "
-            "(services/jira_webhooks.py); absent, the copy's provisioning tick "
-            "registers its own."
-        ),
     }
 )
+
+
+def trigger_config_internal_id_keys() -> frozenset[str]:
+    """Every ``trigger_config`` key that must not follow a copy into another account.
+
+    :data:`TRIGGER_CONFIG_INTERNAL_ID_KEYS`, and the key each trigger provisioner keeps the
+    ids of what this instance created in the source platform under: absent, the copy's own
+    provisioning tick creates its own.
+    """
+    from app.services.trigger_provisioning import provisioning_state_keys
+
+    return frozenset({*TRIGGER_CONFIG_INTERNAL_ID_KEYS, *provisioning_state_keys()})
+
 
 #: The other ``trigger_config`` keys the platform writes: settings of the
 #: trigger itself, portable. (``webhook_secret`` is a live credential, removed
@@ -1137,7 +1136,8 @@ def strip_trigger_config_internal_ids(value: Any) -> Any:
     if not isinstance(value, Mapping):
         return value
     out = strip_webhook_secret(dict(value)) or {}
-    return {k: v for k, v in out.items() if k not in TRIGGER_CONFIG_INTERNAL_ID_KEYS}
+    internal = trigger_config_internal_id_keys()
+    return {k: v for k, v in out.items() if k not in internal}
 
 
 # --- Assignment integration override across a bundle ----------------
@@ -1330,7 +1330,7 @@ PUBLIC_DOWNLOAD_ASSIGNMENT_FIELDS: tuple[str, ...] = (
     "name",
     "description",
     "trigger_type",
-    # Without TRIGGER_CONFIG_INTERNAL_ID_KEYS and the webhook secret.
+    # Without trigger_config_internal_id_keys() and the webhook secret.
     "trigger_config",
     "activation_prompt",
     "activation_check",

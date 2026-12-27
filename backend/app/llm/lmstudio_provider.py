@@ -38,6 +38,7 @@ class LMStudioProvider(CustomOpenAIProvider):
     """LM Studio, on the route of the integration feeding it (its relay group, or direct)."""
 
     provider_name = "lmstudio"
+    base_url_from_env_default = False
     integration_fed_only = True
     default_model = "default"
     embedding_validated_by_probe = False

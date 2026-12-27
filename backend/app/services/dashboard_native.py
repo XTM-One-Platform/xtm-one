@@ -59,8 +59,11 @@ from typing import Any
 
 from app.services.custom_dashboard_spec import DashboardSpecError
 from app.services.dashboard_grid import GRID_UNIT
+from app.services.dashboard_platform import PUBLISH_TARGETS, manifest_source, native_dashboard
 
 NATIVE_VERSION = 3
+#: The platform whose manifest this is.
+MANIFEST_SOURCE = manifest_source()
 EXTENSION = "x_xtm_one"
 #: The type prefix of XTM One's own widgets in the manifest.
 TYPE_PREFIX = "x_xtm_one."
@@ -111,17 +114,18 @@ def rewrite_filter_values(node: Any, mapping: dict[str, str]) -> Any:
 
 
 def _token_references(inputs: dict, platform: str, *, inbound: bool) -> dict[str, str]:
-    """How an input is named in *platform*'s filter values: ``$token$`` ↔ ``$var:<id>`` (OpenCTI) or ``<id>`` (OpenAEV).
+    """How an input is named in *platform*'s filter values: ``$token$`` ↔ its ``variable_reference``.
 
     *inbound*: the manifest's spelling to the working model's.
     """
     pairs: dict[str, str] = {}
+    reference = native_dashboard(platform).variable_reference
     for entry in inputs.values():
         token = entry.get("input", {}).get("token") if isinstance(entry, dict) else None
         vid = entry.get("variable") if isinstance(entry, dict) else None
         if not isinstance(token, str) or not isinstance(vid, str):
             continue
-        native = f"$var:{vid}" if platform == "opencti" else vid
+        native = reference.format(id=vid)
         working = f"${token}$"
         if inbound:
             pairs[native] = working
@@ -134,13 +138,13 @@ def _token_references(inputs: dict, platform: str, *, inbound: bool) -> dict[str
 
 
 #: The variable types OpenCTI itself knows, among those an input becomes.
-OPENCTI_VARIABLE_TYPES = frozenset({"entity", "text", "numeric"})
+MANIFEST_VARIABLE_TYPES = frozenset({"entity", "text", "numeric"})
 
 
-def opencti_variable(input_id: str, item: dict) -> dict | None:
+def manifest_variable(input_id: str, item: dict) -> dict | None:
     """The OpenCTI dashboard variable input *input_id* is, when OpenCTI has its type; ``None`` otherwise."""
     variable = _variable(item, variable_id(input_id))
-    return variable if variable is not None and variable["type"] in OPENCTI_VARIABLE_TYPES else None
+    return variable if variable is not None and variable["type"] in MANIFEST_VARIABLE_TYPES else None
 
 
 def _variable(item: dict, vid: str) -> dict | None:
@@ -159,7 +163,7 @@ def _variable(item: dict, vid: str) -> dict | None:
     }
     if kind == "input.entity":
         variable["entityTypes"] = list(options.get("entityTypes") or [])
-        if options.get("source") == "opencti":
+        if options.get("source") == MANIFEST_SOURCE:
             variable["type"] = "entity"
         else:
             variable["type"] = f"{VARIABLE_PREFIX}{options.get('source')}.entity"
@@ -184,7 +188,7 @@ def _grid_places(layout: dict) -> dict[str, dict]:
 def _manifest_layout(vid: str, place: dict | None) -> dict:
     from app.services.dashboard_grid import layout_to_platform
 
-    grid = layout_to_platform(place, "opencti") if place else dict(_UNPLACED)
+    grid = layout_to_platform(place, MANIFEST_SOURCE) if place else dict(_UNPLACED)
     return {"i": vid, **grid, "moved": False, "static": False}
 
 
@@ -198,7 +202,7 @@ def to_native(definition: dict) -> dict:
 
     ext_inputs = {iid: {"variable": variable_id(iid), "input": item} for iid, item in inputs.items()}
     variables = [v for entry in ext_inputs.values() if (v := _variable(entry["input"], entry["variable"]))]
-    outbound = {p: _token_references(ext_inputs, p, inbound=False) for p in ("opencti", "openaev")}
+    outbound = {p: _token_references(ext_inputs, p, inbound=False) for p in PUBLISH_TARGETS}
 
     places = _grid_places(layout)
     hosted: dict[str, str] = {}
@@ -209,7 +213,7 @@ def to_native(definition: dict) -> dict:
         source = sources.get(sid) if sid else None
         place = _manifest_layout(vid, places.get(vid))
         platform = (source or {}).get("options", {}).get("source") if (source or {}).get("type") == "platform" else None
-        if platform in ("opencti", "openaev"):
+        if platform in PUBLISH_TARGETS:
             native = rewrite_filter_values(source["options"]["native"], outbound[platform])
             widgets[vid] = {"id": vid, **native, "layout": place}
             hosted.setdefault(sid, vid)
@@ -221,7 +225,7 @@ def to_native(definition: dict) -> dict:
                 "id": vid, "type": "text", "perspective": None, "dataSelection": [],
                 "parameters": {"title": viz.get("title") or "", "content": body}, "layout": place,
             }  # fmt: skip
-            ext_widgets[vid] = {"platform": "opencti", "visualization": {**viz, "options": options}}
+            ext_widgets[vid] = {"platform": MANIFEST_SOURCE, "visualization": {**viz, "options": options}}
         else:
             widgets[vid] = {
                 "id": vid, "type": TYPE_PREFIX + str(viz.get("type", "")).removeprefix("xtm."), "perspective": None,
@@ -262,12 +266,7 @@ def to_native(definition: dict) -> dict:
 
 def _body(widget: dict, platform: str) -> dict:
     """A platform widget of the manifest as its configuration (no id, no layout)."""
-    keys = (
-        ("type", "perspective", "dataSelection", "parameters")
-        if platform == "opencti"
-        else ("widget_type", "widget_config")
-    )
-    return {key: copy.deepcopy(widget[key]) for key in keys if key in widget}
+    return {key: copy.deepcopy(widget[key]) for key in native_dashboard(platform).widget_keys if key in widget}
 
 
 def from_native(manifest: dict) -> dict:
@@ -286,7 +285,7 @@ def from_native(manifest: dict) -> dict:
     ext_widgets = extension.get("widgets") if isinstance(extension.get("widgets"), dict) else {}
     ext_sources = extension.get("sources") if isinstance(extension.get("sources"), dict) else {}
     ext_inputs = extension.get("inputs") if isinstance(extension.get("inputs"), dict) else {}
-    inbound = {p: _token_references(ext_inputs, p, inbound=True) for p in ("opencti", "openaev")}
+    inbound = {p: _token_references(ext_inputs, p, inbound=True) for p in PUBLISH_TARGETS}
 
     visualizations: dict[str, dict] = {}
     for vid, entry in ext_widgets.items():
@@ -294,7 +293,7 @@ def from_native(manifest: dict) -> dict:
         if not isinstance(entry, dict) or not isinstance(widget, dict):
             raise NativeFormatError(f"widgets.{vid}: the widget is missing from the manifest.")
         viz = copy.deepcopy(entry.get("visualization") or {})
-        if entry.get("platform") == "opencti" and widget.get("type") == "text":
+        if entry.get("platform") == MANIFEST_SOURCE and widget.get("type") == "text":
             parameters = widget.get("parameters") if isinstance(widget.get("parameters"), dict) else {}
             viz["options"] = {**(viz.get("options") or {}), "body": parameters.get("content") or ""}
         visualizations[vid] = viz
@@ -311,7 +310,7 @@ def from_native(manifest: dict) -> dict:
         if host is not None:
             widget = widgets.get(host)
             platform = (source.get("options") or {}).get("source")
-            if not isinstance(widget, dict) or platform not in ("opencti", "openaev"):
+            if not isinstance(widget, dict) or platform not in PUBLISH_TARGETS:
                 raise NativeFormatError(f"{EXTENSION}.sources.{sid}: its widget '{host}' is missing from the manifest.")
             source["options"] = {
                 **source["options"],
@@ -379,7 +378,7 @@ __all__ = [
     "current_form",
     "from_native",
     "is_native",
-    "opencti_variable",
+    "manifest_variable",
     "rewrite_filter_values",
     "to_native",
     "validate_native",
