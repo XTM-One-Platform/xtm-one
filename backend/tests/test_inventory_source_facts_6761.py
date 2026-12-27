@@ -19,10 +19,32 @@ from app.services.inventory import asset_identity as identity
 from app.services.inventory import asset_owners, asset_store, outbound, query, sources
 from app.services.organization import profile as org_profile
 
-SOURCES = (
-    "openaev opencti opencrq intune defender tanium crowdstrike servicenow github gitlab wiz aws azure runzero gcp "
-    "tenable qualys rapid7 kubernetes entra okta prisma_cloud sentinelone snyk"
-).split()
+SOURCES = [
+    "openaev",
+    "opencti",
+    "opencrq",
+    "intune",
+    "defender",
+    "tanium",
+    "crowdstrike",
+    "servicenow",
+    "github",
+    "gitlab",
+    "wiz",
+    "aws",
+    "azure",
+    "runzero",
+    "gcp",
+    "tenable",
+    "qualys",
+    "rapid7",
+    "kubernetes",
+    "entra",
+    "okta",
+    "prisma_cloud",
+    "sentinelone",
+    "snyk",
+]
 
 #: Field -> the sources and classes in the order their value wins; the ones not listed come last, together.
 PRECEDENCE = {
@@ -146,7 +168,22 @@ def test_the_groups_of_sources_the_rows_are_read_with() -> None:
     assert frozenset({"opencrq", "openaev"}) == asset_owners.ECHO_SOURCES
     assert (
         frozenset(
-            "intune defender tanium github gitlab wiz aws azure gcp tenable kubernetes sentinelone runzero snyk".split()
+            [
+                "intune",
+                "defender",
+                "tanium",
+                "github",
+                "gitlab",
+                "wiz",
+                "aws",
+                "azure",
+                "gcp",
+                "tenable",
+                "kubernetes",
+                "sentinelone",
+                "runzero",
+                "snyk",
+            ]
         )
         == asset_store.ENDPOINT_SOFTWARE_FORMATS
     )
@@ -184,17 +221,39 @@ def test_the_name_a_person_reads_for_each_source() -> None:
 
 def test_the_sources_that_would_write_each_category_in_the_order_they_are_listed() -> None:
     assert {category: list(keys) for category, keys in query.CATEGORY_SOURCES.items()} == {
-        "host": (
-            "aws azure crowdstrike defender gcp intune prisma_cloud qualys rapid7 runzero sentinelone servicenow "
-            "tanium tenable wiz"
-        ).split(),
-        "container_workload": "aws azure gcp kubernetes prisma_cloud snyk wiz".split(),
-        "cloud_resource": "aws azure gcp prisma_cloud wiz".split(),
+        "host": [
+            "aws",
+            "azure",
+            "crowdstrike",
+            "defender",
+            "gcp",
+            "intune",
+            "prisma_cloud",
+            "qualys",
+            "rapid7",
+            "runzero",
+            "sentinelone",
+            "servicenow",
+            "tanium",
+            "tenable",
+            "wiz",
+        ],
+        "container_workload": ["aws", "azure", "gcp", "kubernetes", "prisma_cloud", "snyk", "wiz"],
+        "cloud_resource": ["aws", "azure", "gcp", "prisma_cloud", "wiz"],
         "web_application": ["azure", "gcp"],
-        "network_device": "aws azure gcp prisma_cloud runzero servicenow tenable".split(),
-        "mobile_device": (
-            "crowdstrike defender intune qualys rapid7 runzero sentinelone servicenow tanium tenable"
-        ).split(),
+        "network_device": ["aws", "azure", "gcp", "prisma_cloud", "runzero", "servicenow", "tenable"],
+        "mobile_device": [
+            "crowdstrike",
+            "defender",
+            "intune",
+            "qualys",
+            "rapid7",
+            "runzero",
+            "sentinelone",
+            "servicenow",
+            "tanium",
+            "tenable",
+        ],
         "iot_ot_device": ["runzero"],
         "identity": ["entra", "okta"],
         "saas_application": [],
@@ -286,7 +345,7 @@ def test_the_published_sources_of_a_request_and_its_refusal(
         **({"default": ""} if empty else {}),
     }
     for source in listed:
-        assert getattr(model.model_validate({**body, "source": source}), "source") == source
+        assert model.model_validate({**body, "source": source}).model_dump()["source"] == source
     with pytest.raises(ValidationError) as refused:
         model.model_validate({**body, "source": "unknown"})
     [error] = refused.value.errors()

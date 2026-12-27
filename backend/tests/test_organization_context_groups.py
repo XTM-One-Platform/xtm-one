@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 
 from app.services.inventory import platform_import as imp
-from app.services.inventory.connectors import groups
+from app.services.inventory.connectors import crowdstrike, groups, intune_groups, servicenow, tanium
 from app.services.organization.profile import AssetGroupEntry
 
 
@@ -38,30 +38,35 @@ class _Client:
 
 
 def test_sources_are_offered_for_asset_groups_with_a_mapping() -> None:
-    for source in groups.SOURCES:
-        assert source in imp.SECTION_SOURCES["asset_groups"]
-        assert imp.SOURCE_FILTERS[("asset_groups", source)] == groups.FILTERS[source]
-    assert imp.SECTION_SOURCES["asset_groups"][0] == "openaev"
+    first, *read_here = imp.SECTION_SOURCES["asset_groups"]
+    assert first == "openaev"
+    assert set(read_here) == set(groups.READERS)
+    for source in read_here:
+        assert imp.SOURCE_FILTERS[("asset_groups", source)] == ("search",)
 
 
 @pytest.mark.parametrize(
     ("row", "source", "tags"),
     [
         (
-            groups.intune_group_row(
+            intune_groups.device_group_row(
                 {"id": "g1", "displayName": "Finance laptops", "description": "d", "groupTypes": ["DynamicMembership"]}
             ),
             "intune",
             ["entra:dynamic"],
         ),
-        (groups.tanium_group_row({"id": "12", "name": "All Linux", "type": "STANDARD"}), "tanium", ["tanium:standard"]),
         (
-            groups.falcon_group_row({"id": "hg1", "name": "Servers", "group_type": "dynamic"}),
+            tanium.computer_group_row({"id": "12", "name": "All Linux", "type": "STANDARD"}),
+            "tanium",
+            ["tanium:standard"],
+        ),
+        (
+            crowdstrike.host_group_row({"id": "hg1", "name": "Servers", "group_type": "dynamic"}),
             "crowdstrike",
             ["falcon:dynamic"],
         ),
         (
-            groups.servicenow_group_row(
+            servicenow.service_group_row(
                 {
                     "sys_id": {"value": "s1", "display_value": "s1"},
                     "name": {"value": "Payroll", "display_value": "Payroll"},
@@ -83,7 +88,7 @@ def test_group_rows_are_asset_group_entries(row: dict[str, Any], source: str, ta
     [
         (
             "crowdstrike",
-            groups.missing_scope_message("crowdstrike", 401),
+            crowdstrike.ACCESS.groups_refused(401),
             "CrowdStrike Falcon refused the group read (HTTP 401): it needs an API client with the "
             "Host groups: Read and Hosts: Read scopes.",
         ),
@@ -105,14 +110,14 @@ def test_preview_error_reason_names_the_cause_never_a_raw_body(
 
 
 def test_a_group_without_id_or_name_is_left_out() -> None:
-    assert groups.tanium_group_row({"id": "", "name": "x"}) == {}
-    assert groups.falcon_group_row({"id": "a", "name": " "}) == {}
+    assert tanium.computer_group_row({"id": "", "name": "x"}) == {}
+    assert crowdstrike.host_group_row({"id": "a", "name": " "}) == {}
 
 
 def test_intune_members_map_entra_devices_to_managed_ids() -> None:
     managed = {"aaaa": "md-1", "bbbb": "md-2"}
     devices = [{"deviceId": "AAAA"}, {"deviceId": "cccc"}, {"deviceId": "aaaa"}, {"deviceId": "bbbb"}]
-    assert groups.intune_members(devices, managed) == ["md-1", "md-2"]
+    assert intune_groups.managed_members(devices, managed) == ["md-1", "md-2"]
 
 
 def test_read_intune_groups_skips_user_groups_and_keeps_device_members() -> None:
@@ -127,7 +132,7 @@ def test_read_intune_groups_skips_user_groups_and_keeps_device_members() -> None
             ),
         ]
     )
-    read = asyncio.run(groups.read_intune_groups("t", {}, limit=100, client=client))
+    read = asyncio.run(intune_groups.read_groups("t", {}, limit=100, client=client))
     assert read.error is None
     assert [r["external_id"] for r in read.rows] == ["g-dev"]
     assert read.members == {"g-dev": ["md-1"]}
@@ -151,7 +156,7 @@ def test_read_intune_groups_name_filter_matches_a_substring() -> None:
             ),
         ]
     )
-    read = asyncio.run(groups.read_intune_groups("t", {"search": "finance"}, limit=100, client=client))
+    read = asyncio.run(intune_groups.read_groups("t", {"search": "finance"}, limit=100, client=client))
     assert read.error is None
     assert [r["external_id"] for r in read.rows] == ["g-eu"]
     groups_url = next(url for _m, url, _k in client.calls if "/groups?" in url)
@@ -160,14 +165,14 @@ def test_read_intune_groups_name_filter_matches_a_substring() -> None:
 
 def test_read_intune_groups_names_the_permission_on_403() -> None:
     client = _Client([("/deviceManagement/managedDevices", _Resp(403, {}))])
-    read = asyncio.run(groups.read_intune_groups("t", {}, limit=100, client=client))
+    read = asyncio.run(intune_groups.read_groups("t", {}, limit=100, client=client))
     assert read.error and "GroupMember.Read.All" in read.error
 
 
 def test_read_tanium_groups_pages_members_and_filters_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.integrations.providers import tanium
+    from app.integrations.providers import tanium as provider
 
-    monkeypatch.setattr(tanium, "_parse", lambda token: ("https://t.example", "tok"))
+    monkeypatch.setattr(provider, "_parse", lambda token: ("https://t.example", "tok"))
 
     def answer(url: str, kwargs: dict[str, Any]) -> dict[str, Any]:
         body = kwargs["json"]
@@ -182,19 +187,19 @@ def test_read_tanium_groups_pages_members_and_filters_by_name(monkeypatch: pytes
         return {"data": {"endpoints": page}}
 
     client = _Client([("https://t.example", answer)])
-    read = asyncio.run(groups.read_tanium_groups("x", {"search": "linux"}, limit=100, client=client))
+    read = asyncio.run(tanium.read_groups("x", {"search": "linux"}, limit=100, client=client))
     assert read.error is None
     assert [r["name"] for r in read.rows] == ["All Linux"]
     assert read.members == {"1": ["e1", "e2"]}
 
 
 def test_read_crowdstrike_groups_reads_members_and_keeps_a_failed_group_unread(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.integrations.providers import crowdstrike
+    from app.integrations.providers import crowdstrike as provider
 
     async def _token(*_a: Any) -> tuple[str, int]:
         return "bearer", 1800
 
-    monkeypatch.setattr(crowdstrike, "_request_token_with_ttl", _token)
+    monkeypatch.setattr(provider, "_request_token_with_ttl", _token)
 
     def members(url: str, kwargs: dict[str, Any]) -> Any:
         if kwargs["params"]["id"] == "hg2":
@@ -213,9 +218,7 @@ def test_read_crowdstrike_groups_reads_members_and_keeps_a_failed_group_unread(m
             ),
         ]
     )
-    read = asyncio.run(
-        groups.read_crowdstrike_groups("https://api.crowdstrike.com|id|secret", {}, limit=100, client=client)
-    )
+    read = asyncio.run(crowdstrike.read_groups("https://api.crowdstrike.com|id|secret", {}, limit=100, client=client))
     assert read.error is None
     assert [r["external_id"] for r in read.rows] == ["hg1", "hg2"]
     assert read.members == {"hg1": ["aid1", "aid2"]}
@@ -249,7 +252,7 @@ def test_read_servicenow_groups_reads_hardware_children_of_each_service(monkeypa
             ),
         ]
     )
-    read = asyncio.run(groups.read_servicenow_groups("t", {}, limit=100, client=client))
+    read = asyncio.run(servicenow.read_groups("t", {}, limit=100, client=client))
     assert read.error is None
     assert read.members == {"s1": ["ci1", "ci2"], "s2": []}
     rel = next(c for c in client.calls if "/cmdb_rel_ci" in c[1])

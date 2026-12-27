@@ -15,7 +15,7 @@ import pytest
 from app.services.inventory import platform_import as imp
 from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES, dedupe_section
 from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
-from app.services.inventory.connectors import aws, scanners
+from app.services.inventory.connectors import aws, scanners, tenable
 from app.services.inventory.sources import DISPLAY_NAMES
 from app.services.organization.profile import AssetEntry, AssetGroupEntry
 
@@ -112,16 +112,16 @@ def _export(chunks: dict[int, list[dict[str, Any]]], status: str = "FINISHED", *
 def test_tenable_is_registered_on_the_inventory() -> None:
     assert "tenable" in imp.SECTION_SOURCES["assets"]
     assert "tenable" in imp.SECTION_SOURCES["asset_groups"]
-    assert imp.SOURCE_FILTERS[("assets", "tenable")] == scanners.FILTERS["tenable"]
-    assert imp.SOURCE_FILTERS[("asset_groups", "tenable")] == scanners.GROUP_FILTERS
+    assert imp.SOURCE_FILTERS[("assets", "tenable")] == ("scan_coverage", "last_seen_days", "skip_software")
+    assert imp.SOURCE_FILTERS[("asset_groups", "tenable")] == ("search",)
     assert DISPLAY_NAMES["tenable"] == "Tenable"
     assert BUILTIN_SOURCE_CLASSES["tenable"] == "vm"
     assert "tenable" in ENDPOINT_SOFTWARE_FORMATS
-    assert set(scanners.FILTER_VALUES["tenable"]) <= set(scanners.FILTERS["tenable"])
+    assert set(scanners.FILTER_VALUES["tenable"]) <= set(imp.SOURCE_FILTERS[("assets", "tenable")])
 
 
 def test_an_agent_host_maps_with_its_identity_keys() -> None:
-    row = AssetEntry.model_validate(scanners.asset_row(ASSETS[0]))
+    row = AssetEntry.model_validate(tenable.asset_row(ASSETS[0]))
     assert (row.category, row.subcategory) == ("host", "server")
     assert (row.hostname, row.fqdn) == ("srv-db-01", "srv-db-01.corp.acme.io")
     assert row.mac == ["00:50:56:a1:b2:c3"] and row.ip == ["10.0.4.12"]
@@ -132,17 +132,17 @@ def test_an_agent_host_maps_with_its_identity_keys() -> None:
 
 
 def test_an_asset_without_an_agent_is_flagged_for_the_unmanaged_review() -> None:
-    rogue = AssetEntry.model_validate(scanners.asset_row(ASSETS[1]))
+    rogue = AssetEntry.model_validate(tenable.asset_row(ASSETS[1]))
     assert (rogue.category, rogue.subcategory) == ("network_device", "router")
     assert {"tenable:unauthenticated", "scanner:no_agent"} <= set(rogue.tags)
     assert rogue.name == "10.0.9.77" and rogue.mac == ["00:50:56:aa:bb:cc"]
-    cloud = AssetEntry.model_validate(scanners.asset_row(ASSETS[2]))
+    cloud = AssetEntry.model_validate(tenable.asset_row(ASSETS[2]))
     assert {"tenable:authenticated", "scanner:no_agent"} <= set(cloud.tags)
-    assert scanners.asset_row({"id": ""}) == {}
+    assert tenable.asset_row({"id": ""}) == {}
 
 
 def test_an_ec2_instance_seen_by_tenable_and_aws_is_one_asset() -> None:
-    tenable_row = scanners.asset_row(ASSETS[2])
+    tenable_row = tenable.asset_row(ASSETS[2])
     assert tenable_row["cloud_resource_id"] == "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc"
     aws_row = aws.instance_row(
         {"instanceId": "i-0abc", "ownerId": "123456789012", "tags": {"Name": "api"}},
@@ -162,30 +162,30 @@ def test_a_host_seen_by_tenable_and_an_edr_on_its_mac_is_one_asset() -> None:
         "hostname": "srv-db-01",
         "mac": ["00:50:56:a1:b2:c3"],
     }
-    [canonical] = dedupe_section("assets", [scanners.asset_row(ASSETS[0]), edr_row])
+    [canonical] = dedupe_section("assets", [tenable.asset_row(ASSETS[0]), edr_row])
     assert canonical.sources == ["crowdstrike", "tenable"]
 
 
 def test_installed_software_reads_its_cpes() -> None:
-    assert scanners.asset_software(ASSETS[0]) == [
+    assert tenable.asset_software(ASSETS[0]) == [
         {"vendor": "openssl", "product": "openssl", "version": "3.0.7"},
         {"vendor": "microsoft", "product": "sql server", "version": "2019"},
     ]
-    assert scanners.software_of("cpe:/a:acme:tool") == {"vendor": "acme", "product": "tool", "version": "unknown"}
-    assert scanners.software_of("cpe:/h:cisco:router:1") is None
+    assert tenable.software_of("cpe:/a:acme:tool") == {"vendor": "acme", "product": "tool", "version": "unknown"}
+    assert tenable.software_of("cpe:/h:cisco:router:1") is None
 
 
 def test_the_export_body_filters_on_last_seen() -> None:
     now = datetime(2026, 12, 6, tzinfo=UTC)
-    assert scanners.export_body({}) == {"chunk_size": scanners.CHUNK_SIZE}
-    body = scanners.export_body({"last_seen_days": "30"}, now=now)
+    assert tenable.export_body({}) == {"chunk_size": tenable.CHUNK_SIZE}
+    body = tenable.export_body({"last_seen_days": "30"}, now=now)
     assert body["filters"] == {"last_assessed": int(datetime(2026, 11, 6, tzinfo=UTC).timestamp())}
 
 
 @pytest.mark.asyncio
 async def test_read_assets_runs_the_export_and_reads_every_chunk() -> None:
     client = _export({1: ASSETS[:2], 2: ASSETS[2:]})
-    read = await scanners.read_assets(TOKEN, {}, limit=100, client=client, sleep=_no_sleep)
+    read = await tenable.read_assets(TOKEN, {}, limit=100, client=client, sleep=_no_sleep)
     assert read.error is None and read.total == 3 and not read.truncated
     assert [r["external_id"] for r in read.rows] == [AGENT_HOST, ROGUE, CLOUD]
     assert read.software_rows == 2 and set(read.software) == {AGENT_HOST}
@@ -196,7 +196,7 @@ async def test_read_assets_runs_the_export_and_reads_every_chunk() -> None:
 
 @pytest.mark.asyncio
 async def test_coverage_filter_skip_software_and_limit() -> None:
-    read = await scanners.read_assets(
+    read = await tenable.read_assets(
         TOKEN,
         {"scan_coverage": ["unauthenticated", "authenticated"], "skip_software": True},
         limit=1,
@@ -210,7 +210,7 @@ async def test_coverage_filter_skip_software_and_limit() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["ERROR", "CANCELLED", "QUEUED"])
 async def test_an_unfinished_export_reads_nothing_so_nothing_is_retired(status: str) -> None:
-    read = await scanners.read_assets(TOKEN, {}, limit=10, client=_export({1: ASSETS}, status), sleep=_no_sleep)
+    read = await tenable.read_assets(TOKEN, {}, limit=10, client=_export({1: ASSETS}, status), sleep=_no_sleep)
     assert read.error and read.rows == []
 
 
@@ -218,32 +218,32 @@ async def test_an_unfinished_export_reads_nothing_so_nothing_is_retired(status: 
 @pytest.mark.parametrize("lost", ["chunks_failed", "chunks_cancelled"])
 async def test_a_finished_export_with_lost_chunks_reads_nothing_so_nothing_is_retired(lost: str) -> None:
     client = _export({1: ASSETS}, "FINISHED", **{lost: [2]})
-    read = await scanners.read_assets(TOKEN, {}, limit=10, client=client, sleep=_no_sleep)
+    read = await tenable.read_assets(TOKEN, {}, limit=10, client=client, sleep=_no_sleep)
     assert read.error and "incomplete" in read.error and read.rows == []
 
 
 @pytest.mark.asyncio
 async def test_a_refused_export_names_the_permission() -> None:
     client = _Client([("POST", "/assets/export", _Resp(403, {}))])
-    read = await scanners.read_assets(TOKEN, {}, limit=10, client=client, sleep=_no_sleep)
+    read = await tenable.read_assets(TOKEN, {}, limit=10, client=client, sleep=_no_sleep)
     assert read.error and "Can View" in read.error and read.rows == []
 
 
 @pytest.mark.asyncio
 async def test_no_keys_reads_nothing() -> None:
-    read = await scanners.read_assets("https://cloud.tenable.com||ak||", {}, limit=10, client=_Client([]))
-    assert read.error == scanners.no_token_message("tenable")
+    read = await tenable.read_assets("https://cloud.tenable.com||ak||", {}, limit=10, client=_Client([]))
+    assert read.error == tenable.ACCESS.no_token()
 
 
 @pytest.mark.asyncio
 async def test_tags_are_groups_holding_their_assets() -> None:
-    read = await scanners.read_groups(TOKEN, {}, limit=10, client=_export({1: ASSETS}), sleep=_no_sleep)
+    read = await tenable.read_groups(TOKEN, {}, limit=10, client=_export({1: ASSETS}), sleep=_no_sleep)
     assert read.error is None and read.total == 2
     names = [AssetGroupEntry.model_validate(r).name for r in read.rows]
     assert names == ["Tenable tag Location: Paris", "Tenable tag Owner: Network"]
     assert read.members["tenable:tag:t-1"] == [AGENT_HOST, ROGUE]
     assert read.members["tenable:tag:Owner:Network"] == [ROGUE]
-    found = await scanners.read_groups(
+    found = await tenable.read_groups(
         TOKEN, {"search": "owner"}, limit=10, client=_export({1: ASSETS}), sleep=_no_sleep
     )
     assert [r["external_id"] for r in found.rows] == ["tenable:tag:Owner:Network"]
