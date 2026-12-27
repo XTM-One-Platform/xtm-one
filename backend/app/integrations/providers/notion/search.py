@@ -6,6 +6,7 @@ import asyncio
 from typing import Any
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -330,6 +331,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ── Search ─────────────────────────────────────────────────────
         ToolDefinition(
             name="search_notion",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Search Notion pages and databases by title. Returns titles, "
@@ -360,6 +362,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_notion_children",
+            effects=Effects.READ,
             description=(
                 "Browse a Notion page's hierarchy — recursively lists all child "
                 "pages and databases nested inside a page (including those inside "

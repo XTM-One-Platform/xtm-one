@@ -22,6 +22,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     CVE_ID_PATTERN,
@@ -468,6 +469,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="get_opencrq_findings_summary",
+            effects=Effects.READ,
             description=(
                 "Summarize the open vulnerability findings of an OpenCRQ tenant "
                 "or organization: count by severity band with what is new, "
@@ -482,6 +484,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_top_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "Get the five worst vulnerabilities of an OpenCRQ tenant or "
                 "organization (CVEs, or ATT&CK techniques a simulation did not "
@@ -496,6 +499,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_findings",
+            effects=Effects.READ,
             description=(
                 "List OpenCRQ vulnerability findings (one vulnerability on one "
                 "supporting asset), worst score first by default, optionally "
@@ -536,6 +540,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_cve_finding",
+            effects=Effects.READ,
             description=(
                 "Get one CVE as a finding across the OpenCRQ estate: its finding "
                 "score and band, the worst single asset, the number of affected "
@@ -557,6 +562,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_asset_posture",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ supporting asset's posture score (0-100, higher "
                 "is stronger), its CVE findings by exploitability band, its "
@@ -583,6 +589,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_technique_test_posture",
+            effects=Effects.READ,
             description=(
                 "Get what attack simulations proved on an OpenCRQ tenant or "
                 "organization: of the latest test results, one per tested asset "

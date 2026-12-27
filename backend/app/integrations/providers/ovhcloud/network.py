@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import LIMIT, OFFSET, OvhClient, clamp, list_with_details, page_note, render, seg, tool
 
@@ -293,6 +294,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             ["ip_block", "ip", "reason"],
             priority=3,
             always_ask=True,
+            effects=Effects.ASKS,
         ),
         tool(
             "unblock_ovhcloud_ip",
@@ -301,6 +303,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             ["ip_block", "ip"],
             priority=3,
             always_ask=True,
+            effects=Effects.ASKS,
         ),
     ]
     return [
@@ -315,18 +318,21 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
                 "offset": OFFSET,
             },
             priority=0,
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_ip",
             "Read one IP block: routed-to service, reverse DNS, firewalled and mitigated IPs.",
             {"ip_block": _IP_BLOCK},
             ["ip_block"],
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_ip_firewall",
             "Read the network firewall of an IP block (or one IP of it): enabled state and its rules.",
             {"ip_block": _IP_BLOCK, "ip": {"type": "string", "description": "One IP of the block (optional)."}},
             ["ip_block"],
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_ip_mitigation",
@@ -334,18 +340,23 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             {"ip_block": _IP_BLOCK},
             ["ip_block"],
             priority=2,
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_ip_load_balancers",
             "List the IP Load Balancing services with their HTTP, TCP and UDP frontends (ports, zones, default farms).",
             {"include_frontends": {"type": "boolean", "description": "Read each service's frontends (default true)."}},
+            effects=Effects.READ,
         ),
         tool(
             "list_ovhcloud_vracks",
             "List the vRack private networks and the servers, projects, IP blocks and services each connects.",
             priority=2,
+            effects=Effects.READ,
         ),
-        tool("list_ovhcloud_domains", "List the account's domain names and DNS zones.", priority=2),
+        tool(
+            "list_ovhcloud_domains", "List the account's domain names and DNS zones.", priority=2, effects=Effects.READ
+        ),
         tool(
             "list_ovhcloud_dns_records",
             "List the records of one DNS zone: sub-domain, type, target, TTL.",
@@ -357,6 +368,7 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
                 "offset": OFFSET,
             },
             ["zone_name"],
+            effects=Effects.READ,
         ),
         tool(
             "get_ovhcloud_api_resource",
@@ -370,5 +382,6 @@ def register(client: OvhClient, executor: CallableToolExecutor) -> list[ToolDefi
             },
             ["path"],
             priority=2,
+            effects=Effects.READ,
         ),
     ]

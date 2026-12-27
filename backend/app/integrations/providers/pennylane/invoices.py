@@ -9,6 +9,7 @@ from typing import Any
 
 from app.integrations.file_delivery import deliver_file, fetch_file, file_content_type
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     CURSOR,
@@ -483,6 +484,7 @@ def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[Tool
                 "external_reference": {"type": "string"},
             },
             ["customer_id", "date", "deadline", "lines"],
+            effects=Effects.DRAFTS,
         ),
         definition(
             "update_pennylane_supplier_invoice",
@@ -517,6 +519,7 @@ def register(ctx: PennylaneContext, executor: CallableToolExecutor) -> list[Tool
             {"invoice_id": id_schema("customer invoice")},
             ["invoice_id"],
             priority=2,
+            effects=Effects.MARKS,
             always_ask=True,
         ),
         definition(

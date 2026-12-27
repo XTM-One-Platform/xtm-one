@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _BASE_URL,
@@ -1233,6 +1234,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         # ── Databases ──────────────────────────────────────────────────
         ToolDefinition(
             name="query_notion_database",
+            effects=Effects.READ,
             priority=0,
             description=(
                 "Query entries in a Notion database. Optionally filter and sort results. "
@@ -1292,6 +1294,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_notion_databases",
+            effects=Effects.READ,
             description="List all Notion databases the integration has access to, with titles, IDs, and URLs.",
             priority=2,
             input_schema={
@@ -1309,6 +1312,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="get_notion_database",
+            effects=Effects.READ,
             priority=2,
             description=(
                 "Retrieve a database's schema — its properties (columns), their types, and available options "
@@ -1330,6 +1334,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="list_notion_templates",
+            effects=Effects.READ,
             description=(
                 "List available templates for a Notion database / data source. "
                 "Returns template IDs, names, and which one is the default. "
@@ -1361,6 +1366,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="create_notion_database",
+            effects=Effects.ADDS,
             description=(
                 "Create a new database under a parent page. Define columns via properties_json. "
                 'Example: {"Name": {"title": {}}, "Status": {"select": {"options": [{"name": "To Do"}, {"name": "Done"}]}}}. '
@@ -1392,6 +1398,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ),
         ToolDefinition(
             name="update_notion_database",
+            effects=Effects.CHANGES,
             description=(
                 "Update a database's title and/or properties (add/rename/modify columns). "
                 'To add a column: {"New Col": {"rich_text": {}}}. To rename: {"Old Name": {"name": "New Name"}}. '

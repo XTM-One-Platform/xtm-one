@@ -38,6 +38,7 @@ import re
 from app.core.redaction import redact_secrets
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _graphql
 from .access import _refuse_unapplied
@@ -1024,6 +1025,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="query_opencti_catalog",
+            effects=Effects.READ,
             description=(
                 "Browse the OpenCTI Enterprise Edition connector catalog (the "
                 "connectors that can be deployed via the Composer). action='list' "
@@ -1061,6 +1063,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_connector",
+            effects=Effects.CHANGES,
             description=(
                 "Deploy and manage OpenCTI managed (catalog/Composer) connectors. "
                 "Actions: 'list' (deployed managed connectors), 'get' "

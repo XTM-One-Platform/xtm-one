@@ -22,6 +22,7 @@ from collections.abc import Callable
 
 from app.integrations.file_delivery import deliver_file
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     REPORTING_CONTEXT_TYPES,
@@ -609,6 +610,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_openaev_lessons",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV lessons learned. Actions: 'list_templates'; and (with "
                 "scope='simulation'|'scenario' + parent_id) 'apply_template' "
@@ -643,6 +645,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_reporting",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV reporting: reusable report TEMPLATES plus the "
                 "generations (rendered PDF/HTML reports) produced from them. A "

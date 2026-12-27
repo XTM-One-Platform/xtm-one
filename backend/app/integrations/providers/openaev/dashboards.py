@@ -27,6 +27,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _api, _search_body, _validate_filter_group, json_answer
 from .engine_schema import engine_filter_keys, widget_entities, widget_key_error
@@ -843,6 +844,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="query_openaev_analytics",
+            effects=Effects.READ,
             description=(
                 "Run an AD-HOC analytics query against OpenAEV without needing a "
                 "saved dashboard widget: you supply the widget configuration "
@@ -906,6 +908,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_openaev_dashboard",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV custom dashboards and run their saved widgets. "
                 "Actions: 'list' (search dashboards), 'get' (dashboard_id), "

@@ -22,6 +22,7 @@ import logging
 import re
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     OFFSET_PROP,
@@ -498,6 +499,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_connectors",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ connectors (CVE knowledge from NIST, FIRST, "
                 "CISA; assets and findings from Microsoft Graph; simulations "
@@ -509,6 +511,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_connector_syncs",
+            effects=Effects.READ,
             description=(
                 "List an OpenCRQ connector's recent syncs (status, progress, "
                 "errors), or for OpenCTI the state of its live stream. Use it "
@@ -527,6 +530,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="configure_opencrq_connector",
+            effects=Effects.CHANGES,
             description=(
                 "Configure an OpenCRQ connector: bind the service account it runs as "
                 "(opencti also takes its live stream), switch the OpenCTI stream on "
@@ -564,6 +568,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="run_opencrq_connector",
+            effects=Effects.ADDS,
             description=(
                 "Act on an OpenCRQ connector now: sync_now, run_inventory_now (openaev: full "
                 "asset re-read), reconnect_stream (opencti) or reset_state. Confirm with the "

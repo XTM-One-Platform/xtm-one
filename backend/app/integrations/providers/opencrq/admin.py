@@ -31,6 +31,7 @@ import logging
 import uuid
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     TENANT_PROP,
@@ -1186,6 +1187,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="list_opencrq_users",
+            effects=Effects.READ,
             description=(
                 "List the OpenCRQ platform users visible to the caller, with optional text search on name / email."
             ),
@@ -1200,6 +1202,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_user",
+            effects=Effects.READ,
             description=("Get an OpenCRQ user's detail including their groups and roles in the tenant."),
             input_schema={
                 "type": "object",
@@ -1213,6 +1216,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_user_permissions",
+            effects=Effects.READ,
             description=(
                 "Get an OpenCRQ user's effective permissions: every "
                 "capability with the role and group granting it. Set "
@@ -1235,12 +1239,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_tenant_users",
+            effects=Effects.READ,
             description=("List the members of an OpenCRQ tenant with their tenant-scoped display names and titles."),
             input_schema={"type": "object", "properties": {**TENANT_PROP}},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="update_opencrq_tenant_user_profile",
+            effects=Effects.CHANGES,
             description=(
                 "Update a user's tenant-scoped profile (display name, "
                 "title) in OpenCRQ. Updating another user requires the "
@@ -1261,6 +1267,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="remove_opencrq_tenant_user",
+            effects=Effects.REMOVES,
             description=(
                 "Remove a user from an OpenCRQ tenant (their account is "
                 "kept, only the membership is removed). This is a "
@@ -1279,6 +1286,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_tenant",
+            effects=Effects.ADDS,
             description=(
                 "Create a new OpenCRQ tenant (requires the platform-level "
                 "Create Tenants capability). Seeds the tenant with default "
@@ -1295,6 +1303,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_tenants",
+            effects=Effects.DELETES,
             description=(
                 "Delete one or more OpenCRQ tenants (bulk, requires the "
                 "platform-level Create Tenants capability). This is "
@@ -1317,6 +1326,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_organization",
+            effects=Effects.ADDS,
             description=(
                 "Create an organization (risk scope) in an OpenCRQ tenant. "
                 "Needs a user session (a service account is refused). "
@@ -1348,6 +1358,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_organization",
+            effects=Effects.CHANGES,
             description=(
                 "Update an OpenCRQ organization: name, description, legal "
                 "entity name, sector, countries, revenue band, employee count, "
@@ -1430,6 +1441,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_organizations",
+            effects=Effects.DELETES,
             description=(
                 "Delete one or more OpenCRQ organizations (bulk). This is "
                 "irreversible and removes their assessments, risk "
@@ -1452,6 +1464,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_sectors",
+            effects=Effects.READ,
             description=("List the sector reference dictionary of OpenCRQ (used when configuring organizations)."),
             input_schema={
                 "type": "object",
@@ -1464,6 +1477,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_countries",
+            effects=Effects.READ,
             description=(
                 "List the country reference dictionary of OpenCRQ (used "
                 "when configuring organizations). Search matches name or "
@@ -1480,12 +1494,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_groups",
+            effects=Effects.READ,
             description="List the user groups of an OpenCRQ tenant.",
             input_schema={"type": "object", "properties": {**TENANT_PROP}},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencrq_group",
+            effects=Effects.READ,
             description=("Get an OpenCRQ group's detail including its members and assigned roles."),
             input_schema={
                 "type": "object",
@@ -1499,6 +1515,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_group",
+            effects=Effects.ADDS,
             description=("Create a user group in an OpenCRQ tenant. Confirm with the user before creating."),
             input_schema={
                 "type": "object",
@@ -1512,6 +1529,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_group",
+            effects=Effects.CHANGES,
             description=("Rename an OpenCRQ group. Confirm with the user before updating."),
             input_schema={
                 "type": "object",
@@ -1526,6 +1544,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_group",
+            effects=Effects.DELETES,
             description=(
                 "Delete an OpenCRQ group. Members lose the permissions "
                 "granted through it - this is irreversible, explicitly "
@@ -1543,6 +1562,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencrq_group_membership",
+            effects=Effects.CHANGES,
             description=(
                 "Add a user to or remove a user from an OpenCRQ group. "
                 "This changes the user's permissions - confirm with the "
@@ -1565,6 +1585,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencrq_group_roles",
+            effects=Effects.CHANGES,
             description=(
                 "Assign a role to or remove a role from an OpenCRQ group. "
                 "This changes every member's permissions - confirm with "
@@ -1587,12 +1608,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_roles",
+            effects=Effects.READ,
             description="List the RBAC roles of an OpenCRQ tenant.",
             input_schema={"type": "object", "properties": {**TENANT_PROP}},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_opencrq_role",
+            effects=Effects.READ,
             description=("Get an OpenCRQ role's detail including its capabilities and the groups it is assigned to."),
             input_schema={
                 "type": "object",
@@ -1606,6 +1629,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="create_opencrq_role",
+            effects=Effects.ADDS,
             description=(
                 "Create an RBAC role in an OpenCRQ tenant (attach "
                 "capabilities with manage_opencrq_role_capabilities). "
@@ -1623,6 +1647,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="update_opencrq_role",
+            effects=Effects.CHANGES,
             description=("Rename an OpenCRQ role. Confirm with the user before updating."),
             input_schema={
                 "type": "object",
@@ -1637,6 +1662,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="delete_opencrq_role",
+            effects=Effects.DELETES,
             description=(
                 "Delete an OpenCRQ role. Groups holding it lose its "
                 "capabilities - this is irreversible, explicitly confirm "
@@ -1654,6 +1680,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencrq_role_capabilities",
+            effects=Effects.CHANGES,
             description=(
                 "Add a capability to or remove a capability from an "
                 "OpenCRQ role. This changes permissions for every group "
@@ -1679,12 +1706,14 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencrq_capabilities",
+            effects=Effects.READ,
             description=("List the tenant-level RBAC capabilities available in OpenCRQ (attachable to roles)."),
             input_schema={"type": "object", "properties": {**TENANT_PROP}},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="list_opencrq_service_accounts",
+            effects=Effects.READ,
             description=(
                 "List the API service accounts of an OpenCRQ tenant "
                 "(read-only). Pass service_account_id for one account's "
@@ -1705,6 +1734,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="get_opencrq_platform_rbac",
+            effects=Effects.READ,
             description=(
                 "Get a read-only overview of OpenCRQ platform-level "
                 "(cross-tenant) RBAC: platform groups, platform roles, and "

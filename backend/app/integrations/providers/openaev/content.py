@@ -24,6 +24,7 @@ from app.integrations.file_delivery import (
 from app.integrations.http import safe_request
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -508,6 +509,7 @@ def register(
     return [
         ToolDefinition(
             name="manage_openaev_document",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV documents. Actions: 'list' (search), 'get' "
                 "(document_id), 'download' (document_id - the file into the "
@@ -543,6 +545,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_channel",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV media channels (used by media-pressure articles). "
                 "Actions: 'list', 'get' (channel_id), 'create' (channel_type e.g. "
@@ -564,6 +567,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_article",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV media-pressure articles on a scenario or simulation. "
                 "scope: 'simulation' (exercise) or 'scenario'; parent_id is the "
@@ -594,6 +598,7 @@ def register(
         ),
         ToolDefinition(
             name="manage_openaev_challenge",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenAEV challenges (capture-the-flag style). Actions: 'list', "
                 "'create' (name + flags as a JSON array of {flag_type, flag_value}, "

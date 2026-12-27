@@ -18,6 +18,7 @@ from app.tools.base import (
     WriteCoalescing,
     WriteReadBack,
 )
+from app.tools.effects import Effects
 
 from ._body_links import format_body_links
 from ._common import (
@@ -1470,6 +1471,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         # ── Calendar ──
         ToolDefinition(
             name="list_microsoft_calendars",
+            effects=Effects.READ,
             description=(
                 "List the user's Outlook calendars, including calendars that "
                 "other people shared with the user and that were added to their "
@@ -1487,6 +1489,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_calendar_events",
+            effects=Effects.READ,
             description=(
                 "List Outlook calendar events between two dates. Supports both "
                 "past and future events. Defaults to the next 7 days when no "
@@ -1543,6 +1546,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_free_busy",
+            effects=Effects.READ,
             description=(
                 "Get the merged free/busy schedule for one or more people - the "
                 "authoritative way to answer 'when is X free?'. Microsoft Graph "
@@ -1597,6 +1601,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_microsoft_calendar_event",
+            effects=Effects.ADDS,
             description="Create a calendar event in Outlook. Can include attendees (sends invitations automatically), a location, and optionally create a Teams online meeting. Attach files of this conversation with attachment_file_ids: the files are attached before the attendees are added, so the one invitation they receive carries them. recurrence makes it a recurring series (daily, weekly, monthly or yearly; the returned ID is the series). For a Teams meeting, record_automatically / allow_transcription / allow_recording set its recording and transcription options, and the result reports the values read back from Teams (a series has one Teams meeting, so they cover every occurrence).",
             input_schema={
                 "type": "object",
@@ -1669,6 +1674,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_microsoft_calendar_event",
+            effects=Effects.READ,
             description="Get full details of a specific calendar event by ID, including attendees, their RSVP status, description, recurrence (or, for one occurrence, its series_id), the Teams join URL and meeting options (record and transcribe automatically, allow transcription, allow recording, who can bypass the lobby, who can present), and each attachment with its attachment_id (read or save one with get_microsoft_attachment).",
             input_schema={
                 "type": "object",
@@ -1691,6 +1697,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="update_microsoft_calendar_event",
+            effects=Effects.CHANGES,
             description="Update an existing calendar event in Outlook. Only provided fields are updated; omitted fields remain unchanged. Attendees replacement sends updated invitations automatically. attachment_file_ids adds files of this conversation: Outlook sends nothing when a file is attached, so when you organize the meeting the tool then updates the event and every attendee receives the updated invitation with the files; when you are only an attendee, the files are added to your own copy of the event. An occurrence ID (from list_microsoft_event_occurrences) moves or edits that occurrence only; a series ID changes every occurrence. record_automatically / allow_transcription / allow_recording change the event's Teams meeting options (one meeting for a whole series), and the result reports the values read back from Teams.",
             input_schema={
                 "type": "object",
@@ -1771,6 +1778,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="delete_microsoft_calendar_event",
+            effects=Effects.DELETES,
             description="Delete (cancel) a calendar event in Outlook. When you organize a meeting with attendees, it is cancelled and they receive a cancellation notice carrying the optional comment. An occurrence ID (from list_microsoft_event_occurrences) cancels that occurrence only; a series ID cancels the whole series.",
             input_schema={
                 "type": "object",
@@ -1797,6 +1805,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="respond_microsoft_calendar_event",
+            effects=Effects.CHANGES,
             description="Respond to a meeting invitation the user RECEIVED: accept, tentatively_accept or decline it, with an optional comment to the organizer. It never creates or edits the event; to change an event the user organizes, use update_microsoft_calendar_event (an event the user organizes is refused here). An occurrence ID (from list_microsoft_event_occurrences) answers that occurrence only; a series ID answers the whole series. send_response=false records the answer without notifying the organizer. tentatively_accept and decline can propose another time (proposed_new_time) when the organizer allows it. The result is the event read back: subject, start, end, the response Microsoft now reports (accepted, tentativelyAccepted or declined), whether the organizer was notified, and its link.",
             input_schema={
                 "type": "object",
@@ -1853,6 +1862,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_microsoft_event_occurrences",
+            effects=Effects.READ,
             description="List the occurrences of a recurring Outlook series between two dates, in the series' time zone, each with its ID (pass it to update_microsoft_calendar_event to move or edit that occurrence, or to delete_microsoft_calendar_event to cancel it, without touching the rest of the series), followed by the occurrences already cancelled in the window.",
             input_schema={
                 "type": "object",

@@ -54,6 +54,7 @@ from typing import Any, Final
 
 from app.core.module_versions import supported_range_line
 from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
+from app.tools.effects import Effects
 
 from ._common import _api, _search_body
 from .read_scope import area_scope, count_text, with_scope
@@ -380,24 +381,28 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="get_openaev_platform_health",
+            effects=Effects.READ,
             description="Read-only: OpenAEV version, licence, XTM Composer, XTM Hub, mail services and OpenCTI/OpenCRQ links.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="list_openaev_expectations_due",
+            effects=Effects.READ,
             description="Read-only: OpenAEV expectations with no result yet, counted by type, overdue and oldest.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_openaev_data_health",
+            effects=Effects.READ,
             description="Read-only: OpenAEV counts and weekly activity, stuck simulations, completeness gaps, duplicate assets, OpenCTI link last call.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),
         ToolDefinition(
             name="get_openaev_error_rate",
+            effects=Effects.READ,
             description="Read-only: OpenAEV atomic tests in error per day over 7 days, with the daily mean.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,

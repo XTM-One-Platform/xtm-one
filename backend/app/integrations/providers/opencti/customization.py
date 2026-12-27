@@ -27,6 +27,7 @@ import logging
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _client, _edges, _graphql, _graphql_upload
 from .access import _refuse_unapplied
@@ -1164,6 +1165,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     return [
         ToolDefinition(
             name="manage_opencti_entity_setting",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI entity-type settings / customization (requires "
                 "SETTINGS_SETCUSTOMIZATION). Actions: 'list', 'get_by_type' "
@@ -1210,6 +1212,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_vocabulary",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI open vocabularies (requires SETTINGS_SETVOCABULARIES "
                 "for writes). Actions: 'list' (optional category like "
@@ -1239,6 +1242,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencti_vocabulary",
+            effects=Effects.READ,
             description=(
                 "Read OpenCTI open vocabulary entries, no write: the values a field may take on "
                 "this platform, e.g. category 'pattern_type_ov' for the indicator pattern types "
@@ -1259,6 +1263,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_status_template",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI workflow status templates (requires "
                 "SETTINGS_SETSTATUSTEMPLATES for writes). Actions: 'list' (search), "
@@ -1283,6 +1288,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencti_subtypes",
+            effects=Effects.READ,
             description=(
                 "List OpenCTI entity sub-types and their workflow statuses (read-only): "
                 "each status with its Status id, template id, order and color. workflow_id "
@@ -1302,6 +1308,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_decay_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI indicator decay rules (requires "
                 "SETTINGS_SETCUSTOMIZATION). Actions: 'list', 'get' (decay_rule_id), "
@@ -1341,6 +1348,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_retention_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI data retention policies (requires "
                 "SETTINGS_SETCUSTOMIZATION). Actions: 'list', 'get' "
@@ -1383,6 +1391,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="manage_opencti_exclusion_list",
+            effects=Effects.CHANGES,
             description=(
                 "Manage OpenCTI exclusion lists (allowlists that prevent matching "
                 "observables/indicators; requires SETTINGS_SETCUSTOMIZATION). Actions: "
