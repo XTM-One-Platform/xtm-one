@@ -721,67 +721,139 @@ async def _list_gitlab(client: Any, api: str, headers: dict[str, str], filters: 
     return projects[:limit], cut or len(projects) > limit, ""
 
 
-#: #5173, #5219: the open alert lists the GitHub findings reader reads per repository, as ``(kind, path)``.
-GITHUB_ALERT_LISTS: tuple[tuple[str, str], ...] = (
-    ("dependabot", "dependabot/alerts"),
-    ("code_scanning", "code-scanning/alerts"),
+#: #6860: the kinds of GitHub alert, one per list the findings reader reads.
+DEPENDABOT, CODE_SCANNING, SECRET_SCANNING = "dependabot", "code_scanning", "secret_scanning"
+#: #6860: what is kept of a secret scanning alert: never the secret nor a comment, whatever the answer holds.
+SECRET_ALERT_FIELDS: tuple[str, ...] = (
+    "number",
+    "secret_type",
+    "secret_type_display_name",
+    "validity",
+    "publicly_leaked",
+    "html_url",
+)
+
+
+@dataclass(frozen=True)
+class AlertList:
+    """One open alert list of a repository (#5173, #6860): each is read, reported and closed on its own.
+
+    ``none``: the answers that mean "no such finding" (the list is read, empty). ``silent``: those that leave the
+    list unread with nothing to report. ``permission``: what to grant, named when it is missing. ``fields``: the
+    only fields kept of an alert, all of them when empty.
+    """
+
+    kind: str
+    path: str
+    query: str = ""
+    none: tuple[str, ...] = ()
+    silent: tuple[str, ...] = ()
+    permission: str = ""
+    fields: tuple[str, ...] = ()
+
+
+#: #5286: the GitHub permission the Dependabot alerts need, named when it is missing.
+DEPENDABOT_PERMISSION = "Dependabot alerts: read (security_events scope on a classic token)"
+#: #6860: the GitHub permission the secret scanning alerts need, named when it is missing.
+SECRET_SCANNING_PERMISSION = "Secret scanning alerts: read / security_events"  # noqa: S105
+#: #5173, #5219: the open alert lists the GitHub findings reader reads per repository.
+GITHUB_ALERT_LISTS: tuple[AlertList, ...] = (
+    # #5286: a 404, or the 403 of a repository whose Dependabot alerts are disabled, is no Dependabot finding.
+    AlertList(DEPENDABOT, "dependabot/alerts", none=("HTTP 404", FEATURE_OFF), permission=DEPENDABOT_PERMISSION),
+    # A 404 (no analysis) or no Advanced Security is no code scanning finding. #6860: any other 403 (a token
+    # without the scope) read nothing, so it closes nothing.
+    AlertList(CODE_SCANNING, "code-scanning/alerts", none=("HTTP 404", FEATURE_OFF), silent=("HTTP 403",)),
+    # #6860: a 404 may be the feature off or a token that cannot see it, so it is never "no secret".
+    AlertList(
+        SECRET_SCANNING,
+        "secret-scanning/alerts",
+        query="&hide_secret=true",
+        permission=SECRET_SCANNING_PERMISSION,
+        fields=SECRET_ALERT_FIELDS,
+    ),
 )
 #: Why a repository's open alerts were not read whole (#5173): counted on the run, never raised.
 ALERTS_ACCESS_GAP = "alerts_not_readable"
-#: The code scanning answers that mean "no code scanning findings" for the repository, never an unread one:
-#: 404 (no analysis) and 403 (no Advanced Security on a private repository, or no code scanning scope).
-_NO_CODE_SCANNING: tuple[str, ...] = ("HTTP 404", "HTTP 403")
-#: #5286: the Dependabot answers that mean "no Dependabot findings": 404, and the 403 of a repository whose
-#: Dependabot alerts are disabled. Any other 401 or 403 is a permission the integration lacks.
-_NO_DEPENDABOT: tuple[str, ...] = ("HTTP 404", FEATURE_OFF)
-#: #5286: the GitHub permission the Dependabot alerts need, named when it is missing.
-DEPENDABOT_PERMISSION = "Dependabot alerts: read (security_events scope on a classic token)"
 
 
-def _no_findings(kind: str, err: str) -> bool:
-    """Whether *err* means the repository has no *kind* findings, never an unread repository (pure)."""
-    if not err or RATE_LIMITED in err:
-        return False
-    codes = _NO_CODE_SCANNING if kind == "code_scanning" else _NO_DEPENDABOT
-    return any(code in err for code in codes)
-
-
-def alerts_gap(kind: str, err: str) -> str:
-    """The reason a repository's *kind* alerts were not read, in words a person acts on (pure)."""
+def alerts_gap(alerts: AlertList, err: str) -> str:
+    """The reason a repository's *alerts* were not read, in words a person acts on (pure)."""
     if RATE_LIMITED in err:
-        return f"{kind}: {RATE_LIMITED}"
-    if kind == "dependabot" and ("HTTP 401" in err or "HTTP 403" in err):
-        return f"{kind}: permission missing ({DEPENDABOT_PERMISSION})"
-    return f"{kind}: {err}"[:200]
+        return f"{alerts.kind}: {RATE_LIMITED}"
+    if "HTTP 404" in err or FEATURE_OFF in err:
+        return f"{alerts.kind}: off on the repository, or not visible to the integration"
+    if alerts.permission and ("HTTP 401" in err or "HTTP 403" in err):
+        return f"{alerts.kind}: permission missing ({alerts.permission})"
+    return f"{alerts.kind}: {err}"[:200]
 
 
-async def _github_alerts(
-    client: Any, api: str, headers: dict[str, str], row: dict[str, Any]
-) -> tuple[list[dict[str, Any]] | None, str]:
-    """#5173: the open Dependabot and code scanning alerts of one GitHub repository, read whole.
+def unread_reason(err: str) -> str:
+    """#6860: the code of why a list was not read, worded by the screen in the reader's language (pure)."""
+    if RATE_LIMITED in err:
+        return "rate_limited"
+    if "HTTP 404" in err or FEATURE_OFF in err:
+        return "not_visible"
+    return "permission" if "HTTP 401" in err or "HTTP 403" in err else "failed"
 
-    ``(alerts, gap)``: each alert as ``{kind, alert, repository}`` (the shape a webhook delivery carries, so
-    the listener's own builders map it); ``None`` and the reason when a list was not read whole (a permission
-    the integration lacks, a rate limit still on after the bounded waits, a cut list): the repository's stored
-    findings are then left as they are. A 404 on code scanning is a repository with no analysis, and a 403 one
-    without code scanning for this token (a private repository without Advanced Security, a token without the
-    code scanning scope): no code scanning finding. #5286: a 404 on Dependabot, or its 403 "Dependabot alerts
-    are disabled for this repository", is no Dependabot finding the same way.
+
+def alert_scope(external_id: str) -> str:
+    """#6860: ``<repository id>:<kind>``, the list a GitHub alert id comes from; ``""`` for any other id (pure).
+
+    The ids are the listeners' (``dependabot_alert_id``, ``scanning_alert_id``); an advisory the organization
+    published (``<repository id>:GHSA-...``) is on no list, so no read speaks of it.
+    """
+    repository, _, rest = str(external_id or "").partition(":")
+    marker, _, number = rest.rpartition(":")
+    kind = {"": DEPENDABOT, "code": CODE_SCANNING, "secret": SECRET_SCANNING}.get(marker)
+    return f"{repository}:{kind}" if repository and kind and number.isdigit() else ""
+
+
+@dataclass
+class RepositoryAlerts:
+    """The open alerts of one GitHub repository (#6860): each as ``{kind, alert, repository}`` (the shape a webhook
+    delivery carries, so the listener's own builders map it), the lists read whole, and why the others were not:
+    in words (``gaps``) and as a code (``reasons``, :func:`unread_reason`)."""
+
+    alerts: list[dict[str, Any]] = field(default_factory=list)
+    read: set[str] = field(default_factory=set)
+    gaps: dict[str, str] = field(default_factory=dict)
+    reasons: dict[str, str] = field(default_factory=dict)
+
+
+async def _github_alerts(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> RepositoryAlerts:
+    """#5173: the open alerts of one GitHub repository, list by list (:data:`GITHUB_ALERT_LISTS`).
+
+    #6860: a list not read whole (a permission the integration lacks, a rate limit still on after the bounded
+    waits, a cut list) leaves its own stored findings as they are and never stops the other lists.
     """
     path = "/".join(quote(part, safe="") for part in row["name"].split("/", 1))
     repository = {"id": row["external_id"], "full_name": row["name"]}
-    alerts: list[dict[str, Any]] = []
-    for kind, list_path in GITHUB_ALERT_LISTS:
-        url = f"{api}/repos/{path}/{list_path}?state=open&per_page={_PAGE}"
-        items, cut, err = await _paged(client, url, headers, GITHUB, MAX_DEPENDENCIES)
-        if _no_findings(kind, err):
+    out = RepositoryAlerts()
+    for alerts in GITHUB_ALERT_LISTS:
+        url = f"{api}/repos/{path}/{alerts.path}?state=open&per_page={_PAGE}{alerts.query}"
+        try:
+            items, cut, err = await _paged(client, url, headers, GITHUB, MAX_DEPENDENCIES)
+        except Exception as exc:  # reported on this list alone, never guessed
+            logger.info("GitHub %s alerts of %s not read: %s", alerts.kind, row["external_id"], type(exc).__name__)
+            out.gaps[alerts.kind] = f"{alerts.kind}: {type(exc).__name__}"
+            out.reasons[alerts.kind] = "failed"
             continue
-        if err:
-            return None, alerts_gap(kind, err)
+        if err and (RATE_LIMITED in err or not any(code in err for code in alerts.none)):
+            if RATE_LIMITED in err or not any(code in err for code in alerts.silent):
+                out.gaps[alerts.kind] = alerts_gap(alerts, err)
+                out.reasons[alerts.kind] = unread_reason(err)
+            continue
         if cut:
-            return None, f"{kind}: list cut"
-        alerts.extend({"kind": kind, "alert": item, "repository": repository} for item in items)
-    return alerts, ""
+            out.gaps[alerts.kind] = f"{alerts.kind}: list cut"
+            out.reasons[alerts.kind] = "cut"
+            continue
+        out.read.add(alerts.kind)
+        if err:
+            continue
+        for item in items:
+            kept = {k: item[k] for k in alerts.fields if k in item} if alerts.fields else item
+            out.alerts.append({"kind": alerts.kind, "alert": kept, "repository": repository})
+    return out
 
 
 async def _github_dependencies(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Dependencies:
@@ -908,12 +980,16 @@ class CodeFindingsRead:
     project id), every repository read whole listed (an empty list closes); ``unread`` the repositories (by
     full name or path) whose findings were not read whole, by reason (their stored findings stay as they are);
     ``software`` the GitLab dependencies read with the findings (#4207: a finding gone while its package is
-    still pinned is kept).
+    still pinned is kept). #6860, GitHub: ``scopes`` the alert lists read whole, per repository
+    (``<repository id>:<kind>``, :func:`alert_scope`); ``secrets_unread`` the repositories whose secret scanning
+    alerts were not read, by reason code (:func:`unread_reason`), told on that source alone.
     """
 
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     unread: dict[str, str] = field(default_factory=dict)
     software: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    scopes: dict[str, set[str]] = field(default_factory=dict)
+    secrets_unread: dict[str, str] = field(default_factory=dict)
     repositories: int = 0
     error: str = ""
 
@@ -941,7 +1017,7 @@ async def read_code_findings(
 ) -> CodeFindingsRead:
     """#5219: the open findings of every repository the integration reaches, with no inventory sync involved.
 
-    GitHub: the open Dependabot and code scanning alerts (:func:`_github_alerts`); GitLab: the vulnerabilities
+    GitHub: the open alerts of each list (:func:`_github_alerts`); GitLab: the vulnerabilities
     of each project's dependency list (GitLab Ultimate). Archived repositories are left out (no open alert is
     raised on them); forks are read. A refused listing is the read's error, never an empty read.
     """
@@ -969,13 +1045,20 @@ async def read_code_findings(
         sem = asyncio.Semaphore(_SBOM_CONCURRENCY)
 
         async def findings_of(row: dict[str, Any]) -> None:
+            if source == GITHUB:
+                async with sem:
+                    found = await _github_alerts(http, api, headers, row)
+                if found.gaps.pop(SECRET_SCANNING, ""):
+                    result.secrets_unread[row["name"]] = found.reasons[SECRET_SCANNING]
+                if found.gaps:
+                    result.unread[row["name"]] = "; ".join(found.gaps.values())
+                if found.read:
+                    result.findings[row["name"]] = found.alerts
+                    result.scopes[row["name"]] = {f"{row['external_id']}:{kind}" for kind in found.read}
+                return
             async with sem:
-                if source == GITHUB:
-                    findings, gap = await _github_alerts(http, api, headers, row)
-                    software: list[dict[str, Any]] = []
-                else:
-                    findings, software, gap = await _gitlab_findings(http, api, headers, row)
-            key = row["name"] if source == GITHUB else row["external_id"]
+                findings, software, gap = await _gitlab_findings(http, api, headers, row)
+            key = row["external_id"]
             if findings is None:
                 # #5286: named by the repository's path (never a GitLab project id), as the run's error shows it.
                 result.unread[row["name"] or key] = gap or ALERTS_ACCESS_GAP

@@ -23,7 +23,7 @@ import { useGenerateGitHubWebhookSecret, useGitHubWebhooks } from "@/hooks/api/u
 import { useFormatter } from "@/i18n";
 import { platformOrigin } from "@/lib/base-path";
 import { CopyableUrl } from "@/pages/integration-detail/CopyableUrl";
-import { GITHUB_CTEM_EVENTS, GitHubWebhookCreateForm, integrationHooks } from "./GitHubWebhookTargets";
+import { GitHubWebhookCreateForm, integrationHooks } from "./GitHubWebhookTargets";
 
 /** Whether an integration used on a webhook listener still owes its first verified delivery (#2822). */
 export function needsWebhookSetup(i: CtemSourceIntegration): boolean {
@@ -106,7 +106,7 @@ function ManualSteps({
         <li>
           <div className="flex flex-col gap-1">
             <span>{t_i18n("Events to tick")}</span>
-            <span className="font-mono-plex text-default-secondary">{GITHUB_CTEM_EVENTS.join(", ")}</span>
+            <span className="font-mono-plex text-default-secondary">{(source.provider_webhook_events ?? []).join(", ")}</span>
           </div>
         </li>
       )}
@@ -192,6 +192,7 @@ export function SourceWebhookSetup({
       {isAdmin && github && !hooks.length && !manual && (
         <GitHubWebhookCreateForm
           integration={integration}
+          events={source.provider_webhook_events ?? []}
           scope={scope}
           onScope={setScope}
           target={target}

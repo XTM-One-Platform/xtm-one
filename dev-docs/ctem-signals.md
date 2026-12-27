@@ -819,13 +819,36 @@ An integration used on a webhook listener that has no secret or no delivery yet 
 one next step under its row in the path drawer (`SourceWebhookSetup`): for GitHub, an
 administrator creates the webhook through the integration
 (`POST /integrations/{id}/github-webhooks` with `org` for an organization webhook,
-`events` `dependabot_alert` and `code_scanning_alert`, `ensure_secret` generating the
+`events` the ones the listeners declare, `ensure_secret` generating the
 integration's `webhook_secret` when it has none, kept in its encrypted config only), then
 asks GitHub for a test delivery (`/github-webhooks/{hook_id}/ping`). By hand: the payload
 URL, the secret generated once and shown once (`/github-webhooks/secret`, refused 409
 once a secret is set), the content type, the events and the GitHub settings link. The
 drawer header counts the sources waiting for their webhook and those not connected; a
 source not connected shows Connect on its row.
+
+The webhook events have one source (#6860): `ctem_signal_listeners.webhook_events` derives
+them from `LISTENERS`, for one source (`webhook_events` on `GET /ctem-signals/paths`) or for
+every source of its provider (`provider_webhook_events`, what a created webhook and the steps
+by hand use). A new listener needs no second list. A last delivery proves nothing about
+another event, so each integration also carries `incomplete_webhooks` (the webhooks XTM One
+made that leave out an event of the source), `managed_webhooks` (none while it delivers: made
+by hand, its events cannot be read, the event to check is named) and `read_gaps` (per reason
+code, the repositories whose open alerts the last findings read did not list; the screen words
+the code). A webhook that leaves out an event makes the source read "Webhook incomplete"
+(`SourceWebhookEvents`). An administrator adds what is missing on a click
+(`POST /github-webhooks/{hook_id}/events`): the events are read on GitHub first and all kept,
+and the URL, the secret and the state are never sent.
+
+`repository_advisory` also delivers vulnerabilities reported in private. Its listener keeps
+published advisories only, and `repository_advisory.reported` reaches no assignment that
+selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
+
+The open secret scanning alerts are also read daily and recorded as their deliveries are
+(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
+than the webhook opens its case and a delivered one no second. They are routed in batches of
+100, and a run cut by an error is continued by the next one. A signal an agent recorded under
+another id is not matched to its alert.
 
 One GitHub integration feeds the listeners from any number of organizations and
 repositories: one webhook each, all on the integration's payload URL and signed with its

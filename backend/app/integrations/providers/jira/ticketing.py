@@ -864,8 +864,9 @@ class JiraTicketing(TicketingProvider):
 
     key: ClassVar[str] = "jira"
     name: ClassVar[str] = "Jira"
-    #: The text field of an issue holds 32,767 characters.
+    #: The text field of an issue holds 32,767 characters, and so does a comment.
     description_limit = 32000
+    comment_limit = 32000
     default_priorities = DEFAULT_PRIORITY
     default_record_type = "Task"
     fix_codes = ("reconnect_jira", "map_jira_status", CREATE_PERMISSION_CODE)

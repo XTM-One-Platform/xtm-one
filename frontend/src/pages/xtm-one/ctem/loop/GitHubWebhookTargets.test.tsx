@@ -29,6 +29,7 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({
       opts?.onSuccess?.();
     },
   }),
+  useCompleteGitHubWebhookEvents: () => ({ isPending: false, mutate: () => undefined }),
   useDeleteGitHubWebhook: () => ({
     isPending: false,
     mutate: (body: { hookId: number }, opts?: { onSuccess?: () => void }) => {
@@ -45,6 +46,9 @@ vi.mock("@/hooks/api/useIntegrationApi", () => ({
 
 const { GitHubWebhookTargets } = await import("./GitHubWebhookTargets");
 const { githubHookHref } = await import("@/components/integrations/ManagedWebhookRow");
+
+/** The events the API lists for the provider's sources (#6860). */
+const EVENTS = ["code_scanning_alert", "dependabot_alert", "repository_advisory", "secret_scanning_alert"];
 
 const integration = {
   id: "int-1",
@@ -86,7 +90,7 @@ describe("GitHubWebhookTargets (#2962)", () => {
       hook(3, "gone", true, { github_state: "missing" }),
       hook(4, "acme/ci", false, { target: "assignment", assignment_id: "a-1" }),
     ];
-    renderWithProviders(<GitHubWebhookTargets integration={integration} firstSetupOpen={false} />);
+    renderWithProviders(<GitHubWebhookTargets integration={integration} events={EVENTS} firstSetupOpen={false} />);
 
     // The list reads each webhook's status on GitHub.
     expect(state.queried[0]).toEqual(["int-1", true, true]);
@@ -112,7 +116,7 @@ describe("GitHubWebhookTargets (#2962)", () => {
 
   it("adds a second organization after the first delivered, the reachable organizations suggested", async () => {
     state.hooks = [hook(1, "acme", true, { last_delivery_at: "2026-11-29T06:00:00Z", last_delivery_code: 202 })];
-    renderWithProviders(<GitHubWebhookTargets integration={integration} firstSetupOpen={false} />);
+    renderWithProviders(<GitHubWebhookTargets integration={integration} events={EVENTS} firstSetupOpen={false} />);
 
     fireEvent.click(screen.getByTestId("ctem-path-source-webhook-add"));
     const suggestions = screen.getByTestId("ctem-path-source-webhook-org-suggestions");
@@ -123,7 +127,7 @@ describe("GitHubWebhookTargets (#2962)", () => {
     });
 
     expect(state.created).toEqual([
-      { integrationId: "int-1", repo: "acme-labs", org: true, events: ["dependabot_alert", "code_scanning_alert"], ensure_secret: true },
+      { integrationId: "int-1", repo: "acme-labs", org: true, events: EVENTS, ensure_secret: true },
     ]);
     // The form closes and Add stays available for the next one.
     expect(screen.getByTestId("ctem-path-source-webhook-add")).toBeTruthy();
@@ -132,7 +136,7 @@ describe("GitHubWebhookTargets (#2962)", () => {
 
   it("removes one webhook after a confirmation and leaves the others", async () => {
     state.hooks = [hook(1, "acme", true), hook(2, "acme-labs", true)];
-    const view = renderWithProviders(<GitHubWebhookTargets integration={integration} firstSetupOpen={false} />);
+    const view = renderWithProviders(<GitHubWebhookTargets integration={integration} events={EVENTS} firstSetupOpen={false} />);
 
     fireEvent.click(within(screen.getAllByTestId("managed-webhook-row")[0]).getByTestId("managed-webhook-remove"));
     // Nothing is deleted before the confirmation.
@@ -143,12 +147,12 @@ describe("GitHubWebhookTargets (#2962)", () => {
     });
 
     expect(state.deleted).toEqual([{ integrationId: "int-1", hookId: 1 }]);
-    view.rerender(<GitHubWebhookTargets integration={integration} firstSetupOpen={false} />);
+    view.rerender(<GitHubWebhookTargets integration={integration} events={EVENTS} firstSetupOpen={false} />);
     expect(screen.getAllByTestId("managed-webhook-row").map((r) => r.getAttribute("data-hook"))).toEqual(["2"]);
   });
 
   it("draws nothing while the first setup offers the form and no webhook exists yet", () => {
-    renderWithProviders(<GitHubWebhookTargets integration={integration} firstSetupOpen />);
+    renderWithProviders(<GitHubWebhookTargets integration={integration} events={EVENTS} firstSetupOpen />);
     expect(screen.queryByTestId("ctem-path-source-webhook-targets")).toBeNull();
   });
 });

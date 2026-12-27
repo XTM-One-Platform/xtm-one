@@ -32,6 +32,7 @@ import { GENERIC_NOTICE_PREFIX, useNoticeDismissals } from "../notice-dismissal"
 import { useConfirmPathsOff } from "./ConfirmPathsOffDialog";
 import { SourceWebhookSetup, needsWebhookSetup } from "./SourceWebhookSetup";
 import { GitHubWebhookTargets } from "./GitHubWebhookTargets";
+import { SourceWebhookEvents } from "./SourceWebhookEvents";
 import { EvidenceHealthRunAsRow } from "./EvidenceHealthRunAsRow";
 import { LabelledSwitch } from "./LabelledSwitch";
 import { PlatformSourceControls, PlatformSourceObjects } from "./PlatformSourceControls";
@@ -50,6 +51,7 @@ import {
   sourceKey,
   sourceReturnPath,
   sourceState,
+  webhookIncomplete,
   withExclusion,
   withIntegrationUse,
 } from "./signal-sources";
@@ -155,6 +157,12 @@ function SourceIntegrationRows({
               </span>
             </span>
           )}
+          {/* What it does not send or could not read for this source (#6860), whatever else it delivers. */}
+          {i.used && state !== "disconnected" && (
+            <div className="col-span-4 empty:hidden">
+              <SourceWebhookEvents source={source} integration={i} isAdmin={isAdmin} />
+            </div>
+          )}
           {/* Its one next step, on its own row, full width (#2822): never a status alone. */}
           {needsWebhookSetup(i) && (
             <div className="col-span-4">
@@ -165,7 +173,7 @@ function SourceIntegrationRows({
               after the first delivery (#2962). */}
           {isAdmin && source.provider === "github" && i.id !== "oauth_default" && state !== "disconnected" && (
             <div className="col-span-4">
-              <GitHubWebhookTargets integration={i} firstSetupOpen={needsWebhookSetup(i)} />
+              <GitHubWebhookTargets integration={i} events={source.provider_webhook_events ?? []} firstSetupOpen={needsWebhookSetup(i)} />
             </div>
           )}
           </li>
@@ -409,6 +417,8 @@ export function SourceConfig({
               ? t_i18n("It records nothing until a signed webhook from one of its integrations reaches XTM One.")
               : state === "bound" && noDeliveryYet(source)
                 ? t_i18n("On, but no delivery has reached XTM One yet.")
+                : state === "bound" && webhookIncomplete(source)
+                ? t_i18n("On, but a webhook of its integrations does not send the event it reads.")
                 : state === "bound"
                   ? t_i18n("Each delivery from its integrations is recorded as it arrives.")
                   : t_i18n("Off: no integration is used on it.")}

@@ -45,6 +45,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.exposure_finding_holds import DeviceActivity
+from app.services.inventory.connectors.code import CODE_SCANNING, DEPENDABOT, SECRET_SCANNING, alert_scope
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,12 @@ class FindingSpec:
     source_kind: str = ""
     #: #5173: the read feeds the findings layer only; the source's deliveries own its signals.
     layer_only: bool = False
+    #: #6860: the ``name`` of the signal source, when its provider has several of one kind on the path.
+    source_name: str = ""
+    #: #6860: the alert lists of the read this spec takes; empty for a source read as one list.
+    lists: tuple[str, ...] = ()
+    #: #6860: the findings one commit of the routing holds; ``0``: one transaction.
+    batch_size: int = 0
 
 
 def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -159,15 +166,40 @@ def github_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     from app.services import ctem_signal_listeners as listeners
 
     payload = {"action": "open", "alert": finding.get("alert") or {}, "repository": finding.get("repository") or {}}
-    if finding.get("kind") == "code_scanning":
+    kind = finding.get("kind")
+    if kind == CODE_SCANNING:
         return listeners._code_scanning_signal(payload)
-    row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == TRIGGER_PATH)
-    return listeners._dependabot_signal(row, payload)
+    if kind == SECRET_SCANNING:
+        return listeners._secret_scanning_signal(payload)
+    if kind == DEPENDABOT:
+        row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == TRIGGER_PATH)
+        return listeners._dependabot_signal(row, payload)
+    raise ValueError(f"unknown GitHub alert kind: {kind!r}")
 
 
 #: The open Dependabot and code scanning alerts of a GitHub asset sync (#5173): the layer only.
 GITHUB = FindingSpec(
-    "github", TRIGGER_PATH, LENS, SUBJECT_KIND, github_signal_fields, source_kind="sync", layer_only=True
+    "github",
+    TRIGGER_PATH,
+    LENS,
+    SUBJECT_KIND,
+    github_signal_fields,
+    source_kind="sync",
+    layer_only=True,
+    lists=(DEPENDABOT, CODE_SCANNING),
+)
+#: #6860: the open secret scanning alerts, recorded as their webhook deliveries are: the same source, path and lens,
+#: so its switch stops both, an alert older than the webhook opens its case and a delivered one no second.
+GITHUB_SECRETS = FindingSpec(
+    "github",
+    "credential_leak",
+    "world",
+    SUBJECT_KIND,
+    github_signal_fields,
+    source_kind="listener",
+    source_name=SECRET_SCANNING,
+    lists=(SECRET_SCANNING,),
+    batch_size=100,
 )
 
 
@@ -176,16 +208,45 @@ def spec_of(source: str) -> FindingSpec:
     return {"defender": DEFENDER_TVM, "github": GITHUB}.get(source, GITLAB)
 
 
+def specs_of(source: str) -> tuple[FindingSpec, ...]:
+    """#6860: every spec the read of *source* is recorded under, one record each."""
+    return (GITHUB, GITHUB_SECRETS) if source == "github" else (spec_of(source),)
+
+
+def of_spec(read: Any, spec: FindingSpec) -> tuple[dict[str, list[dict[str, Any]]], Callable[[str], bool] | None]:
+    """#6860: the findings of *read* (a ``CodeFindingsRead``) *spec* takes, and which source ids they speak of (pure).
+
+    A repository is there only when one of the spec's lists was read whole on it, and an id the predicate refuses is
+    from a list that was not: it is never closed by this read. ``None``: the read is one list, it speaks of all.
+    """
+    if not spec.lists:
+        return read.findings, None
+    findings: dict[str, list[dict[str, Any]]] = {}
+    covered: set[str] = set()
+    for repository, scopes in read.scopes.items():
+        mine = {scope for scope in scopes if scope.rpartition(":")[2] in spec.lists}
+        if mine:
+            covered |= mine
+            findings[repository] = [f for f in read.findings.get(repository) or [] if f["kind"] in spec.lists]
+    return findings, lambda external_id: alert_scope(external_id) in covered
+
+
 def gone_ids(stored: set[str], current: set[str], read_projects: set[str]) -> set[str]:
     """Stored finding keys of a project (or device) read whole in this run that it no longer lists (pure)."""
     return {key for key in stored - current if key.split(":", 1)[0] in read_projects}
 
 
 async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: set[str], provider: str) -> set[str]:
-    from app.models.ctem_signal import CtemSignal
-
     if not projects:
         return set()
+    ids = await _ids_in_a_case(db, organization_id, provider)
+    return {key for key in ids if key.split(":", 1)[0] in projects}
+
+
+async def _ids_in_a_case(db: AsyncSession, organization_id: uuid.UUID, provider: str) -> set[str]:
+    """The source ids of the signals of *provider* that are in a case."""
+    from app.models.ctem_signal import CtemSignal
+
     rows = await db.execute(
         select(CtemSignal.source_external_id).where(
             CtemSignal.organization_id == organization_id,
@@ -193,7 +254,7 @@ async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: se
             CtemSignal.case_id.is_not(None),
         )
     )
-    return {key for key in rows.scalars().all() if key and key.split(":", 1)[0] in projects}
+    return {key for key in rows.scalars().all() if key}
 
 
 def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
@@ -336,6 +397,7 @@ async def _write_layer(
     totals: dict[str, Any],
     activity: Mapping[str, DeviceActivity] | None = None,
     settled: Mapping[str, Collection[str]] | None = None,
+    covers: Callable[[str], bool] | None = None,
 ) -> dict[str, str]:
     """#5403: one chunk of a read written to the findings layer (#4642); each external id's finding key.
 
@@ -356,6 +418,7 @@ async def _write_layer(
         "written_before": totals["written"],
         "activity": activity,
         "settled": settled,
+        "covers": covers,
     }
     layer = (
         await exposure_findings.record_committed(**args)
@@ -384,6 +447,7 @@ async def record_findings(
     resume_after: datetime | None = None,
     consume: bool = False,
     activity: Mapping[str, DeviceActivity] | None = None,
+    covers: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
@@ -425,6 +489,9 @@ async def record_findings(
     #6688: a finding on an EDR record a later one replaced is judged on the current record, before anything is
     written (``exposure_replaced_records``): settled, it is stored fixed, not routed, and its member closes, although
     the source still lists it.
+
+    #6860: *covers* tells the source ids the read speaks of (:func:`of_spec`): a finding or a signal from a list it
+    did not read whole is left as it is.
     """
     from app.core.config import settings
 
@@ -444,10 +511,21 @@ async def record_findings(
 
         route = not spec.layer_only
         if route and spec.source_kind:
-            from app.services.ctem_signal_sources import excluded_sources, is_excluded
+            from app.services.ctem_signal_sources import (
+                excluded_integrations,
+                excluded_sources,
+                integration_excluded,
+                is_excluded,
+            )
 
             excluded = await excluded_sources(db, organization_id)
-            route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind)
+            route = not is_excluded(excluded, spec.trigger_path, spec.provider, spec.source_kind, spec.source_name)
+            if route and spec.source_name:
+                # #6860: the caller asked for its own source, never for the one this spec records under.
+                taken_off = await excluded_integrations(db, organization_id)
+                route = not integration_excluded(
+                    taken_off, spec.provider, spec.source_kind, spec.source_name, integration_id
+                )
         projects = set(findings)
         settled = await exposure_replaced_records.settled_of_read(
             db,
@@ -490,6 +568,7 @@ async def record_findings(
                     totals=totals,
                     activity=activity,
                     settled=settled.keys,
+                    covers=covers,
                 )
                 if route:
                     routed = await _route(
@@ -506,6 +585,7 @@ async def record_findings(
                         on_batch=on_batch,
                         pending=pending,
                         routed_before=routed,
+                        integration_id=integration_id,
                     )
                     pending = counts.pop("_pending")
                     if not batched:
@@ -533,8 +613,12 @@ async def record_findings(
             return counts
         if batched:
             counts["routed"] = routed
-        stored = await _stored_ids(db, organization_id, projects, spec.provider)
-        gone = gone_ids(stored, current, projects)
+        if covers is None:
+            stored = await _stored_ids(db, organization_id, projects, spec.provider)
+            gone = gone_ids(stored, current, projects)
+        else:
+            stored = {key for key in await _ids_in_a_case(db, organization_id, spec.provider) if covers(key)}
+            gone = stored - current
         held_back: set[str] = set()
         if activity is not None and gone:
             held_back = await exposure_finding_holds.held_ids(
@@ -601,6 +685,7 @@ async def _route(
     on_batch: Callable[[int], Awaitable[None]] | None,
     pending: Any,
     routed_before: int = 0,
+    integration_id: str | None = None,
 ) -> int:
     """The routing loop of :func:`record_findings`: one signal per finding, committed by batches; the findings routed.
 
@@ -614,7 +699,7 @@ async def _route(
     if spec.source_kind:
         from app.services.ctem_signal_sources import source_key
 
-        source = source_key(spec.provider, spec.source_kind)
+        source = source_key(spec.provider, spec.source_kind, spec.source_name)
     routed = routed_before
     for items in findings.values():
         for finding in items:
@@ -629,6 +714,9 @@ async def _route(
             if source:
                 # #2436: the source that recorded it, so the signal sources view counts it apart.
                 fields["evidence"][ctem_signals.SOURCE_KEY_EVIDENCE] = source
+            if spec.source_name and integration_id:
+                # #6860: a source the deliveries feed too says which integration saw it, as they do (#3040).
+                fields["evidence"][ctem_signals.INTEGRATION_EVIDENCE] = str(integration_id)
             async with db.begin_nested():
                 signal, created = await ctem_signals.record_signal(
                     db,
