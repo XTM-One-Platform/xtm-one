@@ -209,6 +209,43 @@ def test_a_closed_case_over_an_open_finding_of_an_added_device_still_says_so() -
     assert "waits" not in out["closing"]["text"]
 
 
+@pytest.mark.parametrize(
+    ("member", "left", "said"),
+    [
+        (FIXED, 0, "Every device of the case is fixed, not affected or accepted: the case is closed."),
+        (BELOW, 1, "The case is closed, but 1 device of the case is still to act on."),
+    ],
+)
+def test_a_closed_case_never_says_it_will_close(member: dict[str, Any], left: int, said: str) -> None:
+    beside = _fold(_asset("m-1", **member), _joined("j-1"), case_state="resolved")
+    assert beside["closing"]["text"] == f"{said} 1 device not on this case is still to act on."
+    assert (beside["closing"]["closed"], beside["closing"]["case_left"]) == (True, left)
+    assert consistency.table_contradictions(beside) == ([], {})
+    alone = _fold(_asset("m-1", **member), case_state="resolved")
+    assert alone["closing"]["text"] == said
+    still_open = _fold(_asset("m-1", **member))["closing"]
+    assert (still_open["closed"], still_open["case_left"]) == (False, 0)
+
+
+@pytest.mark.parametrize(
+    ("states", "decision"),
+    [
+        (["no_data"], "read the devices that are not on this case again"),
+        (["fix_unknown"], "set the fixed version of the product for the devices that are not on this case"),
+        (
+            ["fix_unknown", "not_proven"],
+            "set the fixed version of the product for the devices that are not on this case and lack one, "
+            "and read the others again",
+        ),
+    ],
+)
+def test_the_decision_for_an_added_device_is_one_a_person_can_take(states: list[str], decision: str) -> None:
+    rows = [{"state": "fixed", "on_case": True}, *({"state": s, "on_case": False, "joined": True} for s in states)]
+    out = table.closing(rows)
+    assert out["decision"] == decision and out["closable"] is False
+    assert (out["added_unsettled"], out["added_fix_unknown"]) == (len(states), states.count("fix_unknown"))
+
+
 def test_a_case_its_checks_close_weighs_the_hosts_they_ran_on() -> None:
     out = table.fold(
         affected={"assets": [_asset("m-1"), _ran_on("lab-1")]},

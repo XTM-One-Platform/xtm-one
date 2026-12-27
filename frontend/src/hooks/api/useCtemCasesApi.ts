@@ -935,8 +935,14 @@ interface CtemCaseAssetClosing {
   added_finding?: number;
   added_validation?: number;
   added_free?: number;
-  /** Those the close waits for whose state no fix alone settles: a person reads them again or accepts the risk. */
+  /** Those the close waits for whose state no fix alone settles, and among them the ones whose fix is not known. */
   added_unsettled?: number;
+  added_fix_unknown?: number;
+  /** The case is closed: it waits for nothing. `case_left` is how many of its own devices are still to act on all the same. */
+  closed?: boolean;
+  case_left?: number;
+  /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
+  not_listed?: number;
 }
 
 /** #6307: one asset of a case, the one row of the case page's asset table. */

@@ -229,18 +229,8 @@ function CountedText({ write }: { write: (figure: Figure) => string }) {
 /** "What closes this case" (#6338): one sentence counted from the rows, and the decision a person owes when no path closes it. */
 function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   const { t_i18n, intl } = useFormatter();
-  /** The devices that are not on the case and are still to act on (#6724), an old reading set aside having its own sentence. */
+  /** The devices that are not on the case and are still to act on (#6724). */
   const left = table.closing?.added_left ?? 0;
-  const stillLeft = (n: Figure, closes: string): string => {
-    const count = left - (table.closing?.old_reading?.released ?? 0);
-    return count > 0
-      ? t_i18n("{count, plural, one {{closes} {shown} device not on this case is still to act on.} other {{closes} {shown} devices not on this case are still to act on.}}", {
-          count,
-          shown: n(count),
-          closes,
-        })
-      : closes;
-  };
   // An accepted-risk case does not close: it reopens when the acceptance ends (#6338, point 6).
   if (table.closing?.accepted) {
     const until = table.closing.accepted_until;
@@ -270,19 +260,35 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
     );
   }
   const checks = table.closing?.checks ?? null;
-  if (checks?.closed) {
-    const { unproven } = checks;
-    const closed = (n: Figure): string =>
-      unproven > 0
+  // A closed case waits for nothing: it says so, and what it leaves to act on, on the case and beside it (#6724).
+  if (table.closing?.closed || checks?.closed) {
+    const own = checks ? checks.unproven : (table.closing?.case_left ?? 0);
+    const closed = (n: Figure): string => {
+      if (checks)
+        return own > 0
+          ? t_i18n(
+              "{count, plural, one {The case is closed, but no check proves it fixed on {shown} device.} other {The case is closed, but no check proves it fixed on {shown} devices.}}",
+              { count: own, shown: n(own) },
+            )
+          : t_i18n("Every device of the case is fixed, not exposed or accepted: the case is closed.");
+      return own > 0
         ? t_i18n(
-            "{count, plural, one {The case is closed, but no check proves it fixed on {shown} device.} other {The case is closed, but no check proves it fixed on {shown} devices.}}",
-            { count: unproven, shown: n(unproven) },
+            "{count, plural, one {The case is closed, but {shown} device of the case is still to act on.} other {The case is closed, but {shown} devices of the case are still to act on.}}",
+            { count: own, shown: n(own) },
           )
-        : t_i18n("Every device is fixed, not exposed or accepted: the case is closed.");
+        : t_i18n("Every device of the case is fixed, not affected or accepted: the case is closed.");
+    };
+    const withLeft = (n: Figure): string =>
+      left > 0
+        ? t_i18n(
+            "{count, plural, one {{closes} {shown} device not on this case is still to act on.} other {{closes} {shown} devices not on this case are still to act on.}}",
+            { count: left, shown: n(left), closes: closed(n) },
+          )
+        : closed(n);
     return (
       <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closed="true">
         <p>
-          <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: stillLeft(n, closed(n)) })} />
+          <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: withLeft(n) })} />
         </p>
       </div>
     );
@@ -295,11 +301,14 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   // #6723: the old readings that hold the close, and the ones nothing can read again, which do not.
   const oldReading = table.closing?.old_reading?.holding ?? c.oldReading;
   const released = table.closing?.old_reading?.released ?? 0;
-  const holds = fixUnknown + noData + notProven + oldReading > 0;
+  /** The devices of the case past the read's cap: they have no row, and nothing read them (#6385). */
+  const notListed = table.closing?.not_listed ?? 0;
+  const holds = fixUnknown + noData + notProven + oldReading + notListed > 0;
   // #6724: the devices that are not on the case, named after the case's own: the ones the close waits for, or not.
   const waits = table.closing?.added_holding ?? 0;
   const free = table.closing?.added_free ?? 0;
-  const addedUnsettled = (table.closing?.added_unsettled ?? 0) > 0;
+  const addedUnsettled = table.closing?.added_unsettled ?? 0;
+  const addedNoFix = table.closing?.added_fix_unknown ?? 0;
   const withAdded = (n: Figure, closes: string): string => {
     let text = closes;
     if (waits > 0) {
@@ -317,8 +326,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
         "{count, plural, one {{closes} {shown} device not on this case does not hold the close.} other {{closes} {shown} devices not on this case do not hold the close.}}",
         { count: free, shown: n(free), closes: text },
       );
-    // A closed case waits for nothing: what is left beside it is still said.
-    return waits + free === 0 ? stillLeft(n, text) : text;
+    return text;
   };
   const closes = (n: Figure): string => {
     const conditions: string[] = [];
@@ -351,12 +359,21 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           { count: oldReading, shown: n(oldReading) },
         ),
       );
+    // Nothing else is left on the rows: the devices past the read's cap alone keep the case open (#6385).
+    const unreadAlone = notListed > 0 && conditions.length === 0 && blockers.length === 0;
+    if (notListed > 0)
+      blockers.push(
+        t_i18n("{count, plural, one {{shown} device is not listed here and was not read} other {{shown} devices are not listed here and were not read}}", {
+          count: notListed,
+          shown: n(notListed),
+        }),
+      );
     let text: string;
     if (conditions.length === 0 && blockers.length === 0)
       text =
         waits > 0
           ? t_i18n("Every device of the case is fixed, not affected or accepted.")
-          : free > 0
+          : left > 0
             ? t_i18n("Every device of the case is fixed, not affected or accepted: the case closes at its next check.")
             : released > 0
               ? t_i18n("Every other device is fixed, not affected or accepted: the case closes at its next check.")
@@ -365,7 +382,8 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
       text = t_i18n("Closes when {conditions}.", { conditions: formatList(conditions, intl.locale) });
       // One catalog sentence joins the two, so each language sets its own spacing (#6338, UX round 2).
       if (blockers.length > 0) text = t_i18n("{closes} Also: {blockers}.", { closes: text, blockers: formatList(blockers, intl.locale) });
-    } else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
+    } else if (unreadAlone) text = t_i18n("No device listed here is left to fix, but {blockers}: the case stays open.", { blockers: blockers[0] });
+    else if (checks) text = t_i18n("No device is proven exposed, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     else text = t_i18n("No device is left to fix, but {blockers}: a person decides.", { blockers: formatList(blockers, intl.locale) });
     if (released === 0) return withAdded(n, text);
     // The reason is true of these devices alone: a device the case waits for can be missing from its source too.
@@ -398,8 +416,12 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           ? t_i18n("Have those devices report again or retest them, else set them apart or accept the risk.")
           : oldReading > 0
             ? t_i18n("Read those devices again (an inventory sync or a retest), or set them apart.")
-            : addedUnsettled
-              ? t_i18n("Read the devices that are not on this case again, or accept the risk on them.")
+            : addedUnsettled > 0
+              ? addedNoFix === 0
+                ? t_i18n("Read the devices that are not on this case again.")
+                : addedNoFix === addedUnsettled
+                  ? t_i18n("Set the fixed version of the product for the devices that are not on this case.")
+                  : t_i18n("Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again.")
               : null;
   const decide = decision
     ? (n: Figure) =>
@@ -411,7 +433,7 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           : decision
     : null;
   return (
-    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={holds || addedUnsettled ? "false" : "true"}>
+    <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable={holds || addedUnsettled > 0 ? "false" : "true"}>
       <p>
         <CountedText write={(n) => t_i18n("What closes this case: {text}", { text: closes(n) })} />
       </p>
@@ -767,7 +789,7 @@ export function CaseAssetsCard({ table, titleGap = null }: { table: CtemCaseAsse
                 <CountedText
                   write={(n) =>
                     t_i18n(
-                      "{count, plural, one {{shown} device no issue of this case names: it is not on the case's ticket, and a risk accepted on the case does not cover it.} other {{shown} devices no issue of this case names: they are not on the case's ticket, and a risk accepted on the case does not cover them.}}",
+                      "{count, plural, one {No issue of this case names this device: it is not on the case's ticket, and a risk accepted on the case does not cover it.} other {No issue of this case names these {shown} devices: they are not on the case's ticket, and a risk accepted on the case does not cover them.}}",
                       { count: addedTotal, shown: n(addedTotal) },
                     )
                   }

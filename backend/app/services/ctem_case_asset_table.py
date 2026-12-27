@@ -969,6 +969,22 @@ def _added_sentence(
     return text, counts
 
 
+def _added_decision(no_fix: int, others: int) -> str:
+    """What a person can do for the devices beside the case no fix alone settles (pure, #6724).
+
+    A new reading never settles a device whose fix is not known, and no screen accepts the risk on a device that is
+    not on the case: neither is ever advised.
+    """
+    if not no_fix:
+        return "read the devices that are not on this case again"
+    if not others:
+        return "set the fixed version of the product for the devices that are not on this case"
+    return (
+        "set the fixed version of the product for the devices that are not on this case and lack one, "
+        "and read the others again"
+    )
+
+
 def hold_when_alone(rows: Iterable[dict[str, Any]]) -> None:
     """Make the old readings hold the close when the case has nothing else (#6723).
 
@@ -1023,6 +1039,9 @@ def closing(
     #6581: on a case *led_by_checks* a check closes a row, never a version: ``checks`` serves the counts
     (:func:`check_counts`), with ``closed`` true and the ``unproven`` devices once the case is resolved. A
     device proven exposed or still to check is a condition of the close, never a decision to set it apart.
+
+    #6724: a closed case (``closed`` true) waits for nothing: the sentence says it is closed, and ``case_left`` is how
+    many of its own devices are still to act on all the same.
     """
     every_row = list(rows)
     rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
@@ -1078,6 +1097,9 @@ def closing(
             **added_counts,
             **dict.fromkeys(_ADDED_COUNTS, 0),
             "added_unsettled": 0,
+            "added_fix_unknown": 0,
+            "closed": False,
+            "case_left": 0,
             "not_listed": past_cap,
             "checks": checks,
         }
@@ -1144,22 +1166,31 @@ def closing(
     empty = not rows and not no_data and not past_cap
     if empty:
         blockers.append(NO_DEVICE_BLOCKER)
+    closed = case_state in _CLOSED_STATES
+    # What a closed case leaves to act on among its own devices, the ones without a row included.
+    case_left = sum(1 for r in rows if r["state"] not in SETTLED_STATES) + ids_only + past_cap
     closable = not (counts["fix_unknown"] or no_data or ambiguous or held or old["holding"] or past_cap or empty)
     if empty:
         text = "No device is named on the case: a person names them, sets the case apart or accepts the risk."
-    elif checks is not None and case_state in _CLOSED_STATES:
-        unproven = sum(1 for row in rows if row["state"] not in SETTLED_STATES) + ids_only + past_cap
-        checks.update(closed=True, unproven=unproven)
+    elif closed and checks is not None:
+        checks.update(closed=True, unproven=case_left)
         text = (
-            f"The case is closed, but no check proves it fixed on {_devices(unproven)}."
-            if unproven
-            else "Every device is fixed, not exposed or accepted: the case is closed."
+            f"The case is closed, but no check proves it fixed on {_devices(case_left)}."
+            if case_left
+            else "Every device of the case is fixed, not exposed or accepted: the case is closed."
+        )
+    elif closed:
+        text = (
+            f"The case is closed, but {_devices(case_left)} of the case {'is' if case_left == 1 else 'are'} "
+            "still to act on."
+            if case_left
+            else "Every device of the case is fixed, not affected or accepted: the case is closed."
         )
     elif not parts and not blockers and added_holding:
         text = "Every device of the case is fixed, not affected or accepted."
     elif not parts and not blockers:
         every = "Every other device" if old["released"] else "Every device"
-        if any(r["state"] not in SETTLED_STATES and r["state"] != "old_reading" for r in added):
+        if added_counts["added_left"]:
             every = "Every device of the case"
         text = f"{every} is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
@@ -1168,7 +1199,7 @@ def closing(
         lead = "No device left to fix" if checks is None else "No device is proven exposed"
         text = f"{lead}, but " + ", ".join(blockers) + ": a person decides."
     silence = old["stale_after_days"]
-    if old["released"] and silence is not None and not (checks or {}).get("closed"):
+    if old["released"] and silence is not None and not closed:
         one = old["released"] == 1
         text += (
             f" {_devices(old['released'])} last read below the fix {'does' if one else 'do'} not hold the close: "
@@ -1201,17 +1232,18 @@ def closing(
     elif empty:
         decision = NO_DEVICE_DECISION
     # #6724: a device beside the case the close waits for, whose state no fix alone settles, needs a person too.
-    unsettled = sum(
-        1
+    open_states = [
+        r["state"]
         for r in added
         if case_state not in _CLOSED_STATES
         and r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
         and holds_close(r, led_by_checks=led_by_checks)
-    )
+    ]
+    unsettled, no_fix = len(open_states), open_states.count("fix_unknown")
     if unsettled:
         closable = False
         blockers.append(f"{_devices(unsettled)} not on this case to settle")
-        decision = decision or "read the devices that are not on this case again, or accept the risk on them"
+        decision = decision or _added_decision(no_fix, unsettled - no_fix)
     return {
         "counts": counts,
         "closable": closable,
@@ -1226,6 +1258,9 @@ def closing(
         "accepted_until": None,
         **added_counts,
         "added_unsettled": unsettled,
+        "added_fix_unknown": no_fix,
+        "closed": closed,
+        "case_left": case_left if closed else 0,
         "not_listed": past_cap,
         "checks": checks,
     }

@@ -2098,8 +2098,12 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   device only a finding of the case names, while that finding is open. A host only a
   validation ran on holds a case its checks close, no other. `closing` counts them in
   `added_holding` (`added_joined`, `added_finding`, `added_validation`), the ones that
-  do not hold it in `added_free`, and every one still to act on in `added_left`. The
-  pass that closes a case waits for the same devices: `ctem_case_unaffected_close`
+  do not hold it in `added_free`, and every one still to act on in `added_left`. A
+  closed case waits for nothing: `closed` is true, the sentence says the case is
+  closed, then what is left to act on, on the case (`case_left`) and beside it. The
+  decision never advises to accept the risk on a device beside the case, which no
+  screen offers, nor to read again one whose fix is not known (`added_fix_unknown`).
+  The pass that closes a case waits for the same devices: `ctem_case_unaffected_close`
   reads the open findings from this table (`_open_beside`) once nothing else holds the
   case, and findings it cannot read hold it.
 - One version comparison for every product (#6750, `services/ctem_version_verdict.py`):
@@ -2255,7 +2259,9 @@ phases: `refresh`, `cases`, `view` (`redis`, `decode` or `decode-memo`, `copy`),
   devices that are not on the case (`on_case` false, #6724) are a second table in a
   group under the first, "Not on this case (N)", each with what added it. The group
   is open while one of them is still to act on, folded when all are settled, and
-  not drawn when there is none. Past the read's cap (`added.unread`) a line says
+  not drawn when there is none. The closing line also names the devices of the case
+  past the read's cap (`closing.not_listed`), so its counts add up to the "to act on"
+  figure. Past the read's cap (`added.unread`) a line says
   they were not looked for, never "0". The numbers of the switch, of the total and
   of the group are compact from 1,000 (`formatCount`), the exact ones in a tooltip.
 - The KEV tile and the "exploited" reason (`case-why.ts` `caseKevCount`, #5284,

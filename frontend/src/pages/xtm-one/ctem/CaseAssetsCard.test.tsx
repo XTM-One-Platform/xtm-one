@@ -810,7 +810,7 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     it("folds the group once nothing in it is to act on, and draws none when nothing is added", () => {
       const { unmount } = draw(table([...own, beside("l-1", "fixed", { joined: false, added_by: "validation" })], { total: 3, added: added(1, { to_act_on: 0 }) }));
       expect((screen.getByTestId(GROUP) as HTMLDetailsElement).open).toBe(false);
-      expect(screen.getByTestId("ctem-case-asset-added-note").textContent).toMatch(/^1 device no issue/);
+      expect(screen.getByTestId("ctem-case-asset-added-note").textContent).toMatch(/^No issue of this case names this device: it is not/);
       unmount();
       draw(table([row("m-1", "exposed")], { added: added(0) }));
       expect(screen.queryByTestId(GROUP)).toBeNull();
@@ -826,25 +826,48 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
 
     it.each([
       [{ added_holding: 1, added_joined: 1 }, /Every device of the case is fixed, not affected or accepted\. The close also waits for 1 device not on this case/],
-      [{ added_free: 1 }, /Every device of the case .*: the case closes at its next check\. 1 device not on this case does not hold the close\.$/],
+      [{ added_left: 1, added_free: 1 }, /Every device of the case .*: the case closes at its next check\. 1 device not on this case does not hold the close\.$/],
       [{}, /Every device is fixed, not affected or accepted: the case closes at its next check\.$/],
     ])("never says the case closes while a device beside it holds it, %o", (counts, said) => {
       draw(table([row("m-1", "fixed")], { closing: { counts: {}, closable: true, ...counts } }));
       expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(said);
     });
 
-    it("asks a person for the devices beside the case no fix settles", () => {
-      draw(table([row("m-1", "fixed")], { closing: { counts: {}, closable: false, added_holding: 1, added_joined: 1, added_unsettled: 1 } }));
+    it.each([
+      [0, "Read the devices that are not on this case again."],
+      [2, "Set the fixed version of the product for the devices that are not on this case."],
+      [1, "Set the fixed version of the product for the devices that are not on this case and lack one, and read the others again."],
+    ])("asks a person only for what they can do beside the case, %i of 2 with no known fix", (noFix, said) => {
+      const counts = { added_left: 2, added_holding: 2, added_joined: 2, added_unsettled: 2, added_fix_unknown: noFix };
+      draw(table([row("m-1", "fixed")], { closing: { counts: {}, closable: false, ...counts } }));
       expect(screen.getByTestId("ctem-case-asset-closing").getAttribute("data-closable")).toBe("false");
-      expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toContain("Read the devices that are not on this case again");
+      expect(screen.getByTestId("ctem-case-asset-closing-decision").textContent).toBe(`Decision needed: ${said}`);
     });
 
-    it("says an accepted risk does not cover them, and what a closed case leaves", () => {
-      const { unmount } = draw(two({ closing: closing({ accepted: true, accepted_until: null, added_left: 2 }) }));
+    it("says an accepted risk does not cover them", () => {
+      draw(two({ closing: closing({ accepted: true, accepted_until: null, added_left: 2 }) }));
       expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/The acceptance does not cover 2 devices not on this case, still to act on\.$/);
-      unmount();
-      draw(two({ closing: closing({ added_left: 1 }) }));
-      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toMatch(/1 device not on this case is still to act on\.$/);
+    });
+
+    it.each([
+      [0, 1, "Every device of the case is fixed, not affected or accepted: the case is closed. 1 device not on this case is still to act on."],
+      [0, 0, "Every device of the case is fixed, not affected or accepted: the case is closed."],
+      [2, 1, "The case is closed, but 2 devices of the case are still to act on. 1 device not on this case is still to act on."],
+    ])("says a resolved case is closed, never that it will close, %i left on it and %i beside it", (case_left, added_left, said) => {
+      draw(two({ closing: closing({ closed: true, case_left, added_left }) }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(`What closes this case: ${said}`);
+      expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
+    });
+
+    it.each([
+      ["exposed" as const, "Closes when 1 device reaches 22.0.0 or later. Also: 7 devices are not listed here and were not read."],
+      ["fixed" as const, "No device listed here is left to fix, but 7 devices are not listed here and were not read: the case stays open."],
+    ])("names the devices past the read's cap in the closing line, over a row %s", (state, said) => {
+      const left = state === "fixed" ? 7 : 8;
+      draw(table([row("m-1", state, { sources: [], fixed_version: "22.0.0" })], { total: 8, to_act_on: left, closing: { counts: {}, closable: false, not_listed: 7 } }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(`What closes this case: ${said}`);
+      expect(screen.getByTestId("ctem-case-asset-closing").getAttribute("data-closable")).toBe("false");
+      expect(totalText()).toBe(`8 devices on this case, ${left} to act on`);
     });
 
     it("says the group was not read past the cap, never 0", () => {
