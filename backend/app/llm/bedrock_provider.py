@@ -78,7 +78,7 @@ _BEDROCK_DOC_FORMATS: dict[str, str] = {
 }
 
 try:
-    from botocore.exceptions import ConnectionError as _BotoConnectionError
+    from botocore.exceptions import ConnectionError as _BotoConnectionError  # type: ignore[import-untyped]
     from botocore.exceptions import HTTPClientError as _BotoHTTPClientError
 
     _TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (_BotoConnectionError, _BotoHTTPClientError)

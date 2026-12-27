@@ -112,19 +112,21 @@ def gemini_error(status: int, name: str, message: str) -> Exception:
 
 
 def bedrock_error(status: int, code: str, message: str) -> Exception:
-    from botocore.exceptions import ClientError
+    from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
-    return ClientError(
-        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": status}},  # type: ignore[typeddict-item]
+    error: Exception = ClientError(
+        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": status}},
         "Converse",
     )
+    return error
 
 
 def bedrock_stream_error(code: str, message: str) -> Exception:
     """An exception event of a Converse stream: botocore reads every one as a 400."""
     from botocore.exceptions import EventStreamError
 
-    return EventStreamError(
-        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": 400}},  # type: ignore[typeddict-item]
+    error: Exception = EventStreamError(
+        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": 400}},
         "ConverseStream",
     )
+    return error

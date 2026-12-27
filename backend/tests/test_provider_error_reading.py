@@ -21,6 +21,8 @@ back free). Every error here is the one the provider's own SDK raises.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import httpx
 import pytest
 
@@ -36,9 +38,10 @@ from tests import provider_sdk_errors as sdk
 
 
 def _botocore(name: str, **fields: object) -> Exception:
-    from botocore import exceptions
+    from botocore import exceptions  # type: ignore[import-untyped]
 
-    return getattr(exceptions, name)(endpoint_url="https://bedrock.example", **fields)
+    error: Exception = getattr(exceptions, name)(endpoint_url="https://bedrock.example", **fields)
+    return error
 
 
 #: No model answered: the action is given back free.
@@ -136,7 +139,7 @@ TOO_LARGE = {
 
 
 @pytest.mark.parametrize("make", OUTAGES.values(), ids=OUTAGES.keys())
-def test_no_model_answered(make) -> None:
+def test_no_model_answered(make: Callable[[], Exception]) -> None:
     exc = make()
     assert is_provider_unavailable_error(exc) is True
     assert is_provider_unavailable_error(AllProvidersFailedError([("first", KeyError()), ("last", exc)])) is True
@@ -144,15 +147,19 @@ def test_no_model_answered(make) -> None:
 
 
 @pytest.mark.parametrize("make", NOT_OUTAGES.values(), ids=NOT_OUTAGES.keys())
-def test_an_answer_or_a_failure_of_our_own_is_no_outage(make) -> None:
+def test_an_answer_or_a_failure_of_our_own_is_no_outage(make: Callable[[], Exception]) -> None:
     exc = make()
     assert is_provider_unavailable_error(exc) is False
     assert is_request_too_large_error(exc) is False
 
 
 @pytest.mark.parametrize("make", TOO_LARGE.values(), ids=TOO_LARGE.keys())
-def test_a_request_over_the_size_stops_the_failover(make) -> None:
+def test_a_request_over_the_size_stops_the_failover(make: Callable[[], Exception]) -> None:
+    from app.api.v1.chat import _friendly_error_message
+
     exc = make()
+    told = _friendly_error_message(exc).lower()
+    assert "too large" in told and "new conversation" in told
     assert is_request_too_large_error(exc) is True
     assert FailoverLLMProvider._is_non_failoverable(exc) is True
     assert is_provider_unavailable_error(exc) is False

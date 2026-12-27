@@ -658,12 +658,10 @@ def _classify_own_exception(exc: BaseException) -> FailureClassification | None:
 
 
 def _classify_request_too_large(exc: BaseException) -> FailureClassification | None:
-    """A raw 413 the failover wrapper re-raised as non-failoverable.
+    """A size refusal that is no plain 413, by the predicate that stops the failover.
 
-    A 413 with a real ``status_code`` never reaches here: it is already
-    structural by then. What is left is ``is_request_too_large_error``'s
-    keyword match, a HEURISTIC determination, consulted right after the
-    structural steps because the same predicate drives failover.
+    A HEURISTIC determination: it may rest on the words a provider declares
+    (``size_refusal_wordings``). A 413 is structural, read off its status.
     """
     try:
         from app.llm.router import is_request_too_large_error
@@ -701,6 +699,9 @@ def _classify_by_status(exc: BaseException) -> FailureClassification | None:
     status = exception_status_code(exc)
     if status is None:
         return None
+    # A size refused with another status: Anthropic's PDF page cap and Gemini's payload limit are 400s.
+    if status != 413 and (too_large := _classify_request_too_large(exc)):
+        return too_large
     cause = _STATUS_CAUSES.get(status)
     if cause is None:
         cause = (

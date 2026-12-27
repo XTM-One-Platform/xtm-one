@@ -37,6 +37,7 @@ from app.llm.file_resolver import (
 )
 from app.llm.gemini_provider import GeminiProvider
 from app.llm.router import FailoverLLMProvider, is_request_too_large_error
+from tests.provider_sdk_errors import anthropic_error
 
 
 def _install_fake_pypdf(monkeypatch) -> None:
@@ -526,10 +527,6 @@ def test_the_pdf_page_cap_error_is_a_request_too_large_error():
     """The 600-page 400 is handled like a 413: friendly streamed message,
     REQUEST_TOO_LARGE classification, no failover to a provider that will
     refuse the same payload."""
-    exc = Exception(
-        "Error code: 400 - {'type': 'error', 'error': {'type': "
-        "'invalid_request_error', 'message': 'A maximum of 600 PDF pages may "
-        "be provided.'}}"
-    )
+    exc = anthropic_error(400, "invalid_request_error", "A maximum of 600 PDF pages may be provided.")
     assert is_request_too_large_error(exc)
     assert FailoverLLMProvider._is_non_failoverable(exc)

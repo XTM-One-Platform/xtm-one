@@ -38,22 +38,7 @@ def test_request_too_large_keyword_is_non_failoverable():
     assert FailoverLLMProvider._is_non_failoverable(exc) is True
 
 
-def test_request_exceeds_maximum_size_is_non_failoverable():
-    """The ``request exceeds the maximum size`` phrase must trigger non-failoverable."""
-    from app.llm.router import FailoverLLMProvider
-
-    exc = RuntimeError("Request exceeds the maximum size")
-    assert FailoverLLMProvider._is_non_failoverable(exc) is True
-
-
-def test_content_size_limit_still_non_failoverable():
-    """Pre-existing ``content size limit`` keyword must still be caught."""
-    from app.llm.router import FailoverLLMProvider
-
-    exc = RuntimeError("content size limit exceeded")
-    assert FailoverLLMProvider._is_non_failoverable(exc) is True
-
-
+# Each provider's own size refusals: tests/test_provider_error_reading.py.
 def test_generic_network_error_remains_failoverable():
     """Transient network errors must NOT be treated as non-failoverable."""
     from app.llm.router import FailoverLLMProvider
@@ -294,44 +279,6 @@ def test_friendly_error_message_transient_then_413_gives_size_hint():
 
 
 # ---------------------------------------------------------------------------
-# 6.  Generic gateway payload-size keywords (nginx / proxy 413 variants)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Error code: 413 - Payload Too Large",
-        "413 Request Entity Too Large (nginx)",
-        # Gemini's oversized-payload phrasing (google-genai ClientError, a 400
-        # INVALID_ARGUMENT): the classification must compose across providers,
-        # not just Anthropic/OpenAI-compatible phrasings.
-        "400 INVALID_ARGUMENT. Request payload size exceeds the limit: 20971520 bytes.",
-    ],
-)
-def test_gateway_payload_size_errors_are_non_failoverable(message: str):
-    """Generic gateway 413 phrasings (self-hosted proxies in front of
-    OpenAI-compatible endpoints) and Gemini's payload-size phrasing must also
-    be caught as non-failoverable — the keyword set is shared with the chat
-    error mapper so classification and user messaging stay in lockstep."""
-    from app.llm.router import FailoverLLMProvider
-
-    assert FailoverLLMProvider._is_non_failoverable(Exception(message)) is True
-
-
-def test_size_keywords_shared_between_router_and_chat_mapper():
-    """Every keyword the failover classifier treats as a size error must map to
-    the request-too-large user message in the chat error mapper (no drift)."""
-    from app.api.v1.chat import _friendly_error_message
-    from app.llm.router import REQUEST_TOO_LARGE_KEYWORDS
-
-    for kw in REQUEST_TOO_LARGE_KEYWORDS:
-        msg = _friendly_error_message(Exception(kw))
-        assert "too large" in msg.lower(), kw
-        assert "new conversation" in msg.lower(), kw
-
-
-# ---------------------------------------------------------------------------
 # 7.  Mid-chain short-circuit — a 413 on a FALLBACK stops the rest of the chain
 # ---------------------------------------------------------------------------
 
@@ -486,31 +433,6 @@ def test_streaming_message_and_error_frame_message_are_consistent():
 # ---------------------------------------------------------------------------
 # 9.  is_request_too_large_error — shared graceful-handling predicate
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "exc_message",
-    [
-        # Anthropic native format (the production error from the issue report).
-        "Error code: 413 - {'error': {'type': 'request_too_large', 'message': 'Request exceeds the maximum size'}}",
-        # Generic gateway phrasing.
-        "Error code: 413 - Payload Too Large",
-        # Gemini INVALID_ARGUMENT phrasing.
-        "400 INVALID_ARGUMENT. Request payload size exceeds the limit: 20971520 bytes.",
-        # OpenAI-style content_size_limit.
-        "content size limit exceeded",
-    ],
-)
-def test_predicate_matches_raw_413_errors(exc_message: str):
-    """Every exception string that triggers the FailoverLLMProvider
-    non-failoverable classification must ALSO be detected by the shared
-    graceful-handling predicate used by agent_chat / general_chat /
-    public_chat / assignment_engine — same keyword set, no drift."""
-    from app.llm.router import FailoverLLMProvider, is_request_too_large_error
-
-    exc = Exception(exc_message)
-    assert FailoverLLMProvider._is_non_failoverable(exc) is True
-    assert is_request_too_large_error(exc) is True
 
 
 def test_predicate_matches_wrapped_chain_ending_on_413():
