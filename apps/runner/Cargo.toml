@@ -131,7 +131,7 @@ chromiumoxide = { version = "0.7", default-features = false, features = [
 ], optional = true }
 # The secret path of the relay to the browser the runner launches, and its
 # profile folder names (`capabilities::managed_browser`).
-getrandom = { version = "0.2", optional = true }
+getrandom = { version = "0.4", optional = true }
 
 # Native desktop app (feature = "gui"). Tauri v2 gives us the chat window (a
 # webview hosting the instance's web app), the tray icon, the connection
