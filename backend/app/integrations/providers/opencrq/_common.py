@@ -34,11 +34,12 @@ import logging
 import re
 import uuid
 from contextlib import AsyncExitStack, suppress
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import httpx
 
 from app.core.egress import egress_client
+from app.core.failures import FailureKind, FailureText, kind_of
 from app.integrations.http import (
     AutoRefreshClient,
     RefreshableHeaders,
@@ -449,8 +450,8 @@ async def _refresh_if_stale(headers: Any) -> None:
         await ensure_fresh_token(headers, refresh_fn)
 
 
-class TrpcError(str):
-    """An error string that also carries OpenCRQ's stable machine code.
+class TrpcError(FailureText):
+    """A failure's text and kind that also carries OpenCRQ's stable machine code.
 
     ``reason`` is the envelope's ``error.data.reason`` (``STALE_WRITE``,
     ``ASSESSMENT_PUBLISHED``), ``None`` when OpenCRQ sent none or the failure
@@ -466,9 +467,15 @@ class TrpcError(str):
     transport: bool
 
     def __new__(
-        cls, text: str, reason: str | None = None, status: int | None = None, *, transport: bool = False
-    ) -> TrpcError:
-        error = super().__new__(cls, text)
+        cls,
+        text: str,
+        reason: str | None = None,
+        status: int | None = None,
+        *,
+        transport: bool = False,
+        kind: FailureKind | None = None,
+    ) -> Self:
+        error = super().__new__(cls, text, kind)
         error.reason = reason
         error.status = status
         error.transport = transport
@@ -591,7 +598,7 @@ async def _trpc(
             with suppress(ValueError):
                 reason = _envelope_reason(resp.json())
         status = resp.status_code if resp is not None else None
-        return None, TrpcError(err, reason, status, transport=resp is None)
+        return None, TrpcError(err, reason, status, transport=resp is None, kind=kind_of(err))
     if resp is None:
         return None, f"Error: OpenCRQ {action} returned no response."
     try:

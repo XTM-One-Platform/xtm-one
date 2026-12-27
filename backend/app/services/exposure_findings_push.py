@@ -27,6 +27,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import FailureKind, failure
 from app.services.inventory.outbound import FINDINGS_SECTION, OutboundPlan
 
 logger = logging.getLogger(__name__)
@@ -375,7 +376,10 @@ async def _run_openaev(
 
     creds = await _user_creds(db, str(user_id), "openaev")
     if creds is None:
-        return OutboundPlan(platform="openaev", error="OpenAEV: not connected, or no token for this administrator"), ids
+        return OutboundPlan(
+            platform="openaev",
+            error=failure("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL),
+        ), ids
     base_url, headers = creds
     filters = dict(getattr(sync, "filters", None) or {})
     _other, finding_ids = aev.split_ids(ids)

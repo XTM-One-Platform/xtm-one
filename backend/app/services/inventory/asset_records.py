@@ -43,6 +43,7 @@ from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from app.core.failures import FailureKind, failure
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware
 from app.models.organization_asset_record import (
     OrganizationAssetChange,
@@ -85,12 +86,12 @@ class OrganizationAssetsBusyError(RuntimeError):
     """Another writer held the organization's asset lock past :data:`LOCK_WAIT_SECONDS` (#4190).
 
     Never a cancelled statement: the lock is polled with ``pg_try_advisory_xact_lock``, so the
-    wait never runs under the statement timeout. The message says "retry later", which the
-    sync's :func:`organization_context_sync.is_transient` reads as a retry within the hour.
+    wait never runs under the statement timeout. Raised with its kind, so the sync's
+    :func:`app.services.inventory.sync.is_transient` retries it within the hour.
     """
 
     def __init__(self, organization_id: uuid.UUID | None = None) -> None:
-        super().__init__(BUSY_MESSAGE)
+        super().__init__(failure(BUSY_MESSAGE, FailureKind.STORE))
         self.organization_id = organization_id
 
 

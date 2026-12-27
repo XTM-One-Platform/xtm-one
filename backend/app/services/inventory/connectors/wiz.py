@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -417,7 +418,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
             result.truncated = bool(after) or result.total > len(result.rows)
     except Exception as exc:  # reported, never guessed
         logger.warning("Wiz inventory read failed: %s", format_exception_message(exc))
-        result.error = f"{WIZ}: {type(exc).__name__}"
+        result.error = failure(f"{WIZ}: {type(exc).__name__}", exc)
     return result
 
 
@@ -460,7 +461,7 @@ async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client
                     result.members_unread.add(row["external_id"])
     except Exception as exc:  # reported, never guessed
         logger.warning("Wiz group read failed: %s", format_exception_message(exc))
-        result.error = f"{WIZ}: {type(exc).__name__}"
+        result.error = failure(f"{WIZ}: {type(exc).__name__}", exc)
     return result
 
 

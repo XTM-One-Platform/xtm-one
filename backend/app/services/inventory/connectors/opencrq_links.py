@@ -44,6 +44,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import failure
 from app.models.organization_asset_record import (
     OrganizationAssetIdentifier,
     OrganizationAssetRecord,
@@ -444,7 +445,7 @@ async def _read_links(
             tenant_id=tenant,
         )
         if err:
-            return links, str(err), False
+            return links, err, False
         for item in items or []:
             if isinstance(item, dict):
                 links.append({**item, "primaryAssetId": item.get("primaryAssetId") or primary_id})
@@ -591,14 +592,14 @@ async def sync_links_for(
         return {"error": "no organization"}
     connection = await _opencrq_connection(db, str(user_id))
     if isinstance(connection, str):
-        return {"error": f"OpenCRQ: {connection}"[:500]}
+        return {"error": failure(f"OpenCRQ: {connection}"[:500], connection)}
     base_url, headers = connection
     tenant, err = await _resolve_tenant(base_url, headers, str((filters or {}).get("tenant_id") or ""))
     if err:
-        return {"error": f"OpenCRQ: {err}"[:500]}
+        return {"error": failure(f"OpenCRQ: {err}"[:500], err)}
     plan, err = await sync_links(
         db, primary.id, base_url=base_url, headers=headers, tenant=tenant or "", pa_rows=pa_rows
     )
     if err or plan is None:
-        return {"error": f"OpenCRQ links: {err}"[:500]}
+        return {"error": failure(f"OpenCRQ links: {err}"[:500], err)}
     return plan.summary()

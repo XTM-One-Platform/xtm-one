@@ -11,8 +11,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
+from app.core.failures import FailureKind, FailureText, failure
 from app.models.organization_asset_record import OrganizationPrimaryAssetLink
 from app.services.inventory import sync as osync
 from app.services.inventory.connectors import opencrq_links as links
@@ -48,12 +50,10 @@ def _sync(**kwargs: Any) -> SimpleNamespace:
 @pytest.mark.parametrize(
     "error",
     [
-        "canceling statement due to statement timeout",
-        "TimeoutError: ",
-        "Intune: throttled, retry later",
-        "DBAPIError: connection was closed in the middle of operation",
-        "GitHub: HTTP 429",
-        "OpenAEV answered 503",
+        FailureText("Intune: throttled, retry later", FailureKind.THROTTLED),
+        failure("GitHub: HTTP 429", 429),
+        failure("OpenAEV answered 503", 503),
+        failure("tenable: ReadTimeout", httpx.ReadTimeout("")),
         QueryCanceledError("canceling statement due to statement timeout"),
         TimeoutError(),
     ],
@@ -67,10 +67,11 @@ def test_timeouts_and_throttles_are_transient(error: Any) -> None:
     [
         None,
         "",
-        "OpenAEV: not connected, or no token",
+        FailureText("OpenAEV: not connected, or no token", FailureKind.NO_CREDENTIAL),
+        failure("GitHub: HTTP 404", 404),
         "section must be one of",
-        "asset 5f4290ab-1503-4c29-a503-000000004290 not found",
-        "14290 rows refused",
+        # A text is never read: words and digits that name a passing failure decide nothing.
+        "asset 429 of the group 'timeout tests' was refused",
     ],
 )
 def test_a_missing_token_or_a_refusal_is_not_transient(error: Any) -> None:

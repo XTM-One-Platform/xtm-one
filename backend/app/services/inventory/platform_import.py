@@ -40,6 +40,7 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import os_family
 from app.services.organization.profile import (
@@ -1433,7 +1434,7 @@ async def _openaev_search(
             retry_transient=True,
         )
         if err or resp is None:
-            result.error = f"OpenAEV: {err or 'no answer'}"
+            result.error = failure(f"OpenAEV: {err or 'no answer'}", err)
             return result
         data = resp.json()
         content = (data.get("content") if isinstance(data, dict) else data) or []
@@ -1507,7 +1508,7 @@ async def _openaev_members_by_group(
             base_url, headers, "get", f"/api/asset_groups/{group_id}", "read asset group", retry_transient=True
         )
         if err or resp is None:
-            return {}, f"OpenAEV asset group {group_id}: {err or 'no answer'}"
+            return {}, failure(f"OpenAEV asset group {group_id}: {err or 'no answer'}", err)
         data = resp.json() if resp is not None else {}
         ids = [
             str(a) for key in ("asset_group_assets", "asset_group_dynamic_assets") for a in (data.get(key) or []) if a
@@ -1557,7 +1558,9 @@ async def _read_openaev(
 
     creds = await _user_creds(db, user_id, "openaev")
     if creds is None:
-        return ReadResult(error="OpenAEV: not connected, or no token for this administrator")
+        return ReadResult(
+            error=failure("OpenAEV: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
+        )
     base_url, headers = creds
     text = str(filters.get("search") or "").strip()
     if section == "assets":
@@ -1695,14 +1698,16 @@ async def _read_opencti(
 
     creds = await _user_creds(db, user_id, "opencti")
     if creds is None:
-        return ReadResult(error="OpenCTI: not connected, or no token for this administrator")
+        return ReadResult(
+            error=failure("OpenCTI: not connected, or no token for this administrator", FailureKind.NO_CREDENTIAL)
+        )
     base_url, headers = creds
     result = ReadResult()
     async with _client(headers, timeout=30) as client:
         if section == "pirs":
             data, err = await read_all_pirs(client, base_url, headers)
             if err:
-                return ReadResult(error=f"OpenCTI PIRs: {err}")
+                return ReadResult(error=failure(f"OpenCTI PIRs: {err}", err))
             picked = set(_values(filters, "pir_ids"))
             rows = [row for row in opencti_pirs(data) if not picked or row["id"] in picked]
             return ReadResult(rows=rows, total=len(rows))
@@ -1710,7 +1715,7 @@ async def _read_opencti(
             return ReadResult(error=f"OpenCTI cannot feed {section}")
         taxonomy, err = await opencti_has_system_taxonomy(client, base_url, headers)
         if err:
-            return ReadResult(error=f"OpenCTI: {err}")
+            return ReadResult(error=failure(f"OpenCTI: {err}", err))
         if not taxonomy:
             # An OpenCTI before #19943 rejects a filter on attributes it does not have.
             filters = {k: v for k, v in filters.items() if k not in OPENCTI_SYSTEM_ATTRIBUTES}
@@ -1720,7 +1725,7 @@ async def _read_opencti(
         while len(nodes) < READ_ALL:
             data, err = await _graphql(client, base_url, headers, query, variables)
             if err:
-                return ReadResult(error=f"OpenCTI: {err}")
+                return ReadResult(error=failure(f"OpenCTI: {err}", err))
             page = (data or {}).get("systems") or {}
             info = page.get("pageInfo") or {}
             if result.total is None and info.get("globalCount") is not None:
@@ -1764,14 +1769,14 @@ async def _read_opencrq(db: AsyncSession, user_id: str, filters: dict[str, Any])
 
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
-        return ReadResult(error=f"OpenCRQ: {connection}")
+        return ReadResult(error=failure(f"OpenCRQ: {connection}", connection))
     base_url, headers = connection
     tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
     if err:
-        return ReadResult(error=f"OpenCRQ: {err}")
+        return ReadResult(error=failure(f"OpenCRQ: {err}", err))
     primary, err = await _list_primary_assets(base_url, headers, tenant or "")
     if err:
-        return ReadResult(error=f"OpenCRQ: {err}")
+        return ReadResult(error=failure(f"OpenCRQ: {err}", err))
     level = str(filters.get("min_criticality") or "")
     # #5263: a primary asset an outbound sync created is XTM One's own row, never read back (no echo loop).
     pushed = await pushed_primary_asset_ids(db)
@@ -1788,7 +1793,7 @@ async def _read_microsoft(db: AsyncSession, user_id: str, source: str, filters: 
 
     token, reason = await microsoft.access_token(db, user_id, source)
     if not token:
-        return ReadResult(error=f"{source}: {reason}")
+        return ReadResult(error=failure(f"{source}: {reason}", reason))
     reader = microsoft.read_intune if source == microsoft.INTUNE else microsoft.read_defender
     read = await reader(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
@@ -1814,7 +1819,7 @@ async def _read_endpoint(db: AsyncSession, user_id: str, source: str, filters: d
 
     token, reason = await endpoints.credential(db, user_id, source)
     if not token:
-        return ReadResult(error=f"{source}: {reason}")
+        return ReadResult(error=failure(f"{source}: {reason}", reason))
     read = await endpoints.READERS[source](token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1836,7 +1841,7 @@ async def _read_runzero(db: AsyncSession, user_id: str, filters: dict[str, Any])
 
     token, reason = await runzero.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{runzero.RUNZERO}: {reason}")
+        return ReadResult(error=failure(f"{runzero.RUNZERO}: {reason}", reason))
     read = await runzero.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1860,7 +1865,7 @@ async def _read_wiz(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
 
     token, reason = await wiz.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{wiz.WIZ}: {reason}")
+        return ReadResult(error=failure(f"{wiz.WIZ}: {reason}", reason))
     read = await wiz.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1882,7 +1887,7 @@ async def _read_aws(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
 
     token, reason = await aws.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{aws.AWS}: {reason}")
+        return ReadResult(error=failure(f"{aws.AWS}: {reason}", reason))
     read = await aws.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1904,7 +1909,7 @@ async def _read_azure(db: AsyncSession, user_id: str, filters: dict[str, Any]) -
 
     token, reason = await azure.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{azure.AZURE}: {reason}")
+        return ReadResult(error=failure(f"{azure.AZURE}: {reason}", reason))
     read = await azure.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1926,7 +1931,7 @@ async def _read_gcp(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> 
 
     token, reason = await gcp.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{gcp.GCP}: {reason}")
+        return ReadResult(error=failure(f"{gcp.GCP}: {reason}", reason))
     read = await gcp.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1948,7 +1953,7 @@ async def _read_scanner(db: AsyncSession, user_id: str, source: str, filters: di
 
     token, reason = await scanners.credential(db, user_id, source)
     if not token:
-        return ReadResult(error=f"{source}: {reason}")
+        return ReadResult(error=failure(f"{source}: {reason}", reason))
     read = await scanners.read_assets(token, filters, limit=READ_ALL, source=source)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1970,7 +1975,7 @@ async def _read_kubernetes(db: AsyncSession, user_id: str, filters: dict[str, An
 
     token, reason = await k8s.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{k8s.KUBERNETES}: {reason}")
+        return ReadResult(error=failure(f"{k8s.KUBERNETES}: {reason}", reason))
     read = await k8s.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -1992,7 +1997,7 @@ async def _read_entra(db: AsyncSession, user_id: str, filters: dict[str, Any]) -
 
     token, reason = await entra.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{entra.ENTRA}: {reason}")
+        return ReadResult(error=failure(f"{entra.ENTRA}: {reason}", reason))
     read = await entra.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -2011,7 +2016,7 @@ async def _read_okta(db: AsyncSession, user_id: str, filters: dict[str, Any]) ->
 
     token, reason = await okta.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{okta.OKTA}: {reason}")
+        return ReadResult(error=failure(f"{okta.OKTA}: {reason}", reason))
     read = await okta.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -2030,7 +2035,7 @@ async def _read_prisma(db: AsyncSession, user_id: str, filters: dict[str, Any]) 
 
     token, reason = await prisma.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{prisma.PRISMA}: {reason}")
+        return ReadResult(error=failure(f"{prisma.PRISMA}: {reason}", reason))
     read = await prisma.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -2049,7 +2054,7 @@ async def _read_snyk(db: AsyncSession, user_id: str, filters: dict[str, Any]) ->
 
     token, reason = await snyk.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{snyk.SNYK}: {reason}")
+        return ReadResult(error=failure(f"{snyk.SNYK}: {reason}", reason))
     read = await snyk.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -2075,14 +2080,16 @@ async def _read_opencrq_assets(db: AsyncSession, user_id: str, filters: dict[str
 
     connection = await _opencrq_connection(db, user_id)
     if isinstance(connection, str):
-        return ReadResult(error=f"OpenCRQ: {connection}")
+        return ReadResult(error=failure(f"OpenCRQ: {connection}", connection))
     base_url, headers = connection
     tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
     if err:
-        return ReadResult(error=f"OpenCRQ: {err}")
+        return ReadResult(error=failure(f"OpenCRQ: {err}", err))
     read = await crq_assets.read_assets(base_url, headers, tenant or "", filters)
     result = ReadResult(
-        total=read.total, truncated=read.truncated, error=f"OpenCRQ: {read.error}" if read.error else None
+        total=read.total,
+        truncated=read.truncated,
+        error=failure(f"OpenCRQ: {read.error}", read.error) if read.error else None,
     )
     if read.error:
         return result
@@ -2100,7 +2107,7 @@ async def _read_sentinelone(db: AsyncSession, user_id: str, filters: dict[str, A
 
     token, reason = await s1.credential(db, user_id)
     if not token:
-        return ReadResult(error=f"{s1.SENTINELONE}: {reason}")
+        return ReadResult(error=failure(f"{s1.SENTINELONE}: {reason}", reason))
     read = await s1.read_assets(token, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -2142,7 +2149,7 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
 
     token, api, reason = await code_sources.access_token(db, user_id, source)
     if not token:
-        return ReadResult(error=f"{source}: {reason}")
+        return ReadResult(error=failure(f"{source}: {reason}", reason))
     read = await code_sources.read_repositories(source, token, api, filters, limit=READ_ALL)
     result = ReadResult(total=read.total, truncated=read.truncated, error=read.error)
     if read.error:
@@ -2257,7 +2264,7 @@ async def read_source(
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
-        return ReadResult(error=f"{source}: {type(exc).__name__}")
+        return ReadResult(error=failure(f"{source}: {type(exc).__name__}", exc))
 
 
 # ── Filter options (I/O) ──────────────────────────────────────────────

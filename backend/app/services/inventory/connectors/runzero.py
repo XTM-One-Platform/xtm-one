@@ -25,6 +25,7 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -356,7 +357,7 @@ async def read_assets(
                     result.software_rows = sum(len(v) for v in result.software.values())
     except Exception as exc:  # reported, never guessed
         logger.warning("runZero inventory read failed: %s", format_exception_message(exc))
-        return EndpointRead(error=f"{RUNZERO}: {type(exc).__name__}")
+        return EndpointRead(error=failure(f"{RUNZERO}: {type(exc).__name__}", exc))
     return result
 
 

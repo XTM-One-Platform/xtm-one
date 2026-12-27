@@ -34,6 +34,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
@@ -177,80 +178,80 @@ async def read_groups(db: Any, user_id: str, source: str, filters: dict[str, Any
 
             token, reason = await microsoft.access_token(db, user_id, INTUNE)
             if not token:
-                return GroupRead(error=f"{INTUNE}: {reason}")
+                return GroupRead(error=failure(f"{INTUNE}: {reason}", reason))
             return await read_intune_groups(token, filters, limit=limit)
         if source == "wiz":
             from app.services.inventory.connectors import wiz
 
             token, reason = await wiz.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await wiz.read_groups(token, filters, limit=limit)
         if source == "aws":
             from app.services.inventory.connectors import aws
 
             token, reason = await aws.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await aws.read_groups(token, filters, limit=limit)
         if source == "azure":
             from app.services.inventory.connectors import azure
 
             token, reason = await azure.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await azure.read_groups(token, filters, limit=limit)
         if source == "gcp":
             from app.services.inventory.connectors import gcp
 
             token, reason = await gcp.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await gcp.read_groups(token, filters, limit=limit)
         if source in ("tenable", "qualys", "rapid7"):
             from app.services.inventory.connectors import scanners
 
             token, reason = await scanners.credential(db, user_id, source)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await scanners.read_groups(token, filters, limit=limit, source=source)
         if source == "kubernetes":
             from app.services.inventory.connectors import kubernetes as k8s
 
             token, reason = await k8s.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await k8s.read_groups(token, filters, limit=limit)
         if source == "prisma_cloud":
             from app.services.inventory.connectors import prisma
 
             token, reason = await prisma.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await prisma.read_groups(token, filters, limit=limit)
         if source == "runzero":
             from app.services.inventory.connectors import runzero
 
             token, reason = await runzero.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await runzero.read_groups(token, filters, limit=limit)
         if source == "sentinelone":
             from app.services.inventory.connectors import sentinelone as s1
 
             token, reason = await s1.credential(db, user_id)
             if not token:
-                return GroupRead(error=f"{source}: {reason}")
+                return GroupRead(error=failure(f"{source}: {reason}", reason))
             return await s1.read_groups(token, filters, limit=limit)
         from app.services.inventory.connectors import endpoints
 
         token, reason = await endpoints.credential(db, user_id, source)
         if not token:
-            return GroupRead(error=f"{source}: {reason}")
+            return GroupRead(error=failure(f"{source}: {reason}", reason))
         return await READERS[source](token, filters, limit=limit)
     except Exception as exc:  # reported, never guessed
         logger.warning("%s group read failed: %s", source, format_exception_message(exc))
-        return GroupRead(error=f"{source}: {type(exc).__name__}")
+        return GroupRead(error=failure(f"{source}: {type(exc).__name__}", exc))
 
 
 async def _json(client: Any, method: str, url: str, source: str, **kwargs: Any) -> tuple[Any, str]:
@@ -258,7 +259,7 @@ async def _json(client: Any, method: str, url: str, source: str, **kwargs: Any) 
     if resp.status_code in (401, 403):
         return None, missing_scope_message(source, resp.status_code)
     if resp.status_code >= 400:
-        return None, f"{source}: HTTP {resp.status_code}"
+        return None, failure(f"{source}: HTTP {resp.status_code}", resp.status_code)
     return resp.json(), ""
 
 
@@ -413,7 +414,9 @@ async def read_tanium_groups(token: str, filters: dict[str, Any], *, limit: int,
     result = GroupRead()
     base_url, api_token = _parse(token)
     if not base_url or not api_token:
-        result.error = f"{TANIUM}: no token for the Tanium integration: connect it again"
+        result.error = failure(
+            f"{TANIUM}: no token for the Tanium integration: connect it again", FailureKind.NO_CREDENTIAL
+        )
         return result
     url, headers = f"{base_url}{_GATEWAY_API}", _headers(api_token)
     async with _client(client) as http:
@@ -520,7 +523,9 @@ async def read_servicenow_groups(token: str, filters: dict[str, Any], *, limit: 
     result = GroupRead()
     base_url, username, password = parse_servicenow_token(token)
     if not base_url or not username:
-        result.error = f"{SERVICENOW}: no token for the ServiceNow integration: connect it again"
+        result.error = failure(
+            f"{SERVICENOW}: no token for the ServiceNow integration: connect it again", FailureKind.NO_CREDENTIAL
+        )
         return result
     headers = build_servicenow_headers(username, password)
     search = str(filters.get("search") or "").strip().replace("^", "")[:100]

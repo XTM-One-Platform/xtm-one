@@ -24,6 +24,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.failures import failure
 from app.core.utils import format_exception_message
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
@@ -460,7 +461,7 @@ async def read_tanium(token: str, filters: dict[str, Any], *, limit: int, client
                 after = info["endCursor"]
         except Exception as exc:  # reported, never guessed
             logger.warning("Tanium inventory read failed: %s", format_exception_message(exc))
-            result.error = f"{TANIUM}: {type(exc).__name__}"
+            result.error = failure(f"{TANIUM}: {type(exc).__name__}", exc)
             return result
     for node in nodes:
         row = tanium_endpoint_row(node)
@@ -532,7 +533,7 @@ async def read_crowdstrike(token: str, filters: dict[str, Any], *, limit: int, c
                         result.rows.append(crowdstrike_host_row(host))
         except Exception as exc:  # reported, never guessed
             logger.warning("CrowdStrike inventory read failed: %s", format_exception_message(exc))
-            result.error = f"{CROWDSTRIKE}: {type(exc).__name__}"
+            result.error = failure(f"{CROWDSTRIKE}: {type(exc).__name__}", exc)
             return result
     if result.total is None:
         result.total = len(ids)
@@ -595,7 +596,7 @@ async def read_servicenow(token: str, filters: dict[str, Any], *, limit: int, cl
                     break
         except Exception as exc:  # reported, never guessed
             logger.warning("ServiceNow inventory read failed: %s", format_exception_message(exc))
-            result.error = f"{SERVICENOW}: {type(exc).__name__}"
+            result.error = failure(f"{SERVICENOW}: {type(exc).__name__}", exc)
             return result
     if result.total is None:
         result.total = len(result.rows)
