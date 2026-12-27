@@ -23,6 +23,7 @@ import logging
 from typing import Any
 
 from app.integrations.signal_resync import SignalResync, register_signal_resync
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._client import (
@@ -41,6 +42,13 @@ logger = logging.getLogger(__name__)
 
 # The open issues a CTEM resync replays.
 register_signal_resync("aikido", SignalResync("Aikido open issues", f"{__name__}.signal_resync"))
+# The CTEM trigger paths its webhook fires.
+register_signal_sources(
+    "aikido",
+    SignalSource("code_flaw", "listener", "A new issue, an SLA breach, a failed CI gate or an image scan with issues"),
+    SignalSource("credential_leak", "listener", "A leaked secret issue"),
+    order=10,
+)
 
 __all__ = [
     "DEFAULT_REGION",

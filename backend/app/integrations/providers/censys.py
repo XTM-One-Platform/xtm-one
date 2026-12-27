@@ -30,6 +30,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.signal_sources import attack_surface_sources, register_signal_sources
 from app.services.ctem_surface_crypto import censys_key, from_censys, obj
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -40,6 +41,9 @@ CENSYS_API = "https://api.platform.censys.io"
 _MAX_HITS = 25
 #: Services shown per host.
 _MAX_SERVICES = 30
+
+# The attack-surface pass reads it.
+register_signal_sources("censys", *attack_surface_sources(), order=140)
 
 
 def parse_censys_token(token: str) -> tuple[str, str]:

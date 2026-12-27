@@ -470,7 +470,7 @@ reads. A `blind_spot` whose subject is `inventory:source:<provider>` for a
 provider of `PATH_SOURCES` (a signal source) is refused at record. The name is
 read through `ctem_signal_sources.signal_provider_key` (#5161): a vendor or
 product form of the key (`microsoft_defender_tvm`, `ms-defender`, `tenable_io`)
-or a short name of `SIGNAL_PROVIDER_ALIASES` (`mde`, `falcon`) names the same
+or a short name its provider declares (`SIGNAL_PROVIDER_ALIASES`: `mde`, `falcon`) names the same
 provider. A signal and a case validation are stored under that key
 (`ctem_signals.canonical_provider`, #5629; the dedupe key keeps the written
 form, a module name is never taken from a vendor form), and every reader draws
@@ -664,7 +664,12 @@ recording point stamps `evidence.xtm_source_key` with the source key
 recorded before the stamp counts under its provider, credited to that
 provider's unnamed source only when the path has exactly one. Additive: the
 former fields are unchanged. The table lives in
-`services/ctem_signal_sources.py` (`PATH_SOURCES`); a test fails when a
+`services/ctem_signal_sources.py` (`PATH_SOURCES`), built from what each
+provider declares with `register_signal_sources`
+(`integrations/signal_sources.py`, #6760) in its own package: the paths it
+feeds, the line shown, off by default or not, its place in the list, its short
+names, and whether it measures weaknesses. The service names only XTM One's own
+platforms: a new source is declared, never added there. A test fails when a
 listener row of section 2 has no source row.
 
 | Source `kind` | What it is | `bound` when |

@@ -29,6 +29,7 @@ from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
     safe_request,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 _PROVIDER = "Cloudflare"
@@ -38,6 +39,19 @@ CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
 ZONE_PAGE = 50
 #: The zone settings the edge cryptography is read from.
 TLS_SETTINGS: tuple[str, ...] = ("min_tls_version", "tls_1_3", "ssl", "always_use_https", "ciphers")
+
+# #3976 slice 4b: the daily cryptographic inventory read (ctem_crypto_sync), on once connected like the
+# other syncs. It reads settings and certificates, not the findings of a scanner.
+register_signal_sources(
+    "cloudflare",
+    SignalSource(
+        "new_vulnerability",
+        "sync",
+        "The Cloudflare crypto sync reads the TLS settings and certificates of your zones",
+        measures=False,
+    ),
+    order=50,
+)
 
 
 def build_cloudflare_headers(api_token: str) -> dict[str, str]:

@@ -82,9 +82,46 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
+from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+# #3925: new after #2436 and mirror no default-on source: off until switched on.
+register_signal_sources(
+    "wiz",
+    # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule delivery and
+    # the 6-hourly read of ctem_wiz_findings record the same signal, one switch.
+    SignalSource(
+        "new_vulnerability",
+        "listener",
+        "A Wiz automation rule reports, or a read every 6 hours finds, a vulnerability finding on a cloud workload",
+        name="vulnerability",
+        default_on=False,
+    ),
+    SignalSource(
+        "code_flaw",
+        "listener",
+        "A Wiz automation rule reports a cloud configuration finding",
+        name="configuration",
+        default_on=False,
+    ),
+    SignalSource(
+        "new_exposure",
+        "listener",
+        "A Wiz automation rule reports a cloud resource exposed to the internet",
+        name="exposure",
+        default_on=False,
+    ),
+    SignalSource(
+        "credential_leak",
+        "listener",
+        "A Wiz automation rule reports a secret on a cloud workload",
+        name="secret",
+        default_on=False,
+    ),
+    order=100,
+)
 
 _PROVIDER = "Wiz"
 _SOURCE = "integration:wiz"
