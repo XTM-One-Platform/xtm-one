@@ -23,6 +23,7 @@ from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import CTEM_CASE_TOOL_NAMES, build_ctem_case_tools, offers_ctem_case_tools
 from app.services.builtin_tools import ctem_cases as tools_module
+from app.services.inventory.asset_store import id_prefix
 from app.tools.base import ToolCall
 
 ORG = uuid.uuid4()
@@ -127,7 +128,8 @@ def env(monkeypatch):
         return seen.merged.get(case_id)
 
     async def _merged_with_prefix(_db: object, prefix: str, *, organization_id: object, limit: int = 2) -> list[object]:
-        return [m for m in seen.merged.values() if str(m.case_id).startswith(prefix)][:limit]
+        text = id_prefix(prefix)
+        return [m for m in seen.merged.values() if text and str(m.case_id).startswith(text)][:limit]
 
     seen.merged = {}
     monkeypatch.setattr(store, "merged_into", _merged_into)
@@ -1102,11 +1104,13 @@ def prefixes(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNam
     env.deleted = []
 
     async def _with_prefix(_db: object, prefix: str, *, organization_id: object, limit: int = 2) -> list[uuid.UUID]:
+        text = id_prefix(prefix)
         ids = sorted([env.case.id, *env.created], key=str)
-        return [i for i in ids if str(i).startswith(prefix.lower())][:limit]
+        return [i for i in ids if text and str(i).startswith(text)][:limit]
 
     async def _deleted(_db: object, prefix: str, *, limit: int = 5) -> list[uuid.UUID]:
-        return [d for d in env.deleted if str(d).startswith(prefix.lower())][:limit]
+        text = id_prefix(prefix)
+        return [d for d in env.deleted if text and str(d).startswith(text)][:limit]
 
     async def _tombstone(_db: object, case_id: object) -> str | None:
         return f"Case {case_id} was deleted." if case_id in env.deleted else None
@@ -1142,6 +1146,12 @@ async def test_an_ambiguous_prefix_is_refused_with_its_ids_and_nothing_is_writte
 
 @pytest.mark.parametrize("bad", ["abc", "1234567", "zzzzzzzz", "not-an-id"])
 async def test_a_short_or_non_hex_id_is_refused_on_read_and_write(prefixes: SimpleNamespace, bad: str) -> None:
+    # A case, a merged and a deleted id that start with the short value: its length alone refuses it.
+    start = bad if bad in ("abc", "1234567") else "0"
+    live, merged, deleted = (uuid.UUID(f"{start:0<8}-0000-4000-8000-00000000000{n}") for n in (1, 2, 3))
+    prefixes.case.id = live
+    prefixes.merged[merged] = store.MergedCase(case_id=merged, survivor_id=live, at=NOW, actor="agent")
+    prefixes.deleted.append(deleted)
     for tool, args in (
         ("get_ctem_case", {}),
         ("update_ctem_case", {"state": "analyzing", "reason": "r"}),

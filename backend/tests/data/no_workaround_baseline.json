@@ -1064,19 +1064,6 @@
         "teams_monitoring_stopped": 1
       }
     },
-    "services/chat_framing.py": {
-      "family": "agent_loop_phrases",
-      "phrase_lists": [
-        "_CONTINUE_PHRASES"
-      ]
-    },
-    "services/conversation_memory.py": {
-      "family": "agent_loop_phrases",
-      "phrase_lists": [
-        "_DIRECTIVES_HEADING_RE",
-        "_SUMMARY_HEADING_RE"
-      ]
-    },
     "services/custom_dashboard_spec.py": {
       "family": "suite_products",
       "literals": {
@@ -2222,15 +2209,6 @@
       "family": "free_text_words",
       "word_lists": [
         "_STOP_WORDS"
-      ]
-    },
-    "services/sandbox_workspace/commands.py": {
-      "family": "error_wording",
-      "phrase_lists": [
-        "_LOSS_CAUSES"
-      ],
-      "word_lists": [
-        "_OOM"
       ]
     },
     "services/sandbox_workspace/detect.py": {

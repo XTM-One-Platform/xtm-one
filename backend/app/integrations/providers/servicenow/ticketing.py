@@ -8,7 +8,7 @@ Design: ``dev-docs/ctem-ticketing.md``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, ClassVar
 
 from app.services import ctem_ticket_ownership as ownership
@@ -29,6 +29,8 @@ from app.services.ctem_ticket_contract import (
 DEFAULT_URGENCY = {"P1": "1", "P2": "2", "P3": "3"}
 #: The longest ``short_description``.
 SHORT_DESCRIPTION_LIMIT = 160
+#: The longest ``description`` by default.
+DESCRIPTION_LIMIT = 4000
 #: ``state`` numbers read, per table: each table numbers its states its own way
 #: (a change_request closes at 3 and cancels at 4, a problem resolves at 106).
 _STATES: dict[str, dict[str, str]] = {
@@ -58,6 +60,8 @@ _STATE_OF: dict[str, dict[str, str]] = {
     "change_request": {"open": "-5", "in_progress": "-1", "done": "3", "cancelled": "4"},
     "problem": {"open": "101", "in_progress": "104", "done": "106", "cancelled": "107"},
 }
+#: The column of each field the case fills (#6865).
+_COLUMNS = {"priority": "urgency", "due_date": "due_date"}
 #: The tables the sync knows; another table is refused at settings save.
 TABLES: tuple[str, ...] = tuple(_STATES)
 
@@ -224,6 +228,45 @@ class ServiceNowAdapter:
             json={"description": markdown_to_plain(draft.description)},
         )
 
+    async def rewrite_parts(self, key: str, draft: TicketDraft, digests: Mapping[str, str]) -> list[str]:
+        """#6865: the parts of the description still as the sync wrote them (*digests*), every other line kept.
+
+        Never past the column's length: ServiceNow would cut the end of the text without a word.
+        """
+        text, parts = ownership.refresh_parts(
+            (await self.read_body(key)).text, markdown_to_plain(draft.description), digests
+        )
+        if not parts or len(text) > DESCRIPTION_LIMIT:
+            return []
+        await self._call("patch", self._url(await self._sys_id(key)), f"refresh {key}", json={"description": text})
+        return parts
+
+    async def fields_of(self, draft: TicketDraft) -> dict[str, str]:
+        """#6865: the fields *draft* fills from the case, as the record holds them."""
+        due = f"{draft.due_date} 23:59:59" if draft.due_date else ""
+        return {name: value for name, value in (("priority", draft.priority), ("due_date", due)) if value}
+
+    async def read_fields(self, key: str, names: Collection[str]) -> dict[str, str]:
+        """#6865: what the fields *names* of :meth:`fields_of` hold now."""
+        rows = await self._call(
+            "get",
+            self._url(),
+            f"read the fields of {key}",
+            params={
+                "sysparm_query": f"number={key}",
+                "sysparm_limit": 1,
+                "sysparm_fields": ",".join(_COLUMNS[name] for name in sorted(names)),
+            },
+        )
+        row = rows[0] if isinstance(rows, list) and rows else {}
+        return {name: str(row.get(_COLUMNS[name]) or "") for name in names}
+
+    async def rewrite_fields(self, key: str, draft: TicketDraft) -> tuple[str, ...]:
+        """#6865: the fields of *draft* alone."""
+        values = {_COLUMNS[name]: value for name, value in (await self.fields_of(draft)).items()}
+        await self._call("patch", self._url(await self._sys_id(key)), f"update the fields of {key}", json=values)
+        return ()
+
     async def rewrite_title(self, key: str, title: str) -> None:
         """#6695: the short description alone."""
         await self._call(
@@ -296,7 +339,7 @@ class ServiceNowTicketing(TicketingProvider):
     key: ClassVar[str] = "servicenow"
     name: ClassVar[str] = "ServiceNow"
     #: The ``description`` column holds 4,000 characters by default, ``short_description`` 160.
-    description_limit = 4000
+    description_limit = DESCRIPTION_LIMIT
     title_limit = SHORT_DESCRIPTION_LIMIT
     default_priorities = DEFAULT_URGENCY
     default_record_type = "incident"

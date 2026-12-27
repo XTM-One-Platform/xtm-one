@@ -216,6 +216,9 @@ async def test_the_sweep_folds_a_pre_existing_per_device_case_keeping_the_earlie
     monkeypatch.setattr(loop, "hold_key_lock", nothing)
 
     class _SweepSession:
+        def add(self, _row: object) -> None:
+            """The history line of the SLA the fold moved (#6869)."""
+
         async def execute(self, statement: object, *_a: object, **_k: object) -> SimpleNamespace:
             if "ctem_signals" in str(statement):
                 rows = [(device.id, {"cve": CVE}, "laptop-d", "laptop-d")]

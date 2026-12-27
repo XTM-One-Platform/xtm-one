@@ -13,7 +13,8 @@ given other assets since fails that comparison on the sync's own lines, so they 
 text itself does (:func:`own_text`, #6865: that history also counts the sync's own rewrites).
 
 #6865: the description of an open ticket follows its case. :func:`case_facts` are the lines that say what the
-case says, :func:`stale_facts` whether a description still says them.
+case says, :func:`stale_facts` whether a description still says them. In a description a person edited, the parts
+still as the sync wrote them (:func:`part_digests`) follow it alone (:func:`refresh_parts`).
 
 Pure rules only: the reads, the writes and the comments are in ``ctem_ticketing``.
 """
@@ -339,6 +340,93 @@ def stale_facts(current: str, renderings: Sequence[str]) -> bool:
         ):
             return False
     return True
+
+
+# --- The parts of an edited description that still follow the case (#6865) ---------------------
+
+#: The parts a ticket takes from its case that a refresh may replace alone: the line of the severity and the SLA
+#: date, the title under "Why", the affected assets. The fix, the version and the steps are instructions: never.
+FACT_PARTS = ("summary", "why", "assets")
+
+
+def _part_spans(units: Sequence[str]) -> dict[str, tuple[int, int, str]]:
+    """Where each of :data:`FACT_PARTS` stands in *units*: its first and last unit, and its heading (pure).
+
+    A unit is what a tracker replaces whole: a line of text, a node of a Jira document. A part found twice, as on a
+    ticket several cases share, or in a unit that holds anything else is left out.
+    """
+    found: dict[str, list[int]] = {}
+    headings: dict[str, str] = {}
+    spoiled: set[str] = set()
+    part = ""
+    for at, unit in enumerate(units):
+        held: set[str] = set()
+        for line in unit.split("\n"):
+            plain = _plain(line)
+            if not plain:
+                continue
+            if _CASE_PART.fullmatch(plain):
+                part = "why" if plain.startswith("why") else "assets"
+                if part in headings:
+                    spoiled.add(part)
+                headings[part] = plain
+                held.add("heading")
+            elif _OTHER_PART.fullmatch(plain) or _CASE_HEADING.fullmatch(line.strip()):
+                part = ""
+                held.add("heading")
+            elif not part and _SUMMARY.fullmatch(plain):
+                if "summary" in found:
+                    spoiled.add("summary")
+                held.add("summary")
+            else:
+                held.add(part or "other")
+        for name in held.intersection(FACT_PARTS):
+            found.setdefault(name, []).append(at)
+            if len(held) > 1:
+                spoiled.add(name)
+    return {name: (ats[0], ats[-1], headings.get(name, "")) for name, ats in found.items() if name not in spoiled}
+
+
+def part_digests(text: str) -> dict[str, str]:
+    """The digest of each of :data:`FACT_PARTS` in *text*, ``""`` for one that cannot be told apart (pure)."""
+    lines = (text or "").split("\n")
+    spans = _part_spans(lines)
+    return {
+        name: body_digest("\n".join(lines[spans[name][0] : spans[name][1] + 1])) if name in spans else ""
+        for name in FACT_PARTS
+    }
+
+
+def stale_parts(units: Sequence[str], new: Sequence[str], digests: Mapping[str, str]) -> list[tuple[str, slice, slice]]:
+    """The parts of *units* a refresh replaces by those of *new*, last one first: name, where, by what (pure).
+
+    Only a part whose digest is still the one in *digests*, that stands under the same heading in both and says
+    something else in *new*. The case alone decides what it says, whatever the marks a tracker adds.
+    """
+    spans, wanted = _part_spans(units), _part_spans(new)
+    found: list[tuple[str, slice, slice]] = []
+    for name in FACT_PARTS:
+        if name not in spans or name not in wanted or spans[name][2] != wanted[name][2]:
+            continue
+        here, there = (slice(span[0], span[1] + 1) for span in (spans[name], wanted[name]))
+        held, says = "\n".join(units[here]), "\n".join(new[there])
+        if body_digest(held) == digests.get(name) and _said(held) != _said(says):
+            found.append((name, here, there))
+    return sorted(found, key=lambda change: change[1].start, reverse=True)
+
+
+def _said(text: str) -> list[str]:
+    return [plain for line in text.split("\n") if (plain := _plain(line))]
+
+
+def refresh_parts(text: str, new: str, digests: Mapping[str, str]) -> tuple[str, list[str]]:
+    """*text* with its :func:`stale_parts` as *new* says them, every other character kept, and their names (pure)."""
+    lines, wanted = (text or "").split("\n"), new.split("\n")
+    end = "\r" if "\r\n" in (text or "") else ""
+    changes = stale_parts(lines, wanted, digests)
+    for _name, here, there in changes:
+        lines[here] = [line + end for line in wanted[there]]
+    return "\n".join(lines), [name for name, _here, _there in changes]
 
 
 def _instructions(text: str) -> tuple[list[str], list[str]]:

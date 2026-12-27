@@ -125,6 +125,8 @@ CARRY_KINDS: frozenset[str] = frozenset(
         "state",
         "owner",
         "due",
+        # The SLA date moved with the severity (#6869, ``ctem_case_due.SLA_KIND``).
+        "sla",
         "note",
         "sla_breached",
         "owner_requested",
@@ -148,6 +150,7 @@ CHANGE_KINDS: frozenset[str] = frozenset(
         "state",
         "owner",
         "due",
+        "sla",
         "retargeted",
         "ticket",
         "validation",
