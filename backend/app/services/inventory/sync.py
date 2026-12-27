@@ -1380,6 +1380,7 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         if plan.software_error:
             # Devices synced but their software could not be read: said, never a silent zero (#1251).
             result["software_unread"] = len(plan.software_unread)
+            result["software_unread_names"] = plan.software_unread_names
             result["software_error"] = plan.software_error[:500]
         audited = False
         if held_due or source_due or sweep is not None or _left_out_due(sync, plan):

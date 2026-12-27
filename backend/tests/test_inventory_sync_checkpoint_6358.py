@@ -295,6 +295,27 @@ async def test_a_provider_error_keeps_the_version_recheck_owed(
 
 
 @pytest.mark.asyncio
+async def test_a_run_names_the_devices_whose_software_stayed_throttled_and_is_retried(
+    monkeypatch: pytest.MonkeyPatch, run_stubs: dict[str, Any], redis: _Redis
+) -> None:
+    """#6836: the names beside the count; what the read left unread still retries the whole sync."""
+    from app.services.inventory import platform_import as imp
+
+    async def throttled_read(_db: Any, **_kw: Any) -> tuple[SimpleNamespace, None]:
+        plan = _plan()
+        plan.software_error = "intune: throttled, retry later"
+        plan.software_unread, plan.software_unread_names = {"d1", "d2"}, ["PC-1", "PC-2"]
+        return plan, None
+
+    monkeypatch.setattr(imp, "preview_import", throttled_read)
+    sync = _sync(source="intune")
+    assert await osync.run_due_syncs(cast(Any, _Db(sync, overdue_rows=[])), now=NOW) == 1
+    assert sync.last_result["software_unread"] == 2
+    assert sync.last_result["software_unread_names"] == ["PC-1", "PC-2"]
+    assert sync.last_result["transient"] is True and sync.next_run_at == NOW + osync.RETRY_DELAYS[0]
+
+
+@pytest.mark.asyncio
 async def test_the_signal_side_stops_on_its_wall_budget_and_stays_owed(
     monkeypatch: pytest.MonkeyPatch, run_stubs: dict[str, Any], redis: _Redis
 ) -> None:
