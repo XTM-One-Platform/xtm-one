@@ -25,6 +25,8 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 
+from app.integrations.run_policy import LibraryTool, run_policies
+
 # ── Integration Tool Filtering ───────────────────────────────────────────────
 
 # Separator between a base tool name and the per-instance slug when several
@@ -55,7 +57,7 @@ def instance_base_tool_name(td_or_name) -> str:
     legitimately contain ``__``; splitting it would silently WIDEN an allow
     list to a base that was never granted and over-deny legitimate tools).
     The string split survives only for callers that genuinely hold a bare
-    name in a fail-closed context (the OpenAEV write gate, where resolving
+    name in a fail-closed context (the run gates, where resolving
     too eagerly can only strip more, never less).
     """
     base = getattr(td_or_name, "base_name", None)
@@ -398,50 +400,19 @@ def agent_keyed_session_additions(session_tool_ids: Iterable[str], agent_tool_id
     return added & (AGENT_KEYED_BUILTIN_TOOL_IDS - _TRACE_GROUP_IDS)
 
 
-# --- OpenAEV write-tool stripping (advisory specialists during a run) ---
-
-# Explicit OpenAEV mutation tools that do NOT share the ``manage_openaev_``
-# prefix (the run-scoped autonomous authoring/writing tools). The unified
-# ``manage_openaev_*`` tools are all mutation-capable (create/update/delete via
-# an ``action`` arg), so they are matched by prefix instead of being listed;
-# a definition that declares ``read_only`` is never a write, whatever its name.
-_OPENAEV_EXTRA_WRITE_TOOLS = frozenset(
-    {
-        "author_openaev_attack_path_step",
-        "update_openaev_attack_path_step",
-        # Deleting a step is a run-scoped MUTATION: an advisory specialist must
-        # have it stripped like author/update, or a consulted agent could delete
-        # the orchestrator's attack-path steps and break the single-author boundary.
-        "delete_openaev_attack_path_step",
-        "evaluate_openaev_attack_path",
-        "promote_openaev_finding_to_asset",
-        "ensure_openaev_target_team",
-        "set_openaev_run_scope",
-        "record_openaev_event",
-        "update_openaev_run_status",
-        # Marks pending operator directives consumed (POST .../directives/consume).
-        # A consulted specialist must never call it: it would acknowledge (and so
-        # hide) operator steering before the orchestrator - the single author -
-        # ever sees it.
-        "consume_openaev_directives",
-    }
-)
-
-# Every tool that acts on ONE OpenAEV autonomous run (``/api/autonomous-runs/{id}/...``):
-# the run-scoped writes above plus the two run-scoped reads. Outside an autonomous
-# cycle no run id exists, so a call can only answer 404 (#4823).
-_OPENAEV_RUN_SCOPED_TOOLS = _OPENAEV_EXTRA_WRITE_TOOLS | frozenset(
-    {"read_openaev_attack_path_state", "get_openaev_run_scope"}
-)
+# --- Product write-tool stripping (advisory specialists during a run) ---
+#
+# Which tools change a product, which act on one of its autonomous runs and which
+# author its reusable library is declared by its provider (``RunPolicy``).
 
 
-def _openaev_gate_bases(td_or_name) -> tuple[str, str]:
-    """Candidate base names for OpenAEV gate matching (fail-closed).
+def _gate_bases(td_or_name) -> tuple[str, str]:
+    """Candidate base names for the run gates (fail-closed).
 
     Returns both the metadata-recorded base (exact, via
     :func:`instance_base_tool_name`) and the raw ``__``-split prefix. The
-    OpenAEV gates match against BOTH: unlike allow/deny lists — where a wrong
-    base resolution silently widens a scope — an OpenAEV gate decision can
+    run gates match against BOTH: unlike allow/deny lists — where a wrong
+    base resolution silently widens a scope — a run gate decision can
     only get STRICTER from an extra candidate (a tool gets stripped or
     narrowed), so the split fallback closes the "suffixed name with missing
     metadata" hole without reintroducing the custom-``__`` false-positive
@@ -453,95 +424,60 @@ def _openaev_gate_bases(td_or_name) -> tuple[str, str]:
     return base, raw.split(INSTANCE_SUFFIX_SEP, 1)[0]
 
 
-def is_openaev_write_tool(td_or_name) -> bool:
-    """True for any OpenAEV tool that can MUTATE OpenAEV state.
+def _library_of(td) -> LibraryTool | None:
+    """The declaration of *td* as a product's reusable-library tool, ``None`` for any other tool."""
+    bases = _gate_bases(td)
+    return next((policy.library for policy in run_policies() if policy.library.name in bases), None)
 
-    Covers every unified ``manage_openaev_*`` tool (create/update/delete) plus
-    the run-scoped autonomous authoring/writing tools. Read-only OpenAEV tools
-    (``search_openaev_*`` / ``read_openaev_*`` / ``get_openaev_*``, and any
-    definition its provider declares ``read_only``) are NOT matched, so a
+
+def is_product_write_tool(td_or_name) -> bool:
+    """True for any tool that can MUTATE a product holding autonomous runs.
+
+    Covers every write its provider's ``RunPolicy`` names. Read-only tools (any
+    definition its provider declares ``read_only`` included) are NOT matched, so a
     consulted specialist keeps its ability to look things up.
 
-    Matched on the instance-BASE name (see :func:`_openaev_gate_bases`): with
-    two OpenAEV platform integrations bound to one agent, multi-instance
-    suffixing renames the tools to ``set_openaev_run_scope__acme``
-    etc., and an exact-name match would let a suffixed run-scoped write slip
-    past the advisory strip.
+    Matched on the instance-BASE name (see :func:`_gate_bases`): with two
+    integrations of one product bound to one agent, multi-instance suffixing
+    renames the tools to ``<name>__acme``, and an exact-name match would let a
+    suffixed run-scoped write slip past the advisory strip.
     """
     if getattr(td_or_name, "read_only", False) is True:
         return False
-    return any(
-        b.startswith("manage_openaev_") or b in _OPENAEV_EXTRA_WRITE_TOOLS for b in _openaev_gate_bases(td_or_name)
-    )
+    return any(policy.is_write(base) for policy in run_policies() for base in _gate_bases(td_or_name))
 
-
-# The ONE OpenAEV write an advisory specialist may keep on a consult. The threat
-# arsenal is a GLOBAL, reusable library (``POST /api/threat_arsenals``): creating an
-# action there has NO run / simulation / scope / discovery-mode implications - it
-# just mints a reusable injector contract. Letting the consulted Payload Creator
-# author it DIRECTLY is what makes "consult -> a payload actually gets created" hold,
-# instead of the lossy JSON-spec hand-off the orchestrator had to re-serialize into a
-# create call (the source of the 400s and the "delegated but nothing landed in the
-# arsenal" failure). Every RUN-SCOPED write (author / evaluate / promote / scope /
-# record / status / consume) still gets stripped, so the orchestrator remains the
-# single author of the attack PATH and no out-of-band run entity can be created.
-_OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS = frozenset({"manage_openaev_threat_arsenal"})
-
-# Arsenal sub-actions an advisory specialist (the Payload Creator) must never
-# run. delete / bulk_delete are destructive on the reusable library (a prompt
-# injection could otherwise wipe it). fork / duplicate are refused because
-# forking a payload-based dead-end is the Attack Path Orchestrator's OWN atomic
-# 'fork' operation (D1): the copy's rename + AI tag + REGEX parsers + read-back
-# verify happen in one call the orchestrator owns, and de-dup is code-level. The
-# specialist creates ORIGINALS only; routing forks through it is exactly the
-# "dumb PC double-dup" this removes. create / update (of an original) stay
-# allowed. The allowlisted tool still supports every action for the orchestrator
-# and for chat - this set only narrows the advisory surface.
-# revoke / lift_revocation change what runs in the whole tenant.
-_OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS = frozenset(
-    {"delete", "bulk_delete", "fork", "duplicate", "revoke", "lift_revocation"}
-)
-
-# EVERY arsenal mutation. A CONSULT (advise-only, WS10 / D3) refuses all of
-# these: "consult is consult, not creation". The DELEGATE path (identity-forced
-# restrict) keeps create / update - it is exactly where the Payload Creator
-# authors ORIGINALS out-of-band - so this wider set is gated on the read-only
-# flag below, not on the plain advisory flag.
-_OPENAEV_ARSENAL_WRITE_ACTIONS = _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS | {"create", "update"}
 
 # Set for the duration of a restrict_openaev_writes consult so the arsenal
 # handler can reject forbidden sub-actions even if the LLM hallucinates them
 # past the narrowed schema. Task-local: nested awaits in the same consult keep
 # the flag; a sibling orchestrator turn is unaffected.
-_advisory_openaev_writes: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "advisory_openaev_writes", default=False
-)
+_advisory_writes: contextvars.ContextVar[bool] = contextvars.ContextVar("advisory_writes", default=False)
 
 # Set ONLY on the caller-driven consult path (WS10 / D3): the orchestrator
-# consults the Payload Creator for a DECISION, never a mutation. Distinct from
-# the identity-forced delegate/background path, where the same PC creates
+# consults the arsenal author for a DECISION, never a mutation. Distinct from
+# the identity-forced delegate/background path, where the same agent creates
 # originals. When set, EVERY arsenal write is refused (create/update too), not
-# just the destructive/fork ones - so a consulted PC can only advise. Separate
-# ContextVar (not folded into set_advisory_openaev_writes) so the existing
+# just the destructive/fork ones - so a consulted agent can only advise. Separate
+# ContextVar (not folded into set_advisory_writes) so the existing
 # delegate-mode token/reset contract stays byte-for-byte unchanged.
 _advisory_arsenal_read_only: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "advisory_arsenal_read_only", default=False
 )
 
 
-def set_advisory_openaev_writes(enabled: bool) -> contextvars.Token[bool]:
+def set_advisory_writes(enabled: bool) -> contextvars.Token[bool]:
     """Mark this task as an advisory consult (arsenal create/update only)."""
-    return _advisory_openaev_writes.set(enabled)
+    return _advisory_writes.set(enabled)
 
 
-def reset_advisory_openaev_writes(token: contextvars.Token[bool]) -> None:
-    _advisory_openaev_writes.reset(token)
+def reset_advisory_writes(token: contextvars.Token[bool]) -> None:
+    _advisory_writes.reset(token)
 
 
 def set_advisory_arsenal_read_only(enabled: bool) -> contextvars.Token[bool]:
     """Mark a consult as READ-ONLY on the arsenal (advise-only, WS10 / D3).
 
-    Set alongside ``set_advisory_openaev_writes`` when the restrict is
+    Set alongside ``set_advisory_writes`` when the restrict is
     caller-driven (a consult). Every arsenal WRITE action - create and update
     included, not only delete/bulk_delete/fork/duplicate - is then refused, so
     "consult is consult, not creation" holds in code, not just persona. The
@@ -556,7 +492,7 @@ def reset_advisory_arsenal_read_only(token: contextvars.Token[bool]) -> None:
 
 
 def is_advisory_forbidden_arsenal_action(action: str | None) -> bool:
-    """True when a consult must refuse this ``manage_openaev_threat_arsenal`` action.
+    """True when a consult must refuse this action of the library tool (``LibraryTool``).
 
     Two tiers, both gated on an active advisory consult:
 
@@ -565,90 +501,71 @@ def is_advisory_forbidden_arsenal_action(action: str | None) -> bool:
     * plain advisory (delegate/background) -> refuse only the destructive/fork
       actions, keeping create/update for original authoring.
     """
-    if not _advisory_openaev_writes.get():
+    if not _advisory_writes.get():
         return False
     normalized = (action or "").strip().lower()
+    libraries = [policy.library for policy in run_policies()]
     if _advisory_arsenal_read_only.get():
-        return normalized in _OPENAEV_ARSENAL_WRITE_ACTIONS
-    return normalized in _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS
+        return any(normalized in library.write_actions for library in libraries)
+    return any(normalized in library.withheld_from_author for library in libraries)
+
+
+def _seed_declares(slug: str | None, key: str, value: object, *, is_builtin: bool) -> bool:
+    """Whether the BUILT-IN agent *slug* declares *key* as *value* in its seed (``BUILTIN_AGENTS``).
+
+    A person's own agent never does, whatever slug it took: the part an agent holds in an
+    autonomous run is the platform's to give.
+    """
+    if not is_builtin or not slug:
+        return False
+    from app.agents.builtin_agents import builtin_agent_declares
+
+    return builtin_agent_declares(slug, key, value)
 
 
 # Built-in specialists that AUTHOR the reusable arsenal but must ALWAYS run with
-# the advisory (create/update-only, no run-scoped, no delete/bulk_delete) OpenAEV
+# the advisory (create/update-only, no run-scoped, no delete/bulk_delete)
 # surface - in EVERY execution context, not only a consult. The autonomous
-# orchestrator consults the Payload Creator with ``restrict_openaev_writes=True``,
-# but the Scenario Creator delegates the SAME agent through ``spawn_background_task``
+# orchestrator consults the arsenal author with ``restrict_openaev_writes=True``,
+# but a scenario build delegates the SAME agent through ``spawn_background_task``
 # (``sub_agent.py``), whose ``run_agent_chat`` call never sets that flag. Keying the
 # restriction to the agent identity - not to every caller remembering to pass the
 # flag - is what keeps ``delete`` / ``bulk_delete`` off the global arsenal library on
 # the background-task path too, restoring the blanket protection the old
-# ``tool_deny_list`` entry gave before the arsenal write was allowed. Consumed by
-# ``run_agent_chat`` (see :func:`is_openaev_arsenal_advisory_agent`).
-_OPENAEV_ARSENAL_ADVISORY_AGENT_SLUGS = frozenset({"openaev-payload-creator"})
-
-
-def is_openaev_arsenal_advisory_agent(slug: str | None, *, is_builtin: bool) -> bool:
+# ``tool_deny_list`` entry gave before the arsenal write was allowed. The agent
+# declares it in its seed (``run_role``); consumed by ``run_agent_chat``.
+def is_arsenal_author_agent(slug: str | None, *, is_builtin: bool) -> bool:
     """True for a built-in specialist that must always run arsenal-advisory.
 
     Such an agent gets ``restrict_openaev_writes`` forced on regardless of how it
-    was invoked (consult OR background task), so its OpenAEV surface is always
+    was invoked (consult OR background task), so its surface on the product is always
     the create/update-only arsenal tool plus reads - never a run-scoped write or
     a destructive arsenal sub-action.
     """
-    return bool(is_builtin) and slug in _OPENAEV_ARSENAL_ADVISORY_AGENT_SLUGS
+    return _seed_declares(slug, "run_role", "arsenal_author", is_builtin=is_builtin)
 
 
-# The Attack Path Orchestrator must NEVER create original arsenal junk
+# The orchestrator must NEVER create original arsenal junk
 # (password-spray Commands, invented scanners). It MAY adapt a payload-based
 # dead-end with the atomic ``fork`` op (duplicate -> rename -> AI tag -> REGEX
 # parsers -> read-back verify, in ONE call, with code-level cross-cycle dedup).
 # Native injectors (no payload) cannot be forked - reuse their id. Delegate the
-# Payload Creator only for original/complex create. Gating is identity-keyed AND
+# arsenal author only for original/complex create. Gating is identity-keyed AND
 # execution-time via a ContextVar set from the CURRENT agent in
 # ``run_agent_chat``. Nested consults/delegates share the asyncio task, so they
 # inherit ContextVars: the nested call MUST set this flag from the target slug
-# (Payload Creator -> False) or create would be blocked on the specialist that
-# is supposed to author original payloads.
-_OPENAEV_ORCHESTRATOR_AGENT_SLUGS = frozenset({"openaev-attack-path-orchestrator"})
-
-# The orchestrator is deliberately FREE with the arsenal. Samuel's standing
-# instruction (do not re-litigate it in a future sweep): NEVER forbid authoring
-# sub-actions to the orchestrator. It is smarter than a static allow-list at
-# deciding when to reuse, fork, duplicate+update, or create outright - and an
-# over-tight gate is exactly what produced weeks of thrash (an earlier sweep
-# forbade ``duplicate``/``create`` "to stop orphans", which just made the model
-# fail differently). We are OUTCOME-driven, not tool-restrictive: a run is judged
-# by whether the arsenal it leaves behind is CLEAN - as few new payloads as
-# possible, each producing REAL findings, each USED in an authored step, and
-# nothing chain-useless orphaned - NOT by which sub-action it took to get there.
-#
-# Those outcomes are guaranteed by mechanisms that never remove a tool from the
-# model's hand:
-#   * findings param + strict normalizer + read-back verify -> payloads produce
-#     real findings (see _common._expand_findings / _normalize_output_parsers);
-#   * step-before-more phase gate (below) -> every payload gets wired into a step;
-#   * Semaphore(3) write cap (threat_arsenal._arsenal_write_guard) -> Samuel's
-#     "max 3 at once", which also kills the parallel-burst orphan race;
-#   * session-scoped delete (orchestrator_may_delete_action) -> it cleans up its
-#     OWN unused/bad copies instead of us pre-forbidding creation.
-#
-# So the ONLY sub-action refused here is ``bulk_delete``: its scope is a FILTER,
-# not an id list, so it cannot be bounded to "only what THIS run created", and the
-# one hard line Samuel drew is that the orchestrator must NEVER delete a payload
-# from another session or authored by someone else. Plain per-id ``delete`` is
-# ALLOWED, bounded to this run's own creations by orchestrator_may_delete_action.
-# create / duplicate / update / fork / reads are all allowed. Do NOT add create,
-# duplicate, or delete back to this set in a future sweep - that regression is
-# the exact thing this comment exists to prevent.
-_ORCHESTRATOR_FORBIDDEN_ARSENAL_ACTIONS = frozenset({"bulk_delete"})
+# (arsenal author -> False) or create would be blocked on the specialist that
+# is supposed to author original payloads. What it is refused, and why nothing
+# may be added to it, is the product's own declaration
+# (``LibraryTool.withheld_from_orchestrator``).
 
 _orchestrator_arsenal_writes: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "orchestrator_arsenal_writes", default=False
 )
 
 
-def is_openaev_orchestrator_agent(slug: str | None, *, is_builtin: bool) -> bool:
-    """True for the built-in OpenAEV Attack Path Orchestrator.
+def is_run_orchestrator_agent(slug: str | None, *, is_builtin: bool) -> bool:
+    """True for the built-in agent that orchestrates a product's autonomous runs.
 
     That agent is FREE across the arsenal: list/get/counts, and every authoring
     path - reuse, fork, duplicate, update, create - plus session-scoped cleanup
@@ -658,7 +575,7 @@ def is_openaev_orchestrator_agent(slug: str | None, *, is_builtin: bool) -> bool
     filter scope cannot be bounded to this run's own creations and the
     orchestrator must never remove another session's / someone else's payloads.
     """
-    return bool(is_builtin) and slug in _OPENAEV_ORCHESTRATOR_AGENT_SLUGS
+    return _seed_declares(slug, "run_role", "orchestrator", is_builtin=is_builtin)
 
 
 def set_orchestrator_arsenal_writes(enabled: bool) -> contextvars.Token[bool]:
@@ -690,7 +607,8 @@ def is_orchestrator_forbidden_arsenal_action(action: str | None) -> bool:
     """
     if not _orchestrator_arsenal_writes.get():
         return False
-    return (action or "").strip().lower() in _ORCHESTRATOR_FORBIDDEN_ARSENAL_ACTIONS
+    normalized = (action or "").strip().lower()
+    return any(normalized in policy.library.withheld_from_orchestrator for policy in run_policies())
 
 
 # Per-run ledger of the arsenal action ids THIS orchestrator run created (via
@@ -941,11 +859,9 @@ def arsenal_findings_required() -> bool:
 # ``persistent_memory`` rejects hosts and ids but is NOT an authorization
 # boundary. Gated on agent identity for the same reason as the arsenal-advisory
 # list above: a caller-passed flag is one forgotten argument away from the leak.
-# The orchestrator qualifies because it is company-managed AND ``disable_chat``,
-# so the only thing that can drive it is an authorized autonomous run.
-_TRADECRAFT_WRITER_AGENT_SLUGS = frozenset({"openaev-attack-path-orchestrator"})
-
-
+# The orchestrator declares it because it is company-managed and the write needs a
+# trusted autonomous run too (``in_tradecraft_run_context``): the chat of anyone who
+# may talk to it cannot reach it.
 def is_tradecraft_writer_agent(slug: str | None, *, is_builtin: bool) -> bool:
     """True for a built-in agent allowed to write agent-level tradecraft memory.
 
@@ -954,14 +870,14 @@ def is_tradecraft_writer_agent(slug: str | None, *, is_builtin: bool) -> bool:
     the caller learns the capability is not available instead of believing it
     published a durable cross-user lesson.
     """
-    return bool(is_builtin) and slug in _TRADECRAFT_WRITER_AGENT_SLUGS
+    return _seed_declares(slug, "writes_tradecraft", True, is_builtin=is_builtin)
 
 
-def _narrow_advisory_arsenal_tool(td):
+def _narrow_advisory_arsenal_tool(td, library: LibraryTool):
     """Drop delete / bulk_delete / fork / duplicate from the delegate schema.
 
-    The identity-forced delegate/background path where the Payload Creator
-    authors ORIGINALS: create/update stay, the destructive and fork actions are
+    The identity-forced delegate/background path where the arsenal author
+    writes ORIGINALS: create/update stay, the destructive and fork actions are
     dropped (fork is the orchestrator's own atomic op, D1).
     """
     schema = deepcopy(td.input_schema) if td.input_schema else {}
@@ -971,26 +887,11 @@ def _narrow_advisory_arsenal_tool(td):
     enum = action_prop.get("enum")
     if not isinstance(enum, list):
         return td
-    action_prop["enum"] = [item for item in enum if item not in _OPENAEV_ADVISORY_FORBIDDEN_ARSENAL_ACTIONS]
+    action_prop["enum"] = [item for item in enum if item not in library.withheld_from_author]
     return replace(td, input_schema=schema)
 
 
-# A consulted Payload Creator ADVISES; it never mutates the reusable library
-# (WS10 / D3). Replaces the shared create-oriented description so the model does
-# not try to create on a consult - enum narrowing alone is not enough, tool-
-# calling models still follow the prose.
-_ADVISORY_READONLY_ARSENAL_DESCRIPTION = (
-    "Read-only on a consult: search and inspect the OpenAEV Threat Arsenal "
-    "(list, list_non_tabletop, get, usages, counts, schemas, argument_types, "
-    "security_platforms) to inform your ADVICE. You are being CONSULTED for a "
-    "decision, not asked to build - creating, updating, forking or duplicating "
-    "an arsenal action is NOT available here. Return the reuse / fork / create "
-    "decision and a compact spec; the orchestrator forks dead-ends itself and "
-    "DELEGATES you (a background task) when an original actually needs creating."
-)
-
-
-def _read_only_arsenal_tool(td):
+def _read_only_arsenal_tool(td, library: LibraryTool):
     """Narrow the arsenal schema to READ actions only (advise-only consult).
 
     Drops EVERY write action (create/update as well as fork/duplicate/delete/
@@ -1001,57 +902,16 @@ def _read_only_arsenal_tool(td):
     schema = deepcopy(td.input_schema) if td.input_schema else {}
     action_prop = (schema.get("properties") or {}).get("action")
     if not isinstance(action_prop, dict):
-        return replace(td, description=_ADVISORY_READONLY_ARSENAL_DESCRIPTION)
+        return replace(td, description=library.consult_description)
     enum = action_prop.get("enum")
     if not isinstance(enum, list):
-        return replace(td, description=_ADVISORY_READONLY_ARSENAL_DESCRIPTION)
-    action_prop["enum"] = [item for item in enum if item not in _OPENAEV_ARSENAL_WRITE_ACTIONS]
-    return replace(
-        td,
-        input_schema=schema,
-        description=_ADVISORY_READONLY_ARSENAL_DESCRIPTION,
-    )
+        return replace(td, description=library.consult_description)
+    action_prop["enum"] = [item for item in enum if item not in library.write_actions]
+    return replace(td, input_schema=schema, description=library.consult_description)
 
 
-# The orchestrator copy keeps every authoring path in the schema (only
-# bulk_delete is dropped; see _ORCHESTRATOR_FORBIDDEN_ARSENAL_ACTIONS) but the
-# description STEERS a strict precedence: reuse first, fork a payload-based
-# dead-end (the default), create an original only to fill a genuine gap. The gate
-# stays permissive; the steering is what stops "always creates, never forks".
-_ORCHESTRATOR_ARSENAL_DESCRIPTION = (
-    "Read AND author the OpenAEV Threat Arsenal. Follow this precedence STRICTLY, "
-    "in order - it is what keeps the arsenal clean: (1) REUSE a contract that "
-    "already emits the finding type you need and wire its id into a step - always "
-    "try installed first. (2) FORK a relevant payload-based contract that produces "
-    "NONE - this is the default, not an option. The platform ships payloads that "
-    "do the technique but emit nothing (a PowerShell password-history dump, a "
-    "Wi-Fi extraction with no parser); action='fork' duplicates the source, strips "
-    "'(duplicate)', stamps 'ai generated', applies your findings, reads back to "
-    "verify, and REUSES its own copy on retry so it never orphans. Never skip an "
-    "interesting payload-based action to avoid a fork, and never write a fresh "
-    "original in its place. (3) CREATE an original ONLY to fill a genuine gap "
-    "nothing installed or forkable serves - the LAST resort, never the opening "
-    "move; for a genuinely complex original delegate the Payload Creator "
-    "(spawn_background_task, agent openaev-payload-creator). Authoring an original "
-    "when a fork would have served is the exact failure this precedence stops. "
-    "Across all of it the outcome that matters: as FEW new payloads as possible, "
-    "every one PRODUCES real findings, every one is USED in an authored step, "
-    "nothing chain-useless left behind. Add outputs via the dedicated 'findings' "
-    'param - a flat list like findings=[{"type": "credentials", "regex": '
-    '"([^:]+):(.+)", "fields": {"username": 1, "password": 2}}] - and the tool '
-    "builds OpenAEV's nested output-parser DTO for you; do NOT hand-build "
-    "action_output_parsers in config. Rename via action='update' (name field). To "
-    "purge an unused or bad copy YOU created this run, action='delete' its "
-    "action_id - but you can NEVER delete a payload from another session or "
-    "authored elsewhere, and bulk_delete is unavailable. NEVER fork/duplicate a "
-    "native injector (no payload) - reuse its id. Interleave: author a step that "
-    "USES each item soon after you author it - do not batch many payloads before "
-    "authoring any steps."
-)
-
-
-def _narrow_orchestrator_arsenal_tool(td):
-    """Drop only ``bulk_delete`` from the schema; keep every authoring action.
+def _narrow_orchestrator_arsenal_tool(td, library: LibraryTool):
+    """Drop only ``withheld_from_orchestrator`` from the schema; keep every authoring action.
 
     Also swap in the precedence-steering orchestrator description so the model
     reuses first, FORKS payload-based dead-ends (the default), and creates an
@@ -1064,18 +924,18 @@ def _narrow_orchestrator_arsenal_tool(td):
     if isinstance(action_prop, dict):
         enum = action_prop.get("enum")
         if isinstance(enum, list):
-            action_prop["enum"] = [item for item in enum if item not in _ORCHESTRATOR_FORBIDDEN_ARSENAL_ACTIONS]
+            action_prop["enum"] = [item for item in enum if item not in library.withheld_from_orchestrator]
     return replace(
         td,
         input_schema=schema,
-        description=_ORCHESTRATOR_ARSENAL_DESCRIPTION,
+        description=library.orchestrator_description,
     )
 
 
 def narrow_orchestrator_arsenal_tools(tool_defs: list) -> list:
     """Keep every tool; only ``bulk_delete`` is stripped for the orchestrator.
 
-    Only ``manage_openaev_threat_arsenal`` is rewritten (enum + description).
+    Only the library tool is rewritten (enum + description).
     Reads and all authoring actions (create, duplicate, update, fork, plus
     session-scoped delete) stay; only ``bulk_delete`` is dropped from the schema
     enum, and the shared create-oriented description is replaced with the
@@ -1083,20 +943,14 @@ def narrow_orchestrator_arsenal_tools(tool_defs: list) -> list:
     :func:`is_orchestrator_forbidden_arsenal_action` (bulk_delete) and the
     session-scope check :func:`orchestrator_may_delete_action` (delete).
     """
-    narrowed = []
-    for td in tool_defs:
-        # Instance-base match: a multi-instance OpenAEV binding
-        # renames the tool to ``manage_openaev_threat_arsenal__<slug>`` and an
-        # exact match would leave bulk_delete in that variant's schema.
-        if "manage_openaev_threat_arsenal" in _openaev_gate_bases(td):
-            narrowed.append(_narrow_orchestrator_arsenal_tool(td))
-        else:
-            narrowed.append(td)
-    return narrowed
+    # Instance-base match: a multi-instance binding renames the tool to
+    # ``<name>__<slug>`` and an exact match would leave bulk_delete in that
+    # variant's schema.
+    return [_narrow_orchestrator_arsenal_tool(td, library) if (library := _library_of(td)) else td for td in tool_defs]
 
 
-def strip_openaev_write_tools(tool_defs: list, *, allow_arsenal: bool = True) -> list:
-    """Remove OpenAEV mutation tools from ``tool_defs``, except the arsenal library.
+def strip_product_write_tools(tool_defs: list, *, allow_arsenal: bool = True) -> list:
+    """Remove the tools that change a product from ``tool_defs``, except its reusable library.
 
     Enforces the "specialists are ADVISORY on the run" contract for an agent
     consulted during an autonomous run: the orchestrator stays the single author
@@ -1107,40 +961,40 @@ def strip_openaev_write_tools(tool_defs: list, *, allow_arsenal: bool = True) ->
     enforcement - this closes that bypass in code rather than trusting the persona
     alone.
 
-    ``manage_openaev_threat_arsenal`` (see
-    :data:`_OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS`) is the reusable-library write
+    The library tool (``LibraryTool``, the arsenal) writes a reusable library
     with no run-scope implications, and it is handled by mode (WS10 / D3):
 
     * ``allow_arsenal=True`` (the DELEGATE / identity-forced path) - kept, but
-      narrowed to create/update of ORIGINALS (delete/bulk_delete/fork/duplicate
-      dropped). This is where the Payload Creator authors originals out-of-band.
+      narrowed to create/update of ORIGINALS (``withheld_from_author`` dropped).
+      This is where the arsenal author works out-of-band.
     * ``allow_arsenal=False`` (a caller-driven CONSULT) - narrowed to READ-ONLY
-      so a consulted PC can only advise; "consult is consult, not creation".
+      so a consulted agent can only advise; "consult is consult, not creation".
 
     Execution-time backstop is :func:`is_advisory_forbidden_arsenal_action`
     (wider when the read-only flag is set).
     """
     kept = []
     for td in tool_defs:
-        if not is_openaev_write_tool(td):
+        if not is_product_write_tool(td):
             kept.append(td)
-        elif any(b in _OPENAEV_ADVISORY_ALLOWED_WRITE_TOOLS for b in _openaev_gate_bases(td)):
+        elif library := _library_of(td):
             # Instance-base match: a multi-instance suffixed arsenal
             # tool must be narrowed like its base, not silently dropped.
             if allow_arsenal:
-                kept.append(_narrow_advisory_arsenal_tool(td))
+                kept.append(_narrow_advisory_arsenal_tool(td, library))
             else:
-                kept.append(_read_only_arsenal_tool(td))
+                kept.append(_read_only_arsenal_tool(td, library))
     return kept
 
 
-def strip_openaev_run_scoped_tools(tool_defs: list[Any]) -> list[Any]:
-    """Withhold the OpenAEV autonomous-run tools from a run outside an autonomous cycle.
+def strip_run_scoped_tools(tool_defs: list[Any]) -> list[Any]:
+    """Withhold the tools of a product's autonomous runs from a turn outside such a run.
 
-    These tools take the id of an OpenAEV autonomous run; only the attack-path
+    These tools take the id of an autonomous run; only the attack-path
     cycle carries one (``in_autonomous_run_context``). Any other run bound to
-    OpenAEV, a scenario build included, could only reach a 404 with them, so they
+    the product, a scenario build included, could only reach a 404 with them, so they
     are withheld by execution context rather than per agent (#4823). Matched on
     the instance-base name, so a multi-instance suffixed variant goes too.
     """
-    return [td for td in tool_defs if not any(b in _OPENAEV_RUN_SCOPED_TOOLS for b in _openaev_gate_bases(td))]
+    run_scoped = frozenset().union(*(policy.run_scoped for policy in run_policies()))
+    return [td for td in tool_defs if run_scoped.isdisjoint(_gate_bases(td))]

@@ -138,6 +138,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/github_token_installations.py",
         "services/nova_calibration.py",
         "services/nova_engine.py",
+        "services/nova_guard.py",
         "services/nova_matching.py",
         "services/nova_rule_sync.py",
         "services/vault/gcp.py",
@@ -178,6 +179,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/xtm_one_authorship/openaev.py",
         "services/xtm_one_authorship/opencrq.py",
         "services/xtm_one_authorship/opencti.py",
+    ),
+    "adapter: the autonomous runs of one suite product, reached through the orchestration engine's adapters": (
+        "services/autonomous_pentest.py",
     ),
     "adapter: a published file format or standard": (
         "integrations/word_comments.py",
@@ -281,6 +285,8 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
             "_resolve_token",
         }
     ),
+    # What each product's tools may do around its autonomous runs.
+    "integrations/run_policy.py": frozenset({"run_policies"}),
     # Test Connection, one call per provider.
     "api/v1/integration_testing.py": frozenset({"test_provider_connectivity"}),
     "api/v1/integrations.py": frozenset({"_test_integration"}),
@@ -430,7 +436,6 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "services/builtin_tools/image_assets.py": frozenset({"_SVG_ATTR_RE"}),
         "services/csp_reports.py": frozenset({"_BLOCKED_KEYWORDS"}),
         "services/email_html.py": frozenset({"_MARGIN_RE"}),
-        "services/nova_guard.py": frozenset({"_SECTION_RE"}),
         "services/output_schema_validation.py": frozenset({"_NON_MONOTONE_KEYWORDS"}),
         "services/pir_desk_case_fold.py": frozenset({"_THREAT_TYPE_PREFIXES"}),
         "services/platform_chat_artifacts.py": frozenset({"_PARTIAL_MARKER_RE"}),

@@ -2303,7 +2303,7 @@ async def run_agent_chat(
     are still refused for the consult (narrowed schema + execution-time guard).
     Propagated onto consult targets when ``advisory_consult_specialists`` is set.
     In addition, a built-in arsenal-advisory specialist (the Payload Creator, see
-    ``is_openaev_arsenal_advisory_agent``) has this flag forced ON from its agent
+    ``is_arsenal_author_agent``) has this flag forced ON from its agent
     identity regardless of how it was invoked - so the create/update-only arsenal
     surface holds on the Scenario Creator's background-task path too, where the
     caller never sets the flag.
@@ -7198,15 +7198,15 @@ async def run_agent_chat(
         # the agent identity so ``delete`` / ``bulk_delete`` stay off the global
         # arsenal library and no run-scoped write is possible in ANY context.
         if not restrict_openaev_writes:
-            from app.services.builtin_tools import is_openaev_arsenal_advisory_agent
+            from app.services.builtin_tools import is_arsenal_author_agent
 
-            if is_openaev_arsenal_advisory_agent(agent.slug, is_builtin=agent.is_builtin):
+            if is_arsenal_author_agent(agent.slug, is_builtin=agent.is_builtin):
                 restrict_openaev_writes = True
 
-        from app.services.builtin_tools import is_openaev_orchestrator_agent
+        from app.services.builtin_tools import is_run_orchestrator_agent
 
-        _narrow_orchestrator = is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
-        _strip_openaev_writes = restrict_openaev_writes
+        _narrow_orchestrator = is_run_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
+        _strip_writes = restrict_openaev_writes
         from app.services.persistent_memory import in_autonomous_run_context as _autonomous_marker
 
         _in_autonomous_cycle = _autonomous_marker()
@@ -7232,11 +7232,11 @@ async def run_agent_chat(
             # specialist whose own OpenAEV integration is bound with write scope.
             # A caller-driven consult additionally drops arsenal create/update
             # (``allow_arsenal=False``); the identity-forced delegate path keeps them.
-            if _strip_openaev_writes:
-                from app.services.builtin_tools import strip_openaev_write_tools
+            if _strip_writes:
+                from app.services.builtin_tools import strip_product_write_tools
 
                 _before = len(narrowed)
-                narrowed = strip_openaev_write_tools(narrowed, allow_arsenal=not _arsenal_consult_readonly)
+                narrowed = strip_product_write_tools(narrowed, allow_arsenal=not _arsenal_consult_readonly)
                 if len(narrowed) != _before:
                     logger.info(
                         "Advisory consult: withheld %d platform write tool(s) from '%s'",
@@ -7247,9 +7247,9 @@ async def run_agent_chat(
             # attack-path cycle (and the specialists it consults, which inherit
             # the marker). Anywhere else they can only answer 404 (#4823).
             if not _in_autonomous_cycle:
-                from app.services.builtin_tools import strip_openaev_run_scoped_tools
+                from app.services.builtin_tools import strip_run_scoped_tools
 
-                narrowed = strip_openaev_run_scoped_tools(narrowed)
+                narrowed = strip_run_scoped_tools(narrowed)
             # Attack Path Orchestrator: keep manage_openaev_threat_arsenal for
             # list/get, but drop create/update/duplicate/delete from the schema
             # so it cannot author junk payloads itself and must consult_agent
@@ -8468,8 +8468,8 @@ async def run_agent_chat(
             _session_actions_token = None
             _findings_required_token = None
             from app.services.builtin_tools import (
-                is_openaev_arsenal_advisory_agent,
-                is_openaev_orchestrator_agent,
+                is_arsenal_author_agent,
+                is_run_orchestrator_agent,
                 set_arsenal_findings_required,
                 set_orchestrator_arsenal_writes,
                 set_orchestrator_phase_counter,
@@ -8479,7 +8479,7 @@ async def run_agent_chat(
             # Set from THIS agent, not inherited. Nested consult_agent calls
             # run_agent_chat for the target on the same asyncio task, so a
             # leftover True would block the Payload Creator's create/update.
-            _is_orchestrator = is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
+            _is_orchestrator = is_run_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
             _orchestrator_token = set_orchestrator_arsenal_writes(_is_orchestrator)
             # The duplicate-send guard's cross-run window is per agent:
             # bound from THIS agent, a nested consult binds its own.
@@ -8504,13 +8504,13 @@ async def run_agent_chat(
             # chat create never inherits a stale True and keeps the unrestricted
             # contract.
             _findings_required_token = set_arsenal_findings_required(
-                is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
-                or is_openaev_arsenal_advisory_agent(agent.slug, is_builtin=agent.is_builtin)
+                is_run_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
+                or is_arsenal_author_agent(agent.slug, is_builtin=agent.is_builtin)
             )
             if restrict_openaev_writes:
-                from app.services.builtin_tools import set_advisory_openaev_writes
+                from app.services.builtin_tools import set_advisory_writes
 
-                _advisory_token = set_advisory_openaev_writes(True)
+                _advisory_token = set_advisory_writes(True)
                 # Caller-driven restrict = a consult: refuse EVERY arsenal write
                 # at execution time too (schema was already narrowed to
                 # read-only above), so a hallucinated create/update is rejected.
@@ -8682,9 +8682,9 @@ async def run_agent_chat(
                 raise
             finally:
                 if _advisory_token is not None:
-                    from app.services.builtin_tools import reset_advisory_openaev_writes
+                    from app.services.builtin_tools import reset_advisory_writes
 
-                    reset_advisory_openaev_writes(_advisory_token)
+                    reset_advisory_writes(_advisory_token)
                 if _advisory_readonly_token is not None:
                     from app.services.builtin_tools import (
                         reset_advisory_arsenal_read_only,

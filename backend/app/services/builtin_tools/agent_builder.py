@@ -44,6 +44,7 @@ from app.core.feature_flags import FeatureFlag, is_feature_enabled
 from app.core.http_headers import headers_problem
 from app.core.lone_surrogates import lone_surrogate_error
 from app.core.security_options import security_option
+from app.core.suite_products import PRODUCT_IDS
 from app.core.utils import (
     MCP_SERVER_URL_LABELS,
     MaskedArgumentError,
@@ -60,7 +61,7 @@ from app.models.general_assistant_config import MAX_ITERATIONS_CEILING
 from app.services.agent_ownership import accountable_owner
 from app.services.assignment_activation_check import describe_check as _describe_gate_check
 from app.services.builtin_tool_groups import BUILTIN_TOOL_GROUPS
-from app.services.element_scope import ScopeEnforcementError, parse_scope_enforcement
+from app.services.element_scope import ScopeEnforcementError, enforceable_scope_labels, parse_scope_enforcement
 from app.services.handover_types import is_legacy_handover_map
 from app.services.integration_auth_guard import UNREADABLE_STOP_REASON, auth_failures_line
 from app.services.integration_credentials import (
@@ -3552,7 +3553,7 @@ def build_agent_builder_tool(
                             "Invalid integration_bindings entry(ies): "
                             f"{', '.join(malformed)}. Use 'provider:integration_id' "
                             "pairs (integration_id must be a valid UUID) separated "
-                            "by commas (e.g. 'github:UUID,slack:UUID')."
+                            "by commas (e.g. 'PROVIDER:UUID,PROVIDER:UUID')."
                         )
 
                 # Company-managed agents can only bind company-managed
@@ -6313,7 +6314,7 @@ def build_agent_builder_tool(
                             "Invalid integration_bindings entry(ies): "
                             f"{', '.join(malformed)}. Use 'provider:integration_id' "
                             "pairs (integration_id must be a valid UUID) separated "
-                            "by commas (e.g. 'github:UUID,slack:UUID'), or "
+                            "by commas (e.g. 'PROVIDER:UUID,PROVIDER:UUID'), or "
                             "'none'/'clear' to clear all bindings."
                         )
                     if not bindings:
@@ -13675,7 +13676,7 @@ def build_agent_builder_tool(
             name="list_available_resources",
             description=(
                 "List resources available to the user that can be attached to agents: "
-                "connected integrations (email, calendar, GitHub, Slack, etc.), "
+                "connected integrations (email, calendar, code, chat, etc.), "
                 "knowledge bases, MCP tool servers, and custom tools. Use this to "
                 "discover what resources exist before creating an agent, so you can "
                 "bind the right integrations and knowledge bases."
@@ -13772,7 +13773,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "Integration bindings as 'provider:id' pairs, comma-separated. "
-                            "Example: 'microsoft:abc-123,github:def-456'. Use list_available_resources "
+                            "Example: 'PROVIDER:ID,PROVIDER:ID'. Use list_available_resources "
                             "to find integration IDs and their providers."
                         ),
                         "default": "",
@@ -14011,7 +14012,7 @@ def build_agent_builder_tool(
                         "description": (
                             "Optional activation gate prompt - a YES/NO pre-filter evaluated "
                             "BEFORE the action prompt that decides whether the assignment should "
-                            "run at all (e.g. 'Is this a GitHub pull_request opened event from a "
+                            "run at all (e.g. 'Is this a pull request opened event from a "
                             "non-bot sender? Answer YES or NO only.'). Leave empty (or pass the "
                             "literal 'none') for no gate, so the assignment always runs; any "
                             "other value is stored verbatim as the gate prompt."
@@ -14035,7 +14036,7 @@ def build_agent_builder_tool(
                             "JSON string with trigger configuration. For schedule: "
                             '\'{"cron": "0 9 * * 1-5"}\' (weekdays at 9am). For webhook: '
                             '\'{"path": "my-hook"}\'. For integration_event: '
-                            '\'{"provider": "microsoft", "event": "new_email"}\', plus an '
+                            '\'{"provider": "PROVIDER", "event": "EVENT"}\', plus an '
                             'optional "filter" object evaluated before any run or gate '
                             "(a dropped event creates no run and is counted). Each "
                             "provider's events and the filter keys each one takes are "
@@ -14556,8 +14557,8 @@ def build_agent_builder_tool(
                     "llm_provider": {
                         "type": "string",
                         "description": (
-                            "LLM provider key to pin the agent to (e.g. "
-                            "'anthropic', 'openai', 'gemini'). 'none'/'clear' "
+                            "LLM provider key to pin the agent to (one the "
+                            "platform has configured). 'none'/'clear' "
                             "resets to auto-resolution and also clears "
                             "llm_provider_id."
                         ),
@@ -14638,7 +14639,7 @@ def build_agent_builder_tool(
                             "given pairs are merged into / subtracted from the "
                             "current bindings, so you can attach or detach a "
                             "single integration without re-sending the rest. "
-                            "Example: 'microsoft:abc-123,github:def-456'"
+                            "Example: 'PROVIDER:ID,PROVIDER:ID'"
                         ),
                         "default": "",
                     },
@@ -14753,7 +14754,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "Comma-separated integration provider keys resolved "
-                            "per-user at runtime (e.g. 'opencti,openaev'). "
+                            f"per-user at runtime (e.g. '{','.join(PRODUCT_IDS)}'). "
                             "REPLACES the list; 'none'/'clear' empties it."
                         ),
                         "default": "",
@@ -14807,8 +14808,7 @@ def build_agent_builder_tool(
                             "Comma-separated element types whose "
                             "integration_element_bindings selection is a hard "
                             "boundary on the tools instead of guidance: "
-                            "github:repository, slack:slack_channel, "
-                            "microsoft:teams_channel, hubspot:crm_object_type. "
+                            f"{', '.join(enforceable_scope_labels())}. "
                             "A type without a selection is ignored. REPLACES "
                             "the list; 'none'/'clear' makes every selection "
                             "guidance."
@@ -14942,7 +14942,7 @@ def build_agent_builder_tool(
                         "type": "string",
                         "description": (
                             "Comma-separated channels that may route to this "
-                            "agent (e.g. 'web,slack'). Admin-only. 'none'/'clear' "
+                            "agent (e.g. 'web'). Admin-only. 'none'/'clear' "
                             "= all channels."
                         ),
                         "default": "",
@@ -14975,7 +14975,7 @@ def build_agent_builder_tool(
                     "is_public_catalog": {
                         "type": "string",
                         "description": (
-                            "'true'/'false' - publish to the Filigran AI Catalog (company-managed agent, admin only)."
+                            "'true'/'false' - publish to the public AI catalog (company-managed agent, admin only)."
                         ),
                         "default": "",
                     },
@@ -15716,8 +15716,8 @@ def build_agent_builder_tool(
         ToolDefinition(
             name="list_integration_catalog",
             description=(
-                "List integration providers available to connect (e.g. github, "
-                "slack, notion). Returns each provider's key, auth type, and the "
+                "List integration providers available to connect. "
+                "Returns each provider's key, auth type, and the "
                 "credential fields it needs. Use before create_integration."
             ),
             input_schema={
@@ -15766,7 +15766,7 @@ def build_agent_builder_tool(
                 "properties": {
                     "provider": {
                         "type": "string",
-                        "description": "Provider key (e.g. 'github', 'slack')",
+                        "description": "Provider key (list_integration_catalog)",
                     },
                     "name": {"type": "string", "description": "Display name"},
                     "auth_type": {
