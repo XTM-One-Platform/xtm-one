@@ -147,6 +147,14 @@ async def test_no_tool_starts_a_test_without_approval(monkeypatch: pytest.Monkey
     assert api.sent == []
 
 
+def test_every_event_of_the_catalog_entry_is_one_the_catalog_can_serve() -> None:
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.api.v1.schemas.integration import ProviderEvent
+
+    served = [ProviderEvent(**event) for event in PROVIDER_CATALOG["horizon3"]["available_events"]]
+    assert {e.event for e in served} == {tripwires.ALERT, tripwires.TEST, tripwires.UNLABELLED}
+
+
 # ── the tripwire webhook ────────────────────────────────────────────────
 
 

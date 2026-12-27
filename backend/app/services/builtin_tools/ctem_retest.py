@@ -232,8 +232,8 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
     definition = ToolDefinition(
         name=RETEST_TOOL,
         description=(
-            "Re-test a case's finding on the platform that raised it: starts the test or files a person's "
-            "decision. Without finding: lists them and the default platform."
+            "Re-test a finding on the platform that raised it, or file the person's decision. "
+            "Without finding: lists them."
         ),
         input_schema={
             "type": "object",

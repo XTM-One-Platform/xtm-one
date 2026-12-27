@@ -9926,21 +9926,18 @@ PROVIDER_CATALOG = {
                 "label": "NodeZero tripwire alert",
                 "description": "Triggered when a tripwire NodeZero placed is tripped, tests left out",
                 "mechanism": "webhook",
-                "filter_keys": [],
             },
             {
                 "event": "nodezero_tripwire_test",
                 "label": "NodeZero tripwire test",
                 "description": "Triggered when someone tests a NodeZero tripwire, never by a real intrusion",
                 "mechanism": "webhook",
-                "filter_keys": [],
             },
             {
                 "event": "nodezero_tripwire_unlabelled",
                 "label": "NodeZero tripwire event, test or not unknown",
                 "description": "Triggered by a tripwire event that does not say whether it is a test",
                 "mechanism": "webhook",
-                "filter_keys": [],
             },
         ],
         "setup_guide": {
