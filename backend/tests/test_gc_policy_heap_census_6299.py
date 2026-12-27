@@ -141,6 +141,22 @@ def test_the_census_runs_at_most_once_per_spacing() -> None:
     assert collector.calls.count("get_objects") == 2
 
 
+def test_the_collection_of_a_job_end_always_counts() -> None:
+    """ctem.one, 27 Dec 2026: a growth census during the syncs silenced the one that names what they left alive."""
+    policy, collector, wall = _policy([_Row()])
+    policy.thaw("growth")
+    collector.objects = [_Row(), _Row()]
+    wall.now += HEAP_CENSUS_SPACING_SECONDS / 2
+    policy.thaw(gc_policy.JOB_END)
+    census = policy.last_census
+    assert census is not None
+    assert census["reason"] == gc_policy.JOB_END and census["tracked"] == 2
+    # It is the last count: a growth thaw right after it still waits its turn.
+    wall.now += HEAP_CENSUS_SPACING_SECONDS / 2
+    policy.thaw("growth")
+    assert collector.calls.count("get_objects") == 2
+
+
 def test_a_collector_without_get_objects_thaws_as_before() -> None:
     policy, collector, _ = _policy([_Row()])
     collector.get_objects = None  # type: ignore[assignment,method-assign]
