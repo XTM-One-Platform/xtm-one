@@ -58,7 +58,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "tls12",
 ] }
 rustls-native-certs = "0.8"
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
