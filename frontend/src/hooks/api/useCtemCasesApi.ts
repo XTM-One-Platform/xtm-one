@@ -233,6 +233,8 @@ export interface CtemCaseTicket {
     since?: string;
     /** #6227: `out_of_date` because the sync pass has not read the ticket in a full lap, not because a read failed. */
     read_overdue?: boolean;
+    /** #6865: why the ticket's description no longer matches the case (`kept`, `waiting`, `refused`, `no_assets`). */
+    description_outdated?: string | null;
     provider?: string;
     external_status?: string;
     /** The ticket's priority as the ticketing system names it (Jira priority, ServiceNow urgency), #3079. */

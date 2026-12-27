@@ -2253,21 +2253,47 @@ PRIORITY_FILL_REASON = "priority restored from its members and its split history
 def _signal_severity(signal: Any) -> str | None:
     """#5690: a signal's severity: its scope gate decision's, else the priority its own KEV / CVSS give."""
     from app.services import ctem_case_loop as loop
-    from app.services.ctem_cases_source import signal_own_facts
-    from app.services.ctem_scope_gate import _kev
 
     severity, _, _ = loop.severity_of(signal.decision if isinstance(signal.decision, dict) else None)
     if severity:
         return severity
+    issue = _own_issue(signal)
+    return PRIORITY_SEVERITY[rules.default_priority([issue])] if issue else None
+
+
+def _own_issue(signal: Any) -> rules.SourceIssue | None:
+    """A signal as the default priority policy reads it, from its own KEV, CVSS and EPSS; None when it has none."""
+    from app.services.ctem_cases_source import signal_own_facts
+    from app.services.ctem_scope_gate import _kev
+
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
     facts = signal_own_facts(evidence, signal.decision)
     kev = _kev(evidence)
     if not kev and facts.get("cvss") is None and facts.get("epss") is None:
         return None
-    issue = rules.SourceIssue(
+    return rules.SourceIssue(
         source="signal", external_id=str(signal.id), name="", kev=kev, cvss=facts.get("cvss"), epss=facts.get("epss")
     )
-    return PRIORITY_SEVERITY[rules.default_priority([issue])]
+
+
+async def shown_priority(db: AsyncSession, case: CtemCase) -> str:
+    """#6865: the priority the page of a case with no severity shows, as the ticket sync can tell it; ``""`` when not.
+
+    The page computes it on the open issues its reader may see. The sync has no reader: it answers only when every
+    open member is a signal that carries its own KEV, CVSS or EPSS, else it does not know and says so.
+    """
+    from app.models.ctem_signal import CtemSignal
+
+    try:
+        async with db.begin_nested():
+            rows = [r for r in (await _members(db, [case.id])).get(case.id, []) if r.open]
+            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case.id))).scalars().all()
+    except Exception:  # the store never breaks a ticket
+        return ""
+    issues = {str(s.id): _own_issue(s) for s in signals}
+    found = [issues.get(str(r.external_id)) if r.source == "signal" else None for r in rows]
+    known = [issue for issue in found if issue is not None]
+    return rules.default_priority(known) if known and len(known) == len(found) else ""
 
 
 async def fill_missing_priority(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
