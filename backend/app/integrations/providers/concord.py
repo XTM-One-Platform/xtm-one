@@ -50,6 +50,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.page_links import PageLink, register_page_link_reader
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,17 @@ _WORD_TYPES = frozenset(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     }
 )
+
+
+def read_page_link(url: str, host: str) -> PageLink | None:
+    """The document *url* opens, ``None`` outside Concord."""
+    if host == "concordnow.com" or host.endswith(".concordnow.com"):
+        return PageLink("document", "", "Concord document")
+    return None
+
+
+# The documents a decision card links to.
+register_page_link_reader("concord", read_page_link)
 
 
 # ---------------------------------------------------------------------------
