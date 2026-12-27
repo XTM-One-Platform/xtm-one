@@ -309,11 +309,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "
         "its only route caller, POST /ctem-cases/{case_id}/data-context/suggest, commits after it before answering"
     ),
-    r"passes the session to reader\.credential\(\) in app\.services\.inventory\.connectors\.groups\.read_groups": (
-        "an asset group reader's credential (#6761): each one selects the integration of its source and mints its "
-        "token with integration_tools._get_token, the path the analysis follows from the asset readers of the same "
-        "modules, called by name in platform_import"
-    ),
 }
 
 
