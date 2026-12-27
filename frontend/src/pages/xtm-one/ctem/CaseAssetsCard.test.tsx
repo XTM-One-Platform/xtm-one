@@ -870,6 +870,19 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       expect(totalText()).toBe(`8 devices on this case, ${left} to act on`);
     });
 
+    it.each([
+      [1, 0, "1 device is not listed here and was not read: the acceptance covers it too."],
+      [20, 0, "20 devices are not listed here and were not read: the acceptance covers them too."],
+      [20, 2, "20 devices are not listed here and were not read: the acceptance covers them too. The acceptance does not cover 2 devices not on this case, still to act on."],
+    ])("says an accepted risk covers the %i devices past the read's cap, %i beside the case", (not_listed, added_left, said) => {
+      const total = 1 + not_listed;
+      draw(table([row("m-1", "accepted")], { total, to_act_on: 0, closing: { counts: {}, closable: false, accepted: true, accepted_until: null, not_listed, added_left } }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(
+        `What closes this case: The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed. ${said}`,
+      );
+      expect(totalText()).toBe(`${total} devices on this case, 0 to act on`);
+    });
+
     it("says the group was not read past the cap, never 0", () => {
       draw(table([row("m-1", "exposed")], { total: 8, to_act_on: 8, added: added(0, { unread: true }) }));
       expect(totalText()).toBe("8 devices on this case, 8 to act on");

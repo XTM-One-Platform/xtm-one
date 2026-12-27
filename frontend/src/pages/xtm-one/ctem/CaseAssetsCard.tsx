@@ -239,6 +239,15 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           date: intl.formatDate(`${until}T00:00:00Z`, { dateStyle: "medium", timeZone: "UTC" }),
         })
       : t_i18n("The risk is accepted: the case reopens when the acceptance ends, unless the devices are fixed.");
+    /** The case's own devices past the read's cap: they have no row, and the acceptance covers them like the others. */
+    const unlisted = table.closing.not_listed ?? 0;
+    const covered = (n: Figure): string =>
+      unlisted > 0
+        ? t_i18n(
+            "{count, plural, one {{closes} {shown} device is not listed here and was not read: the acceptance covers it too.} other {{closes} {shown} devices are not listed here and were not read: the acceptance covers them too.}}",
+            { count: unlisted, shown: n(unlisted), closes: text },
+          )
+        : text;
     return (
       <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closable="false" data-accepted="true">
         <p>
@@ -249,9 +258,9 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
                   left > 0
                     ? t_i18n(
                         "{count, plural, one {{closes} The acceptance does not cover {shown} device not on this case, still to act on.} other {{closes} The acceptance does not cover {shown} devices not on this case, still to act on.}}",
-                        { count: left, shown: n(left), closes: text },
+                        { count: left, shown: n(left), closes: covered(n) },
                       )
-                    : text,
+                    : covered(n),
               })
             }
           />

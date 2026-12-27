@@ -1543,7 +1543,8 @@ then the existing AI assessment and facts grid unchanged.
   source. A patch title (`on N devices`), the owner ratio (`owner_basis.affected`), `asset_count` (source `issues`),
   `asset_table.total` and `member_count` count them; `open_asset_count` is the devices an open member still names (0 on
   a closed case, null when `aggregates_restricted`), and a coverage title counts open devices (#6682). `to_act_on` is
-  how many of them nothing settles yet. The rows no member names carry `on_case` false and are counted in
+  how many of them nothing settles yet, the ones past the read's cap included unless the risk of the case is accepted:
+  the acceptance covers them, and `closing.text` says so. The rows no member names carry `on_case` false and are counted in
   `asset_table.added` (`total`, `to_act_on`, `affected_count`, `open_at_source`, `state_counts`, and `unread` when the
   case is past one inventory read), per reason in `joined_count` (the inventory runs them below the fix),
   `finding_only_count` (row `added_by` `finding`: the finding of a member's signal sits on an inventory record no

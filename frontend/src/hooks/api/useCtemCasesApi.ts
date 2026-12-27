@@ -1006,7 +1006,7 @@ export interface CtemCaseAssetTable {
   rows: CtemCaseAssetRow[];
   /** #6724: the devices of the case, its one device count. */
   total: number;
-  /** The devices of the case nothing settles yet, the ones past the cap included. Absent on an older API. */
+  /** The devices of the case nothing settles yet, the ones past the cap included unless its risk is accepted. Absent on an older API. */
   to_act_on?: number;
   /** #6724: the devices listed beside the case; `unread`: the case is past one read, so the inventory was not searched for others. */
   added?: { total: number; more: number; to_act_on: number; unread: boolean };

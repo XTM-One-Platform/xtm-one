@@ -1069,6 +1069,13 @@ def closing(
         uncovered = [r for r in every_row if r.get("joined") and r["state"] in ("exposed", "old_reading")]
         outside = len(uncovered) + joined_more
         blockers: list[str] = []
+        # #6724: the devices past the cap are the case's own, so the acceptance covers them like the listed ones.
+        if past_cap:
+            blockers.append(past_cap_blocker)
+            text += (
+                f" {past_cap_blocker[0].upper()}{past_cap_blocker[1:]}: not listed in this table, "
+                f"the acceptance covers {'it' if past_cap == 1 else 'them'} too."
+            )
         if outside:
             blocker = (
                 f"{outside} device{'s' if outside != 1 else ''} outside the accepted risk "
@@ -1082,9 +1089,6 @@ def closing(
             blocker = f"{_devices(others)} not on this case still to act on"
             blockers.append(blocker)
             text += f" {blocker}: the acceptance does not cover {'it' if others == 1 else 'them'}."
-        if past_cap:
-            blockers.append(past_cap_blocker)
-            text += f" {past_cap_blocker[0].upper()}{past_cap_blocker[1:]}: not listed in this table."
         return {
             "counts": counts,
             "closable": False,
@@ -1963,8 +1967,9 @@ def fold(
         "more": max(0, total - MAX_ROWS),
         "not_listed": not_listed,
         "cap": cap,
-        # #6724: the devices of the case nothing settles yet, the ones past the cap included.
-        "to_act_on": unsettled + not_listed,
+        # #6724: the devices of the case nothing settles yet, the ones past the cap included unless a risk accepted on
+        # the whole case covers them.
+        "to_act_on": unsettled + (0 if all_accepted else not_listed),
         "affected_count": sum(1 for r in of_case if r["affected"]),
         "not_affected_count": sum(1 for r in of_case if not r["affected"]),
         "ids_only": {

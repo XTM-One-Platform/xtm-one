@@ -172,6 +172,18 @@ def test_past_the_cap_the_added_group_says_it_was_not_read() -> None:
     assert _fold(_asset("m-1"))["added"]["unread"] is False
 
 
+@pytest.mark.parametrize(("more", "covers"), [(1, "it"), (7, "them")])
+def test_a_risk_accepted_on_the_case_covers_its_devices_past_the_cap(more: int, covers: str) -> None:
+    affected = {"asset_count": 1 + more, "more_assets": more}
+    accepted = {"case_state": "accepted_risk", "all_accepted": True}
+    out = _fold(_asset("m-1", **BELOW), affected=affected, **accepted)
+    assert (out["total"], out["not_listed"], out["to_act_on"]) == (1 + more, more, 0)
+    assert out["closing"]["text"].endswith(f"not listed in this table, the acceptance covers {covers} too.")
+    # An acceptance of the listed device alone covers none of them.
+    alone = _fold(_asset("m-1", **BELOW), affected=affected, accepted_assets=["m-1"])
+    assert (alone["rows"][0]["state"], alone["to_act_on"]) == ("accepted", more)
+
+
 def test_the_added_devices_past_the_cap_are_none_of_the_case(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(versions, "MAX_ASSETS", 2)
     more = {f"j-{i}": {"asset_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, f"j-{i}")), **BELOW} for i in range(3)}
