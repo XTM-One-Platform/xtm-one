@@ -11743,7 +11743,9 @@ async def run_agent_loop(
         definition's read-only declaration wins (#4596), read from the current
         surface, which a refresh inside the turn rebuilds. No declaration: a write.
         """
-        return _is_write_tool(orig_name, _effects_of(orig_name)) and not call_keeps_cached_reads(_surface.definitions.get(orig_name), arguments)
+        return _is_write_tool(orig_name, _effects_of(orig_name)) and not call_keeps_cached_reads(
+            _surface.definitions.get(orig_name), arguments
+        )
 
     def _forget_reads_after_pause() -> None:
         """A pause that really waited: every cached read may be stale now.
@@ -17902,9 +17904,7 @@ async def run_agent_loop(
                     # (the cache clear above stays conservative): a ``No
                     # change`` probe or a failed write between two identical
                     # reads mutated nothing, so the read count stands.
-                    if _tc_write_took_effect and _loop_breaker_write_resets(
-                        _tc_orig_name, _effects_of(_tc_orig_name)
-                    ):
+                    if _tc_write_took_effect and _loop_breaker_write_resets(_tc_orig_name, _effects_of(_tc_orig_name)):
                         loop_breaker.after_write({_tc_orig_name})
                     loop_breaker.after_call(_tc_orig_name, tc.arguments)
             else:
