@@ -92,8 +92,8 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     from app.services.inventory.connectors import microsoft
 
     # ``mac`` and ``win`` name a system after ``for`` alone: elsewhere they are a MAC address or a win.
-    named = {words(n) for s in systems.SYSTEMS for n in (*s.names, *s.servers, *s.publishers, *s.platform_words)}
-    named = {name for name in named if sum(map(len, name)) > 3 or name == ("ios",)}
+    named = {words(n) for s in systems.SYSTEMS for n in (*systems.every_name(s.family), *s.publishers)}
+    named -= {("mac",), ("win",)}
     named |= {words(name) for name, _family in microsoft._OS_FAMILY}
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
     providers = {words(text) for slug, entry in catalog.items() for text in (slug, str(entry.get("name")))}

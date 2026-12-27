@@ -27,8 +27,13 @@ class System(NamedTuple):
     platform_words: tuple[str, ...] = ()
     #: Its names another publisher uses too: they name it only behind its own publisher, or in a CPE.
     shared: tuple[str, ...] = ()
-    #: Whether its devices report one numbering. The distributions built on one kernel each have their own.
+    #: Whether its devices report one numbering. The distributions built on one kernel each have their own, so no
+    #: product name is that system (:func:`named`): ``linux`` is a kernel or a family, whose version a device's OS
+    #: version does not say.
     one_numbering: bool = True
+    #: Whether the publisher's name alone stands for a family too, left out by those who write its products
+    #: (``Office 2019`` for Microsoft Office).
+    publisher_family: bool = False
 
 
 SYSTEMS: tuple[System, ...] = (
@@ -37,8 +42,16 @@ SYSTEMS: tuple[System, ...] = (
         ("macos", "mac os", "mac os x", "os x", "osx", "macosx"),
         ("apple",),
         platform_words=("mac", "darwin"),
+        publisher_family=True,
     ),
-    System("Windows", ("windows",), ("microsoft",), servers=("windows server",), platform_words=("win",)),
+    System(
+        "Windows",
+        ("windows",),
+        ("microsoft",),
+        servers=("windows server",),
+        platform_words=("win",),
+        publisher_family=True,
+    ),
     System("Linux", ("linux",), ("gnu", "linux"), one_numbering=False),
     System("Android", ("android",), ("google",)),
     System("iOS", ("ios", "iphone os"), ("apple",), shared=("ios",)),
@@ -108,6 +121,8 @@ def _read(words: list[str], publisher: str) -> Named | None:
         for system in SYSTEMS:
             if said not in _names(system) or (publisher and publisher not in system.publishers):
                 continue
+            if not system.one_numbering:
+                return None
             if said in system.shared and not publisher:
                 return None
             tail = words[size:]
@@ -170,11 +185,16 @@ def published_by(family: str, vendor: str | None) -> bool:
 
 
 #: The names that say a whole system or its publisher, never one product: ``windows``, ``microsoft windows``, ``apple``.
+#: ``unix`` says a family of systems, none of which an ``os_family`` holds.
 FAMILY_WORDS: frozenset[str] = frozenset(
     word
     for system in SYSTEMS
-    for word in (*system.names, *system.publishers, *(f"{p} {n}" for p in system.publishers for n in system.names))
-)
+    for word in (
+        *system.names,
+        *(system.publishers if system.publisher_family else ()),
+        *(f"{p} {n}" for p in system.publishers for n in system.names),
+    )
+) | {"unix"}
 #: The words that open the name of a system or of one of its releases, its publisher left out.
 _HEADS: tuple[str, ...] = tuple(name + " " for system in SYSTEMS for name in system.names)
 _PUBLISHERS: tuple[str, ...] = tuple(p + " " for system in SYSTEMS for p in system.publishers if p not in system.names)

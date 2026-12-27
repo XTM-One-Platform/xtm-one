@@ -185,20 +185,28 @@ _NOT_THE_TARGET_AFTER = re.compile(
 )
 
 
-def _version_after(title: str, product: str) -> str | None:
-    """The version *title* names right after *product* as the one to install, ``None`` in doubt (pure)."""
+def _version_after(title: str, product: str, fixes: Iterable[str]) -> str | None:
+    """The version *title* names right after *product* as the one to install, ``None`` in doubt (pure).
+
+    A system's release name may come before its version (``macOS Tahoe 26.7.1``): one or two capitalised words, read as
+    one only when the version is on the release line of one of the *fixes*. ``macOS Server 5.12`` is another product.
+    """
+    from app.services.ctem_version_verdict import system_line
     from app.services.inventory import systems
 
     family = systems.bare(product)
     names = systems.names_of(family) if family else ()
     words = "|".join(re.escape(n) for n in sorted({product, *names}, key=len, reverse=True))
-    # A title may write the release name of a system before its number: one or two capitalised words.
-    release = r"(?-i:(?:[A-Z][a-z]+\s+){0,2})" if family else ""
+    release = r"(?P<release>(?-i:(?:[A-Z][a-z]+\s+){0,2}))" if family else "(?P<release>)"
     found = re.search(rf"(?<!\w)(?:{words})\s+{release}", title, re.IGNORECASE)
     if found is None or _NOT_THE_TARGET.search(title[: found.start()]):
         return None
     version = _TITLE_VERSION.match(title, found.end())
-    return version[1] if version and not _NOT_THE_TARGET_AFTER.match(title[version.end() :]) else None
+    if version is None or _NOT_THE_TARGET_AFTER.match(title[version.end() :]):
+        return None
+    if found["release"] and system_line(version[1]) not in {system_line(fix) for fix in fixes}:
+        return None
+    return version[1]
 
 
 def title_version_gap(case: Any) -> dict[str, Any] | None:
@@ -219,7 +227,7 @@ def title_version_gap(case: Any) -> dict[str, Any] | None:
     label = " ".join(str(getattr(case, "product_label", None) or "").split())
     one_fix = str(getattr(case, "fixed_version", None) or "").strip()
     for product in sorted({*stored, label} - {""}, key=lambda p: (-len(p), p != label, p)):
-        named = _version_after(title, product)
+        named = _version_after(title, product, [f for own in stored.values() for f in own])
         if named is None:
             continue
         family = systems.bare(product)

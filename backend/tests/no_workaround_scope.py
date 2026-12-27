@@ -377,6 +377,8 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     # A kind of integration in the catalog's taxonomy, and the platform's own tool.
     "services/fleet_capability_slots.py": frozenset({"Vulnerability intelligence", "xdr"}),
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
+    # Who publishes an operating system, in the inventory's table of their names.
+    "services/inventory/systems.py": frozenset({"google", "microsoft"}),
     # The claim URIs of the SAML and WS-Federation profile.
     "api/auth_sso.py": frozenset(
         {
@@ -398,6 +400,9 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
     },
     "a content filter: the words an audience may not put on a public word cloud": {
         "services/presentation_polls.py": frozenset({"BLOCKED_WORDS"}),
+    },
+    "the names of the operating systems a device reports, written once: every system then follows one rule": {
+        "services/inventory/systems.py": frozenset({"SYSTEMS"}),
     },
     "the syntax of a published format, protocol or command-line tool": {
         "core/index_maintenance.py": frozenset({"_CREATE_INDEX_RE"}),
