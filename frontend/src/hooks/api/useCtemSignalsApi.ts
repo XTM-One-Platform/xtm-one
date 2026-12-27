@@ -395,6 +395,17 @@ export interface CtemSignalPathSource {
   last_error?: string | null;
   /** Each integration this source reads, by name, with its own state and "Use on this source" (#2736). */
   integrations?: CtemSourceIntegration[];
+  /** The webhook events this source reads, and every one the sources of its provider read together (#6860). */
+  webhook_events?: string[];
+  provider_webhook_events?: string[];
+}
+
+/** The repositories whose open alerts were not read for one reason: how many, the first ones, the permission to grant (#6860). */
+interface CtemSourceReadGap {
+  reason: string;
+  count: number;
+  names: string[];
+  permission?: string;
 }
 
 /**
@@ -409,6 +420,12 @@ export interface CtemSourceIntegration {
   webhook_secret_set: boolean;
   last_delivery_at: string | null;
   used: boolean;
+  /** The webhooks XTM One made for it that leave out an event of this source, with what is missing (#6860). */
+  incomplete_webhooks?: { hook_id: number; target: string; missing: string[] }[];
+  /** How many webhooks XTM One made for it; none while it delivers: its webhook was made by hand (#6860). */
+  managed_webhooks?: number;
+  /** Where the last findings read could not list the open alerts of this source, per reason; empty when it read all (#6860). */
+  read_gaps?: CtemSourceReadGap[];
 }
 
 /** One trigger path with the signals the caller sees on it (`GET /ctem-signals/paths`, CTEM-30). */
@@ -979,8 +996,6 @@ export interface ExposureFindingRow {
   state: string;
   /** When its source stopped reporting it (#5287); null while open. */
   fixed_at: string | null;
-  /** When it left the open state, whatever it ended in (#6858). */
-  ended_at?: string | null;
   title: string | null;
   source_link: string | null;
   trigger_path: string | null;
@@ -1127,10 +1142,6 @@ export interface CtemAddedSource {
   assets_from_findings?: AssetsFromFindings;
   /** #5219: its provider has a findings reader of its own, apart from every inventory sync (the option applies). */
   findings_reader?: boolean;
-  /** #6858: how its findings close: a read of them all, an hourly check of each at the source, or never; empty: not said. */
-  findings_close?: "read" | "check" | "none" | "";
-  /** #6858: the last hourly check of its findings; null when none ran. */
-  last_check?: { finished_at: string; error: string } | null;
 }
 
 /** #5219: a source's "Assets from findings" option. */

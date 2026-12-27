@@ -597,6 +597,7 @@ def run_status(
     running: bool = False,
     routed: int | None = None,
     resume_from: str = "",
+    gaps: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """The last run of a findings reader on one integration, as the Sources row shows it (#5219, pure).
 
@@ -606,6 +607,7 @@ def run_status(
     its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
     stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
     #5382: *resume_from* is the start of the cut read this run continues (:func:`resume_point`).
+    #6860: *gaps* says, per name of a signal source this read feeds too, what it could not read for it.
     """
     out: dict[str, Any] = {
         "started_at": started,
@@ -621,17 +623,15 @@ def run_status(
         out["routed"] = max(0, int(routed))
     if resume_from:
         out["resume_from"] = _text(resume_from, 40)
+    if told := {name: items for name, items in (gaps or {}).items() if items}:
+        out["gaps"] = told
     if reconciled is not None:
         out.update({k: max(0, int(reconciled.get(k) or 0)) for k in RECONCILE_COUNTS})
     return out
 
 
-async def record_run(
-    db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any], *, key: str = "last_run"
-) -> None:
+async def record_run(db: AsyncSession, integration_id: Any, provider: str, run: Mapping[str, Any]) -> None:
     """Keep *run* as the last findings read of *integration_id* on its intake row (#5219); commits, never raises.
-
-    *key* (#6858): where another pass than the reader keeps its own.
 
     A reader that ran says so on the Sources row (rows read, written, skipped, its error); the intake switch
     is left as it is (a row created here is on, as no row is).
@@ -646,7 +646,7 @@ async def record_run(
         if row is None:
             row = ExposureIntake(integration_id=iid, provider=provider[:40], enabled=True, state={})
             db.add(row)
-        row.state = {**(row.state if isinstance(row.state, dict) else {}), key: dict(run)}
+        row.state = {**(row.state if isinstance(row.state, dict) else {}), "last_run": dict(run)}
         await db.commit()
     except Exception:
         logger.warning("findings reader run of %s not kept on its intake row", provider, exc_info=True)
@@ -707,10 +707,8 @@ def shown_run(run: Mapping[str, Any], *, now: datetime | None = None) -> dict[st
     return out
 
 
-async def last_runs(db: AsyncSession, *, key: str = "last_run") -> dict[str, dict[str, Any]]:
+async def last_runs(db: AsyncSession) -> dict[str, dict[str, Any]]:
     """Integration id to the last run its findings reader kept (#5219); an integration never read is absent.
-
-    *key* (#6858): the run of another pass, as :func:`record_run` kept it.
 
     #5314: a run left running past :data:`RUN_STALE_SECONDS` comes back with the interrupted error.
     """
@@ -723,7 +721,7 @@ async def last_runs(db: AsyncSession, *, key: str = "last_run") -> dict[str, dic
         return {}
     out: dict[str, dict[str, Any]] = {}
     for iid, state in rows:
-        run = state.get(key) if isinstance(state, dict) else None
+        run = state.get("last_run") if isinstance(state, dict) else None
         if isinstance(run, dict):
             out[str(iid).lower()] = shown_run(run)
     return out
@@ -966,6 +964,7 @@ async def record(
     written_before: int = 0,
     activity: Mapping[str, DeviceActivity] | None = None,
     settled: Mapping[str, Collection[str]] | None = None,
+    covers: Callable[[str], bool] | None = None,
 ) -> RecordResult:
     """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
 
@@ -986,6 +985,9 @@ async def record(
 
     #6859: an issue read under a new key takes its row with it before anything is closed, a delivery adds its issue
     to its row and a whole read replaces the row's issues (``exposure_finding_issues``).
+
+    #6860: *covers* tells the source issues the read speaks of, for a source whose alerts come from several lists: an
+    issue it refuses is on a list that was not read whole, so it stays open behind its row.
     """
     result = RecordResult()
     if not complete or not rows:
@@ -1033,17 +1035,12 @@ async def record(
                     asset_key=asset,
                     whole=close_gone,
                     now=at,
+                    covers=covers,
                 )
                 unique = placed.rows
                 for start in range(0, len(unique), UPSERT_BATCH):
                     batch = [
-                        {
-                            "id": uuid.uuid4(),
-                            **row.values(),
-                            **common,
-                            "ended_issues": placed.ended.get(row.finding_key) or None,
-                        }
-                        for row in unique[start : start + UPSERT_BATCH]
+                        {"id": uuid.uuid4(), **row.values(), **common} for row in unique[start : start + UPSERT_BATCH]
                     ]
                     stmt = pg_insert(ExposureFinding).values(batch)
                     stmt = stmt.on_conflict_do_update(
@@ -1076,6 +1073,12 @@ async def record(
                         ExposureFinding.asset_key == asset,
                         ExposureFinding.finding_key.not_in(seen) if seen else true(),
                     )
+                    if covers is not None and (
+                        kept := await finding_issues.keep_uncovered(
+                            db, (*unlisted, ExposureFinding.state == "open"), covers, now=at
+                        )
+                    ):
+                        unlisted = (*unlisted, ExposureFinding.id.not_in(kept))
                     if done_with := sorted((settled or {}).get(asset) or ()):
                         ended = await db.execute(
                             update(ExposureFinding)
@@ -1116,14 +1119,15 @@ async def record(
         # provider-level webhook route wrote under ``oauth_default`` (a GitHub sync and its deliveries).
         try:
             async with db.begin_nested():
-                await db.execute(
-                    delete(ExposureFinding).where(
-                        ExposureFinding.organization_id == organization_id,
-                        ExposureFinding.source_provider == provider,
-                        ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
-                        ExposureFinding.asset_key.in_(written_assets),
-                    )
+                replaced: tuple[Any, ...] = (
+                    ExposureFinding.organization_id == organization_id,
+                    ExposureFinding.source_provider == provider,
+                    ExposureFinding.integration_id.in_(REPLACED_INTEGRATION_IDS),
+                    ExposureFinding.asset_key.in_(written_assets),
                 )
+                if covers is not None and (kept := await finding_issues.keep_uncovered(db, replaced, covers, now=at)):
+                    replaced = (*replaced, ExposureFinding.id.not_in(kept))
+                await db.execute(delete(ExposureFinding).where(*replaced))
         except Exception:
             logger.warning("exposure findings of a %s read: legacy rows not replaced", provider, exc_info=True)
     if written_assets and close_gone:
@@ -1249,16 +1253,12 @@ async def mark_fixed_at_source(
     provider: str,
     external_ids: Iterable[str],
     now: datetime | None = None,
-    state: str = "fixed",
-    integration_id: str | None = None,
 ) -> int:
-    """#5229: end the open findings of *provider* its source closed (by their ``external_id``); never raises.
+    """#5229: mark fixed the open findings of *provider* its source closed (by their ``external_id``); never raises.
 
     A closing delivery or a sync's resolved ids name the source's own finding ids: the findings written for them
     leave the open state with a ``fixed_at``, so the next push of a destination withdraws them. #6859: a finding
-    several issues stand behind is fixed with the last of them only. #6858: *state* is what they became (``fixed``,
-    ``ignored``, ``deleted``) and *integration_id* limits the write to the findings of that integration, when the
-    state was read with its credential. The caller commits.
+    several issues stand behind is fixed with the last of them only. The caller commits.
     """
     from app.models.exposure_finding import ExposureFinding
 
@@ -1275,20 +1275,12 @@ async def mark_fixed_at_source(
                     ExposureFinding.source_provider.in_(provider_keys([provider])),
                     ExposureFinding.external_id.in_(ids),
                     ExposureFinding.other_issues.is_(None),
-                    ExposureFinding.ended_issues.is_(None),
                     ExposureFinding.state == "open",
-                    *([] if integration_id is None else [ExposureFinding.integration_id == integration_id]),
                 )
-                .values(state=state, fixed_at=at, held_at=None, silent_since=None, returned_at=None, updated_at=at)
+                .values(state="fixed", fixed_at=at, held_at=None, silent_since=None, returned_at=None, updated_at=at)
             )
             shared = await finding_issues.close_issues(
-                db,
-                organization_id=organization_id,
-                providers=provider_keys([provider]),
-                ids=ids,
-                now=at,
-                state=state,
-                integration_id=integration_id,
+                db, organization_id=organization_id, providers=provider_keys([provider]), ids=ids, now=at
             )
         return int(getattr(done, "rowcount", 0) or 0) + shared
     except Exception:
@@ -1542,9 +1534,7 @@ def _row_dict(row: Any) -> dict[str, Any]:
         "trigger_path": row.trigger_path,
         "first_seen_at": row.first_seen_at.isoformat() if row.first_seen_at else None,
         "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
-        "fixed_at": row.fixed_at.isoformat() if row.fixed_at and row.state == "fixed" else None,
-        # #6858: when it left the open state, whatever it ended in.
-        "ended_at": row.fixed_at.isoformat() if row.fixed_at else None,
+        "fixed_at": row.fixed_at.isoformat() if row.fixed_at else None,
         # #6632: not listed by its source any more, with no proof of a fix (the state stays open).
         **{key: at.isoformat() if (at := getattr(row, key, None)) else None for key in HOLD_KEYS},
         "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
@@ -1761,18 +1751,6 @@ def software_sort_column() -> Any:
     )
 
 
-def state_sort_column() -> Any:
-    """The Finding state column's sort (#5287, #6858): the order of ``FINDING_STATES``, open first when ascending."""
-    from sqlalchemy import case as sql_case
-
-    from app.models.exposure_finding import FINDING_STATES
-    from app.models.exposure_finding import ExposureFinding as F
-
-    return sql_case(
-        {state: rank for rank, state in enumerate(FINDING_STATES)}, value=F.state, else_=len(FINDING_STATES)
-    )
-
-
 def _source_order(sort: str, direction: str) -> list[Any]:
     """The ORDER BY of one sort key of :data:`SOURCE_SORT_KEYS`, ``id`` last so a page is stable."""
     from sqlalchemy import case as sql_case
@@ -1793,7 +1771,8 @@ def _source_order(sort: str, direction: str) -> list[Any]:
         # Ascending reads most severe first: the rank, never the word.
         "severity": severity_rank,
         "asset": func.lower(F.asset_key),
-        "state": state_sort_column(),
+        # #5287: open first when ascending (the lifecycle order), as every findings table sorts its state.
+        "state": sql_case((F.state == "open", 0), else_=1),
         "first_seen": F.first_seen_at,
         "last_seen": F.last_seen_at,
     }.get(sort, F.last_seen_at)
