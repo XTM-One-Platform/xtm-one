@@ -1235,7 +1235,7 @@ export async function readEveryAddedSource(): Promise<CtemAddedSource[]> {
   }
 }
 
-/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Every CTEM right reads it; writes are administrators only (#5130). */
+/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c) and the Add source dialog (#6853). Every CTEM right reads it; writes are administrators only (#5130). */
 export function useEveryCtemAddedSource(enabled = true) {
   return useQuery<CtemAddedSource[]>({
     queryKey: ["ctem-signals", "added-sources", "every"],
@@ -1251,18 +1251,31 @@ function invalidateSources(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: ["exposure-findings"] });
 }
 
+/** What adding sources wrote: the sources this call added, and why their routes were not written (null: they were). */
+interface AddedCtemSources {
+  sources: CtemSourceRef[];
+  routesError: string | null;
+}
+
 /**
  * Add signal sources, then the routes the person picked (#4686): one call per write, the routes only once the
- * sources are added, so a refused source writes no route.
+ * sources are added, so a refused source writes no route. `routesOf` builds the routes of the sources this call
+ * added: one that was already there keeps its own, never a path a person took it off (#6853). A refused route write is
+ * answered, not thrown: the sources are added by then.
  */
 export function useAddCtemSources() {
   const qc = useQueryClient();
-  return useMutation<{ added: number; routes: number }, Error, { sources: CtemSourceRef[]; routes: CtemRouteRef[] }>({
-    mutationFn: async ({ sources, routes }) => {
-      const out = await api.post<{ added: number }>("/ctem-signals/added-sources", { sources });
-      if (routes.length === 0) return { added: out.added, routes: 0 };
-      const written = await api.post<{ added: number }>("/ctem-signals/routes", { routes });
-      return { added: out.added, routes: written.added };
+  return useMutation<AddedCtemSources, Error, { sources: CtemSourceRef[]; routesOf: (added: CtemSourceRef[]) => CtemRouteRef[] }>({
+    mutationFn: async ({ sources, routesOf }) => {
+      const out = await api.post<{ added: number; sources: CtemSourceRef[] }>("/ctem-signals/added-sources", { sources });
+      const routes = routesOf(out.sources);
+      if (routes.length === 0) return { sources: out.sources, routesError: null };
+      try {
+        await api.post("/ctem-signals/routes", { routes });
+      } catch (err) {
+        return { sources: out.sources, routesError: err instanceof Error ? err.message : String(err) };
+      }
+      return { sources: out.sources, routesError: null };
     },
     onSettled: () => invalidateSources(qc),
     meta: { suppressGlobalErrorToast: true },
@@ -1403,8 +1416,11 @@ export function useStartCtemSignalPurge() {
 /** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem_signals.py`). */
 export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "lens" | "recorded_day" | "recorded_hour";
 
-/** One row of the counts: the value of each dimension asked, and its count. */
-export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number };
+/**
+ * One row of the counts: the value of each dimension asked, and its count. Grouped by source, `providers` names each
+ * provider of the stored source (#6855), absent from an older API.
+ */
+export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number; providers?: string[] };
 
 /** The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). */
 export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[], recordedSince?: string) {

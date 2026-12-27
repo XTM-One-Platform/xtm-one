@@ -358,6 +358,22 @@ def stored_provider_keys(value: str | None) -> list[str]:
     return keys
 
 
+def joined_source(stored: str | None, seen: str | None) -> str:
+    """#6855: the stored source of a signal once the providers of *seen* saw it too. Pure.
+
+    The stored providers first, each once; a placeholder naming no source (``attack_surface``) gives way to a
+    provider that does. A provider that would not fit the column is left out whole, never cut.
+    """
+    keys = provider_keys(f"{stored or ''}{PROVIDER_SEPARATOR}{seen or ''}")
+    known = signal_source_keys()
+    out = ""
+    for key in [k for k in keys if k in known] or keys:
+        longer = f"{out}{PROVIDER_SEPARATOR}{key}" if out else key
+        if len(longer) <= SOURCE_MAX_CHARS:
+            out = longer
+    return out
+
+
 async def _provider_forms(
     db: AsyncSession, *, organization_id: uuid.UUID, recorded_by: str | None, providers: list[str]
 ) -> list[str]:
@@ -517,6 +533,9 @@ class SignalInput:
     #: #6739: the evidence names every device the source has for this finding, so one it leaves out is gone. Only the
     #: reader of a finding the source keeps under an id of its own sets it; any other sighting takes no device away.
     whole_device_list: bool = False
+    #: #6855: several providers can see this one finding, in one pass or in different ones, so a later sighting adds its
+    #: provider to the stored source (:func:`joined_source`). Any other re-sighting leaves the stored source as it is.
+    joins_sources: bool = False
 
 
 def _clean(value: object, limit: int) -> str:
@@ -797,6 +816,7 @@ def normalize(inp: SignalInput, *, claimed: bool = False) -> SignalInput:
         dedupe_key=key,
         legacy_dedupe_key=legacy if legacy != key else None,
         whole_device_list=inp.whole_device_list,
+        joins_sources=inp.joins_sources,
     )
 
 
@@ -1187,7 +1207,8 @@ async def record_signal(
     sighting, adds one to ``seen_count`` and merges this sighting's evidence into
     the stored one (:func:`merge_evidence`, #2543: a sighting without PIR data
     never erases the PIR matches nor downgrades the floor); the first sighting's
-    recorder, state, decision and case stay.
+    recorder, state, decision and case stay. Its source stays too, unless the sighting says
+    several providers can see the finding (``joins_sources``, #6855): its provider joins the stored one.
 
     #4282: an OpenCTI ``update`` of an object already recorded is such a sighting, never a
     new row; the row answered carries ``gate_fields_changed`` (not stored), true when the
@@ -1289,7 +1310,9 @@ async def record_signal(
     insert = pg_insert(CtemSignal).values(**values)
     row = CtemSignal.__table__.c
     known = (
-        select(CtemSignal.evidence, CtemSignal.subject_label, CtemSignal.id, CtemSignal.case_id)
+        select(
+            CtemSignal.evidence, CtemSignal.subject_label, CtemSignal.id, CtemSignal.case_id, CtemSignal.source_provider
+        )
         .where(CtemSignal.organization_id == organization_id, CtemSignal.recorded_by == values["recorded_by"])
         .with_for_update()
     )
@@ -1339,6 +1362,7 @@ async def record_signal(
                 merged = ctem_member_devices.keep_devices(stored[0] or {}, merged, clean.evidence, placed.waiting)
         # #6301: read on the merged evidence, so a sighting re-decides the gate only when it adds a product.
         changed = gate_fields_changed(stored[0], merged)
+        joined = {"source_provider": joined_source(stored[4], clean.source_provider)} if clean.joins_sources else {}
         statement = insert.on_conflict_do_update(
             constraint="uq_ctem_signals_org_recorder_dedupe",
             set_={
@@ -1350,6 +1374,7 @@ async def record_signal(
                 if keep_label
                 else func.coalesce(insert.excluded.subject_label, row.subject_label),
                 "updated_at": insert.excluded.updated_at,
+                **joined,
             },
         ).returning(row.id, row.seen_count)
         found = (await db.execute(statement)).one()
@@ -2298,11 +2323,16 @@ async def activity_by_integration(
 
     The same definition as the signals tile and the Top sources panel of the signals configuration Overview (created
     at or after *since*, by ``source_provider``), split by the integration that delivered each signal
-    (:data:`INTEGRATION_EVIDENCE`, lower-cased; ``""`` when the signal names none), so the Sources table adds up to
-    them. Only the signals last seen since *since* are read (``ix_ctem_signals_org_last_seen``): a signal recorded in
-    the window was seen in it. ``signals_30d`` counts the recorded ones, ``last_signal_at`` the newest sighting.
+    (:data:`INTEGRATION_EVIDENCE`, lower-cased; ``""`` when the signal names none). The stored source is kept whole
+    here, a joined one included (``shodan+censys``), so each signal is in one entry; the ids of a signal several
+    integrations delivered (:data:`INTEGRATIONS_EVIDENCE`) are joined with :data:`INTEGRATION_SEPARATOR`.
+    :func:`attribute_signals` counts it for each of them (#6855). Only the signals last seen since *since* are read
+    (``ix_ctem_signals_org_last_seen``): a signal recorded in the window was seen in it. ``signals_30d`` counts the
+    recorded ones, ``last_signal_at`` the newest sighting.
     """
-    integration = func.lower(func.coalesce(CtemSignal.evidence[INTEGRATION_EVIDENCE].as_string(), ""))
+    # A signal seen once has one integration at most, so its evidence is read for the list only when seen again.
+    several = case((CtemSignal.seen_count > 1, CtemSignal.evidence[INTEGRATIONS_EVIDENCE].as_string()))
+    integration = func.lower(func.coalesce(several, CtemSignal.evidence[INTEGRATION_EVIDENCE].as_string(), ""))
     provider = func.lower(CtemSignal.source_provider)
     statement = _visible(
         select(
@@ -2318,8 +2348,24 @@ async def activity_by_integration(
     for name, iid, number, last in (await db.execute(statement)).all():
         if not name:
             continue
-        out[(str(name), str(iid or ""))] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
+        key = (str(name), _integration_ids(str(iid or "")))
+        out[key] = {"signals_30d": int(number or 0), "last_signal_at": _iso(last)}
     return out
+
+
+#: What joins the integration ids of one signal in a key of :func:`activity_by_integration` (#6855).
+INTEGRATION_SEPARATOR = ","
+
+
+def _integration_ids(value: str) -> str:
+    """The integration ids of a signal, joined: *value* is one id, or the JSON list several left. Pure."""
+    if not value.startswith("["):
+        return value
+    try:
+        listed = json.loads(value)
+    except ValueError:
+        return value
+    return INTEGRATION_SEPARATOR.join(str(i) for i in listed if i)
 
 
 def attribute_signals(
@@ -2328,27 +2374,30 @@ def attribute_signals(
     """The signals of each added source ``(provider, integration id)``, from :func:`activity_by_integration`. Pure.
 
     A signal naming an integration counts under that source; a signal naming none (or an integration no longer added)
-    counts under its provider's source without an integration, else under the provider's only source, so the rows add
-    up to the provider's total whenever the provider has a source. Keys of *sources* compare lower-cased.
+    counts under its provider's source without an integration, else under the provider's only source. A signal several
+    providers saw counts once for each of them, whatever spelling it was stored under (:func:`stored_provider_keys`,
+    #6855), and one that several integrations of a provider delivered counts on each. So a provider's one source reads
+    what the Source filter of the signals list shows, and the rows can add up to more than the distinct signals of the
+    tile. Keys of *sources* compare lower-cased.
     """
     keys = [(p.lower(), (i or "").lower()) for p, i in sources]
     out: dict[tuple[str, str], dict[str, Any]] = {k: {"signals_30d": 0, "last_signal_at": None} for k in keys}
     by_provider: dict[str, list[tuple[str, str]]] = {}
     for key in keys:
         by_provider.setdefault(key[0], []).append(key)
-    for (provider, iid), seen in activity.items():
-        target: tuple[str, str] | None = (provider, iid) if (provider, iid) in out else None
-        if target is None:
+    for (stored, iids), seen in activity.items():
+        targets: set[tuple[str, str]] = set()
+        for provider in stored_provider_keys(stored):
             mine = by_provider.get(provider, [])
+            named = {(provider, iid) for iid in iids.split(INTEGRATION_SEPARATOR)}.intersection(mine)
             bare = [k for k in mine if k[1] == ""]
-            target = bare[0] if bare else (mine[0] if len(mine) == 1 else None)
-        if target is None:
-            continue
-        row = out[target]
-        row["signals_30d"] += int(seen.get("signals_30d") or 0)
+            targets |= named or set(bare or (mine if len(mine) == 1 else []))
         last = seen.get("last_signal_at")
-        if last and (row["last_signal_at"] is None or last > row["last_signal_at"]):
-            row["last_signal_at"] = last
+        for target in targets:
+            row = out[target]
+            row["signals_30d"] += int(seen.get("signals_30d") or 0)
+            if last and (row["last_signal_at"] is None or last > row["last_signal_at"]):
+                row["last_signal_at"] = last
     return out
 
 

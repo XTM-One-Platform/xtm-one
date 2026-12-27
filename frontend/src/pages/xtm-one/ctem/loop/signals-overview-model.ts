@@ -14,6 +14,7 @@ import type {
   CtemSignalPath,
   ExposureFindingDayRow,
 } from "@/hooks/api/useCtemSignalsApi";
+import { sourceKeys } from "@/components/ui/source-badge";
 import { connectedProviders, sourceState } from "./signal-sources";
 import { addSourceRoutes } from "./signals-sources-model";
 
@@ -219,13 +220,19 @@ export function topEntries(entries: readonly TopEntry[], limit = 5): TopEntry[] 
     .slice(0, limit);
 }
 
-/** The signals of 30 days per source provider, from the rows of `/ctem-signals/counts?group_by=source`. */
+/**
+ * The signals of 30 days per source provider, from the rows of `/ctem-signals/counts?group_by=source`. A signal several
+ * providers saw counts for each of them (#6855), as on the Sources table, so the figures can add up to more than the
+ * signals tile, which counts it once.
+ */
 export function signalsBySource(rows: readonly CtemSignalCountRow[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const r of rows) {
-    const provider = (r.source ?? "").toLowerCase();
-    if (!provider) continue;
-    out.set(provider, (out.get(provider) ?? 0) + r.count);
+    // An older API names no `providers`: the stored source is split here.
+    for (const name of r.providers ?? sourceKeys(r.source ?? "")) {
+      const provider = name.toLowerCase();
+      if (provider) out.set(provider, (out.get(provider) ?? 0) + r.count);
+    }
   }
   return out;
 }

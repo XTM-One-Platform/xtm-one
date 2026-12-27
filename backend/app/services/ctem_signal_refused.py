@@ -95,6 +95,7 @@ def _entry(
                 "dedupe_key": signal.dedupe_key,
                 # A stored row the purge keeps has no such flag: its devices are not its source's whole list.
                 "whole_device_list": getattr(signal, "whole_device_list", False),
+                "joins_sources": getattr(signal, "joins_sources", False),
             },
         },
         default=str,
@@ -159,6 +160,7 @@ def _input(raw: dict[str, Any]) -> Any:
         evidence=evidence if isinstance(evidence, dict) else {},
         dedupe_key=raw.get("dedupe_key") or None,
         whole_device_list=raw.get("whole_device_list") is True,
+        joins_sources=raw.get("joins_sources") is True,
     )
 
 

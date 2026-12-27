@@ -207,7 +207,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _no_gate(_db: Any, _case: Any) -> bool:
         return False
 
-    async def _release(_db: Any, _org: Any, signals: Any, *, at: Any, why: str) -> None:
+    async def _release(_db: Any, _org: Any, signals: Any, *, at: Any, why: str, lead: str = "") -> None:
         state.released.extend(s.id for s in signals)
 
     monkeypatch.setattr(org_context, "current_profile", _profile)
