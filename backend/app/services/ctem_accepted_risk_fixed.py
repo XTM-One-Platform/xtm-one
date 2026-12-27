@@ -472,7 +472,9 @@ async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
                     cast(risk.history, String).contains(f'"{FIXED}: '),
                 )
             )
-        ).scalars()
+        )
+        .scalars()
+        .all()
         if ended_as_fixed(row)
     }
     if not settled:
@@ -514,7 +516,7 @@ async def _batch(db: AsyncSession, after: uuid.UUID | None) -> list[uuid.UUID]:
     )
     if after is not None:
         query = query.where(CtemCase.id > after)
-    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars())
+    return list((await db.execute(query.order_by(CtemCase.id).limit(PASS_BATCH))).scalars().all())
 
 
 async def _left_alone(db: AsyncSession, case: CtemCase) -> bool:
