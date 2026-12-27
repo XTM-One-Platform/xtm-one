@@ -74,6 +74,14 @@ def test_a_version_without_its_revision_says_nothing_of_a_fix_on_builds(reported
     assert assets._own_os_basis({"10.0.26200.9911"}, "Windows", flaw) == assets.BUILD_FIXED
 
 
+@pytest.mark.parametrize("system", ["Android", "ChromeOS", "macOS", "iPadOS"])
+def test_the_fix_of_another_release_places_no_system(system: str) -> None:
+    flaw = assets.flaw_versions(["15"])
+    assert assets._own_os_basis({"14"}, system, flaw) == ""
+    assert assets._own_os_basis({"24"}, system, flaw) == ""
+    assert assets._own_os_basis({"15.1"}, system, flaw) == assets.BUILD_FIXED
+
+
 def test_a_case_on_a_system_takes_the_rows_of_its_releases() -> None:
     assert versions.matches_case("macOS", "Apple", "macOS 26")
     assert versions.matches_case("Windows", "Microsoft", "Windows 11")
@@ -83,7 +91,11 @@ def test_a_case_on_a_system_takes_the_rows_of_its_releases() -> None:
 
 def test_the_older_copy_that_decides_is_named_by_its_product() -> None:
     copy = {"version": "2.3"}
-    state = {"seen": {"status": "below_fixed", "versions": ["2.3"], "second_copy": copy}, "shown": "D1", "reading": None}
+    state = {
+        "seen": {"status": "below_fixed", "versions": ["2.3"], "second_copy": copy},
+        "shown": "D1",
+        "reading": None,
+    }
     merged: dict = {}
     versions._fold_product_states(merged, {}, "Acme Portal", {"d1": state})
     assert merged["d1"]["second_copy"] == {"version": "2.3", "product": "Acme Portal"}
@@ -101,9 +113,11 @@ def test_only_what_a_product_is_built_on_leaves_its_name() -> None:
         ("1:9.2p1-2+deb12u3", True),
         ("3.0.7-28.el9_4", True),
         ("0.6.1ubuntu0.1", True),
+        ("5.4+deb12u1", True),
         ("12.8.1.jre8", False),
         ("9.0.sp2", False),
         ("1.0beta1.2", False),
+        ("387.v938a_ecb_f7fe9", False),
         ("4.1.119.Final", False),
         ("1.2.3", False),
     ],

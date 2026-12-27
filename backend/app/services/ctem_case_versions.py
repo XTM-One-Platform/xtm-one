@@ -320,6 +320,7 @@ def os_family_of(product_label: str | None) -> str | None:
     return systems.family_of(product_label)
 
 
+@lru_cache(maxsize=65536)
 def system_reading(reading: str | None) -> tuple[bool, str | None]:
     """``(whether a reading is of an operating system, its build)`` (pure, #6721).
 
