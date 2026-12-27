@@ -157,6 +157,12 @@ that has an asset never joins, by its name, the row of another asset nor an ambi
 asset or of an asset group are found the same way (`about_assets`): by `asset_ids`, by the name only where an issue
 carries none. The `asset` filter takes a name, so it answers for every device of that name.
 
+A finding of an inventory pass (provider `xtm_one`) has no device id: it names the record it was raised on
+(`evidence.record_id`, then `evidence.source` with `evidence.external_id` when that record was deleted and synced
+again). `record_ref` makes it the device id of the signal, so the same rule applies (#6854): the finding is about the
+asset that record is on today, listed once with every name the finding gives it, and two findings on two assets of one
+name are two devices. A record on no asset leaves an ambiguous name as it is.
+
 **A former name keeps the computer it leads to (#6773).** A name that leads to one asset only and is not the name the
 asset shows decides that asset, as a device id does: the issue carries its `asset_ids`, so the row is never looked up
 again by a name another asset shows too. Two such computers of one name are two rows, whatever the order of the
@@ -881,7 +887,7 @@ the case in one answer (`apply_proposed_close`, resolution `not_relevant`, or
 `fixed` when the re-scope saw the exposure gone). Both writes are idempotent.
 The backfill and the finding-class repair bump their repair version with it,
 so the next boot offers the option on the cases a pass before it only noted.
-A case closes only when every open member no longer holds, resolved with
+A case resolves only when every open member no longer holds, resolved with
 `resolution_kind` `not_relevant` and the evidence of each member (threshold,
 profile version, sighting), through the rollback close path: gates and
 timers cancelled, decision groups pruned, open evidence requests answered,
@@ -891,8 +897,31 @@ by it (#857). The closed case's signals keep `case_opened` with the decision
 forgets their key, so the next staleness of the same record or host opens a
 new case. Kept inventory `unseen` signals get their label rewritten with the
 current threshold. One call reads at most 200 cases within 60 seconds and
-answers `matched`, `would_close` / `closed`, `kept_open`, `by_reason`,
-`kept_open_by_reason`, `by_path`, the case ids (200 each) and `next_cursor`.
+answers `matched`, `would_close` / `closed`, `would_close_members` /
+`members_closed`, `kept_open`, `by_reason`, `kept_open_by_reason`, `by_path`,
+the case ids (200 each) and `next_cursor`.
+
+**An ended member of a case that stays open closes alone (#6854).** When a case
+is kept with `other_member_holds`, each signal member whose verdict is source
+evidence (`SOURCE_EVIDENCE`) closes by itself, on every re-scoped path and
+within `record_sources` (`_close_ended_members`). The case is locked, and its
+state and open members are read again first: a member closed or moved since is
+left alone, and a case never loses its last open member this way (the next pass
+resolves it). Each close writes one `issue_closed` history row with the
+verdict's own reason (`no longer holds: silent_everywhere` is a device offline,
+never one covered) and its evidence. The signal is released as with its case,
+so a later loss of the sensor records a new finding, and its decision says that
+another issue keeps the case open. The title follows the devices once per case
+(`settle_coverage_case` on a coverage roll-up, `follow_devices` on any other).
+The open decisions are neither answered nor cancelled. A judgement
+(`exposure_gone`, `exposure_not_current`), an unreadable record and a case with a
+validation plan close no member.
+
+**A pair an administrator split (#6854).** A `merge_candidate` gap asks to merge
+or split two records. Merged, its device has a sensor (`sensor_reporting`).
+Split, the two assets are two devices and the gap ends with `pair_split`, read
+from the stored split; the asset with no active sensor raises its own gap. A
+match whose sensor went silent, or that cannot be read, keeps the gap.
 
 **A device silent in every source is a staleness question, not a coverage
 gap (#4803).** Before a `blind_spot` member holds `still_stale` (an EDR
@@ -931,7 +960,7 @@ sighting, compared with every other source but OpenAEV (#4803 reopen).
 | `agent_not_in_use` | Executor mode (#4391): the EDR executor does not reach the host within the threshold. | The host's EDR record reporting within the threshold, or the device silent everywhere (#4803). |
 | `not_readable` | The record, host, sensor date or inventory cannot be read. | A readable source; never a close on missing evidence. |
 | `no_rescope_rule` | A member of a path, source or detail no rule decides (runZero, a port drift, an OpenCRQ evidence gap), or outside `record_sources`. | Its own path. |
-| `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. | Every member no longer holding. |
+| `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. The members a fact of their source ended close one by one (#6854). | Every member no longer holding. |
 | `validation_plan` | The case carries a validation plan (#857). | Its passing validation. |
 | `still_drifting` | A `surface_drift` host or asset still undeclared, in scope and not excluded. | Declared, excluded or out of scope. |
 | `declared_but_exposed` | Declared, but the latest evidence still records an open port, a service or a CVE (#4235, #4300). | Newer evidence without the exposure, or the exposure older than `drift_exposure_max_age_days`. |

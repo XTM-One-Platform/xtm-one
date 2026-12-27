@@ -1994,7 +1994,7 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
     canon = {asset_id: key for asset_id, key, _m in rows}
     # The strong-key hints the match wrote (#4229) are kept ahead of the weak ones recomputed here.
     strong = {asset_id: [h for h in (m or []) if h.get("kind") not in weak] for asset_id, _k, m in rows}
-    apart = await _split_assets(db, organization_id)
+    apart = await split_assets(db, organization_id)
     # Off the event loop (#4152): on a whole-organization rebuild this loop held the web worker 3-5 s.
     hints = await asyncio.to_thread(weak_key_hints, by_value, canon, concerned, apart)
     for start, (asset_id, items) in enumerate(hints.items()):
@@ -2008,7 +2008,7 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
             await asyncio.sleep(0)
 
 
-async def _split_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[uuid.UUID, set[uuid.UUID]]:
+async def split_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[uuid.UUID, set[uuid.UUID]]:
     """Each canonical asset with the others an administrator split it from (#6616): only the split records are read."""
     decisions = await store.load_decisions(db, organization_id)
     refs = sorted({(ref.source, ref.external_id) for pair in decisions.splits for ref in pair})

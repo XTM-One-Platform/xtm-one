@@ -1299,6 +1299,7 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
     Every signal, as the title reads them: a capped read gave the owner ratio another device count.
     """
     from app.models.ctem_signal import CtemSignal as S
+    from app.services.ctem_case_signal_devices import device_columns
     from app.services.ctem_object_references import reference_evidence
 
     query = select(
@@ -1310,8 +1311,7 @@ async def _asset_signals(db: AsyncSession, case_id: Any) -> Sequence[Any]:
         S.decision,
         reference_evidence(),
         # #6688: what names the device by the id its source gives it.
-        S.evidence["device_id"].label("device_id"),
-        S.evidence["assets"].label("device_assets"),
+        *device_columns(S),
     ).where(S.case_id == case_id)
     return (await db.execute(query.order_by(S.created_at.asc(), S.id.asc()))).all()
 
