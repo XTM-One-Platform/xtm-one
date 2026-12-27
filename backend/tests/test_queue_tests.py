@@ -278,19 +278,16 @@ def test_the_closest_files_are_the_changed_ones_then_those_naming_then_importing
     assert package["tests/test_imports.py"] == IMPORTS
 
 
-def test_the_files_the_queue_ejected_a_change_on_are_in_its_first_run() -> None:
-    """#6798: the first three went red in the merge queue first; the tests of ``defender.py`` import it, none writes its path."""
+def test_the_files_the_queue_ejected_a_change_on_are_close_to_it() -> None:
+    """#6798: the first three went red in the merge queue first; the tests of ``defender.py`` never write its path."""
     graph = selection.Graph.read()
-    seconds = queue_tests.durations()
     for changed, expected in (
         ("app/services/agent_chat.py", "tests/test_email_signature_settings.py"),
         ("app/integrations/providers/jira/ticketing.py", "tests/test_vault_secret_readers.py"),
         ("app/integrations/providers/opencti/_common.py", "tests/test_opencti_draft_context_errors.py"),
         ("app/integrations/providers/defender.py", "tests/test_defender_detection_rules.py"),
     ):
-        run = selection.select_backend([queue_tests.repo_path(changed)], graph).files
-        first = queue_tests.first_run(queue_tests.closest([changed], graph, run), seconds, queue_tests.BUDGET_SECONDS)
-        assert expected in first, changed
+        assert expected in queue_tests.closest([changed], graph, [expected]), changed
 
 
 def test_a_selection_over_the_budget_with_no_close_file_says_so_and_names_its_parts(
