@@ -49,6 +49,7 @@ from app.channels.base import (
     OutboundMessage,
     chunk_message,
     get_channel_bot,
+    log_id,
     log_preview,
     spawn_channel_task,
     tell_cut_turn,
@@ -56,6 +57,7 @@ from app.channels.base import (
     warn_unauthenticated_once,
 )
 from app.channels.base import FILE_ONLY_PLACEHOLDER as _FILE_ONLY_PLACEHOLDER
+from app.channels.profiles.teams import CHAT_UNKNOWN_REASON
 from app.channels.router import (
     handle_message,
     resolve_user_by_channel_identity,
@@ -1608,6 +1610,45 @@ async def get_conversation_reference(user_email: str, *, personal: bool = False)
     return None
 
 
+async def send_proactive(outbound: OutboundMessage) -> None:
+    """Post *outbound* on its thread, outside of any request: the outcome of a background task."""
+    creds = await _get_teams_creds()
+    if not creds:
+        logger.warning("Cannot send proactive Teams message — no bot credentials")
+        return
+    token, bot_id = creds
+
+    service_url = None
+    # The channel_thread_id for Teams IS the conversation ID — use
+    # it directly as the Bot Framework conversation reference.
+    # Try to get the service URL from Redis (cached per tenant).
+    from app.core.redis import redis_client
+
+    redis = await redis_client()
+    cursor = 0
+    while True:
+        cursor, keys = await redis.scan(cursor, match="teams:service_url:*", count=10)
+        if keys:
+            service_url = await redis.get(keys[0])
+            if isinstance(service_url, bytes):
+                service_url = service_url.decode()
+            break
+        if not cursor:
+            break
+
+    if not service_url:
+        service_url = "https://smba.trafficmanager.net/amer/"
+
+    adapter = TeamsChannel(
+        service_url=service_url,
+        conversation_id=outbound.channel_thread_id or "",
+        access_token=token,
+        bot_id=bot_id,
+    )
+    await adapter.send_message(outbound)
+    logger.info("Sent proactive Teams message for background task")
+
+
 def _is_personal_reference(ref: object) -> bool:
     if not isinstance(ref, dict):
         return False
@@ -1646,14 +1687,13 @@ async def post_to_teams_personal_chat(user_email: str, text: str) -> str:
     from app.services.channel_continuation import (
         REASON_DELIVERY_FAILED,
         REASON_NOT_CONFIGURED,
-        REASON_TEAMS_CHAT_UNKNOWN,
         ChannelContinuationError,
     )
 
     ref = await get_personal_conversation_reference(user_email)
     if ref is None:
         raise ChannelContinuationError(
-            REASON_TEAMS_CHAT_UNKNOWN,
+            CHAT_UNKNOWN_REASON,
             "Send a message to the bot in Microsoft Teams once, then try again.",
         )
     try:
@@ -2019,6 +2059,80 @@ async def fetch_teams_channel_thread_context(
     if reply_to_id:
         return "Thread messages:\n" + "\n".join(msg_lines)
     return "Recent channel activity (not a specific thread):\n" + "\n".join(msg_lines)
+
+
+async def load_prior_context(inbound: InboundMessage) -> str | None:
+    """What was said before the bot was asked, in a group chat or a channel thread.
+
+    - Group chat: cached when the bot was added (``conversationUpdate``), else
+      read from Graph now.
+    - Channel: the replies of the thread, or the channel's recent messages,
+      read from Graph (``ChannelMessage.Read.All``).
+    """
+    conv_type = (inbound.metadata or {}).get("conversation_type", "")
+    # --- groupChat: try cached backfill, then on-the-fly fetch ---
+    if conv_type == "groupChat":
+        backfill = await load_teams_chat_backfill(inbound.channel_thread_id or "")
+        if backfill:
+            logger.info(
+                "Loaded cached Teams chat backfill for %s (%d chars)",
+                log_id(inbound.channel, inbound.channel_thread_id)[:60],
+                len(backfill),
+            )
+            return backfill
+
+        if inbound.channel_thread_id:
+            logger.info(
+                "No cached backfill — fetching Teams chat context on-the-fly for groupChat %s",
+                log_id(inbound.channel, inbound.channel_thread_id)[:60],
+            )
+            backfill = await fetch_teams_chat_context(inbound.channel_thread_id)
+            if backfill:
+                logger.info(
+                    "Fetched Teams chat context on-the-fly (%d chars)",
+                    len(backfill),
+                )
+            return backfill
+
+    # --- channel: fetch thread replies or recent channel messages ---
+    if conv_type == "channel":
+        meta = inbound.metadata or {}
+        team_id = meta.get("team_id", "")
+        channel_id = meta.get("channel_id", "")
+        reply_to_id = meta.get("reply_to_id") or None
+
+        # If reply_to_id is missing, try to extract the thread root
+        # from the Bot Framework conversation.id which includes
+        # ";messageid=<root>" for thread replies.
+        if not reply_to_id:
+            thread_id = inbound.channel_thread_id or ""
+            if ";messageid=" in thread_id:
+                reply_to_id = thread_id.split(";messageid=", 1)[1]
+                logger.info(
+                    "Extracted reply_to_id=%s from channel_thread_id",
+                    reply_to_id[:30],
+                )
+
+        if team_id and channel_id:
+            logger.info(
+                "Fetching Teams channel thread context — team=%s, channel=%s, reply_to=%s",
+                team_id[:20],
+                channel_id[:20],
+                (reply_to_id or "(root)")[:20],
+            )
+            backfill = await fetch_teams_channel_thread_context(
+                team_id,
+                channel_id,
+                reply_to_id,
+            )
+            if backfill:
+                logger.info(
+                    "Fetched Teams channel thread context (%d chars)",
+                    len(backfill),
+                )
+            return backfill
+
+    return None
 
 
 async def _backfill_chat_context(conversation_id: str) -> None:

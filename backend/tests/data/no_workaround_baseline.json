@@ -188,19 +188,6 @@
         "app.integrations.providers.teams_bot"
       ]
     },
-    "api/v1/chat_continuation.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "continuation_where_slack": 1,
-        "continuation_where_teams": 1,
-        "slack": 4,
-        "teams": 3
-      },
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
-      ]
-    },
     "api/v1/ctem_metrics.py": {
       "family": "suite_products",
       "literals": {
@@ -575,16 +562,6 @@
         "app.integrations.providers.workramp"
       ]
     },
-    "channels/router.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "https://graph.microsoft.com/": 1
-      },
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
-      ]
-    },
     "core/module_versions.py": {
       "family": "suite_products",
       "literals": {
@@ -837,25 +814,6 @@
         "microsoft": 1
       }
     },
-    "services/assignment_helpers.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "slack": 1,
-        "teams": 1
-      }
-    },
-    "services/autonomous.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "_teams_subscription_tick_counter": 1,
-        "github": 3,
-        "nova": 2,
-        "teams": 2
-      },
-      "imports": [
-        "app.channels.teams"
-      ]
-    },
     "services/autonomous_pentest.py": {
       "family": "builtin_tool_names",
       "literals": {
@@ -1003,40 +961,12 @@
         "opencti": 1
       }
     },
-    "services/channel_continuation.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "Discord": 1,
-        "Slack": 1,
-        "Telegram": 1,
-        "WhatsApp": 1,
-        "discord": 1,
-        "google": 1,
-        "google_chat": 1,
-        "microsoft": 1,
-        "slack": 5,
-        "teams": 5,
-        "teams_chat_unknown": 1,
-        "telegram": 1,
-        "whatsapp": 1
-      },
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
-      ]
-    },
     "services/channel_notices.py": {
       "family": "messaging_channels",
       "literals": {
-        "continuation_where_slack": 1,
-        "continuation_where_teams": 1,
-        "discord_processing": 1,
-        "google_chat_added": 1,
-        "google_chat_not_configured": 1,
         "openaev": 4,
         "opencrq": 4,
-        "opencti": 4,
-        "teams_monitoring_stopped": 1
+        "opencti": 4
       }
     },
     "services/custom_dashboard_spec.py": {
@@ -1968,15 +1898,6 @@
         "_TITLE_WORDS"
       ]
     },
-    "services/mention_dispatch.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "google_chat": 1,
-        "slack": 1,
-        "telegram": 1,
-        "whatsapp": 1
-      }
-    },
     "services/module_identity.py": {
       "family": "suite_products",
       "literals": {
@@ -2097,18 +2018,6 @@
       "family": "suite_products",
       "literals": {
         "opencrq_asset_id": 2
-      }
-    },
-    "services/output_format.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "discord": 1,
-        "google_chat": 1,
-        "slack": 2,
-        "slack_mrkdwn": 1,
-        "teams": 1,
-        "telegram": 1,
-        "whatsapp": 1
       }
     },
     "services/pir_desk_case_fold.py": {
@@ -2247,19 +2156,6 @@
       ],
       "word_lists": [
         "_TABLE_WORDS"
-      ]
-    },
-    "services/sub_agent.py": {
-      "family": "messaging_channels",
-      "literals": {
-        "slack": 4,
-        "slack_bot": 1,
-        "teams": 4,
-        "teams:service_url:*": 1
-      },
-      "imports": [
-        "app.channels.slack",
-        "app.channels.teams"
       ]
     },
     "services/time_after_write.py": {

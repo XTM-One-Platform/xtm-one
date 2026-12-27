@@ -21,4 +21,13 @@ ADAPTER = ChannelProfile(
     label="WhatsApp",
     bot_provider="whatsapp_bot",
     max_chars=4096,
+    reply_rules="You are responding in WhatsApp. Use WhatsApp formatting:\n"
+    "- Bold: *bold*\n"
+    "- Italic: _italic_\n"
+    "- Strikethrough: ~text~\n"
+    "- Monospace: ```text```\n"
+    "- No headings, no links, no complex formatting\n"
+    "- Keep messages concise — WhatsApp is a mobile-first platform\n"
+    "- Use line breaks for readability",
+    bold="*",
 )

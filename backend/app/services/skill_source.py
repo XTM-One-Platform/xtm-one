@@ -295,6 +295,14 @@ def repo_api_url(source: GitHubSkillSource) -> str:
     return f"{GITHUB_API}/repos/{quote(source.owner, safe='')}/{quote(source.repo, safe='')}"
 
 
+def skill_source_label() -> str:
+    """The product name of the repository host a skill's bound credential reads."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    catalog: Mapping[str, Any] = PROVIDER_CATALOG
+    return str(catalog[GITHUB_SKILL_PROVIDER]["name"])
+
+
 def github_auth_headers(token: str) -> dict[str, str]:
     """Headers for an authenticated raw-content read of a repository file.
 

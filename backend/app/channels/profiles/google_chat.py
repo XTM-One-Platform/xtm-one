@@ -21,4 +21,28 @@ ADAPTER = ChannelProfile(
     label="Google Chat",
     bot_provider="googlechat_bot",
     max_chars=4096,
+    reply_rules="You are responding in Google Chat. Use simple formatting:\n"
+    "- Bold: *bold*\n"
+    "- Italic: _italic_\n"
+    "- Strikethrough: ~text~\n"
+    "- Code: `code` for inline, ```code``` for blocks\n"
+    "- Links: [text](url) or raw URLs\n"
+    "- Keep formatting simple — complex Markdown is not fully supported",
+    bold="*",
+    notices={
+        "google_chat_added": {
+            "en": "Hello! I'm ready to help.",
+            "es": "¡Hola! Estoy listo para ayudar.",
+            "fr": "Bonjour ! Je suis prêt à vous aider.",
+            "ja": "こんにちは！お手伝いする準備ができています。",
+        },
+        "google_chat_not_configured": {
+            "en": "Bot not configured. Please contact your admin.",
+            "es": "El bot no está configurado. Póngase en contacto con su administrador.",
+            "fr": "Bot non configuré. Veuillez contacter votre administrateur.",
+            "ja": "ボットが設定されていません。管理者にお問い合わせください。",
+        },
+    },
+    # A file a person uploaded; the prefix of every ``google.chat_media_url()``.
+    redirecting_endpoints=("https://chat.googleapis.com/v1/media/",),
 )

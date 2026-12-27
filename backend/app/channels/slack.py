@@ -422,6 +422,60 @@ async def _get_slack_bot_creds() -> tuple[str, str] | None:
     return bot_token, signing_secret
 
 
+async def load_prior_context(inbound: InboundMessage) -> str | None:
+    """What was said in the thread of a channel before the bot was asked (``conversations.replies``)."""
+    is_threaded = bool((inbound.metadata or {}).get("is_threaded_reply"))
+    channel_type = (inbound.metadata or {}).get("channel_type", "")
+    is_channel = channel_type in ("channel", "group")
+
+    if is_threaded or is_channel:
+        thread_id = inbound.channel_thread_id or ""
+        parts = thread_id.split(":", 1) if ":" in thread_id else (thread_id, "")
+        slack_channel_id = parts[0]
+        thread_ts = parts[1] if len(parts) > 1 else ""
+
+        if slack_channel_id and thread_ts:
+            logger.info(
+                "Fetching Slack thread context — channel=%s, thread_ts=%s",
+                slack_channel_id[:20],
+                thread_ts[:20],
+            )
+            backfill = await fetch_slack_thread_context(
+                slack_channel_id,
+                thread_ts,
+            )
+            if backfill:
+                logger.info(
+                    "Fetched Slack thread context (%d chars)",
+                    len(backfill),
+                )
+            return backfill
+
+    return None
+
+
+async def send_proactive(outbound: OutboundMessage) -> None:
+    """Post *outbound* on its thread, outside of any request: the outcome of a background task."""
+    bot = await get_channel_bot("slack_bot")
+    if not bot or not bot.api_key_enc:
+        logger.warning("Cannot send proactive Slack message — no bot credentials")
+        return
+    slack_token = await reveal_field(bot, "api_key_enc") or ""
+    # Slack thread ids are stored composite ("{channel_id}:{thread_ts}").
+    # SlackChannel.send_message posts to ``channel_user_id or
+    # channel_thread_id`` — passing the composite id as the channel
+    # produced ``channel_not_found`` on every delivery.  Split it into
+    # the channel argument and the thread reference so the notice
+    # lands in the original thread.
+    slack_channel_id, _, slack_thread_ts = (outbound.channel_thread_id or "").partition(":")
+    outbound.channel_user_id = slack_channel_id
+    if slack_thread_ts:
+        outbound.metadata["thread_ts"] = slack_thread_ts
+    adapter = SlackChannel(slack_token)
+    await adapter.send_message(outbound)
+    logger.info("Sent proactive Slack message for background task")
+
+
 async def open_slack_dm_thread(user_email: str, text: str) -> str:
     """Post *text* in a user's direct messages with the bot.
 
