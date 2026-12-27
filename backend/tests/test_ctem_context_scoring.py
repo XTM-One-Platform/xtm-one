@@ -15,6 +15,7 @@ from app.services.ctem_context_scoring import (
 
 def _payload() -> dict:
     return {
+        "products": {"opencti": {"present": True}},
         "posture_score": 70,
         "weights": {"scoping": 0.5, "prioritization": 0.5},
         "headline": {"kev_tailored_count": 2},
@@ -23,6 +24,14 @@ def _payload() -> dict:
             {"key": "prioritization", "score": 80},
             {"key": "validation", "score": None},
         ],
+    }
+
+
+def _every_stage() -> dict:
+    return {
+        "products": {"opencti": {"present": True}},
+        "weights": dict.fromkeys(STAGE_CONTEXT_FIELDS, 0.2),
+        "stages": [{"key": key, "score": 80} for key in STAGE_CONTEXT_FIELDS],
     }
 
 
@@ -64,14 +73,56 @@ def test_known_exploited_in_the_stack_pulls_prioritization_down():
 
 
 def test_context_state_names_the_empty_fields():
-    assert context_state(False, set())["state"] == "missing"
-    assert context_state(True, set()) == {"state": "complete", "missing_fields": []}
-    partial = context_state(True, {"software", "currency"})
+    assert context_state(set(CONTEXT_FIELDS)) == {"state": "missing", "missing_fields": list(CONTEXT_FIELDS)}
+    assert context_state(set()) == {"state": "complete", "missing_fields": []}
+    partial = context_state({"software", "currency"})
     assert partial == {"state": "partial", "missing_fields": ["software"]}
+    assert context_state(None) == {"state": "unknown", "missing_fields": []}
+
+
+def test_the_escalation_threshold_is_an_optional_setting_never_a_gap():
+    """#6843: no threshold means "decided by policy", so it neither lowers a score nor is reported."""
+    from app.services.organization import profile as oc
+
+    threshold = "risk_appetite.approval_threshold"
+    assert threshold not in CONTEXT_FIELDS
+    assert threshold not in oc.missing_fields(oc.parse_profile({}))
+    out = with_context_scores(_every_stage(), missing_fields=[threshold])
+    assert out["context"]["state"] == "complete"
+    assert {s["key"]: s["qualitative_score"] for s in out["stages"]} == dict.fromkeys(STAGE_CONTEXT_FIELDS, 80)
+    assert out["qualitative_score"] == 80
+
+
+def test_a_gap_is_asked_for_only_when_a_stage_that_reads_it_is_scored():
+    missing = ["software", "primary_assets", "pir_ids"]
+    out = with_context_scores(_payload(), missing_fields=missing)
+    stages = {s["key"]: s for s in out["stages"]}
+    assert out["context"]["gaps"] == ["primary_assets", "software", "pir_ids"]
+    assert stages["scoping"]["context_gaps"] == ["primary_assets", "software"]
+    # Validation has no measured score: its empty fields are named, never asked for.
+    assert stages["validation"]["context_missing"] == ["primary_assets", "software"]
+    assert stages["validation"]["context_gaps"] == []
+
+    nothing_scored = {**_payload(), "stages": [{"key": key, "score": None} for key in STAGE_CONTEXT_FIELDS]}
+    assert with_context_scores(nothing_scored, missing_fields=list(CONTEXT_FIELDS))["context"]["gaps"] == []
+
+
+def test_the_requirements_are_asked_for_only_with_opencti_connected():
+    for products in ({}, {"opencti": {"present": False}}):
+        out = with_context_scores({**_payload(), "products": products}, missing_fields=["pir_ids"])
+        assert out["context"]["gaps"] == []
+        assert out["context"]["missing_fields"] == ["pir_ids"]
+
+
+def test_an_unreadable_context_claims_nothing_missing():
+    out = with_context_scores(_payload(), missing_fields=None)
+    assert out["context"] == {"state": "unknown", "missing_fields": [], "gaps": [], "inventory_fed": False}
+    assert out["qualitative_score"] is None
+    assert all(s["qualitative_score"] is None and s["context_gaps"] == [] for s in out["stages"])
 
 
 def test_payload_gets_both_scores_and_keeps_the_quantitative_ones():
-    out = with_context_scores(_payload(), has_profile=True, missing_fields=[])
+    out = with_context_scores(_payload(), missing_fields=[])
     assert out["posture_score"] == 70
     stages = {s["key"]: s for s in out["stages"]}
     assert stages["scoping"]["score"] == 100
@@ -82,11 +133,11 @@ def test_payload_gets_both_scores_and_keeps_the_quantitative_ones():
     # Weighted 0.5 / 0.5 over the two stages that have one.
     assert out["qualitative_score"] == 85
     assert out["qualitative_band"] == "good"
-    assert out["context"] == {"state": "complete", "missing_fields": []}
+    assert out["context"] == {"state": "complete", "missing_fields": [], "gaps": [], "inventory_fed": False}
 
 
-def test_no_profile_gives_no_qualitative_score_anywhere():
-    out = with_context_scores(_payload(), has_profile=False, missing_fields=[])
+def test_an_empty_context_gives_no_qualitative_score_anywhere():
+    out = with_context_scores(_payload(), missing_fields=list(CONTEXT_FIELDS))
     assert out["qualitative_score"] is None
     assert all(s["qualitative_score"] is None for s in out["stages"])
     assert out["context"]["state"] == "missing"
@@ -95,6 +146,6 @@ def test_no_profile_gives_no_qualitative_score_anywhere():
 
 def test_the_input_payload_is_not_changed():
     payload = _payload()
-    with_context_scores(payload, has_profile=True, missing_fields=["software"])
+    with_context_scores(payload, missing_fields=["software"])
     assert "qualitative_score" not in payload
     assert "qualitative_score" not in payload["stages"][0]

@@ -40,6 +40,7 @@ import {
 import type { CtemVertical } from "@/types";
 import { signedDelta, TrendChart, type TrendSeries } from "./ctem/ctem-viz";
 import { CompanyContextNotice, ContextScoredLine } from "./ctem/CompanyContextNotice";
+import { contextGaps } from "./ctem/context-gaps";
 import { demoStageByKey } from "./ctem/ctem-demo";
 import { TREND_PERIODS, formatTrendDay, historyWindow, seriesChange, type TrendPeriod } from "./ctem/trend-window";
 import { FollowUpInChatButton, AssignAgentButton } from "./ctem/ImplementWithAgent";
@@ -306,9 +307,9 @@ export default function CtemStageDetail() {
         }
       />
 
-      {/* The organization context of Settings, the only company context (#11464):
-          a missing or partial context only; a complete one sits on the breadcrumb line. */}
-      <CompanyContextNotice context={posture?.context} placement="brief" />
+      {/* The organization context this stage lacks, for administrators (#11464, #6843);
+          a complete context sits on the breadcrumb line. */}
+      <CompanyContextNotice context={posture?.context} fields={live?.context_gaps ?? []} />
 
       {/* Row 1 (#4492, Sam, 9 Dec 2026): two metric widgets, 50/50, how well the phase runs, each
           saying what is missing and where to fix it. The same layout on every phase. */}
@@ -320,7 +321,7 @@ export default function CtemStageDetail() {
               spec={spec}
               facts={live?.facts ?? []}
               connected={connectedProducts}
-              context={posture?.context}
+              gaps={contextGaps(live?.context_gaps, posture?.context)}
               onConnect={() => navigate("/")}
             />
           ))}

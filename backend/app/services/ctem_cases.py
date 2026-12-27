@@ -15,8 +15,10 @@ Design: ``dev-docs/ctem-cases.md`` sections 4 to 6.
   cases in ``new``, an issue the user sees open is added or reopened,
   an issue is resolved only when that user's source read confirms it closed
   (never on absence from a narrower view), a case whose members are all
-  resolved is resolved by the system unless its risk is accepted, a resolved
-  case whose issues return is reopened.
+  resolved is resolved by the system, a resolved case whose issues return is
+  reopened. A case accepted as a risk is planned the same way; the store
+  resolves it only once all its accepted risk covers is proven fixed, and puts it
+  back under that risk when the flaw returns (``ctem_accepted_risk_fixed``, #6841).
 - :func:`check_transition` is the state machine: accepted risk needs an owner,
   a reason and an expiry and is refused to an agent; resolved needs evidence;
   a person moving a case to remediating names its owner. :func:`expired_acceptance`
@@ -56,6 +58,8 @@ SIGNAL_HELD: tuple[str, ...] = (SIGNAL_HELD_CLOSED, SIGNAL_HELD_ACCEPTED)
 DEFAULT_MAX_ACCEPTANCE = timedelta(days=90)
 #: The refusal of an agent's ``accepted_risk`` with no person's answered accept behind it (#6001).
 ONLY_A_PERSON_ACCEPTS = "only a person accepts risk"
+#: The states a recompute may resolve: an accepted risk too, once the store read its proof (#6841).
+_RESOLVABLE: tuple[str, ...] = (*OPEN_STATES, "accepted_risk")
 #: Evidence recorded when every member issue closed at source.
 CLOSED_AT_SOURCE = "every member issue closed at source"
 #: The evidence of an upgrade case the asset inventory shows fixed on every asset (#1252).
@@ -877,10 +881,10 @@ def plan_recompute(
         if case.fixed_in_inventory and case.id not in retarget and not unknown_fix:
             # No asset is left below the fix: the case resolves (a validation plan still needs its proof)
             # and is never reopened by issues that stay open at source on a version nobody runs.
-            if case.state in OPEN_STATES and not case.validation_plan:
+            if case.state in _RESOLVABLE and not case.validation_plan:
                 plan.new_state = "resolved"
                 plan.evidence = FIXED_IN_INVENTORY
-        elif after and not any_open and case.state in OPEN_STATES and not case.validation_plan:
+        elif after and not any_open and case.state in _RESOLVABLE and not case.validation_plan:
             plan.new_state = "resolved"
             plan.evidence = ALL_FIXED_BELOW_RUNNING if plan.settled else CLOSED_AT_SOURCE
         elif any_open and case.state == "resolved":

@@ -7,13 +7,10 @@
  * they flip with the theme, and accent colors come from constants.
  */
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { InfoPopover } from "@/components/ui/info-popover";
 import { MetricInfo } from "@/components/ui/metric-info";
-import { ORGANIZATION_SETUP_PATH } from "@/components/layout/organization-setup-path";
-import { useAuth } from "@/hooks/useAuth";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { Tip } from "@/components/ui/tooltip";
 import { cn, formatCompactNumber } from "@/lib/utils";
@@ -451,8 +448,8 @@ export function signedDelta(delta: number): string {
  * band name and the period delta. The words "Quantitative" and "Qualitative"
  * and their definitions are in the icon's popover, never printed beside the
  * number. A qualitative score the context cannot give yet is the dashed
- * swatch, "--" and one link to the organization context (administrators), or
- * "No organization context"; never a made-up number. `size` sets the number
+ * swatch, "--" and "No organization context"; never a made-up number (the
+ * page's one notice asks for what is missing, #6843). `size` sets the number
  * size: "lg" for a stage page header, "sm" for the command center hero.
  */
 export function ScoreRingKey({
@@ -464,13 +461,12 @@ export function ScoreRingKey({
 }: {
   quantitative: ScoreReading;
   qualitative: ScoreReading;
-  /** No organization context saved: the qualitative line asks for it. */
+  /** No organization context: the qualitative line says so. */
   contextMissing?: boolean;
   size?: "sm" | "lg";
   className?: string;
 }) {
   const { t_i18n } = useFormatter();
-  const { isAdmin } = useAuth();
   const number = size === "lg" ? "text-3xl" : "text-2xl";
   const line = (
     testId: string,
@@ -527,13 +523,7 @@ export function ScoreRingKey({
     );
   };
   const contextLine = contextMissing ? (
-    isAdmin ? (
-      <Link to={ORGANIZATION_SETUP_PATH} className={cn("content-caption font-medium text-accent hover:underline rounded-sm", BUTTON_ROLE_FOCUS_RING)}>
-        {t_i18n("Set up organization context")}
-      </Link>
-    ) : (
-      <span className="content-caption text-default-secondary">{t_i18n("No organization context")}</span>
-    )
+    <span className="content-caption text-default-secondary">{t_i18n("No organization context")}</span>
   ) : null;
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)} data-testid="ctem-score-ring-key">
@@ -551,7 +541,7 @@ export function ScoreRingKey({
         "inner",
         "building-2",
         t_i18n("Qualitative"),
-        t_i18n("The same metrics read against your organization context: primary assets, software, sector, PIRs and risk appetite. The more of it is filled, the more of the score holds."),
+        t_i18n("The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds."),
         qualitative,
         contextLine,
       )}

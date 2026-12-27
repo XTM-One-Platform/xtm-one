@@ -85,6 +85,20 @@ def test_every_reason_names_its_fix():
     assert detail["fix"] == sources.FIX_ACTIONS["provider_error"]["action"]
 
 
+@pytest.mark.parametrize(
+    "fields, route",
+    [
+        ("pir_ids", "/ctem/cases/configuration?card=intelligence_policy"),
+        ("sector", "/settings/organization?card=identity"),
+        ("regions", "/settings/organization?card=identity"),
+    ],
+)
+def test_a_missing_context_field_opens_the_page_that_edits_it(fields, route):
+    """#6843: the PIRs are chosen in CTEM > Cases > Configuration, not in Settings."""
+    reason = f"organization context: {fields} not filled (Settings > Organization); the source is not provisioned"
+    assert sources.error_detail("i-1", reason, None, enabled=True)["fix_route"] == route
+
+
 async def test_enable_with_a_run_as_provisions_and_reads_connected(openaev):
     db = FakeDb()
     row = await sources.enable(

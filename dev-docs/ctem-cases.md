@@ -138,7 +138,8 @@ counts as its close. A reopening writes a null, so a reopened signal never reads
 read lists (a read continued from a cut one included) and the ones it holds (`exposure-findings.md`, a silent
 device). Only a member whose newest close event is a source close (`closed at source`, by the system) reopens; one a
 person, an asset retirement, a rescope or another module closed stays closed. A case the source close resolved
-reopens with it (`reopen_signal_members`); an accepted risk or a case a person resolved keeps its state.
+reopens with it (`reopen_signal_members`), or goes back under the accepted risk that ended with it (#6841); an
+accepted risk or a case a person resolved keeps its state.
 
 The boot repair `ctem-case-issue-fold` reads the CVE identity alone and folds the
 stored duplicates into the oldest member once, removes their member history rows, writes on the
@@ -1127,12 +1128,15 @@ explained. A single-platform answer draws the card as before.
   that cannot answer makes it write nothing (`applied: false`, the product in
   `missing`): an outage never resolves a case.
 - Accepted risk expiry runs on the scheduler tick (`expire_acceptances`),
-  no model call, not gated on AI.
+  no model call, not gated on AI. A case with nothing left open resolves then
+  (#6841).
 - For each key: an existing case gets the new members the caller sees (history
   `issue_added`, the member id only); a new key creates a case in "needs
   attention"; a case whose members are all closed is moved to "resolved" with
-  the system evidence "every member issue closed at source" (history line),
-  unless it is in "accepted risk", which keeps its state until expiry.
+  the system evidence "every member issue closed at source" (history line). One
+  in "accepted risk" moves too, and its accepted risk ends, once all that risk
+  covers is proven fixed (#6841,
+  [ctem-accepted-risks.md](ctem-accepted-risks.md#when-the-flaw-is-fixed-6841)).
 - A resolved case whose issues return is reopened ("needs attention") with a
   history line "reopened: issues open again at source". A case a person, an
   agent or a gate resolved (its newest `resolved` transition carries evidence
@@ -1314,7 +1318,9 @@ downgrade deletes the shared rows and restores the columns.
 | any -> resolved | evidence: every member closed at source (system) or a reason with a reference (ticket, change, validation run) | system, user; an agent only with a reference |
 | any -> accepted risk | owner, reason, end date (90 days by default, a later one or none when a person says so, #6744) | user; an agent or the platform only applying a gate decision of the case a person answered with an accept (#6001), written as that person with the person's words, the decision named in the history |
 | accepted risk -> accepted risk | a person's answered accept that changes the reason or the expiry date (#6001, #5966); `state_since` kept | user; an agent applying that answered decision |
-| accepted risk -> needs attention | expiry passed (system) or a user | system, user |
+| accepted risk -> needs attention | expiry passed with something still open (system) or a user | system, user |
+| accepted risk -> resolved | all the accepted risk covers proven fixed; the entry ends with it (#6841) | system |
+| resolved -> accepted risk | the flaw is back before the end date, with no new fact, on an entry the system ended as fixed (#6841) | system |
 | resolved -> needs attention | member issues open again (system) or a user | system, user |
 
 Priority comes from the prioritization policy of #11543 (KEV always in, CVSS and
@@ -2698,7 +2704,7 @@ A device signal naming several CVEs is keyed on its device or on the shared fix,
 
 **The members of a control case come from its source when no reading lists them (#5584 reopen 3).** A reading that gives a count alone ("165 of 165 Macs fail scid-5091", "health NoSensorData") names no device. When no signal or side finding of a control case lists its failing devices, `_record_control_members` reads them from Defender (`ctem_control_source_members`): for `restore_control:control/scid-NNNN` the devices whose latest `DeviceTvmSecureConfigurationAssessment` of that configuration is applicable and not compliant (the advanced query API), for `restore_control:control/sensor-health-<state>` the `/machines` in that `healthStatus`. Read on the platform's connected Defender integrations, the answer kept 30 minutes (a failed read 10), nothing written to Defender; each device is recorded as a `control_decay` member side finding naming the same control, bounded per fold, deduped. A recorded device whose signal is attached to another case under a key that does not name this control (recorded before #6543, when two controls of one device shared a signal) is no member: the next sweep records it again under this control's key and it joins the case. A fix, scenario or other control key has no source read and keeps its members.
 
-**A control read reconciles only the members it measures (#5987, #6544).** Each source read of a control case closes the member issue of a device it no longer lists ("recovered on the control read") and reopens one it lists again (`ctem_case_loop._reconcile_control_members`). The scoped join (#6400) also puts coverage gaps on that case (and, before #6828, signals of other controls), which the read says nothing about: only the signals `control_read_measures` accepts are members, a `control_decay` signal whose evidence names the case's control, or one naming no control whose per-device key the re-keyed case still holds. Every other issue is left to its own source or a person, and is left out of the count that keeps a read listing no member from closing them all (the control passing is the validation's call). A `blind_spot` issue an earlier read closed reopens once, when that close is the issue's latest close or reopen event; an issue a person closed later stays closed.
+**A control read reconciles only the members it measures (#5987, #6544).** Each source read of a control case closes the member issue of a device it no longer lists ("recovered on the control read") and reopens one it lists again (`ctem_case_loop._reconcile_control_members`). A sensor health read (#6852) also asks Defender for each device's last activity, over 30 days, from the tables the sensor fills (`ctem_control_source_members.ACTIVITY_TABLES`), never from `DeviceInfo` or `lastSeen`: Defender keeps writing status rows for a silent sensor. The answer is kept for every organization; each case then applies its own `attack_surface.stale_after_days` (`within_threshold`, capped at the 30 days held). A `NoSensorData` or `Inactive` device active within it is left out and its open issue closes with the time of that activity ("left the case on the control read", never "recovered"). An impaired communication device is never left out on its activity. A slow, refused or failed activity query keeps every device, and the source read note says why. The scoped join (#6400) also puts coverage gaps on that case (and, before #6828, signals of other controls), which the read says nothing about: only the signals `control_read_measures` accepts are members, a `control_decay` signal whose evidence names the case's control, or one naming no control whose per-device key the re-keyed case still holds. Every other issue is left to its own source or a person, and is left out of the count that keeps a read listing no member from closing them all (the control passing is the validation's call). A `blind_spot` issue an earlier read closed reopens once, when that close is the issue's latest close or reopen event; an issue a person closed later stays closed.
 
 **Migrate cryptography (#3824).** A signal whose evidence carries `quantum_vulnerable: true` (a JSON true, or the strings `true` / `yes`; `ctem_case_loop.quantum_vulnerable`) asks for remediation kind `migrate_cryptography` whatever its trigger path, unless its source already named a fix (`evidence.case_fix`). Key `migrate_cryptography:<subject kind>/<subject ref>`, title "Migrate the cryptography of <subject>", so the OpenCTI certificate and the OpenAEV TLS test of one host meet on one case. The case is routed to its owner like any case and opens with a validation plan (`RETEST_REMEDIATIONS`): it closes only on a passing validation reference, or through `ctem.close_without_retest` (a person's decision, or the fleet's level when the gate does not wait, #6601). The built-in skill `post-quantum-readiness`, bound to the CTEM Assistant, runs the six NSA steps across OpenCTI, OpenAEV and OpenCRQ with this kind, and records a missing module or injector as a `blind_spot` signal (`restore_coverage`), never an error. No schema change: the kind fits `remediation_kind` String(20).
 
@@ -2913,6 +2919,6 @@ A demo case is a copy of a case staged for a recorded walkthrough of the decisio
 - Recompute keeps state, owner, due date and history; resolved when every
   member closed; reopened when they come back; merges and splits survive.
 - State machine: accepted risk needs owner, reason, expiry; expiry returns to
-  needs attention; an agent cannot accept risk; resolve needs evidence.
+  needs attention, or resolves with nothing left open (#6841); an agent cannot accept risk; resolve needs evidence.
 - API and tool round-trip; existing CTEM tools unchanged (contract test).
 - Layout: saved layouts without `cases` load unchanged.

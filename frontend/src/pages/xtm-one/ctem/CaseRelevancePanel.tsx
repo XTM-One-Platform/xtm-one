@@ -23,9 +23,11 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import type { CtemCaseRelevance, CtemRelevanceRule } from "@/hooks/api/useCtemCasesApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { formatList } from "@/lib/format-list";
 import { exactCount, formatCount } from "@/lib/number-format";
+import { profileFieldHref } from "@/lib/organization-profile-tabs";
 import { cn } from "@/lib/utils";
 import { RELEVANCE_FACTOR_LABEL } from "./relevance-factor-label";
 
@@ -88,6 +90,7 @@ export function CaseRelevancePanel({
   caseId: string;
 }) {
   const { t_i18n, intl } = useFormatter();
+  const { isAdmin } = useAuth();
   const n = (value: number | null | undefined) => formatCount(intl.locale, value);
   const rule = relevance.rule;
   const ruleText = rule
@@ -232,7 +235,7 @@ export function CaseRelevancePanel({
               {missing.length > 0 && relevance.pir && (
                 <p className="content-compact" data-testid="ctem-case-relevance-caveat-pir">
                   {relevance.pir.name
-                    ? t_i18n("The intelligence requirement {name} has no {fields}: complete it in Settings so its score can be trusted.", {
+                    ? t_i18n("The intelligence requirement {name} has no {fields}: its score is less reliable.", {
                         name: relevance.pir.name,
                         fields: formatList(
                           missing.map((field) => t_i18n(PIR_FIELD[field])),
@@ -240,13 +243,23 @@ export function CaseRelevancePanel({
                           "disjunction",
                         ),
                       })
-                    : t_i18n("An intelligence requirement has no {fields}: complete it in Settings so its score can be trusted.", {
+                    : t_i18n("An intelligence requirement has no {fields}: its score is less reliable.", {
                         fields: formatList(
                           missing.map((field) => t_i18n(PIR_FIELD[field])),
                           intl.locale,
                           "disjunction",
                         ),
                       })}
+                  {isAdmin && (
+                    <>
+                      {" "}
+                      <Link asChild size="compact" className={IN_APP_LINK_CLASS}>
+                        <RouterLink to={profileFieldHref("pir_ids")} data-testid="ctem-case-relevance-pir-link">
+                          {t_i18n("Complete it")}
+                        </RouterLink>
+                      </Link>
+                    </>
+                  )}
                 </p>
               )}
             </section>

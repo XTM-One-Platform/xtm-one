@@ -6205,15 +6205,22 @@ export interface CtemStage {
    *  without a quantitative score or without any of the context it reads. */
   qualitative_score?: number | null;
   qualitative_band?: CtemBand;
-  /** The context fields this stage reads that the profile leaves empty. */
+  /** The context fields this stage reads that are empty. */
   context_missing?: string[];
+  /** Those of them worth asking an administrator for (#6843); none on a stage with no score. */
+  context_gaps?: string[];
 }
 
 /** The organization context behind the qualitative scores (#11464). */
 export interface CtemContextState {
-  state: "missing" | "partial" | "complete";
+  /** `unknown`: the context could not be read, so nothing is claimed missing. */
+  state: "missing" | "partial" | "complete" | "unknown";
   /** The context fields the CTEM scores read that are empty, by contract path. */
   missing_fields: string[];
+  /** The missing fields worth asking an administrator for (#6843): a scored stage reads them and somebody can fill them. */
+  gaps?: string[];
+  /** A source fills the inventory: an empty software list opens the list, not the sources. */
+  inventory_fed?: boolean;
 }
 
 interface CtemProduct {

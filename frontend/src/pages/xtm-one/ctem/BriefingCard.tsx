@@ -61,7 +61,7 @@ import { useFormatter } from "@/i18n";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { CTEM_PRIORITY_CONFIG } from "@/lib/constants";
 import { briefingSourceLabel } from "./briefing-source";
-import type { CtemBriefing, CtemVertical } from "@/types";
+import type { CtemBriefing, CtemContextState, CtemVertical } from "@/types";
 import { useNoOrganizationProfile } from "@/hooks/api/useOrganizationContextApi";
 import { GenericContextNotice } from "./GenericContextNotice";
 import { FollowUpInChatButton } from "./ImplementWithAgent";
@@ -99,6 +99,7 @@ export function BriefingCard({
   vertical = "cyber",
   agentId,
   agentIsBuiltin,
+  context,
   onContentHeight,
 }: {
   briefing: CtemBriefing;
@@ -117,6 +118,8 @@ export function BriefingCard({
   /** The analyst agent "Follow up in chat" hands the step to. */
   agentId?: string | null;
   agentIsBuiltin?: boolean;
+  /** The posture's organization context, for the generic notice's link (administrators). */
+  context?: CtemContextState | null;
   /** The height its content needs, so the page sizes the widget to it. */
   onContentHeight?: (px: number) => void;
 }) {
@@ -222,8 +225,8 @@ export function BriefingCard({
         {ready && noProfile && (
           <GenericContextNotice
             title={t_i18n("This briefing is generic")}
-            adminText={t_i18n("No organization context is set, so the analyst cannot rank findings by your sector, regions, primary assets or software. Set it up, then generate the briefing again.")}
-            readerText={t_i18n("No organization context is set, so the analyst cannot rank findings by your sector, regions, primary assets or software. An administrator can set it up.")}
+            text={t_i18n("No organization context is set, so the analyst cannot rank findings by your sector, regions, primary assets or software.")}
+            context={context}
             testId="ctem-briefing-generic"
           />
         )}

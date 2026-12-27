@@ -103,10 +103,12 @@ async def _case_expiry(_deadline: float) -> None:
     """#11545: an accepted risk past its expiry returns to needs attention."""
     from app.core.database import async_session
     from app.services import ctem_accepted_risk_fill, ctem_accepted_risk_notice, ctem_accepted_risks
+    from app.services.ctem_case_loop import PendingEvents, publish_pending
     from app.services.ctem_cases_store import expire_acceptances
 
+    events = PendingEvents()
     async with async_session() as db:
-        expired = await expire_acceptances(db)
+        expired = await expire_acceptances(db, events=events)
         # #6744: the ledger follows, then takes the acceptances it does not hold yet, a few a cycle.
         settled = await ctem_accepted_risks.settle(db, now=datetime.now(UTC))
         moved = await ctem_accepted_risk_fill.fill_policy(db)
@@ -117,7 +119,8 @@ async def _case_expiry(_deadline: float) -> None:
         if expired or settled or moved or filled or sourced or known or told:
             await db.commit()
         if expired:
-            logger.info("Returned %d CTEM case(s) whose accepted risk expired", expired)
+            await publish_pending(events)
+            logger.info("Returned or resolved %d CTEM case(s) whose accepted risk expired", expired)
         if settled or moved or filled:
             logger.info("CTEM accepted risks: %d closed, %d moved from the policy, cases %s", settled, moved, filled)
 

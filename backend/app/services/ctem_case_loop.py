@@ -3570,6 +3570,10 @@ async def record_validation(
     )
     evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
     state_before = case.state
+    accepted_fixed = False
+    if case.state == "accepted_risk" and result in rules.PASSING_RESULTS and conclusive is not False:
+        # #6841: a check that would resolve an open case resolves an accepted one, once all it was accepted for is fixed.
+        accepted_fixed = not mitigation_only and await _accepted_risk_fixed(db, case, observed=observed, now=now)
     if result in rules.PASSING_RESULTS and conclusive is False:
         pass  # inconclusive: recorded, the case keeps its state and its remediation (#1458)
     elif result in rules.PASSING_RESULTS:
@@ -3577,12 +3581,16 @@ async def record_validation(
             if case.state != "mitigated_watching":
                 db.add(_transition(case, "mitigated_watching", now, evidence=evidence, actor=actor))
                 case.resolution_kind = None
-        elif case.state in (*OPEN_STATES, "mitigated_watching"):
+        elif case.state in (*OPEN_STATES, "mitigated_watching") or accepted_fixed:
             db.add(_transition(case, "resolved", now, evidence=evidence, actor=actor))
             case.resolution_kind = "not_exposed" if result == "not_exposed" else "fixed"
+            if accepted_fixed:
+                from app.services.ctem_accepted_risk_fixed import end_entry
+
+                await end_entry(db, case, actor=actor, at=now, evidence=evidence)
             if events is not None:
                 events.add(CASE_RESOLVED, case_data(case), _event_id(CASE_RESOLVED, case, at))
-        if state_before in OPEN_STATES and case.state in CLOSED_STATES:
+        if (state_before in OPEN_STATES or accepted_fixed) and case.state in CLOSED_STATES:
             # The loop's own close waits on nobody, as a person's close (#3337).
             from app.services.ctem_cases_store import cancel_on_close
 
@@ -3607,6 +3615,20 @@ async def record_validation(
     if events is not None:
         events.frame(case, "validation", now)
     return case
+
+
+async def _accepted_risk_fixed(db: AsyncSession, case: CtemCase, *, observed: datetime | None, now: datetime) -> bool:
+    """Whether a conclusive check, observed at *observed*, leaves nothing open of what *case* was accepted for (#6841)."""
+    from app.services.ctem_accepted_risk_fixed import left_open
+
+    accepted_at = rules.as_utc(case.state_since)
+    if observed is not None and accepted_at is not None and observed < accepted_at:
+        why: str | None = "the check is older than the acceptance"
+    else:
+        why = await left_open(db, case, now=now, checked=True)
+    if why:
+        logger.info("CTEM #6841: a passing check leaves case %s accepted: %s", case.id, why)
+    return why is None
 
 
 #: What a ticket reference's status may say, mapped from the ITSM's own workflow by the writer.
@@ -4906,6 +4928,13 @@ async def close_signal_members(
         )
         await db.flush()
         case = await locked_case(db, case_id)
+        if case is not None and case.state == "accepted_risk":
+            # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
+            from app.services.ctem_accepted_risk_fixed import close_if_fixed
+
+            written = note or "closed at source"
+            await close_if_fixed(db, case, now=now, note=written, provider=provider, ref=external_id, events=events)
+            continue
         if case is None or case.state not in OPEN_STATES:
             continue
         still_open = (
@@ -4941,7 +4970,11 @@ CLOSE_PROPOSED = "close proposed: the source closed every member, the open remed
 CLOSE_HELD_BELOW_FIXED = "close held: the running versions still read {count} asset(s) below the fixed version"
 
 
-async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
+#: What holds the close of an accepted case whose gates or running versions could not be read (#6841).
+CLOSE_HELD_UNREAD = "close held: the open decisions or the running versions could not be read"
+
+
+async def source_close_hold(db: AsyncSession, case: CtemCase, *, strict: bool = False) -> str | None:
     """Why a source close must not resolve *case* (#4493), ``None`` when it may.
 
     * an open ``ctem.remediation.decision`` item of the case (``ctem:remediation:<id>``): the
@@ -4949,7 +4982,8 @@ async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
     * a patch or upgrade case whose running versions (``ctem_case_versions.for_case``) still read
       an asset below the fixed version: the code says the fix is not in (:data:`CLOSE_HELD_BELOW_FIXED`).
 
-    A read that fails holds nothing: the close keeps its earlier behaviour.
+    A read that fails holds nothing: the close keeps its earlier behaviour. *strict* (an accepted risk, #6841): it
+    holds the close.
     """
     from app.services import ctem_gate_order
 
@@ -4960,6 +4994,8 @@ async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
             keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
     except Exception:  # the gate read never breaks a close
         logger.info("CTEM source close: open gates of case %s not read", case_id, exc_info=True)
+        if strict:
+            return CLOSE_HELD_UNREAD
         keys = set()
     if f"ctem:remediation:{case_id}" in keys:
         return CLOSE_PROPOSED
@@ -4972,7 +5008,7 @@ async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
             running = await case_versions.for_case(db, case)
     except Exception:  # the inventory never breaks a close
         logger.info("CTEM source close: running versions of case %s not read", case_id, exc_info=True)
-        return None
+        return CLOSE_HELD_UNREAD if strict else None
     below = (running or {}).get("assets_below_fixed") if isinstance(running, dict) else None
     if isinstance(below, int) and below > 0:
         return CLOSE_HELD_BELOW_FIXED.format(count=below)
@@ -5078,6 +5114,12 @@ async def reopen_signal_members(
             )
         )
         if case.state in OPEN_STATES or not await _closed_by_source(db, case):
+            await db.flush()
+            continue
+        from app.services.ctem_accepted_risk_fixed import restore
+
+        if await restore(db, case, now=now, events=events):
+            # #6841: accepted until a date a person gave, and nothing new: the same acceptance goes on.
             await db.flush()
             continue
         db.add(_transition(case, case_status.reopen_target(case), now, reason=reason))
@@ -5367,6 +5409,11 @@ async def close_covered(
     for case_id in touched:
         await db.flush()
         case = await locked_case(db, case_id)
+        if case is not None and case.state == "accepted_risk":
+            from app.services.ctem_accepted_risk_fixed import close_if_fixed
+
+            await close_if_fixed(db, case, now=now, note=reason, events=events)  # #6841
+            continue
         if case is None or case.state not in OPEN_STATES:
             continue
         still_open = (
@@ -6310,6 +6357,12 @@ async def sweep(
         from app.services.ctem_case_unaffected_close import close_unaffected_patch_cases
 
         counts["unaffected"] = await close_unaffected_patch_cases(db, events=events, now=now, deadline=step_deadline[0])
+        # #6841: a case accepted as a risk with nothing left open, whenever its members closed, resolves too.
+        from app.services.ctem_accepted_risk_fixed import close_fixed_acceptances
+
+        fixed = await close_fixed_acceptances(db, events=events, now=now, deadline=step_deadline[0])
+        if fixed:
+            logger.info("CTEM: %d case(s) accepted as a risk resolved, nothing left open", fixed)
 
     async def _declared() -> None:
         # #4026: a drift case on a host the inventory declares since closes (or proposes its close to its gate).
@@ -7691,6 +7744,12 @@ async def _record_control_members(
             source_evidence = source_members.member_evidence(fix.key)
             if source_evidence is not None:
                 answer = await source_members.read_source(db, fix.key)
+                if answer is not None and answer.lookback_days:
+                    # #6852: the kept answer holds the activity; the threshold is this organization's own.
+                    from app.services.ctem_inventory_staleness import stale_after_days
+
+                    stale_days = await stale_after_days(db, case.organization_id)
+                    answer = source_members.within_threshold(answer, fix.key, stale_days, now=now)
                 if answer is not None and not answer.pending:
                     await _note_source_read(db, case, fix.key, answer, now=now)
                     if answer.read:
@@ -7744,6 +7803,9 @@ async def _record_control_members(
 CONTROL_MEMBER_RETRIES = 3
 #: #5987: the ``reason`` lead of a member closed because the control read shows it healthy.
 CONTROL_MEMBER_RECOVERED = "recovered on the control read"
+#: #6852: the ``reason`` lead of a sensor health member the read closed: its sensor sent activity within the
+#: threshold, or its health state changed. Neither says the sensor reports now, so it is never called recovered.
+SENSOR_MEMBER_LEFT = "left the case on the control read"
 #: #5987: the ``reason`` lead of a closed member the control read lists failing again.
 CONTROL_MEMBER_FAILING_AGAIN = "failing again on the control read"
 #: #6544: the ``reason`` lead of a coverage gap an earlier control read closed without measuring it.
@@ -7764,9 +7826,10 @@ def _days_since(value: str, now: datetime) -> int | None:
 def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, *, now: datetime) -> dict[str, Any]:
     """*evidence* with what the control read knows of one device (#5987, pure).
 
-    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (other
-    telemetry), ``sensor_last_event`` (the EDR's own last event), ``days_silent`` and, on a sensor
-    health control, the line saying the stale-device policy does not apply.
+    ``device_id`` (the source's machine id, the asset is resolved by it), ``last_seen`` (a check-in),
+    ``sensor_last_event`` (its last sensor activity), ``days_silent`` since that activity and, on a sensor
+    health control, the line saying the stale-device policy does not apply. With no activity known,
+    ``sensor_activity`` says so and no silence is counted: a check-in is no activity (#6852).
     """
     from app.services import ctem_control_source_members as source_members
 
@@ -7775,10 +7838,15 @@ def control_device_facts(evidence: dict[str, Any], info: dict[str, str] | None, 
     for key in ("device_id", "last_seen", "sensor_last_event"):
         if info.get(key):
             out[key] = str(info[key])[:100]
-    since = out.get("sensor_last_event") or out.get("last_seen")
+    since = out.get("sensor_last_event")
     days = _days_since(str(since), now) if since else None
     if days is not None:
         out["days_silent"] = days
+        out.pop("sensor_activity", None)
+    elif info:
+        out.pop("days_silent", None)
+        none_in = info.get("no_activity_days")
+        out["sensor_activity"] = f"none in the last {none_in} days" if none_in else "not known"
     if out.get("health_status"):
         out["stale_policy"] = source_members.STALE_POLICY_LINE
     return out
@@ -7808,7 +7876,7 @@ async def _closed_by_control_reconcile(db: AsyncSession, case: CtemCase, issues:
     latest: dict[str, str] = {}
     for issue, reason in rows:
         latest[str(issue)] = str(reason or "")
-    return {issue for issue, reason in latest.items() if reason.startswith(CONTROL_MEMBER_RECOVERED)}
+    return {i for i, reason in latest.items() if reason.startswith((CONTROL_MEMBER_RECOVERED, SENSOR_MEMBER_LEFT))}
 
 
 def control_read_measures(signal: Any, case: Any, key: str) -> bool:
@@ -7834,7 +7902,8 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
     A member is an asset signal of *case* the read measures (:func:`control_read_measures`, #6544): a
     coverage gap or a signal of another control that joined by scope is left to its own source or a
     person, and never counts as a member. One the read no longer lists closes its member issue with the
-    read as evidence (source, time, status); a closed one the read lists again reopens. A read cut at
+    read as evidence (source, time, status), and so does one whose sensor sent activity within the silence
+    threshold, with the time of that activity (#6852); a closed one the read lists again reopens. A read cut at
     the source's page cap, or one that would close every open member (the control passing: the
     validation decides that), closes nothing. A closed member reopens only when this reconcile closed
     it (:func:`_closed_by_control_reconcile`): a retired asset the source still lists stays closed.
@@ -7871,22 +7940,31 @@ async def _reconcile_control_members(db: AsyncSession, case: CtemCase, key: str,
         gaps = [(s, m) for s, m in held if s.trigger_path == "blind_spot" and not m.open]
         recovered = [(s, m) for s, m in rows if m.open and str(s.subject_ref or "").strip().lower() not in failing]
         open_count = sum(1 for _s, m in rows if m.open)
-        capped = len(answer.devices) >= source_members.MAX_DEVICES
+        # #6852: the cap is on what the source lists, the devices left out of the members included.
+        capped = answer.listed >= source_members.MAX_DEVICES
         if capped or (recovered and len(recovered) >= open_count):
             recovered = []
         control = key[len(CONTROL_KEY_PREFIX) :] if key.startswith(CONTROL_KEY_PREFIX) else key
         read_at = getattr(answer, "tried_at", "") or now.isoformat()
+        left_out = {d.strip().lower() for d in answer.left_out}
         changed = 0
         for signal, member in recovered:
             member.open = False
             changed += 1
-            info = details.get(str(signal.subject_ref or "").strip().lower()) or {}
-            status = "reporting" if signal.subject_ref in getattr(answer, "reporting", ()) else "not listed"
-            reason = (
-                f"{CONTROL_MEMBER_RECOVERED}: {source_members.SOURCE_LABEL} read at {read_at} shows "
-                f"{signal.subject_ref} {status} for {control}"
-                + (f" (last EDR event {info['sensor_last_event']})" if info.get("sensor_last_event") else "")
-            )
+            name = str(signal.subject_ref or "").strip().lower()
+            read = f"{source_members.SOURCE_LABEL} read at {read_at}"
+            if name in left_out:
+                reason = (
+                    f"{SENSOR_MEMBER_LEFT}: last sensor activity {details[name]['sensor_last_event']}, within the "
+                    f"{answer.threshold_days}-day silence threshold of {control}, {read}, {signal.subject_ref}"
+                )
+            elif control.startswith(source_members.SENSOR_HEALTH_CONTROL):
+                reason = (
+                    f"{SENSOR_MEMBER_LEFT}: {read} no longer lists it for {control}, which alone does not show "
+                    f"sensor activity, {signal.subject_ref}"
+                )
+            else:
+                reason = f"{CONTROL_MEMBER_RECOVERED}: {read} shows {signal.subject_ref} not listed for {control}"
             db.add(
                 _event(
                     case.id,
@@ -7973,7 +8051,24 @@ def source_read_text(key: str, answer: Any) -> str:
     if answer.read:
         count = len(answer.devices)
         noun = "device" if count == 1 else "devices"
-        return f"{label} reports {count} {noun} failing {control}.{tried}"
+        text_ = f"{label} reports {count} {noun} failing {control}"
+        if answer.telemetry_error:
+            # In the first sentence: the history row shows that one alone.
+            return f"{text_}, none left out as the last sensor activity was not read: {answer.telemetry_error}.{tried}"
+        if not answer.threshold_days:
+            return f"{text_}.{tried}"
+        # #6852: what the source lists, what was left out and why.
+        window = min(answer.threshold_days, answer.lookback_days)
+        text_ += (
+            f": {answer.listed} listed, {len(answer.left_out)} left out with sensor activity in the last {window} days, "
+            f"{count} silent."
+        )
+        if window < answer.threshold_days:
+            text_ += (
+                f" The silence threshold is {answer.threshold_days} days, but only {window} days of activity are kept: "
+                f"a device with none in that time counts as silent."
+            )
+        return f"{text_}{tried}"
     return f"The failing devices of {control} could not be read from {label}: {answer.error}.{tried}"
 
 

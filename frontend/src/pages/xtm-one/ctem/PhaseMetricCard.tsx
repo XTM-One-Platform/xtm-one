@@ -12,17 +12,18 @@ import { Link } from "react-router-dom";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { useCtemCases, useCtemLoopMeasures } from "@/hooks/api/useCtemCasesApi";
+import { useAuth } from "@/hooks/useAuth";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
 import { CTEM_PRODUCT_INFO } from "@/lib/constants";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
-import type { CtemContextState, CtemFact } from "@/types";
+import type { CtemFact } from "@/types";
 
 import { caseDueFlags, casesListHref } from "./cases-due";
+import type { ContextGap } from "./context-gaps";
 import {
-  ORGANIZATION_SETUP_HREF,
   phaseMetricAction,
   phaseMetricRows,
   type PhaseMetricRow,
@@ -91,19 +92,21 @@ export function PhaseMetricCard({
   spec,
   facts,
   connected,
-  context,
+  gaps = [],
   onConnect,
 }: {
   spec: PhaseMetricSpec;
   facts: readonly CtemFact[];
   connected: Record<PhaseProduct, boolean>;
-  context?: CtemContextState | null;
+  /** The organization context gaps of the stage (`contextGaps`): one link each, for administrators. */
+  gaps?: readonly ContextGap[];
   onConnect: (product: PhaseProduct) => void;
 }) {
   const { t_i18n, intl } = useFormatter();
+  const { isAdmin } = useAuth();
   const rows = phaseMetricRows(spec, facts);
-  const action = spec.loop ? null : phaseMetricAction(spec, rows, connected);
-  const contextGap = spec.context && context && context.state !== "complete" ? context.missing_fields.length : 0;
+  const action = spec.loop ? null : phaseMetricAction(spec, rows, connected, isAdmin);
+  const contextGaps = spec.context && isAdmin ? gaps : [];
   return (
     <Card className="h-full overflow-hidden" data-testid={`ctem-phase-metric-${spec.id}`}>
       <CardContent className="flex h-full flex-col gap-4 p-5">
@@ -144,13 +147,11 @@ export function PhaseMetricCard({
                   {action.count == null ? t_i18n(action.text) : `${t_i18n(action.text)}: ${formatCount(intl.locale, action.count)}`}
                 </Link>
               )}
-              {contextGap > 0 && (
-                <Link to={ORGANIZATION_SETUP_HREF} className={LINK} data-testid="ctem-phase-metric-context">
-                  {t_i18n("{count, plural, one {# organization context field is empty: fill it} other {# organization context fields are empty: fill them}}", {
-                    count: contextGap,
-                  })}
+              {contextGaps.map((gap) => (
+                <Link key={gap.field} to={gap.href} className={LINK} data-testid="ctem-phase-metric-context">
+                  {t_i18n(gap.action)}
                 </Link>
-              )}
+              ))}
             </div>
           </>
         )}

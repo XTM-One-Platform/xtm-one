@@ -186,8 +186,12 @@ def test_a_case_whose_members_all_closed_is_resolved_with_evidence():
     assert plan.evidence == cc.CLOSED_AT_SOURCE
 
 
-def test_an_accepted_risk_keeps_its_state_when_its_members_close():
+def test_an_accepted_risk_whose_members_all_close_is_planned_resolved():
+    """#6841 replaces "keeps its state": the store then asks for the proof of all it covers."""
     (plan,) = cc.plan_recompute([_case("accepted_risk", {"opencti:v1": True})], [], closed=["opencti:v1"])
+    assert (plan.new_state, plan.evidence) == ("resolved", cc.CLOSED_AT_SOURCE)
+    members = {"opencti:v1": True, "opencti:v2": True}
+    (plan,) = cc.plan_recompute([_case("accepted_risk", members)], [], closed=["opencti:v1"])
     assert plan.new_state is None
 
 

@@ -208,6 +208,11 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "#6359: the decision batch's related signals of its subjects, one SELECT per chunk in a savepoint under a "
         "transaction-local statement timeout given back after the read; a read only, nothing written"
     ),
+    r"depth limit at (_judge_all|_records|flaws_of_cases) in "
+    r"app\.services\.(exposure_replaced_records\.current_findings|ctem_case_versions\.flaw_of_case)": (
+        "the findings of an accepted risk's signals and the flaw of its case: SELECTs only, nothing written; past the "
+        "depth since a passing check asks whether all the accepted risk covers is fixed (#6841)"
+    ),
     r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
         "reads the items a case close cancels; past the depth since #4994; the case routes commit "
         "after update_case before answering"

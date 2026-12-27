@@ -20,6 +20,8 @@ vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   useNoOrganizationProfile: () => ctx.data !== undefined && ctx.data.version == null,
 }));
 
+const CONTEXT = { state: "missing" as const, missing_fields: ["sector", "regions"], gaps: ["sector", "regions"], inventory_fed: false };
+
 const briefing = {
   vertical: "cyber",
   headline: "Two exposed services",
@@ -73,17 +75,17 @@ describe("BriefingCard while a run regenerates the briefing (#12217)", () => {
 });
 
 describe("BriefingCard generic notice", () => {
-  it("says the briefing is generic with the setup call to action while no profile exists", () => {
-    card();
+  it("says the briefing is generic with the link of the first gap, while no profile exists", () => {
+    card({ context: CONTEXT });
     expect(screen.getByText("This briefing is generic")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Set up organization context" }).getAttribute("href")).toBe("/settings/organization?setup=1");
+    expect(screen.getByRole("link", { name: "Set your sector" }).getAttribute("href")).toBe("/settings/organization?card=identity");
   });
 
-  it("tells a reader who cannot set it up that an administrator can", () => {
+  it("states the limit alone to a reader who cannot fill it", () => {
     ctx.isAdmin = false;
-    card();
-    expect(screen.getByTestId("ctem-briefing-generic")).toHaveTextContent("An administrator can set it up.");
-    expect(screen.queryByRole("link", { name: /organization context/ })).toBeNull();
+    card({ context: CONTEXT });
+    expect(screen.getByTestId("ctem-briefing-generic")).toHaveTextContent("No organization context is set");
+    expect(screen.queryByRole("link", { name: "Set your sector" })).toBeNull();
   });
 
   it("shows nothing once a profile exists, while it loads, on a sample or when locked", () => {

@@ -182,9 +182,9 @@ export default function ExposureBriefing() {
         }
       />
 
-      {/* The organization context of Settings, the only company context (#11464):
-          a missing or partial context only; a complete one sits on the breadcrumb line. */}
-      <CompanyContextNotice context={posture?.context} placement="brief" />
+      {/* The organization context the scores lack, for administrators (#11464, #6843);
+          a complete context sits on the breadcrumb line. */}
+      <CompanyContextNotice context={posture?.context} />
 
       {eeLocked ? (
         <Card className="overflow-hidden border-elevation-subtle-soft layer-1 bg-elevation-default">

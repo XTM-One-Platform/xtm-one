@@ -38,6 +38,7 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { CTEM_PRODUCT_INFO, CTEM_STAGE_KEYS } from "@/lib/constants";
 import type { CoverageHistoryPoint, CoverageModule, ExposureStats } from "@/lib/ctem-coverage-stats";
 import { cn, formatCompactNumber } from "@/lib/utils";
+import type { CtemContextState } from "@/types";
 import { GenericContextNotice } from "./GenericContextNotice";
 import { SCORE_BANDS, scoreBandStyle, stageName, weeklyHeat } from "./stats-coverage";
 
@@ -61,8 +62,10 @@ export interface StatsCoverageProps {
   findings: readonly StatsKpi[];
   onConnect: (module: CoverageModule) => void;
   /** A figure is module-wide while the organization context could tailor it:
-   *  the card shows the shared notice with the setup call to action. */
+   *  the card shows the shared notice. */
   generic?: boolean;
+  /** The posture's organization context, for the notice's link (administrators). */
+  context?: CtemContextState | null;
   /** The height its content needs, so the page sizes the card to it. */
   onContentHeight?: (px: number) => void;
 }
@@ -109,7 +112,7 @@ function FindingSparkline({ values, label }: { values: readonly (number | null)[
 }
 
 export function StatsCoverageCard({
-  history, stats, findings, onConnect, generic = false, onContentHeight,
+  history, stats, findings, onConnect, generic = false, context, onContentHeight,
 }: StatsCoverageProps) {
   const { t_i18n, intl } = useFormatter();
   const nf = useNumberFormat();
@@ -147,8 +150,9 @@ export function StatsCoverageCard({
         {generic && (
           <GenericContextNotice
             title={t_i18n("These figures are module-wide")}
-            adminText={t_i18n("Known-exploited counts every such vulnerability in OpenCTI, not only those of your software. Set up your organization context to count what affects you.")}
-            readerText={t_i18n("Known-exploited counts every such vulnerability in OpenCTI, not only those of your software. An administrator can set up the organization context to count what affects you.")}
+            text={t_i18n("Known-exploited counts every such vulnerability in OpenCTI, not only those of your software.")}
+            context={context}
+            field="software"
             testId="ctem-stats-generic"
           />
         )}
