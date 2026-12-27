@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 #: The member source of a signal attached to a case.
 SIGNAL_SOURCE = "signal"
 #: The evidence a case's signals are read with: what names a coverage cause and the source's own asset ids, then
-#: what tells the identifiers of an Aikido finding from its hosts (``ctem_aikido_subject.subject_of``, #6672).
+#: what tells a source's own ids from the hosts of a finding (``ctem_finding_subject.subject_of``, #6672).
 _EVIDENCE_KEYS: tuple[str, ...] = (
     "event",
     "state",

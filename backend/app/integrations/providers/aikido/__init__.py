@@ -48,6 +48,7 @@ register_signal_sources(
     SignalSource("code_flaw", "listener", "A new issue, an SLA breach, a failed CI gate or an image scan with issues"),
     SignalSource("credential_leak", "listener", "A leaked secret issue"),
     order=10,
+    finding_subject=f"{__name__}.finding_subject",
 )
 
 __all__ = [

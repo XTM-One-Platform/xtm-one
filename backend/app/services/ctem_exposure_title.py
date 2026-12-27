@@ -47,8 +47,6 @@ DRIFT_PATH = read.LISTED_PATH
 CLOSE_EXPOSURE = "close_exposure"
 #: Why the platform wrote such a title again.
 RETITLED = "what was read open on the asset"
-#: The event of a runZero asset no other inventory source knows (``ctem_runzero_unknown_assets``).
-UNKNOWN_ASSET_EVENT = "runzero_unknown_asset"
 #: The source of a host the attack-surface pass found.
 SURFACE_SOURCE = "attack_surface"
 TITLE_MAX = 300
@@ -139,12 +137,14 @@ def nothing_read_open(signal: Any) -> bool:
 def subject_of(signal: Any) -> Subject | None:
     """The asset an attack-surface drift is about, ``None`` for a signal this module does not title (pure)."""
     from app.services.ctem_signal_listeners import ASSET_REACHABLE
+    from app.services.ctem_signals import provider_name
 
     if getattr(signal, "trigger_path", None) != DRIFT_PATH or getattr(signal, "subject_kind", None) != "asset":
         return None
     evidence = _evidence(signal)
-    if evidence.get("event") == UNKNOWN_ASSET_EVENT:
-        return Subject("unknown asset", _name(signal), "only runZero knows it")
+    if read.is_unknown_asset(evidence):
+        source = provider_name(getattr(signal, "source_provider", None))
+        return Subject("unknown asset", _name(signal), f"only {source or 'one source'} knows it")
     if _is_listed(signal):
         noun = ASSET_REACHABLE.get(str(evidence.get("asset_category") or "").upper(), "asset")
         return Subject(f"new {noun}", _name(signal))
@@ -223,11 +223,7 @@ def opening_title(signal: Any) -> str | None:
     subject = subject_of(signal)
     if subject is None:
         return None
-    if (
-        not _is_listed(signal)
-        and _evidence(signal).get("event") != UNKNOWN_ASSET_EVENT
-        and not nothing_read_open(signal)
-    ):
+    if not _is_listed(signal) and not read.is_unknown_asset(_evidence(signal)) and not nothing_read_open(signal):
         # A host a source saw answering keeps the general title.
         return None
     return title_of(subject, reading_of(signal))

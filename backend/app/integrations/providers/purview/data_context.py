@@ -18,11 +18,16 @@ or changed in Purview. Errors are returned in ``DataContextRead.error``, never r
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.services.ctem_data_context import DataContextRead, DataLabel, DataStore
 
 from ._common import PurviewClient, safe_json
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.integration import Integration
 
 PROVIDER = "purview"
 _SENSITIVITY = "/security/dataSecurityAndGovernance/sensitivityLabels"
@@ -108,6 +113,16 @@ def data_store(hit: dict[str, Any]) -> DataStore | None:
         store_type=str(hit.get("entityType") or hit.get("objectType") or "").strip(),
         label_ids=tuple(dict.fromkeys(refs)),
     )
+
+
+async def open_data_context(db: AsyncSession, integration: Integration, token: str) -> PurviewDataContext:
+    """The provider over *integration*, read with the *token* minted for the caller."""
+    from app.services.integration_tools import _get_extra_config_value, _make_azure_delegated_token_fn
+
+    integration_id = str(integration.id)
+    acquirer = _make_azure_delegated_token_fn(integration_id) if integration.auth_type == "oauth" else None
+    account = await _get_extra_config_value(db, integration_id, "account_name")
+    return PurviewDataContext(PurviewClient(token, token_acquirer=acquirer, account_name=account))
 
 
 class PurviewDataContext:

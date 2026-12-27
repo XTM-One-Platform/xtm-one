@@ -320,6 +320,17 @@ def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Sour
 PATH_SOURCES: Mapping[str, tuple[Source, ...]] = _DeclaredView(_path_table)
 
 
+#: #6306: the evidence events whose ``assets`` are the identifiers of one device, to the provider that writes each.
+ONE_DEVICE_EVENTS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {event: provider for provider, signals in declared.items() for event in signals.one_device_events}
+)
+
+#: #6672: the module that reads what a finding of each provider sits on (``ctem_finding_subject``).
+SUBJECT_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.finding_subject for p, signals in declared.items() if signals.finding_subject}
+)
+
+
 def attack_surface_providers() -> tuple[str, ...]:
     """The providers the attack-surface pass reads: those declaring a ``pass`` source."""
     return tuple(p for p, signals in _declared().items() if any(s.kind == "pass" for s in signals.sources))

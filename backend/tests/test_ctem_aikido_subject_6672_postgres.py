@@ -126,5 +126,5 @@ async def test_an_aikido_id_reads_only_the_records_of_source_aikido() -> None:
         await _inventory(
             session, org, _row("Other/unrelated", "gitlab", "1234567"), _row("Portal", "aikido", "1234567")
         )
-        found = await store._evidence_inventory_rows(session, org, [], vendor_ids=["1234567"])
+        found = await store._evidence_inventory_rows(session, org, [], vendor_source="aikido", vendor_ids=["1234567"])
         assert [a.name for a in found] == ["Portal"]

@@ -40,8 +40,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from app.services import ctem_aikido_subject as aikido_subject
 from app.services import ctem_exposure_read as exposure_read
+from app.services import ctem_finding_subject as finding_subject
 from app.services.ctem_primary_assets import (
     FlawVersions,
     PrimaryAssetIndex,
@@ -669,12 +669,15 @@ def is_advisory_fork(repository: object) -> bool:
 
 
 def repository_not_imported(facts: SignalFacts) -> str:
-    """#4205: ``fork`` or ``archived`` when the signal's repository is of a kind the GitHub sync never imports.
+    """#4205: ``fork`` or ``archived`` when the signal's repository is of a kind its source's sync never imports.
 
-    Only a GitHub signal, only a flag its evidence carries, only a kind the store read as left out by
-    every GitHub assets sync (``include_forks`` / ``include_archived`` off); ``""`` otherwise.
+    Only a source that declares it (``code.LEFT_OUT_DISCARDS_SIGNALS``, #6760), only a flag its evidence
+    carries, only a kind the store read as left out by every assets sync of the source (``include_forks`` /
+    ``include_archived`` off); ``""`` otherwise.
     """
-    if facts.source_provider != "github":
+    from app.services.inventory.connectors import code
+
+    if facts.source_provider not in code.LEFT_OUT_DISCARDS_SIGNALS:
         return ""
     for flag, kind in REPOSITORY_LEFT_OUT.items():
         if facts.evidence.get(flag) is True and kind in facts.repositories_left_out:
@@ -1417,8 +1420,8 @@ def resolve(
     # #4671: the profile's asset keys are read from its index, built once per profile, never per signal.
     index = profile_keys(profile)
     # #5777: a host subject names its machine as an evidence asset does, so it narrows the reach the same way.
-    # #6672: the ids an Aikido signal carries (its issue, repository and image) are numbers of Aikido's own.
-    subject = aikido_subject.subject_of(facts.source_provider, facts.evidence)
+    # #6672: the ids such a signal carries (its issue, repository and image) are its source's own.
+    subject = finding_subject.subject_of(facts.source_provider, facts.evidence)
     vendor_ids: frozenset[str] = subject.ids if subject is not None else frozenset()
     evidence_keys = set(naming_keys(facts)) - vendor_ids
     keys = [stable_key(facts.subject_ref)]
@@ -1453,10 +1456,10 @@ def resolve(
             out.assets.append(asset)
             narrow = narrow or bool(names & evidence_keys) or by_identity
             identified = identified or by_identity
-    # #6672: an Aikido id matches the rows of source ``aikido`` alone, which then reach by their own name.
+    # #6672: a source's own id matches the rows of that source alone, which then reach by their own name.
     repository_held = False
     if subject is not None:
-        rows, repository_held = _resolve_aikido_rows(index, profile, facts, subject, out)
+        rows, repository_held = _resolve_source_rows(index, profile, facts, subject, out)
         narrow = narrow or bool(rows)
         named_by_row = dict.fromkeys(k for a in rows for k in (stable_key(a.name), stable_key(a.hostname)) if k)
         keys += [k for k in named_by_row if k not in wanted]
@@ -1486,9 +1489,9 @@ def resolve(
         out.unmatched_assets = []
     if bare_matched:
         out.unmatched_assets = [a for a in out.unmatched_assets if stable_key(a) not in bare_matched]
-    # #6672: the values of one Aikido finding are one subject: what is left of it is told apart, not listed.
+    # #6672: the values of one finding are one subject: what is left of it is told apart, not listed.
     if subject is not None:
-        out.unmatched_assets, out.images_not_read = aikido_subject.split_unmatched(
+        out.unmatched_assets, out.images_not_read = finding_subject.split_unmatched(
             subject,
             out.unmatched_assets,
             looked_up=keys,
@@ -1756,15 +1759,12 @@ def inventory_asset_names(asset: AssetEntry) -> frozenset[str]:
     return frozenset({stable_key(asset.name), stable_key(asset.external_id), stable_key(asset.hostname)} - {""})
 
 
-#: #6306: the evidence events whose ``assets`` are the identifiers of one device (Defender's device
-#: vulnerability: ``device_name``, ``device_id`` and its identity keys, ``ctem_code_findings``).
-DEVICE_SCOPED_EVENTS: frozenset[str] = frozenset({"defender_device_vulnerability"})
-
-
 def _device_scoped(facts: SignalFacts) -> bool:
-    """#6306: whether the signal's evidence assets are the identifiers of one device (pure)."""
+    """#6306: whether the signal's evidence assets are the identifiers of one device, as its source declares (pure)."""
+    from app.services.ctem_signal_sources import ONE_DEVICE_EVENTS
+
     evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    return str(evidence.get("event") or "") in DEVICE_SCOPED_EVENTS
+    return str(evidence.get("event") or "") in ONE_DEVICE_EVENTS
 
 
 def inventory_device_keys(asset: AssetEntry) -> frozenset[str]:
@@ -1786,8 +1786,9 @@ def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) ->
         return []
     known = profile_keys(profile).known
     out: dict[str, str] = {}
-    # #6672: an Aikido id names no record of another source; the store reads the Aikido rows it keys apart.
-    vendor_ids = aikido_ids(facts)
+    # #6672: a source's own id names no record of another source; the store reads the rows it keys apart.
+    subject = finding_subject.subject_of(facts.source_provider, facts.evidence)
+    vendor_ids = subject.ids if subject is not None else frozenset()
     for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
         key = stable_key(value)
         if key and key not in known and key not in vendor_ids:
@@ -1795,22 +1796,16 @@ def evidence_hosts_past_cap(profile: OrganizationProfile, facts: SignalFacts) ->
     return list(out.values())
 
 
-def aikido_ids(facts: SignalFacts) -> frozenset[str]:
-    """#6672: Aikido's own ids of the repository and image an Aikido signal is about (pure)."""
-    subject = aikido_subject.subject_of(facts.source_provider, facts.evidence)
-    return subject.ids if subject is not None else frozenset()
-
-
-def _resolve_aikido_rows(
+def _resolve_source_rows(
     index: ProfileKeys,
     profile: OrganizationProfile,
     facts: SignalFacts,
-    subject: aikido_subject.AikidoSubject,
+    subject: finding_subject.FindingSubject,
     out: Resolution,
 ) -> tuple[list[AssetEntry], bool]:
-    """#6672: the inventory rows of source ``aikido`` keyed by one of the finding's ids, added to ``out.assets``.
+    """#6672: the inventory rows of the finding's source keyed by one of its ids, added to ``out.assets``.
 
-    An Aikido id is a number of Aikido's own: a GitHub or GitLab row whose id is the same number is another
+    Such an id is the source's own: a row of another source with the same id is another
     repository. Answers those rows, and whether the finding's repository is held by a row its ``owner/name``
     does not name: one keyed by its id, or a repository row typed under its bare name.
     """
@@ -1820,7 +1815,7 @@ def _resolve_aikido_rows(
     listed = {_asset_bucket(a) for a in out.assets}
     for asset in [*keyed, *(facts.evidence_inventory or ())]:
         ids = inventory_asset_names(asset) & subject.ids
-        if not ids or asset.source.strip().lower() != aikido_subject.PROVIDER:
+        if not ids or asset.source.strip().lower() != subject.source:
             continue
         rows.append(asset)
         held = held or bool(ids & subject.repository_ids)
@@ -1830,8 +1825,7 @@ def _resolve_aikido_rows(
     # A finding whose repository is known by its bare name alone: a repository row typed under that name.
     bare = {r for r in subject.repositories if "/" not in r}
     held = held or any(
-        stable_key(a.name) in bare
-        and (a.category == "source_code" or a.source.strip().lower() == aikido_subject.PROVIDER)
+        stable_key(a.name) in bare and (a.category == "source_code" or a.source.strip().lower() == subject.source)
         for a in out.assets
     )
     return rows, held
@@ -2594,8 +2588,10 @@ def decide(
         )
 
     if not resolution.resolved:
-        if facts.source_provider == "github" and is_advisory_fork(facts.evidence.get("repository")):
-            # #5173: GitHub's temporary private fork of a security advisory is never an asset of the organization.
+        from app.services.inventory.connectors import code
+
+        if facts.source_provider in code.ADVISORY_FORK_HOSTS and is_advisory_fork(facts.evidence.get("repository")):
+            # #5173: a code host's temporary private fork of a security advisory is never an asset of the organization.
             return done(
                 "discarded",
                 "the repository is a temporary private security advisory fork, deleted when the advisory is published",
@@ -2603,10 +2599,11 @@ def decide(
             )
         left_out = repository_not_imported(facts)
         if left_out:
-            # #4205: a fork or archived repository the GitHub sync never imports is never in the inventory.
+            # #4205: a fork or archived repository its source's sync never imports is never in the inventory.
+            host = code.LABELS.get(facts.source_provider, facts.source_provider)
             return done(
                 "discarded",
-                f"the repository ({left_out}) is left out by the GitHub asset sync, never imported",
+                f"the repository ({left_out}) is left out by the {host} asset sync, never imported",
                 code="repository_not_imported",
                 params={"reason": left_out},
             )

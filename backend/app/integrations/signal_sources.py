@@ -44,6 +44,11 @@ class ProviderSignals:
     aliases: tuple[str, ...] = ()
     #: The provider's place in the list of a path, lowest first; then by provider key.
     order: int = 1000
+    #: The evidence events (``evidence.event``) whose ``assets`` are the identifiers of one device (#6306).
+    one_device_events: tuple[str, ...] = ()
+    #: The module reading what a finding sits on when the evidence also holds the source's own ids (#6672): its
+    #: ``read_subject(evidence)`` answers a ``ctem_finding_subject.FindingSubject``. Imported at the first read.
+    finding_subject: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -51,11 +56,16 @@ _PROVIDERS: Mapping[str, ProviderSignals] = {}
 
 
 def register_signal_sources(
-    provider: str, *sources: SignalSource, aliases: tuple[str, ...] = (), order: int = 1000
+    provider: str,
+    *sources: SignalSource,
+    aliases: tuple[str, ...] = (),
+    order: int = 1000,
+    one_device_events: tuple[str, ...] = (),
+    finding_subject: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
-    _PROVIDERS = {**_PROVIDERS, provider: ProviderSignals(sources, aliases, order)}
+    _PROVIDERS = {**_PROVIDERS, provider: ProviderSignals(sources, aliases, order, one_device_events, finding_subject)}
 
 
 def signal_sources() -> Mapping[str, ProviderSignals]:

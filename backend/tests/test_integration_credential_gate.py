@@ -362,8 +362,9 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     "_make_refresh_fn": set(),
     "_make_sharepoint_token_fn": set(),
     # The post-quantum data context (#3879): the Data Map audience of the same Purview
-    # integration ctem_data_context_loop already resolved with _get_token for the caller.
-    "_make_azure_delegated_token_fn": {"services/ctem_data_context_loop.py"},
+    # integration ctem_data_context_loop already resolved with _get_token for the caller (#6760: the
+    # provider's own opener builds the callback, the loop names no provider).
+    "_make_azure_delegated_token_fn": {"integrations/providers/purview/data_context.py"},
     "_parallel_refresh_expiring_tokens": set(),
     "_acquire_sharepoint_token": set(),
     "_acquire_azure_delegated_token": set(),

@@ -47,6 +47,7 @@ from app.models.ctem_signal import (
     SCORES_DUE_KEY,
     CtemSignal,
 )
+from app.services import ctem_finding_subject as finding_subject
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 
@@ -1984,8 +1985,9 @@ async def _with_evidence_inventory(
     values = gate.evidence_hosts_past_cap(profile, facts)
     # #5387 review: the MACs and external references (#3509) no profile asset carries are read too.
     macs, refs = gate.evidence_identities_past_cap(profile, facts)
-    # #6672: an Aikido id names a row of source ``aikido`` only, read by its external id.
-    vendor_ids = sorted(gate.aikido_ids(facts))
+    # #6672: a source's own id names a row of that source only, read by its external id.
+    subject = finding_subject.subject_of(facts.source_provider, facts.evidence)
+    vendor_ids = sorted(subject.ids) if subject is not None else []
     if not values and not macs and not refs and not vendor_ids:
         return replace(facts, evidence_inventory=())
     # A value past this bound reads as unmatched here; _drop_inventory_held then takes off what the inventory holds.
@@ -1999,9 +2001,11 @@ async def _with_evidence_inventory(
         tuple(sorted(gate.stable_key(v) for v in values)),
         tuple(sorted(macs)),
         tuple(sorted(gate.stable_key(v) for v in refs)),
-        tuple(vendor_ids),
+        (subject.source, *vendor_ids) if subject is not None else (),
     )
-    extra: dict[str, Any] = {"vendor_ids": vendor_ids} if vendor_ids else {}
+    extra: dict[str, Any] = (
+        {"vendor_source": subject.source, "vendor_ids": vendor_ids} if subject is not None and vendor_ids else {}
+    )
     try:
         found = await _session_cached(
             db, key, lambda: _evidence_inventory_rows(db, org, values, macs=macs, references=refs, **extra)
@@ -2020,18 +2024,18 @@ async def _evidence_inventory_rows(
     *,
     macs: list[str] | tuple[str, ...] = (),
     references: list[str] | tuple[str, ...] = (),
+    vendor_source: str = "",
     vendor_ids: list[str] | tuple[str, ...] = (),
 ) -> list[Any]:
     """#5383: the asset records *values* name (name key, or a hostname, FQDN or IP identifier), as profile rows.
 
     #5387 review: also the records *macs* (normalised, a ``mac`` identifier) or *references* (the record's
     external id) identify, the identity evidence the gate matches in-profile (#3509). #6672: and the records
-    of source ``aikido`` keyed by one of *vendor_ids*, never a record of another source with that id.
+    of *vendor_source* keyed by one of *vendor_ids*, never a record of another source with that id.
     """
     from sqlalchemy import and_, or_, tuple_
 
     from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
-    from app.services.ctem_aikido_subject import PROVIDER as AIKIDO
     from app.services.inventory.asset_identity import normalize_identifier
     from app.services.inventory.asset_records import record_row
     from app.services.organization.profile import AssetEntry
@@ -2058,7 +2062,7 @@ async def _evidence_inventory_rows(
     if external_ids:
         named.append(record.external_id.in_(external_ids))
     if vendor_ids:
-        named.append(and_(func.lower(record.source) == AIKIDO, record.external_id.in_(vendor_ids)))
+        named.append(and_(func.lower(record.source) == vendor_source, record.external_id.in_(vendor_ids)))
     if not named:
         return []
     async with db.begin_nested():
