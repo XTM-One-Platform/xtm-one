@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.core.config import settings
 from app.models.agent import Agent
 from app.models.assignment import Assignment, AssignmentRun
 from app.models.orchestration import OrchestrationExecution
@@ -221,6 +222,61 @@ async def test_a_burst_longer_than_the_cap_is_one_run_per_window(_clock: _Clock)
         hold = _context(second)[event_coalescing.HOLD_CONTEXT]
         assert hold["first_at"] == (_T0 + timedelta(seconds=900)).isoformat()
         assert event_coalescing.hold_seconds(second.trigger_context, _clock.at) == 300
+
+
+def _update_page(kind: str, run_id: str, minute: int, tenant: str = "t1") -> dict[str, Any]:
+    """One poll page of the event that covers every job kind (#6825)."""
+    run = {**_price_run(run_id, minute), "kind": kind, "currentStep": None}
+    (event,) = opencrq_job_events.coalesce_events(
+        [run], opencrq_job_events.RISK_REGISTER_CHANGED, base_url="https://crq", tenant_id=tenant
+    )
+    return event
+
+
+async def test_the_job_kinds_of_one_update_start_one_run_per_tenant(_clock: _Clock) -> None:
+    """#6825: findings ingested, scores recomputed, scenarios re-priced: one run, whose covers list all three."""
+    async with scratch_database("debounce", tables=ALL_TABLES, extensions=("vector",)) as db:
+        async with db.sessions() as session:
+            agent, assignment = await _seed(session)
+        ids = (agent.id, assignment.id)
+        kinds = ("openaev-findings-sync", "finding-score-recompute", "crq-price-recompute")
+        for minute, kind in enumerate(kinds):
+            _clock.at = _T0 + timedelta(minutes=minute)
+            await _deliver(db, ids, _update_page(kind, f"r{minute}", minute))
+
+        (run,) = await _runs(db)
+        assert [c["kind"] for c in _payload(run)["covers"]] == list(kinds)
+        assert (await _execution(db, run.id)).run_at == _T0 + timedelta(minutes=2, seconds=300)
+
+        await _deliver(db, ids, _update_page("crq-price-recompute", "other", 2, tenant="t2"))
+        assert [_payload(r)["tenant_id"] for r in await _runs(db)] == ["t1", "t2"], "two tenants are never merged"
+
+
+async def test_a_job_that_ends_during_the_refresh_waits_for_it(_clock: _Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#6825: whatever its kind, it queues one run, started only once the running one ended."""
+    monkeypatch.setattr(settings, "assignment_queue_enabled", True)
+    async with scratch_database("debounce", tables=ALL_TABLES, extensions=("vector",)) as db:
+        async with db.sessions() as session:
+            agent, assignment = await _seed(session)
+        ids = (agent.id, assignment.id)
+        await _deliver(db, ids, _update_page("openaev-findings-sync", "r0", 0))
+        (first,) = await _runs(db)
+        async with db.sessions() as session:
+            (await session.get(AssignmentRun, first.id)).status = "running"
+            await session.commit()
+
+        for minute, kind in ((16, "crq-price-recompute"), (17, "finding-score-recompute")):
+            _clock.at = _T0 + timedelta(minutes=minute)
+            await _deliver(db, ids, _update_page(kind, f"r{minute}", minute))
+        _, waiting = await _runs(db)
+        assert waiting.status == ae.QUEUED_RUN_STATUS
+        assert [c["id"] for c in _payload(waiting)["covers"]] == ["r16", "r17"]
+        assert await ae.drain_assignment_queues() == 0, "the running refresh holds the one slot"
+
+        await _finish(db, first.id)
+        assert await ae.drain_assignment_queues() == 1
+        _, waiting = await _runs(db)
+        assert waiting.status == "delayed", "started after the first ended, once its own burst is quiet"
 
 
 async def test_an_event_without_the_declaration_is_dispatched_as_before(_clock: _Clock) -> None:
