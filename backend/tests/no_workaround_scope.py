@@ -138,6 +138,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/github_token_installations.py",
         "services/nova_calibration.py",
         "services/nova_engine.py",
+        "services/nova_guard.py",
         "services/nova_matching.py",
         "services/nova_rule_sync.py",
         "services/vault/gcp.py",
@@ -149,11 +150,16 @@ DECLARED: dict[str, tuple[str, ...]] = {
     "adapter: one suite product's objects, dashboards or checks": (
         "evaluation_metrics/quality/backends/stix_opencti.py",
         "services/dashboard_interop/openaev.py",
+        "services/dashboard_interop/openaev_publish.py",
         "services/dashboard_interop/opencti.py",
+        "services/dashboard_interop/opencti_publish.py",
+        "services/dashboard_interop/xtm_hub_share.py",
         "services/dashboard_live/openaev.py",
+        "services/dashboard_live/openaev_schema.py",
         "services/dashboard_live/opencrq.py",
         "services/dashboard_live/opencti.py",
         "services/dashboard_live/opencti_entities.py",
+        "services/dashboard_live/opencti_schema.py",
         "services/dashboard_platform/openaev.py",
         "services/dashboard_platform/opencrq.py",
         "services/dashboard_platform/opencti.py",
@@ -165,12 +171,21 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/outbound_opencrq.py",
         "services/inventory/outbound_opencti.py",
         "services/investigation_opencti.py",
+        "api/v1/organization_opencti.py",
+        "services/organization/opencrq_agent_tool.py",
         "services/organization/opencti.py",
+        "services/organization/opencti_agent_tool.py",
         "services/organization/opencti_pirs.py",
         # The draft cards of OpenCTI's PIR desk: their keys, links and threats, read out of OpenCTI's own ids.
         "services/work_item_pir_desk_cards.py",
         # The upgrade repair of those cards: every query of it is OpenCTI's or on the signals OpenCTI sent.
         "services/pir_desk_case_fold.py",
+        "services/xtm_one_authorship/openaev.py",
+        "services/xtm_one_authorship/opencrq.py",
+        "services/xtm_one_authorship/opencti.py",
+    ),
+    "adapter: the autonomous runs of one suite product, reached through the orchestration engine's adapters": (
+        "services/autonomous_pentest.py",
     ),
     "adapter: the platform's own add-in, served to one vendor's applications": ("services/office_addin.py",),
     "adapter: a published file format or standard": (
@@ -275,6 +290,8 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
             "_resolve_token",
         }
     ),
+    # What each product's tools may do around its autonomous runs.
+    "integrations/run_policy.py": frozenset({"run_policies"}),
     # Test Connection, one call per provider.
     "api/v1/integration_testing.py": frozenset({"test_provider_connectivity"}),
     "api/v1/integrations.py": frozenset({"_test_integration"}),
@@ -407,6 +424,10 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     # A kind of integration in the catalog's taxonomy, and the platform's own tool.
     "services/fleet_capability_slots.py": frozenset({"Vulnerability intelligence", "xdr"}),
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
+    # The key a service saved before #5263 still holds in a stored profile, dropped when it is read.
+    "services/organizations.py": frozenset({"opencrq_asset_id"}),
+    # The box drawn above the suite in the example of an architecture slide.
+    "services/presentation_guidance.py": frozenset({"XTM Hub"}),
     # Who publishes an operating system, in the inventory's table of their names.
     "services/inventory/systems.py": frozenset({"google", "microsoft"}),
     # The claim URIs of the SAML and WS-Federation profile.
@@ -445,7 +466,6 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "services/builtin_tools/image_assets.py": frozenset({"_SVG_ATTR_RE"}),
         "services/csp_reports.py": frozenset({"_BLOCKED_KEYWORDS"}),
         "services/email_html.py": frozenset({"_MARGIN_RE"}),
-        "services/nova_guard.py": frozenset({"_SECTION_RE"}),
         "services/output_schema_validation.py": frozenset({"_NON_MONOTONE_KEYWORDS"}),
         "services/platform_chat_artifacts.py": frozenset({"_PARTIAL_MARKER_RE"}),
         "services/sandbox_workspace/affected.py": frozenset({"SCHEMA_KEYWORDS"}),
