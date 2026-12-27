@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 import pytest
@@ -17,7 +17,7 @@ from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
 
-Work = Callable[[Any], Awaitable[Any]]
+Work = Callable[[Any], Coroutine[Any, Any, None]]
 
 
 async def _in_a_statement(db: Any) -> None:
@@ -41,6 +41,18 @@ async def _in_a_savepoint_of_its_own(db: Any) -> None:
         await _in_a_statement(db)
 
 
+async def _before_a_savepoint(db: Any) -> None:
+    await db.execute(text("SELECT pg_sleep(0.6)"))
+    async with db.begin_nested():
+        await db.execute(text("INSERT INTO kept VALUES (2)"))
+
+
+async def _before_the_release_of_a_savepoint(db: Any) -> None:
+    async with db.begin_nested():
+        await db.execute(text("INSERT INTO kept SELECT 2 FROM pg_sleep(0.6)"))
+    await db.execute(text("INSERT INTO kept VALUES (2)"))
+
+
 async def _after_a_failed_statement(db: Any) -> None:
     with pytest.raises(DBAPIError):
         async with db.begin_nested():
@@ -55,6 +67,8 @@ async def _after_a_failed_statement(db: Any) -> None:
         _between_statements,
         _after_the_last_statement,
         _in_a_savepoint_of_its_own,
+        _before_a_savepoint,
+        _before_the_release_of_a_savepoint,
         _after_a_failed_statement,
     ],
 )
@@ -66,7 +80,7 @@ async def test_a_cut_rolls_back_to_the_savepoint_and_the_session_goes_on(work: W
         started = time.monotonic()
         with pytest.raises(TimeoutError):
             async with db.begin_nested():
-                await limited(lambda: work(db), 0.2)  # type: ignore[arg-type]
+                await limited(lambda: work(db), 0.2)
         assert time.monotonic() - started < 20
         await db.execute(text("INSERT INTO kept VALUES (3)"))
         assert await db.scalar(text("SELECT pg_backend_pid()")) == backend

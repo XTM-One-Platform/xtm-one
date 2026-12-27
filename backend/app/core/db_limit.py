@@ -15,12 +15,13 @@ on at once, as with ``wait_for``.
 """
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from contextvars import ContextVar
 from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine, ExceptionContext
+from sqlalchemy.sql.elements import ReleaseSavepointClause, RollbackToSavepointClause, SavepointClause
 
 
 class _Limit:
@@ -58,18 +59,30 @@ def _own_limit() -> _Limit | None:
         return None
 
 
+#: Statements that open or close a savepoint: stopping the work at one would leave the session's own state in between.
+_SAVEPOINT_STATEMENTS = (SavepointClause, ReleaseSavepointClause, RollbackToSavepointClause)
+
+
+@event.listens_for(Engine, "before_execute")
+def _next_statement(
+    conn: Connection, statement: Any, multiparams: Any, params: Any, execution_options: Mapping[str, Any]
+) -> None:
+    limit = _own_limit()
+    if limit is None or not limit.expired or limit.stopped or isinstance(statement, _SAVEPOINT_STATEMENTS):
+        return
+    # Nothing was sent yet, so the work ends here, and the rollback of its savepoints goes through. Raised from this
+    # event alone: SQLAlchemy takes an exception of ``before_cursor_execute`` for a cut statement.
+    limit.stopped = True
+    raise asyncio.CancelledError
+
+
 @event.listens_for(Engine, "before_cursor_execute")
 def _before_statement(
     conn: Connection, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
 ) -> None:
     limit = _own_limit()
-    if limit is None:
-        return
-    if limit.expired and not limit.stopped:
-        # Nothing was sent yet: the work ends here, and the statements of its savepoints' rollback go through.
-        limit.stopped = True
-        raise asyncio.CancelledError
-    limit.in_flight += 1
+    if limit is not None:
+        limit.in_flight += 1
 
 
 def _statement_over() -> None:
@@ -107,7 +120,8 @@ async def limited[T](work: Callable[[], Coroutine[Any, Any, T]], seconds: float)
         _current.set(limit)
         return await work()
 
-    task = limit.task = asyncio.create_task(_run())
+    task = asyncio.create_task(_run())
+    limit.task = task
     timer = asyncio.get_running_loop().call_later(seconds, limit.expire)
     try:
         await asyncio.wait({task})
