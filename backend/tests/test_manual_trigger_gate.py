@@ -434,6 +434,8 @@ _ROLE_GATES = {
     ("services/builtin_tools/ctem_cases.py", "_shown"): 1,
     # get_ctem_case answers a demo case to an administrator only, as GET /ctem-cases/{id} (#3475).
     ("services/builtin_tools/ctem_read.py", "_get"): 1,
+    # retest_ctem_case and its result answer a demo case to an administrator only, as get_ctem_case (#6849).
+    ("services/builtin_tools/ctem_retest.py", "_case"): 1,
     # The CTEM admin tools (purge, purge job, run a pass, evaluate, signal counts)
     # are for an administrator only, as their REST routes (#2830): _admin
     # re-reads the acting person's role at the call.
