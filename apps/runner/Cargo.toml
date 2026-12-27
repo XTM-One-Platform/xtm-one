@@ -126,7 +126,7 @@ enigo = { version = "0.3", optional = true, default-features = false, features =
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 
 # Real-browser control over the Chrome DevTools Protocol (feature = "browser").
-chromiumoxide = { version = "0.7", default-features = false, features = [
+chromiumoxide = { version = "0.9", default-features = false, features = [
     "tokio-runtime",
 ], optional = true }
 # The secret path of the relay to the browser the runner launches, and its
