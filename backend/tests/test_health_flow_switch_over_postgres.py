@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -213,7 +214,7 @@ async def test_a_deleted_assignment_closes_its_watch_and_leaves_the_flow(sandbox
             assert (await db.get(Flow, shadow.production_flow_id)).status == FLOW_STATUS_ACTIVE
 
 
-def _costing(cost: float, started_at: datetime, *, source: str, metadata: dict | None = None):
+def _costing(cost: float, started_at: datetime, *, source: str, metadata: dict[str, Any] | None = None) -> Any:
     from app.models.llm_trace import LLMTrace
 
     return LLMTrace(
@@ -221,7 +222,7 @@ def _costing(cost: float, started_at: datetime, *, source: str, metadata: dict |
     )
 
 
-async def test_a_baseline_stored_too_low_is_read_at_its_runs_cost_today(sandbox):
+async def test_a_baseline_stored_too_low_is_read_at_its_runs_cost_today(sandbox: FakeSandbox) -> None:
     """The runs the baseline was taken on were cut and stored at 0, then corrected (#6985)."""
     async with _database() as sessions:
         seeded = await _seed(sessions, sandbox)
@@ -244,7 +245,7 @@ async def test_a_baseline_stored_too_low_is_read_at_its_runs_cost_today(sandbox)
         assert await _advance(sessions, shadow_id) == SHADOW_STATUS_WATCHING
 
 
-async def test_a_flow_that_costs_more_than_its_corrected_baseline_is_still_rolled_back(sandbox):
+async def test_a_flow_that_costs_more_than_its_corrected_baseline_is_still_rolled_back(sandbox: FakeSandbox) -> None:
     async with _database() as sessions:
         seeded = await _seed(sessions, sandbox)
         shadow_id = await _watching(sessions, seeded, failed=0, completed=10)
@@ -258,7 +259,7 @@ async def test_a_flow_that_costs_more_than_its_corrected_baseline_is_still_rolle
         assert await _advance(sessions, shadow_id) == SHADOW_STATUS_ROLLED_BACK
 
 
-async def test_a_changed_flow_is_watched_against_its_corrected_baseline(sandbox):
+async def test_a_changed_flow_is_watched_against_its_corrected_baseline(sandbox: FakeSandbox) -> None:
     from types import SimpleNamespace
 
     from app.services.health.flow_proposals import flow_graph_watch

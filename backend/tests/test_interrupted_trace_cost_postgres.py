@@ -133,6 +133,7 @@ async def test_the_repair_sums_the_stored_calls_and_rebuilds_the_days(sessions: 
     old, recent = _noon(6), _noon(3)
     cut = _trace(old, metadata_json={"kind": "run_interrupted", "rollup": {"generations": 3}}, status="error")
     recent_cut = _trace(recent, status="error")
+    part_priced = _trace(recent, status="error")
     no_call = _trace(old)
     purged = _trace(old, metadata_json={"rollup": {"generations": 4}})
     normal = _trace(old, cost="2", tokens=500)
@@ -142,15 +143,18 @@ async def test_the_repair_sums_the_stored_calls_and_rebuilds_the_days(sessions: 
         _span(cut, "0.75", tokens=2_000),
         _span(cut, None, tokens=None),
         _span(recent_cut, "3"),
+        _span(part_priced, "1"),
+        # It reported its usage, but its model had no price.
+        _span(part_priced, None),
         _span(no_call, None, tokens=None, kind="TOOL"),
         _span(normal, "9"),
     ]
     days = [old.date(), recent.date()]
-    await _store(sessions, [cut, recent_cut, no_call, purged, normal], spans, days)
+    await _store(sessions, [cut, recent_cut, part_priced, no_call, purged, normal], spans, days)
     assert await _rollup_cost(sessions, old.date()) == 2
 
     result = await _run(sessions)
-    assert (result.traces, result.cost, result.without_spans, result.done) == (2, Decimal(5), 1, False)
+    assert (result.traces, result.cost, result.without_spans, result.done) == (3, Decimal(6), 1, False)
 
     async with sessions() as db:
         rows = {row.id: row for row in (await db.execute(select(LLMTrace))).scalars()}
@@ -166,11 +170,13 @@ async def test_the_repair_sums_the_stored_calls_and_rebuilds_the_days(sessions: 
     }
     assert rows[recent_cut.id].total_cost == 3
     assert rows[recent_cut.id].metadata_json[COST_BASIS_KEY]["lower_bound"] is False
+    assert rows[part_priced.id].total_cost == 1
+    assert rows[part_priced.id].metadata_json[COST_BASIS_KEY]["lower_bound"] is True
     assert (rows[no_call.id].total_cost, rows[no_call.id].metadata_json) == (0, None)
     assert rows[purged.id].total_cost == 0
     assert (rows[normal.id].total_cost, rows[normal.id].total_tokens) == (2, 500)
     assert await _rollup_cost(sessions, old.date()) == 4
-    assert await _rollup_cost(sessions, recent.date()) == 3
+    assert await _rollup_cost(sessions, recent.date()) == 4
 
     # A second step, and a walk whose cursor was lost, change nothing.
     assert (await _run(sessions)).traces == 0
@@ -266,9 +272,7 @@ async def test_a_run_cut_during_its_first_call_counts_as_an_unknown_cost(
                 effective_from=date(2026, 1, 1),
             )
         )
-        admin = User(
-            email="admin@example.test", hashed_password="x", full_name="Admin", is_active=True, role="admin"
-        )
+        admin = User(email="admin@example.test", hashed_password="x", full_name="Admin", is_active=True, role="admin")
         db.add(admin)
         await db.commit()
         admin_id = str(admin.id)

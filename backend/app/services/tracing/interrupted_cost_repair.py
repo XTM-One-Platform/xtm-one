@@ -107,9 +107,7 @@ async def _count_without_spans(db: AsyncSession, day: date) -> int:
     held = select(LLMSpan.id).where(LLMSpan.trace_id == LLMTrace.id, LLMSpan.type == "GENERATION").exists()
     return int(
         await db.scalar(
-            select(func.count(LLMTrace.id)).where(
-                *_at_zero(day), generations.is_not(None), generations != "0", ~held
-            )
+            select(func.count(LLMTrace.id)).where(*_at_zero(day), generations.is_not(None), generations != "0", ~held)
         )
         or 0
     )
@@ -159,7 +157,9 @@ async def repair_day(db: AsyncSession, day: date) -> tuple[int, Decimal]:
             if usage is None:
                 continue
             total = sum((Decimal(span.total_cost or 0) for span in spans), Decimal(0))
-            changed = await db.execute(
+            # A call stored without a cost (no usage, or a model with no price) is missing from the sum.
+            basis = usage.cost_basis(SOURCE_STORED_CALLS, may_miss_calls=any(s.total_cost is None for s in spans))
+            changed: Any = await db.execute(
                 update(LLMTrace)
                 # Still at 0: a concurrent walk may have repaired it.
                 .where(LLMTrace.id == trace_id, LLMTrace.total_cost == 0)
@@ -171,7 +171,7 @@ async def repair_day(db: AsyncSession, day: date) -> tuple[int, Decimal]:
                     output_tokens=usage.output_tokens,
                     total_tokens=usage.total_tokens,
                     cached_input_tokens=_cached_input_tokens(usage.usage_details),
-                    metadata_json=_merged_metadata(usage.cost_basis(SOURCE_STORED_CALLS)),
+                    metadata_json=_merged_metadata(basis),
                 )
                 .execution_options(synchronize_session=False)
             )

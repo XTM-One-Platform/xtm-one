@@ -182,7 +182,7 @@ async def flow_live_metrics(
     return _metrics([(r.status, costs.get(str(r.id))) for r in runs])
 
 
-def baseline_at_current_costs(baseline: dict | None, now_read: LiveMetrics) -> dict | None:
+def baseline_at_current_costs(baseline: dict[str, Any] | None, now_read: LiveMetrics) -> dict[str, Any] | None:
     """*baseline* with its cost raised to what its runs cost now (*now_read*).
 
     A cost stored too low when the baseline was taken (a cut run at 0, #6985)
@@ -194,7 +194,7 @@ def baseline_at_current_costs(baseline: dict | None, now_read: LiveMetrics) -> d
     return {**(baseline or {}), "cost_per_run": now_read.cost_per_run}
 
 
-async def _assignment_baseline(db: AsyncSession, shadow: FlowShadow, assignment: Assignment) -> dict | None:
+async def _assignment_baseline(db: AsyncSession, shadow: FlowShadow, assignment: Assignment) -> dict[str, Any] | None:
     """The switch-over's baseline, at what the assignment's runs before it cost now."""
     if shadow.switched_at is None:
         return shadow.baseline

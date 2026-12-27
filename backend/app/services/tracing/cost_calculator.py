@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -411,7 +412,7 @@ def cache_write_tokens(usage_details: dict | None) -> int:
     return usage.cache_write + usage.cache_write_detail
 
 
-def normalized_token_totals(usage: dict) -> tuple[int, int, int]:
+def normalized_token_totals(usage: dict[str, Any]) -> tuple[int, int, int]:
     """The input, output and total tokens of a Langfuse-normalized usage, each token once.
 
     The normalized ``input`` holds the cache tokens already and leaves the

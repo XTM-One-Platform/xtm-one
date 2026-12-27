@@ -60,7 +60,7 @@ async def _span_cost(trace: Any, spans: list[Any]) -> Decimal:
     return total
 
 
-def _root(parent: dict | None = None, model: str | None = "big") -> dict[str, Any]:
+def _root(parent: dict[str, Any] | None = None, model: str | None = "big") -> dict[str, Any]:
     return lft._register_open_trace(
         {
             "trace": None,
@@ -79,7 +79,7 @@ def _root(parent: dict | None = None, model: str | None = "big") -> dict[str, An
     )
 
 
-def _call(ctx: dict, usage: dict | None, *, model: str = "big", error: str | None = None) -> None:
+def _call(ctx: dict[str, Any], usage: dict[str, Any] | None, *, model: str = "big", error: str | None = None) -> None:
     generation = lft._build_local_span_context(ctx, span_type="GENERATION", name="call", input_payload=None)
     generation["parent_ctx"] = ctx
     lft.end_generation(generation, usage=usage, model=model, error=error)
@@ -96,7 +96,7 @@ def submitted(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_turn_costs_what_its_call_cost(submitted):
+async def test_a_cancelled_turn_costs_what_its_call_cost(submitted: list[Any]) -> None:
     ctx = _root()
     _call(ctx, {"input_tokens": 1_000_000, "output_tokens": 1_000})
     lft.end_trace(ctx, error="cancelled")
@@ -112,7 +112,7 @@ async def test_a_cancelled_turn_costs_what_its_call_cost(submitted):
 
 
 @pytest.mark.asyncio
-async def test_a_process_stop_keeps_the_known_calls_and_says_the_cost_is_a_lower_bound(submitted):
+async def test_a_process_stop_keeps_the_known_calls_and_says_the_cost_is_a_lower_bound(submitted: list[Any]) -> None:
     ctx = _root()
     _call(ctx, {"input_tokens": 1_000_000, "output_tokens": 0})
     _call(ctx, {"input_tokens": 500_000, "output_tokens": 0})
@@ -127,7 +127,7 @@ async def test_a_process_stop_keeps_the_known_calls_and_says_the_cost_is_a_lower
 
 
 @pytest.mark.asyncio
-async def test_each_call_is_priced_at_the_model_that_served_it(submitted):
+async def test_each_call_is_priced_at_the_model_that_served_it(submitted: list[Any]) -> None:
     ctx = _root()
     _call(ctx, {"input_tokens": 1_000_000, "output_tokens": 1_000, "cache_read_input_tokens": 200_000})
     _call(
@@ -144,7 +144,7 @@ async def test_each_call_is_priced_at_the_model_that_served_it(submitted):
 
 
 @pytest.mark.asyncio
-async def test_calls_that_reported_nothing_make_the_cost_unknown_not_zero(submitted):
+async def test_calls_that_reported_nothing_make_the_cost_unknown_not_zero(submitted: list[Any]) -> None:
     ctx = _root()
     _call(ctx, None, error="connection reset")
     _call(ctx, {"input_tokens": 0, "output_tokens": 0})
@@ -157,7 +157,7 @@ async def test_calls_that_reported_nothing_make_the_cost_unknown_not_zero(submit
 
 
 @pytest.mark.asyncio
-async def test_a_turn_with_no_model_call_costs_zero(submitted):
+async def test_a_turn_with_no_model_call_costs_zero(submitted: list[Any]) -> None:
     ctx = _root()
     tool = lft._build_local_span_context(ctx, span_type="TOOL", name="search", input_payload=None)
     tool["parent_ctx"] = ctx
@@ -169,7 +169,7 @@ async def test_a_turn_with_no_model_call_costs_zero(submitted):
 
 
 @pytest.mark.asyncio
-async def test_the_segments_of_a_resumed_run_add_up_to_their_own_calls(submitted):
+async def test_the_segments_of_a_resumed_run_add_up_to_their_own_calls(submitted: list[Any]) -> None:
     first = _root()
     _call(first, {"input_tokens": 1_000_000, "output_tokens": 0})
     await lft.close_open_traces_on_shutdown("worker_stopped")
@@ -178,11 +178,11 @@ async def test_the_segments_of_a_resumed_run_add_up_to_their_own_calls(submitted
     lft.end_trace(second, output="done", usage={"input_tokens": 250_000, "output_tokens": 0}, model="big")
     costs = [await _row_cost(trace) for trace, _ in submitted]
     assert costs == [Decimal("4"), Decimal("1")]
-    assert sum(costs) == sum([await _span_cost(trace, spans) for trace, spans in submitted])
+    assert costs == [await _span_cost(trace, spans) for trace, spans in submitted]
 
 
 @pytest.mark.asyncio
-async def test_a_sub_agent_with_its_own_trace_is_not_added_to_its_parent(submitted):
+async def test_a_sub_agent_with_its_own_trace_is_not_added_to_its_parent(submitted: list[Any]) -> None:
     parent = _root()
     _call(parent, {"input_tokens": 1_000_000, "output_tokens": 0})
     consult = lft._build_local_span_context(parent, span_type="TOOL", name="consult_agent", input_payload=None)
@@ -198,9 +198,9 @@ async def test_a_sub_agent_with_its_own_trace_is_not_added_to_its_parent(submitt
 
 
 @pytest.mark.asyncio
-async def test_an_outer_generation_is_not_counted_with_the_calls_inside_it(submitted):
+async def test_an_outer_generation_is_not_counted_with_the_calls_inside_it(submitted: list[Any]) -> None:
     ctx = _root()
-    updates: list[dict] = []
+    updates: list[dict[str, Any]] = []
 
     class _Outer:
         def update(self, **kwargs: Any) -> None:
@@ -219,7 +219,7 @@ async def test_an_outer_generation_is_not_counted_with_the_calls_inside_it(submi
 
 # The calls of one run: both conventions, a cache, two models, and a failed
 # attempt that reported usage before its retry answered.
-_RUN = [
+_RUN: list[tuple[dict[str, Any], str, str | None]] = [
     ({"input_tokens": 900, "output_tokens": 40, "cache_read_input_tokens": 5_000}, "big", None),
     ({"input_tokens": 300, "output_tokens": 0}, "big", "stream aborted"),
     ({"input_tokens": 300, "output_tokens": 25, "cache_creation_input_tokens": 700}, "big", None),
@@ -238,8 +238,8 @@ _RUN = [
 
 
 @pytest.mark.asyncio
-async def test_a_cut_run_reads_like_the_same_calls_ended_normally(submitted):
-    loop_usage: dict = {}
+async def test_a_cut_run_reads_like_the_same_calls_ended_normally(submitted: list[Any]) -> None:
+    loop_usage: dict[str, Any] = {}
     for calls_ended_normally in (False, True):
         ctx = _root()
         for usage, model, error in _RUN:
@@ -249,7 +249,9 @@ async def test_a_cut_run_reads_like_the_same_calls_ended_normally(submitted):
             continue
         for index, (usage, model, _) in enumerate(_RUN):
             # As the loop sums each call, the failed attempt once.
-            loop_usage = add_call_usage(loop_usage, usage, run_model="big", served_model=model) if index else dict(usage)
+            loop_usage = (
+                add_call_usage(loop_usage, usage, run_model="big", served_model=model) if index else dict(usage)
+            )
         lft.end_trace(ctx, output="done", usage=loop_usage, model="big")
     (cut, cut_spans), (normal, normal_spans) = submitted
     assert (cut.input_tokens, cut.output_tokens, cut.total_tokens) == (
@@ -264,7 +266,7 @@ async def test_a_cut_run_reads_like_the_same_calls_ended_normally(submitted):
 
 
 @pytest.mark.asyncio
-async def test_a_usage_handed_over_is_not_replaced_by_the_spans(submitted):
+async def test_a_usage_handed_over_is_not_replaced_by_the_spans(submitted: list[Any]) -> None:
     ctx = _root()
     _call(ctx, {"input_tokens": 10, "output_tokens": 1})
     lft.end_trace(ctx, output="done", usage={"input_tokens": 1_000_000, "output_tokens": 0}, model="big")
@@ -274,7 +276,9 @@ async def test_a_usage_handed_over_is_not_replaced_by_the_spans(submitted):
 
 
 @pytest.mark.asyncio
-async def test_a_lost_background_run_costs_what_its_checkpointed_calls_cost(submitted, monkeypatch):
+async def test_a_lost_background_run_costs_what_its_checkpointed_calls_cost(
+    submitted: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from types import SimpleNamespace
 
     ctx = _root()
