@@ -159,9 +159,8 @@ and scope in the composer (`actNowAskAiPrompt`, never sent on its own) and
 asks for a step-by-step fix path; not on a work item or an approval, nor when
 AI is locked. A row says whether it is `tailored` (filtered and ranked by the
 organization profile); while no module fact is, the card shows the info notice
-"These actions are generic" with "Set up organization context" (or "Review"
-once a profile exists) to `/settings/organization?setup=1` for an
-administrator.
+"These actions are generic", with the link that adds software to the inventory
+for an administrator when there is none (#6843).
 
 #11213 (slice 2): the KEV row is tailored when the primary organization
 profile lists a `tech_stack`. `build_posture_for_user` (cyber) reads the
@@ -178,8 +177,9 @@ stack") and it is `tailored`, so the generic notice drops. Primary assets and
 PIRs do not rank rows yet.
 
 #11324: the notice is `ctem/GenericContextNotice.tsx`, shared by every widget
-whose content ignores the organization context (title and two bodies per
-widget, the admin call to action "Set up" or "Review organization context").
+whose content ignores the organization context (one title and one body per
+widget, for every reader; an administrator also gets the link that fills the
+gap behind it, #6843).
 Audit of the default layout, and where it shows:
 
 | widget | state | notice when | otherwise |
@@ -298,26 +298,28 @@ person may read); the runs, findings and hours saved of the page follow it.
   band's tiles (decorative, hidden under reduced motion).
 - Every score is shown twice, labelled: **Quantitative** (the metric score of
   `ctem_scoring.py`) and **Qualitative** (read against the organization
-  context of Settings). The hero gauge draws the qualitative one as its inner
+  context). The hero gauge draws the qualitative one as its inner
   ring and both as a labelled pair; each lifecycle tile and each stage page
   show the pair.
 - Qualitative formula (`services/ctem_context_scoring.py`, pinned by
   `tests/test_ctem_context_scoring.py`): each stage reads a set of context
-  fields (scoping: primary assets, tech stack, sector, regions; discovery: PIRs,
-  sector, regions; prioritization: tech stack, primary assets, PIRs; validation:
-  primary assets, tech stack, AI targets; remediation: primary assets, approval
-  threshold, ticketing). `C` is the share filled. The evidence `E` is the
-  quantitative score `Q`, except Prioritization with a tech stack:
+  fields (scoping: primary assets, software, sector, regions; discovery: PIRs,
+  sector, regions; prioritization: software, primary assets, PIRs; validation:
+  primary assets, software; remediation: primary assets). An optional setting is
+  never one of them (#6843): no escalation threshold means "decided by policy".
+  `C` is the share filled. The evidence `E` is the
+  quantitative score `Q`, except Prioritization with software:
   `E = (Q + T) / 2`, `T = max(0, 100 - 20 x known-exploited CVEs in the
-  stack)`. `qualitative = round(E x (0.4 + 0.6 x C))`; no profile or `C = 0`
-  gives none. The posture's qualitative score is the weighted average of the
+  software)`. `qualitative = round(E x (0.4 + 0.6 x C))`; `C = 0` or an unreadable
+  context gives none. The posture's qualitative score is the weighted average of the
   stages that have one, with the vertical's weights.
-- The organization context of Settings is the only company context: the
-  Company Context knowledge base is no longer read by the CTEM analysts nor
-  shown on any page. Every CTEM page and the briefing draw
-  `CompanyContextNotice`: missing (set it up), partial (the empty fields
-  named), complete (one quiet line). The state is computed on every
-  `GET /ctem-metrics/posture` read, never cached.
+- The organization context (Settings > Organization, the inventory, the
+  Intelligence policy) is the only company context: the Company Context
+  knowledge base is no longer read by the CTEM analysts nor shown on any page.
+  The state is computed on every `GET /ctem-metrics/posture` read, never cached:
+  `context.state` (missing, partial, complete, or unknown when it cannot be
+  read), `missing_fields`, `gaps` (4.8) and `inventory_fed`. With no profile
+  ever saved, the software and the PIRs stored apart still count.
 
 ### 4.8 Nothing permanent on the home dashboard (#11586)
 
@@ -327,24 +329,37 @@ person may read); the runs, findings and hours saved of the page follow it.
   through `PUT /settings/preferences`, served by `/auth/me`), never in
   localStorage, so it holds on every device. A brief keeps its notice: it
   explains the quality of the analysis.
-- **Organization context incomplete** (`CompanyContextNotice`,
-  `placement="dashboard"`): administrators only (the people who can fill
-  Settings > Organization). The close stores the missing fields seen then;
-  the notice comes back only when a field outside them becomes missing.
-  Settings > Organization keeps showing completeness.
-- **Briefs** (`placement="brief"`: every stage page, the exposure briefing):
-  every reader sees an info notice naming the missing fields, never
-  dismissible; the Settings link for administrators only. Agent-written briefs
-  and reports get the same line from the context injection
-  (`organization_context.brief_notice_instruction`, in the basic summary of
-  every turn and in the `get_organization` reading): one info line,
+- **Organization context gaps** (`CompanyContextNotice`, `context-gaps.ts`,
+  #6843): the one notice of the home, every stage page and the exposure
+  briefing, for administrators only (the people who can fill the context). It
+  names real gaps: what is empty, what it changes and a link to the page that
+  fills it. One gap is the title; several are one line each, never several
+  banners. The server lists them (`context.gaps`, `context_gaps` per stage, the
+  one a stage page shows): an empty field that a stage with a measured score
+  reads. The PIRs are asked for only with OpenCTI connected, an optional setting
+  (the escalation threshold) never.
+
+  | Gap | Page |
+  |---|---|
+  | Sector, regions | Settings > Organization |
+  | Software | CTEM > Inventory > Sources while no running inbound sync fills it (`inventory_fed`), else the Software tab |
+  | Primary assets | CTEM > Inventory > Business |
+  | PIRs | CTEM > Cases > Configuration, Exposure policy |
+
+  The page of a field is `profileFieldHref`'s, never a path of its own. The
+  close stores the fields asked for then; the notice comes back only for a field
+  outside them.
+- **Agent-written briefs** and reports get one info line from the context
+  injection (`organization_context.brief_notice_instruction`, in the basic
+  summary of every turn and in the `get_organization` reading):
   "Organization context incomplete: missing <fields>. The analysis would be
-  sharper with them.", none when the profile is complete.
+  sharper with them.", none when nothing is missing. An optional setting is
+  never named (`OPTIONAL_FIELDS`).
 - **Audit of the home notices**:
 
   | Notice | Dismissible | Why |
   |---|---|---|
-  | Organization context incomplete | yes, per user, back on a new missing field | #11586 |
+  | Organization context gaps | yes, per user, back when it asks for another field | #11586, #6843 |
   | "Generic" qualifier of Act now, Briefing, Stats and coverage (`GenericContextNotice`) | yes, per user (`generic:<id>`) | #11586 |
   | Fleets invitation | yes, per user (#9566) | |
   | Shared OAuth credentials | yes, per user | |

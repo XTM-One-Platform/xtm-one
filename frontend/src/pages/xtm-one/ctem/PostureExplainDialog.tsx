@@ -12,11 +12,18 @@
  * of its column renormalised over the stages that have a score in it. Every
  * figure is the payload's own: nothing is recomputed here.
  */
+import { Link } from "@filigran/design-system";
+import { Link as RouterLink } from "react-router-dom";
+
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
+import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { CTEM_BAND_CONFIG, CTEM_STAGE_CONFIG, CTEM_STAGE_KEYS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { CtemBand, CtemPosture } from "@/types";
+
+import { contextGaps } from "./context-gaps";
 
 function bandColor(score: number | null | undefined, band: CtemBand | undefined) {
   return score != null ? (CTEM_BAND_CONFIG[band ?? "unknown"] ?? CTEM_BAND_CONFIG.unknown).color : "text-default-secondary";
@@ -33,7 +40,10 @@ export function PostureExplainDialog({
 }) {
   const { t_i18n } = useFormatter();
   const byKey = new Map((posture?.stages ?? []).map((s) => [s.key, s]));
-  const contextMissing = posture?.context?.state === "missing" || posture?.qualitative_score == null;
+  const { isAdmin } = useAuth();
+  // Measured, yet nothing the scored stages read is filled (an unreadable context is never said to be empty).
+  const noContextReading = posture?.posture_score != null && posture.qualitative_score == null && posture.context?.state !== "unknown";
+  const gaps = isAdmin ? contextGaps(posture?.context?.gaps, posture?.context) : [];
   const num = "w-20 pl-4 text-right tabular-nums";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -95,7 +105,22 @@ export function PostureExplainDialog({
             <span className="font-semibold text-default-primary">{t_i18n("In your context")}</span>{" "}
             {t_i18n("is the qualitative adjustment: each measured stage score weighed by the share of the organization context it reads that you filled in (40% plus 60% of that share). Prioritization also averages in the known-exploited vulnerabilities of your software.")}
           </p>
-          {contextMissing && <p data-testid="ctem-posture-explain-no-context">{t_i18n("Add your organization context in Settings to get the posture in your context.")}</p>}
+          {noContextReading && (
+            <div data-testid="ctem-posture-explain-no-context">
+              <p>{t_i18n("There is no posture in your context yet: the organization context the scored stages read is empty.")}</p>
+              {gaps.length > 0 && (
+                <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  {gaps.map((gap) => (
+                    <li key={gap.field}>
+                      <Link asChild size="compact" className={cn(IN_APP_LINK_CLASS, "whitespace-nowrap")}>
+                        <RouterLink to={gap.href}>{t_i18n(gap.action)}</RouterLink>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <p>
             {t_i18n("Weights are per vertical (shown above) and renormalized over the stages that have data, so a stage with no connected product never drags the score down. The score is")}{" "}
             {t_i18n("0-100, higher is better: under 40 Critical, 40-59 At risk, 60-74 Fair, 75-89 Good, 90+ Strong.")}

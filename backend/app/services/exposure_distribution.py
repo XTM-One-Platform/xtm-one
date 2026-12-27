@@ -152,7 +152,7 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         # A failed bundle loses only its own findings (#5270): the others count as pushed.
         failed = int(getattr(plan, "findings_failed", 0) or 0)
         delete_failed = int(getattr(plan, "findings_delete_failed", 0) or 0)
-    kind = str(getattr(plan, "error_kind", "") or "") or octi.error_kind(error)
+    kind = str(getattr(plan, "error_kind", "") or "") or ("other" if error else "")
     return RunStats(
         "opencti",
         pushed=max(planned - failed, 0),
