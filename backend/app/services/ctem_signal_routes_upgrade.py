@@ -40,7 +40,7 @@ from app.models.ctem_signal_route import ALL_INTEGRATIONS
 from app.services.ctem_added_sources import MAX_SOURCES_PER_CALL, WEBHOOK_PROVIDER, SourceRef
 from app.services.ctem_signal_route_store import MAX_ROUTES_PER_CALL
 from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route, routes_from_profile
-from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+from app.services.ctem_signal_sources import PATH_SOURCES, connected_integration_ids
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ def plan(
     """The routes and added sources that record what the profile records today. Pure.
 
     *connected* maps each provider to its connected integration ids (the OAuth default app as
-    :data:`OAUTH_DEFAULT_INTEGRATION`); *intake_off* holds the integration ids whose intake switch is off.
+    ``oauth_default``); *intake_off* holds the integration ids whose intake switch is off.
     """
     ids = {provider: {str(i).lower() for i in values} for provider, values in connected.items()}
     off = {str(i).lower() for i in intake_off}
@@ -103,15 +103,9 @@ def plan(
 
 async def _connected(db: AsyncSession) -> dict[str, set[str]]:
     """The platform's connected integration ids per signal provider, OAuth default apps included."""
-    from app.models.oauth_default import OAuthDefault
-    from app.services.ctem_signal_sources import platform_connected_ids
-
-    providers = tuple(sorted({s.provider for row in PATH_SOURCES.values() for s in row}))
-    out = {p: {str(i).lower() for i in v} for p, v in (await platform_connected_ids(db, providers)).items()}
-    defaults = (await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))).scalars()
-    for provider in defaults:
-        out.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
-    return out
+    return await connected_integration_ids(
+        db, tuple(sorted({s.provider for row in PATH_SOURCES.values() for s in row}))
+    )
 
 
 async def _intake_off(db: AsyncSession) -> set[str]:
