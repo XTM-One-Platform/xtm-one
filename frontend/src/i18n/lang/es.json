@@ -25594,5 +25594,10 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "El contexto de la organización no tiene: {fields}. La fuente no se aprovisiona sin ello.",
   "Fill the missing fields of the organization context.": "Complete los campos que faltan en el contexto de la organización.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Las mismas métricas leídas según el contexto de su organización: activos primarios, software, sector, regiones y PIR. Cuanto más completo esté, más se sostiene la puntuación.",
-  "{sentence}.": "{sentence}."
+  "{sentence}.": "{sentence}.",
+  "Description outdated": "Descripción desactualizada",
+  "The case changed, but the ticketing system refused the new description. The next sync tries again.": "El caso ha cambiado, pero el sistema de tickets rechazó la nueva descripción. La próxima sincronización lo intentará de nuevo.",
+  "The case changed. The ticket's description is updated at a next sync.": "El caso ha cambiado. La descripción del ticket se actualizará en una próxima sincronización.",
+  "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "El caso ya no incluye ningún activo afectado. Los activos del ticket se dejaron como estaban: revíselos en el sistema de tickets.",
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La descripción del ticket ya no coincide con el caso. Contiene texto que XTM One no reemplaza: revísela y corríjala en el sistema de tickets."
 }
