@@ -39,10 +39,6 @@
     "single_sign_on": {
       "what": "one identity provider is named in the sign-in of any provider",
       "replaced_by": "a field of the SSO configuration"
-    },
-    "inventory_sources": {
-      "what": "an inventory source or a product is named where any source is read or matched",
-      "replaced_by": "what the source connector declares (sections, filters, links, identity keys)"
     }
   },
   "modules": {
