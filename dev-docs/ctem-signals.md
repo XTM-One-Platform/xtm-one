@@ -819,35 +819,13 @@ An integration used on a webhook listener that has no secret or no delivery yet 
 one next step under its row in the path drawer (`SourceWebhookSetup`): for GitHub, an
 administrator creates the webhook through the integration
 (`POST /integrations/{id}/github-webhooks` with `org` for an organization webhook,
-`events` the ones the listeners declare, `ensure_secret` generating the
+`events` `dependabot_alert` and `code_scanning_alert`, `ensure_secret` generating the
 integration's `webhook_secret` when it has none, kept in its encrypted config only), then
 asks GitHub for a test delivery (`/github-webhooks/{hook_id}/ping`). By hand: the payload
 URL, the secret generated once and shown once (`/github-webhooks/secret`, refused 409
 once a secret is set), the content type, the events and the GitHub settings link. The
 drawer header counts the sources waiting for their webhook and those not connected; a
 source not connected shows Connect on its row.
-
-The webhook events have one source (#6860): `ctem_signal_listeners.webhook_events` derives
-them from `LISTENERS`, for one source (`webhook_events` on `GET /ctem-signals/paths`) or for
-every source of its provider (`provider_webhook_events`, what a created webhook and the steps
-by hand use). A new listener needs no second list. A last delivery proves nothing about
-another event, so each integration also carries `incomplete_webhooks` (the webhooks XTM One
-made that leave out an event of the source), `managed_webhooks` (none while it delivers: made
-by hand, its events cannot be read, the event to check is named) and `read_gap` (why the last
-findings read did not list every open alert of the source). The source then reads "On,
-webhook incomplete" (`SourceWebhookEvents`). An administrator adds what is missing on a click
-(`POST /github-webhooks/{hook_id}/events`): the events are read on GitHub first and all kept,
-and the URL, the secret and the state are never sent.
-
-`repository_advisory` also delivers vulnerabilities reported in private. Its listener keeps
-published advisories only, and `repository_advisory.reported` reaches no assignment that
-selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
-
-The open secret scanning alerts are also read daily and recorded as their deliveries are
-(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
-than the webhook opens its case and a delivered one no second. They are routed in batches of
-100, and a run cut by an error is continued by the next one. A signal an agent recorded under
-another id is not matched to its alert.
 
 One GitHub integration feeds the listeners from any number of organizations and
 repositories: one webhook each, all on the integration's payload URL and signed with its
@@ -1357,11 +1335,28 @@ the inventory evaluation's outcome for `stale_asset`) and `quiet_reason` when
 the path counted nothing; per source `count_30d` and `last_signal_at`
 (`source_activity`), under the caller's scope.
 
-`list_ctem_signals` takes a `reason_code` filter (the same JSON read of
-`decision.reason_code`). `list_ctem_signals` and `count_ctem_signals` take a
-`cve` filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched
-in `subject_ref`, `subject_label` and the evidence text, never a longer id;
-anything but a CVE id is refused.
+`list_ctem_signals` and `count_ctem_signals` take a `reason_code` filter
+(`decision.reason_code`, `ctem_signals.reason_code_condition`) and a `cve`
+filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched in
+`subject_ref`, `subject_label` and the evidence text, never a longer id;
+anything but a CVE id (4 to 19 digits after the year) is refused. The `cve`
+filter is wider than `signal_cve_ids`, which the gate decides on: it also finds
+an advisory's CVE, a CVE in a free text and one in a display label.
+
+Both filters, and the counts grouped by `reason_code`, read two small indexed
+columns, never the decision or evidence records (#6880,
+`services/ctem_signal_filter_keys.py`): `ctem_signals.reason_code` and
+`ctem_signals.named_cves` (every CVE id in those three texts, upper case). One
+row trigger derives them on every insert and on every update of the subject, the
+label, the evidence or the decision, whoever writes: no writer sets them, and
+they are read in SQL only. `named_cves` is `NULL` on a row written before the
+trigger; the filters read that row's records instead, so an answer is right
+while the worker fills them at its start (`ctem_upgrade_repairs`,
+`ctem-signal-filter-keys`; `updated_at` does not move). A new filter or count on
+the reason code uses these helpers, not `decision ->> 'reason_code'`.
+
+Past the statement timeout, both functions say so and name the filters that
+narrow the call; any other error keeps the generic message.
 
 The `state` filter of `list_ctem_signals` and `count_ctem_signals` takes every
 state key of `counts` (`SIGNAL_FILTER_STATES`, #6741): `case_opened` keeps the
