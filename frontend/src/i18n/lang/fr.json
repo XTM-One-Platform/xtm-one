@@ -25590,5 +25590,6 @@
   "An intelligence requirement has no {fields}: its score is less reliable.": "Un besoin de renseignement n'a pas de {fields} : son score est moins fiable.",
   "The organization context has no {fields}: the source is not provisioned without it.": "Le contexte de l'organisation ne contient pas : {fields}. La source n'est pas provisionnée sans cela.",
   "Fill the missing fields of the organization context.": "Renseignez les champs manquants du contexte de l'organisation.",
-  "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Les mêmes métriques lues au regard du contexte de votre organisation : actifs primaires, logiciels, secteur, régions et PIR. Plus il est complet, plus le score tient."
+  "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "Les mêmes métriques lues au regard du contexte de votre organisation : actifs primaires, logiciels, secteur, régions et PIR. Plus il est complet, plus le score tient.",
+  "{sentence}.": "{sentence}."
 }
