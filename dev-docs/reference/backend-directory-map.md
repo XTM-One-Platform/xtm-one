@@ -98,7 +98,7 @@ backend/
 │   │       ├── integration_catalog.py ← Provider catalog data (PROVIDER_CATALOG)
 │   │       ├── integration_openapi.py ← OpenAPI / Swagger integrations: spec preview (URL, file text or ZIP, JSON or YAML), detail, operation selection, refresh, replace, client certificate, device-code poll, implicit sign-in token intake; creation is `POST /integrations` with an `openapi` block
 │   │       ├── integration_elements.py ← Selectable elements (Teams channels, Slack channels, GitHub repos)
-│   │       ├── integration_notifications.py ← MS Graph + Slack notification handlers (sender authenticated by `services/integration_notification_auth.py`, Slack messages dispatched by `services/slack_events.py`)
+│   │       ├── integration_notifications.py ← MS Graph + Slack notification handlers (sender authenticated by `services/slack_notification_auth.py` and `services/graph_notification_auth.py`, Slack messages dispatched by `services/slack_events.py`)
 │   │       ├── integration_testing.py ← Integration connectivity test helpers (helper module, not a router)
 │   │       ├── binding_access.py ← Who may add a binding (MCP servers, integrations, channel bots, a trigger's integration) to an agent or an assignment: the save-time check
 │   │       ├── chat.py      ← Conversations + messages (the REST send) + the web chat's turn runner, `run_chat_connection` behind the `ChatConnection` protocol, served over SSE by `chat_web_stream.py`
@@ -156,6 +156,7 @@ backend/
 │   │       ├── metrics.py   ← Prometheus metrics endpoint (token-protected)
 │   │       ├── xtm_auth.py  ← JWKS public keys for cross-platform JWT verification
 │   │       ├── integration_github_webhooks.py ← GitHub webhook receiver
+│   │       ├── integration_notion_webhook.py ← What a Notion webhook subscription needs
 │   │       ├── graph_pagination.py ← Shared graph/connection pagination helper
 │   │       ├── platform_settings_helpers.py ← PlatformSettings load/update helpers
 │   │       ├── versioning_helpers.py ← Entity version snapshot/rollback helpers
@@ -234,7 +235,9 @@ backend/
 │   │   ├── integration_tools.py ← Integration tool wrappers
 │   │   ├── declarative_http_executor.py ← The runtime for data-defined HTTP tools (custom bundles + OpenAPI integrations): an `execution` spec places each argument and the credential; `validate_execution_spec()`, `make_declarative_handler()`; no generated code
 │   │   ├── openapi_import/  ← Swagger 2.0 / OpenAPI 3.x to tools: `document`, `bundle`, `discovery`, `schema`, `security`, `operations` (`analyze_spec`), `service` (persistence + `effective_tools`)
-│   │   ├── integration_notification_auth.py ← Sender authentication for the shared Slack / Graph notification endpoints; `verification_required()` reads the strict switch; `store_graph_subscription()` writes the encrypted `clientState`
+│   │   ├── graph_notification_auth.py ← Sender authentication of the Graph notification endpoint; `store_graph_subscription()` writes the encrypted `clientState`
+│   │   ├── integration_notification_auth.py ← Shared by the notification receivers: `verification_required()` reads the strict switch; rate-limited log lines
+│   │   ├── slack_notification_auth.py ← Sender authentication of the Slack notification endpoint (signing secret per integration)
 │   │   ├── integration_credentials.py ← The one rule for using a stored OAuth token (owner only unless they consented to share it), SQL + Python forms; pinned by tests/test_integration_credential_gate.py
 │   │   ├── trigger_integration_access.py ← Whether a run's acting user can see the integration its events come from: hourly warning + Security Audit finding when not (refusal is the save check in `api/v1/binding_access.py`)
 │   │   ├── agent_memory.py  ← Agent memory management (Redis)
@@ -249,7 +252,7 @@ backend/
 │   │   ├── mcp_oauth_discovery.py ← Outbound MCP OAuth onboarding: RFC 9728 → RFC 8414 discovery, RFC 7591 dynamic client registration, PKCE (`MCP_OUTBOUND_DCR_ENABLED`); the inbound side is `api/v1/mcp_oauth.py`
 │   │   ├── mcp_oauth_tokens.py ← A remote MCP server's OAuth token kept fresh while a connection uses it (`StoredMCPOAuthToken`, the `httpx.Auth` hook of `build_mcp_runtime()`, refreshed through `token_refresh.current_mcp_access_token()`)
 │   │   ├── mcp_oauth_clients.py ← Who a client of the inbound MCP authorization server is: Client ID Metadata Documents (`resolve_client_metadata()`, kill switch `MCP_CIMD_ENABLED`), `redirect_uri_allowed()`, `redirect_uri_matches()`
-│   │   ├── event_poller.py  ← Integration event polling
+│   │   ├── event_poller.py  ← Integration event polling (each provider: `integrations/poll_adapters/<provider>.py`)
 │   │   ├── langfuse_tracing.py ← Langfuse tracing integration
 │   │   ├── failure_causes.py ← The single "why did this agent run fail" classifier: `classify_run_failure(exc, ctx)` returns a `FailureCause` plus its determination (`structural` / `heuristic` / `unattributed`), persisted on `assignment_runs` and `llm_traces`, handed to the quota credit-back and reported per cause by Settings → Quotas
 │   │   ├── file_storage.py  ← S3/MinIO file storage (upload, download, presigned URLs)

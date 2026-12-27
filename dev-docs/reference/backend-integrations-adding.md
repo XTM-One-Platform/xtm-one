@@ -126,6 +126,21 @@ An integration built on an open-source project (its engine, rule format or rule 
 
 `register_lifecycle(provider, on_connect=, on_disconnect=, on_update=)`: `on_connect` runs when the integration lands connected, `on_disconnect` when it is deleted, `on_update` after every `PUT /integrations/{id}` once the edit is flushed, handed an `IntegrationUpdate` (the actor, the request, the route's `AfterCommit` for a cache drop). `on_connect` / `on_disconnect` are best-effort and never raise; `on_update` keeps state in step with the integration, so its failure fails the edit (409, nothing committed). Nova seeds its rule source on connect; OpenRouter, Abliteration, MeraGPT and OVHcloud AI Endpoints copy a replaced key into the LLM provider they feed on update (`integration_llm_provider.credential_follower(FEED)`, from `services/<provider>_llm_provider.py`, registered by the imports in `api/v1/integrations.py`).
 
+### Webhook deliveries (`webhook_adapters/<provider>.py`)
+
+`api/v1/webhooks.py` branches on no provider. What a provider signs, sends, names or needs before a run is the `ADAPTER` of its module, a `WebhookAdapter` (`webhook_adapter.py`) whose every default is the shared rule; a provider without a module gets the shared rules alone. A check that cannot decide refuses the delivery. `precedence` says which provider answers first when a delivery carries the marks of several; `test_webhook_provider_rules.py` pins that order and the exact answers, refusals included.
+
+### What departs from the standard (`connection_adapter.py`, `tool_build_adapter.py`)
+
+The generic layers name no provider (`tests/test_no_workarounds.py`). A provider with a rule of its own declares it in one module that exports `ADAPTER`; a provider without a module gets the defaults.
+
+| Module | Declares | Read by |
+|---|---|---|
+| `connection_adapters/<provider>.py` | Authorize parameters, environment host, token client options, what a sign-in reads after it, element listers, delegated connection test, directory lookup, registration on load | The OAuth routes, the element picker, Test Connection, the integrations router |
+| `tool_build_adapters/<provider>.py` | The keyword arguments its `build_tools` takes besides the token, its channel bot's token, its log fields | `services/integration_tools.py` |
+
+A plain fact stays a catalog field: `scopes_by_extra_field` (the scopes follow a choice made on the integration), `enforceable_as` and `enforceable_rank` (an element type the tools hold as a boundary). An adapter imports no provider, model or service at module level. `tests/test_connection_adapters_6761.py` pins who declares what.
+
 ### Autonomous runs of a product (`run_policy.py`)
 
 A product whose runs one agent drives alone declares what each of its tools may do around such a run in a `RunPolicy` (`providers/openaev/run_policy.py`): the tools that change the product, the ones that take the id of a run, and the library tool with the actions each part is refused. Register it in `run_policies()`. The gates of `services/builtin_tools/filtering.py` read every registered policy by tool name and name no product; the agents hold their part in their seed (`run_role`, `writes_tradecraft`). `tests/test_run_gates_every_tool.py` pins what each gate removes from the real registry.

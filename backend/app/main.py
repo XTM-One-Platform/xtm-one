@@ -109,6 +109,7 @@ from app.api.v1 import (
     integration_exposure,
     integration_github_webhooks,
     integration_notifications,
+    integration_notion_webhook,
     integration_openapi,
     integrations,
     intents,
@@ -4368,6 +4369,11 @@ application.include_router(
 )
 application.include_router(
     integration_github_webhooks.github_webhook_router,
+    prefix="/api/v1/integrations",
+    tags=["integrations"],
+)
+application.include_router(
+    integration_notion_webhook.notion_webhook_router,
     prefix="/api/v1/integrations",
     tags=["integrations"],
 )

@@ -48,7 +48,6 @@ PLATFORM_INTERNAL = {
     "a2a/client/probe.py": "A2A Test Connection mints the partner's token from the platform, as registration does",
     "a2a/push.py": "A2A push notifications to registered webhooks, SSRF-checked",
     "api/auth_sso.py": "the platform's own SSO (OIDC discovery, token, userinfo)",
-    "api/v1/channel_bots.py": "channel bot credentials checked against Slack / Teams / Telegram APIs",
     "api/v1/datasets.py": "dataset import from the public Hugging Face API",
     "api/v1/hooks.py": "platform event hooks the administrator registered",
     "api/v1/llm_proxy_messages.py": "the LLM proxy forwards to the platform's own model providers",
@@ -58,6 +57,7 @@ PLATFORM_INTERNAL = {
     "channels/google_chat.py": "the Google Chat channel adapter (platform-hosted bot)",
     "channels/router.py": "inbound channel attachments, fetched from the channel's own CDN",
     "channels/slack.py": "the Slack channel adapter (platform-hosted bot)",
+    "channels/slack_run_notice.py": "run results sent by the platform-hosted Slack bot",
     "channels/teams.py": "the Teams channel adapter (platform-hosted bot)",
     "channels/telegram.py": "the Telegram channel adapter (platform-hosted bot)",
     "channels/whatsapp.py": "the WhatsApp channel adapter (platform-hosted bot)",
@@ -87,7 +87,6 @@ PLATFORM_INTERNAL = {
         "Client ID Metadata Documents of MCP clients signing in to this platform's authorization server, SSRF-checked"
     ),
     "services/mobile_push.py": "Web Push to the browser push services of linked phones, host allow-listed, SSRF-checked",
-    "services/notify.py": "notifications through the platform's channel bots",
     "services/nova_rule_sync.py": "Nova rules from their public repository",
     "services/orchestration_adapters/autonomous.py": "registered OpenAEV platforms (run callbacks)",
     "services/pir_desk_case_fold.py": (
@@ -104,6 +103,7 @@ PLATFORM_INTERNAL = {
         "previews of started sandbox services on the operator's own OpenSandbox proxy; a relay would see its API key"
     ),
     "services/google_chat_decision_cards.py": "Google Chat API calls (spaces.messages.create and patch, spaces.findDirectMessage) of the platform-hosted Chat app",
+    "services/sign_in_directories/microsoft.py": "Microsoft Graph with the platform's own SSO credentials (group names at sign-in)",
     "services/slack_decision_cards.py": "Slack Web API calls (chat.update, views.open) of the platform-hosted Slack bot",
     "services/slack_events.py": "Slack identity lookups for the platform-hosted Slack bot",
     "services/telemetry.py": "Filigran telemetry",
