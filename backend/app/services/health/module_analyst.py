@@ -38,6 +38,7 @@ seed, S14a-2b its tools and triggers; the quota exemption and its ceiling follow
 
 from __future__ import annotations
 
+import importlib
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
@@ -47,69 +48,25 @@ from typing import Any, Final, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import PRODUCT_IDS
 from app.services.tool_classification import infer_tool_type
 
 logger = logging.getLogger(__name__)
 
 #: The modules the analyst investigates: ``PlatformRegistration.platform_identifier``,
 #: also the provider key of the integration the registration created.
-MODULE_PROVIDERS: Final[tuple[str, ...]] = ("opencti", "openaev", "opencrq")
+MODULE_PROVIDERS: Final[tuple[str, ...]] = PRODUCT_IDS
 
-#: The read tools a module checker may call, per provider (section 12.3, lock 2;
-#: the list of section 13.5). Every entry must classify as a read
-#: (``tool_classification.infer_tool_type``): ``tests/test_health_module_analyst.py``
+#: The read tools a module checker may call, per provider (section 12.3, lock 2; the
+#: list of section 13.5): each module states its own beside its checks
+#: (``services/health/<provider>_checks.CHECKER_TOOLS``). Every entry must classify as a
+#: read (``tool_classification.infer_tool_type``): ``tests/test_health_module_analyst.py``
 #: fails on one that does not. Module-only (section 13.4 scope, Sam, 22 Nov 2026): no
 #: tool here reads a specific connector, feed, collector, injector, executor or
 #: third-party data source; those tools stay in their providers for other agents.
 MODULE_CHECKER_TOOLS: Final[dict[str, tuple[str, ...]]] = {
-    # Playbooks through the read-only state tool of ``providers/opencti/health_reads.py``
-    # (S14a-2b-3): ``manage_opencti_playbook`` reaches the same objects but is a write.
-    "opencti": (
-        "get_opencti_platform_version",
-        "list_opencti_playbook_states",
-        # The module health reads of S15b-2 (same file), platform-wide.
-        "list_opencti_background_tasks",
-        "get_opencti_managers",
-        "get_opencti_platform_queues",
-        "list_opencti_stream_consumers",
-        "get_opencti_licence",
-        # S15b-2b: data health and error rate, platform-wide (same file).
-        "get_opencti_data_health",
-        # #2997: objects without author or marking, platform-wide (same file).
-        "get_opencti_data_completeness",
-        "get_opencti_error_rate",
-        "get_opencti_entity_stats",
-        "query_opencti_activity",
-        "list_opencti_drafts",
-    ),
-    "openaev": (
-        "search_openaev_exercises",
-        "get_openaev_exercise",
-        "search_openaev_scenarios",
-        "search_openaev_findings",
-        "search_openaev_assets",
-        "search_openaev_asset_groups",
-        # S15b-2c: module health reads of ``providers/openaev/health_reads.py``.
-        "get_openaev_platform_health",
-        "list_openaev_expectations_due",
-        # S15b-2c2: data health and error rate of the same file.
-        "get_openaev_data_health",
-        "get_openaev_error_rate",
-    ),
-    "opencrq": (
-        "get_opencrq_platform_version",
-        "list_opencrq_jobs",
-        "get_opencrq_job",
-        "list_opencrq_crq_run_history",
-        "get_opencrq_crq_run",
-        "get_opencrq_crq_settings",
-        "list_opencrq_risk_scenarios",
-        "get_opencrq_tef_input",
-        "get_opencrq_financial_profile",
-        # S15b-2d: module health reads of ``providers/opencrq/health_reads.py``.
-        "get_opencrq_data_health",
-        "get_opencrq_platform_health",
-    ),
+    provider: importlib.import_module(f"app.services.health.{provider}_checks").CHECKER_TOOLS
+    for provider in MODULE_PROVIDERS
 }
 
 #: The refusal a tool outside the allow-list answers, the read-only reason.

@@ -412,14 +412,14 @@ async def _remove_provisioned(db: AsyncSession, assignment: Any) -> None:
     removal could not reach keeps its ``XTM One - ...`` name in the module, where the legacy
     cleanup of the signal sources lists it.
     """
-    from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
-    from app.services.trigger_provisioning import deprovision_assignment
+    from app.services.trigger_provisioning import deprovision_assignment, provisioning_state_keys
 
     config = getattr(assignment, "trigger_config", None)
-    if not isinstance(config, dict) or not any(k in config for k in PROVISIONING_STATE_KEYS):
+    state_keys = provisioning_state_keys()
+    if not isinstance(config, dict) or not any(k in config for k in state_keys):
         return
     await deprovision_assignment(db, assignment)
-    assignment.trigger_config = {k: v for k, v in config.items() if k not in PROVISIONING_STATE_KEYS}
+    assignment.trigger_config = {k: v for k, v in config.items() if k not in state_keys}
 
 
 async def _open_member_work(db: AsyncSession, agent_ids: list[Any]) -> tuple[int, int]:

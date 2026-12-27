@@ -165,8 +165,14 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/inventory/outbound_opencrq.py",
         "services/inventory/outbound_opencti.py",
         "services/investigation_opencti.py",
+        "api/v1/organization_opencti.py",
+        "services/organization/opencrq_agent_tool.py",
         "services/organization/opencti.py",
+        "services/organization/opencti_agent_tool.py",
         "services/organization/opencti_pirs.py",
+        "services/xtm_one_authorship/openaev.py",
+        "services/xtm_one_authorship/opencrq.py",
+        "services/xtm_one_authorship/opencti.py",
     ),
     "adapter: a published file format or standard": (
         "integrations/word_comments.py",
@@ -379,6 +385,10 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     # A kind of integration in the catalog's taxonomy, and the platform's own tool.
     "services/fleet_capability_slots.py": frozenset({"Vulnerability intelligence", "xdr"}),
     "services/sandbox_workspace/checkout.py": frozenset({' create_github_commit(from_checkout="'}),
+    # The key a service saved before #5263 still holds in a stored profile, dropped when it is read.
+    "services/organizations.py": frozenset({"opencrq_asset_id"}),
+    # The box drawn above the suite in the example of an architecture slide.
+    "services/presentation_guidance.py": frozenset({"XTM Hub"}),
     # Who publishes an operating system, in the inventory's table of their names.
     "services/inventory/systems.py": frozenset({"google", "microsoft"}),
     # The claim URIs of the SAML and WS-Federation profile.

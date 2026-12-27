@@ -807,7 +807,7 @@ analyst does.
   automatic); `HealthSettings.module_analyst.enabled` switches it off, and a module can be
   excluded one by one.
 - **Built in and read-only** (`read_only.py`): seeded by `fleet_seed.seed_health_fleet`
-  with `health_role` `module_analyst` (a new value of `identity.HealthRole`), rewritten on
+  with `health_role` `module_analyst` (a new value of `identity.HEALTH_ROLES`), rewritten on
   every boot, never edited by anyone.
 
 ### 12.2 Triggers
@@ -846,7 +846,7 @@ only). Two locks, both enforced where the tools are built, never by a prompt sen
 1. The binding is read-only (`services/integration_read_only.py`): every write tool is
    withheld from the model and refused by the executor.
 2. An explicit allow-list of read tools per provider (`MODULE_CHECKER_TOOLS` since S15b-1, one tuple
-   per provider in `services/health/module_analyst.py`), so a read tool added later to a
+   per provider, stated by `services/health/<provider>_checks.py` as `CHECKER_TOOLS`), so a read tool added later to a
    module integration is not reachable until it is listed. A tool name outside the list
    is refused with the read-only reason.
 
@@ -1000,7 +1000,7 @@ decision written here).
 
 ### 12.8 Fleet and implementation map
 
-- `identity.HealthRole` gains `module_analyst`; `fleet_seed.FLEET_ASSIGNMENTS` and
+- `identity.HEALTH_ROLES` gains `module_analyst`; `fleet_seed.FLEET_ASSIGNMENTS` and
   `AssignmentKey` gain `module_analyst`; `cycles.TargetType` gains `module`;
   `digest.py` gains the member's sections.
 - `services/health/module_analyst.py`: triggers, the tool allow-list, the quota exemption
@@ -1125,7 +1125,7 @@ visible module. Three members cost nothing when a module is not registered (no c
 Migration: the seeded `health-module-analyst` agent row is renamed in place to
 `health-opencti-checker` (`former_slugs`, as S1 did for the Concierge), so its cycles,
 recommendations, spend rows and agentic findings keep their history; the two other members
-are seeded new. `identity.HealthRole` keeps `module_analyst` as an alias read on old rows.
+are seeded new. `identity.HEALTH_ROLES` keeps `module_analyst` as an alias read on old rows.
 `is_module_analyst_run` (12.5) becomes `is_module_checker_run`: true for a run of the seeded
 assignment of any of the three members, decided from the database at run start, as before.
 

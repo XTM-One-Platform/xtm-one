@@ -49,7 +49,6 @@ from app.agents.builtin_agents import (
     log_builtin_integration_status,
 )
 from app.agents.builtin_roi_units import with_builtin_roi_unit
-from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
 from app.agents.seed_renames import RENAMED_FROM_KEY, carry_over_renamed
 from app.agents.templates import BUILTIN_TEMPLATES
@@ -80,6 +79,7 @@ from app.services.builtin_allowed_tools import validate_builtin_tool_ids, with_i
 from app.services.builtin_customer_layer import seed_keeps_field, seed_keeps_model
 from app.services.kb_helpers import bump_kb_revision, reset_changed_document
 from app.services.skill_versioning import version_skill_if_changed
+from app.services.trigger_provisioning import provisioning_state_keys
 
 logger = logging.getLogger(__name__)
 
@@ -838,7 +838,7 @@ async def seed_builtin_assignments(db: AsyncSession, *, platform_mode: str = "co
             kept = existing.trigger_config if isinstance(existing.trigger_config, dict) else {}
             existing.trigger_config = {
                 **seeded_trigger_config(data["trigger_type"], data.get("trigger_config")),
-                **{k: kept[k] for k in PROVISIONING_STATE_KEYS if k in kept},
+                **{k: kept[k] for k in provisioning_state_keys() if k in kept},
             }
             existing.prompt = data["prompt"]
             was_enabled = existing.enabled

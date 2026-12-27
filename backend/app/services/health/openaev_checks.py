@@ -67,6 +67,21 @@ PLATFORM_IDENTIFIER = "openaev"
 DEFAULTS = HealthOpenAEVThresholds()
 DOC_LINK = docs_url("xtm-one/administer/platform-health")
 SOURCE = "OpenAEV health snapshot"
+#: The read tools this module's checker may call (``module_analyst.MODULE_CHECKER_TOOLS``).
+CHECKER_TOOLS: tuple[str, ...] = (
+    "search_openaev_exercises",
+    "get_openaev_exercise",
+    "search_openaev_scenarios",
+    "search_openaev_findings",
+    "search_openaev_assets",
+    "search_openaev_asset_groups",
+    # S15b-2c: module health reads of ``providers/openaev/health_reads.py``.
+    "get_openaev_platform_health",
+    "list_openaev_expectations_due",
+    # S15b-2c2: data health and error rate of the same file.
+    "get_openaev_data_health",
+    "get_openaev_error_rate",
+)
 
 Read = Callable[[Any, dict[str, Any] | None, datetime, HealthOpenAEVThresholds], list[CheckResult]]
 
