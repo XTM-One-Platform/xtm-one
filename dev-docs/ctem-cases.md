@@ -1552,7 +1552,9 @@ then the existing AI assessment and facts grid unchanged.
   case's issues, not on its ticket and not covered by a risk accepted on it. `affected_count`, `state_counts` and
   `closing.counts` are the case's alone; `open_at_source` counts both groups, since it says what contradicts a closed
   case. A case whose members name no device is about its rows (`_mark_case_rows`: the hosts its validations ran on,
-  else the devices its findings sit on, else the ones the inventory adds), never 0 above a filled table. An owner
+  else the devices its findings sit on, else the ones the inventory adds), never 0 above a filled table. There alone
+  `asset_count` can differ from `total`: with source `inventory` it counts every device running the product, the ones
+  on the fix included, as `running_versions` does (#2225). An owner
   reason says "N of M devices of the case": the fixed ones count, so they are not called affected; a reason stored
   before #6724 is read in today's words (`ctem_case_owner.worded`). `asset_count` reads what the viewer
   sees; the title and the owner ratio read every signal. One lookup says which inventory assets a name matches

@@ -158,6 +158,9 @@ def test_a_case_whose_issues_name_no_device_is_about_its_rows(
     assert (head["asset_count"], head["asset_count_source"]) == (sizes[0], "asset_table")
     hidden = table.with_head_counts({"asset_table": out, "asset_count": None, "aggregates_restricted": True})
     assert hidden["asset_count"] is None
+    # #2225: a head that counts every device running the product says so, and stays the running versions' count.
+    running = table.with_head_counts({"asset_table": out, "asset_count": 9, "asset_count_source": "inventory"})
+    assert (running["asset_count"], running["asset_count_source"]) == (9, "inventory")
 
 
 def test_past_the_cap_the_added_group_says_it_was_not_read() -> None:
