@@ -562,7 +562,8 @@ async def list_sources(
     except Exception:
         runs_on = None
     counts = await intake_counts(db, organization_id)
-    # #5598: the signals of each source, on the Overview's definition, so the table, the tiles and Top sources add up.
+    # #5598: the signals of each source, on the Overview's definition, so the table and Top sources read the same
+    # figures. A signal several providers saw counts on each of their rows (#6855), once in the signals tile.
     from app.services.ctem_signals import activity_by_integration, attribute_signals
 
     if signals_since is None:

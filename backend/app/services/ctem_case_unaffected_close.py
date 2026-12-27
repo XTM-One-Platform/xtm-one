@@ -113,6 +113,10 @@ class Verdict:
     aliases: tuple[str, ...] = ()
     #: Exposed only because the inventory lists no software on it (#6772): unknown, not proven.
     never_read: bool = False
+    #: Not affected only because the inventory reads no product of the case on it, and what proves that one it listed
+    #: was removed (#6862, asked of an accepted case alone).
+    not_seen: bool = False
+    removed: str = ""
 
 
 def _aware(value: Any) -> datetime | None:
@@ -155,7 +159,7 @@ def member_verdict(
     # #6302: a source that still reports the finding open on the asset outweighs every inventory read.
     open_at = str(row.get("open_at_source") or "")
     if open_at:
-        return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}")
+        return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}", asset_id)
     if every_one:
         # No date: the last contact of each asset is not read here, so it never answers a hold of the close.
         line = f"{name}: not affected, every inventory asset of this name is on the fix{tail}"
@@ -164,7 +168,8 @@ def member_verdict(
     # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
     # product running is exposed, never not affected (the disagreement counts as doubt).
     if row.get("apart_reason") == "product_not_seen" and not signal_version:
-        return Verdict(name, NOT_AFFECTED, f"{name}: not affected, product not seen; {seen_text}{tail}", asset_id)
+        line = f"{name}: not affected, product not seen; {seen_text}{tail}"
+        return Verdict(name, NOT_AFFECTED, line, asset_id, not_seen=True)
     status = row.get("status")
     if status == "fixed":
         line = f"{name}: not affected, on the fix; {seen_text}{tail}"
@@ -205,7 +210,7 @@ def member_verdict(
     read = status or (f"version {signal_version} read by its signal" if signal_version else unknown)
     if old:  # judged exposed here, so the case waits for it whatever the reading alone says
         read = old_reading.reason({**old, "holds_close": True})
-    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}", never_read=never_read)
+    return Verdict(name, EXPOSED, f"{name}: exposed ({read}){tail}", asset_id, never_read=never_read)
 
 
 def build_gap(row: Mapping[str, Any]) -> bool:
@@ -812,7 +817,8 @@ async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdic
     """What keeps an accepted *case* no member of which is exposed (#6841), ``None`` when the fix is proven.
 
     Every device must be read whole after the acceptance, and seen by a source since: a stale device, one its source
-    no longer returns, or a reading older than the decision says nothing of the fix.
+    no longer returns, or a reading older than the decision says nothing of the fix. A product not seen says nothing
+    either unless a source listed it there before (#6862, :mod:`app.services.ctem_accepted_presence`).
     """
     from app.services import ctem_accepted_risk_fixed as fixed
     from app.services.ctem_case_assets import asset_key
@@ -820,6 +826,8 @@ async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdic
     since = _aware(case.state_since)
     if since is None or any(v.verdict != NOT_AFFECTED or not v.asset_id for v in verdicts):
         return "a device is not proven fixed"
+    if unproven := next((v.name for v in verdicts if v.not_seen and not v.removed), None):
+        return f"no source that listed the product on {unproven} was read without it since"
     read = await _read_times(db, case, verdicts)
     seen = await _last_seen(db, [v.asset_id for v in verdicts])
     for v in verdicts:
@@ -832,6 +840,7 @@ async def _accepted_hold(db: AsyncSession, case: CtemCase, verdicts: list[Verdic
 async def _settle_case(
     db: AsyncSession, case: CtemCase, *, events: Any, now: datetime, cache: dict[uuid.UUID, int]
 ) -> bool:
+    from app.services import ctem_accepted_presence as presence
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
     from app.services import ctem_case_side_findings as side
@@ -856,9 +865,11 @@ async def _settle_case(
         return False
     stale_days = await _stale_days(db, case.organization_id, cache)
     verdicts = await decide_case(db, case, signals, now=now, stale_days=stale_days)
+    accepted = case.state == "accepted_risk"
+    if accepted:
+        verdicts = await presence.weigh(db, case, verdicts, now=now)
     if not settles(verdicts):
         return False
-    accepted = case.state == "accepted_risk"
     if accepted and (why := await _accepted_hold(db, case, verdicts, now=now)):
         logger.info("CTEM case %s stays accepted: %s", case.id, why)
         return False

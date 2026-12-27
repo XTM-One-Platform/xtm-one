@@ -5,6 +5,7 @@
  * unit-tested: which routes adding a source writes, which paths the dialog ticks, how the catalog is searched, the
  * state a row reads and the words a path count reads (a plain count, never N/N).
  */
+import type { HotTone } from "@/components/ui/tone-badge";
 import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath, CtemSourceRef } from "@/hooks/api/useCtemSignalsApi";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { listenerWaitsForWebhook } from "./signal-sources";
@@ -74,6 +75,16 @@ export const ADDED_SOURCE_STATE_LABEL = {
   pass_not_set_up: "Pass not set up",
   unrouted: "Feeds no path",
 } as const satisfies Record<AddedSourceState, string>;
+
+/** The tone of a source's state chip, as the path page draws its status: never green unless it reads signals. */
+export const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
+  reading: "green",
+  paused: "neutral",
+  error: "red",
+  not_connected: "neutral",
+  pass_not_set_up: "yellow",
+  unrouted: "yellow",
+};
 
 /**
  * The row's state: the API's own (what its State filter matches), else read from its pause, its status and its

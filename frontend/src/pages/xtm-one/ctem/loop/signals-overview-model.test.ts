@@ -124,6 +124,18 @@ describe("signals overview (#4686 slice 3c)", () => {
     expect([...bySource]).toEqual([["github", 4]]);
   });
 
+  it("counts a signal several providers saw for each of them, from the providers the API names (#6855)", () => {
+    const bySource = signalsBySource([
+      { source: "shodan+censys", providers: ["shodan", "censys"], count: 10 },
+      { source: "shodan", providers: ["shodan"], count: 5 },
+      { source: "censys", providers: ["censys"], count: 2 },
+      { source: "microsoft_defender_tvm", providers: ["defender"], count: 3 },
+    ]);
+    expect(Object.fromEntries(bySource)).toEqual({ shodan: 15, censys: 12, defender: 3 });
+    // An older API names no providers: the stored source is split.
+    expect(Object.fromEntries(signalsBySource([{ source: "shodan+censys", count: 10 }, { source: "censys", count: 2 }]))).toEqual({ shodan: 10, censys: 12 });
+  });
+
   it("reads a matrix cell from the row's paths or a stored route, and only where the provider can feed the path", () => {
     const row = added("github", "gh1");
     expect(matrixRoutable(GITHUB, "code_flaw")).toBe(true);

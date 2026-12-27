@@ -52,6 +52,11 @@ excluded or out of scope. Such a case resolves ``not_relevant`` through the held
 decisions cancelled with the evidence line. A verdict that rests on doubt or on an exposure judgement
 (``exposure_gone``, ``exposure_not_current``, ``not_surface_drift``) keeps the proposal.
 
+A case another member keeps open closes, one by one, the members a fact read from their own source ended
+(#6854, :data:`SOURCE_EVIDENCE`, :func:`_close_ended_members`): the same rule on every path. A judgement, an
+unreadable record or a member the filter leaves out closes nothing, the case and its decisions stay as they
+are, and its title follows its devices. A case with a validation plan is left whole to its validation.
+
 A ``stale_asset`` member whose record carries a ``device_id`` that another record of the organization
 (any source) carries with a sighting within the threshold no longer holds (#5625,
 ``superseded_by_live_record``, a source-evidence verdict): the device was renamed or re-onboarded, it is
@@ -153,6 +158,9 @@ AGENT_EXECUTOR_TYPE = "openaev_agent"
 SILENT_EVERYWHERE = "silent_everywhere"
 #: #4803: same, past the threshold: the stale-asset path owns the device (one case per device).
 HANDED_TO_STALE = "handed_to_stale"
+#: #6854: a ``merge_candidate`` whose two assets an administrator split: they are two devices, nothing is left to
+#: reconcile, and the asset with no active sensor raises its own gap.
+PAIR_SPLIT = "pair_split"
 #: #4803: another source counts as fresher than the gap's sensor only past this margin.
 SILENT_TOLERANCE = timedelta(hours=24)
 #: The OpenAEV inventory source (its agent records).
@@ -215,8 +223,12 @@ SOURCE_EVIDENCE: frozenset[str] = frozenset(
         OUT_OF_SCOPE,
         SILENT_EVERYWHERE,
         HANDED_TO_STALE,
+        PAIR_SPLIT,
     }
 )
+#: What the decision of a released signal starts with (:func:`_release`).
+CASE_CLOSED = "the case closed"
+CASE_STAYS_OPEN = "another issue keeps the case open"
 #: The lead of the note on a decision a source-evidence close cancelled (#4381).
 SOURCE_CLOSE_LEAD = "closed on its source's evidence (#4381)"
 
@@ -293,6 +305,9 @@ class CoverageContext:
     sensor_matches: dict[str, list[dict[str, Any]]] = dc_field(default_factory=dict)
     #: #6616: the device keys of ``sensor_seen`` whose every EDR record is a silent sensor of unknown activity.
     silent_devices: frozenset[str] = frozenset()
+    #: #6854: device key (``asset:<id>``) of a ``merge_candidate`` gap -> the ids of the assets an administrator split
+    #: it from.
+    split_from: dict[str, frozenset[str]] = dc_field(default_factory=dict)
 
 
 def _other_sources(coverage: CoverageContext, keys: list[str], exclude: tuple[str, ...]) -> dict[str, datetime]:
@@ -579,7 +594,7 @@ def _decide_silent_device(
         return offline
     match = replacing_match(coverage.sensor_matches.get(device), limit)
     if detail == "merge_candidate":
-        return Verdict(True, STILL_UNCOVERED if match is not None else NOT_READABLE)
+        return Verdict(True, STILL_UNCOVERED) if match is not None else _decide_unmatched_pair(signal, device, coverage)
     if match is not None:
         return Verdict(
             False,
@@ -588,6 +603,22 @@ def _decide_silent_device(
             f"(same {match.get('kind')}), kept apart by the inventory, holds the active one",
         )
     return Verdict(True, STILL_STALE if seen is not None else NOT_READABLE)
+
+
+def _decide_unmatched_pair(signal: Any, device: str, coverage: CoverageContext) -> Verdict:
+    """A ``merge_candidate`` gap with no active match left: over when an administrator split the pair (#6854, pure).
+
+    A match whose sensor went silent, or that cannot be read, proves nothing: the gap holds.
+    """
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    matched = str(evidence.get("matched_asset_id") or "")
+    if matched and matched in coverage.split_from.get(device, ()):
+        return Verdict(
+            False,
+            PAIR_SPLIT,
+            f"device {device}: an administrator split it from its possible match asset:{matched}, they are two devices",
+        )
+    return Verdict(True, NOT_READABLE)
 
 
 def _decide_blind_spot(
@@ -609,7 +640,9 @@ def _decide_blind_spot(
             match = active_match(coverage.sensor_matches.get(device), limit)
             if detail == "merge_candidate":
                 # The reconciliation holds while the match still reports and the two assets stay apart.
-                return Verdict(True, STILL_UNCOVERED) if match is not None else Verdict(True, NOT_READABLE)
+                if match is not None:
+                    return Verdict(True, STILL_UNCOVERED)
+                return _decide_unmatched_pair(signal, device, coverage)
             if match is not None:
                 return Verdict(
                     False,
@@ -1238,6 +1271,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     silenceable: set[str] = set()
     #: #6627: the record each asset-keyed gap was raised on, to find the device again when its asset joined another.
     raised_on: dict[str, uuid.UUID] = {}
+    paired: set[str] = set()
     agent_ids: set[str] = set()
     hosts: set[str] = set()
     asset_hosts: set[str] = set()
@@ -1252,6 +1286,8 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
                 raised_on[device] = on
             if detail != "no_sensor":
                 silenceable.add(device)
+            if detail == "merge_candidate" and device.startswith("asset:"):
+                paired.add(device)
             continue
         if _asset_host(key):
             asset_hosts.add(name_key(_asset_host(key)))
@@ -1362,6 +1398,19 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
             }
         except Exception:
             logger.warning("CTEM re-scope: the possible matches of %s are unreadable", organization_id, exc_info=True)
+    split_from: dict[str, frozenset[str]] = {}
+    if paired:
+        from app.services.inventory.asset_records import split_assets
+
+        try:
+            apart = await split_assets(db, organization_id)
+            for device in paired:
+                # #6627: judged on the asset its record is on now.
+                others = apart.get(asset_of.get(device) or uuid.UUID(device[len("asset:") :]), set())
+                split_from[device] = frozenset(str(other) for other in others)
+        except Exception:
+            # Unreadable: no split is known, so every pair holds (never a close on a doubt).
+            logger.warning("CTEM re-scope: the split records of %s are unreadable", organization_id, exc_info=True)
     mode = ExecutorMode()
     edr_by_host: dict[str, datetime | None] = {}
     if agent_ids or hosts:
@@ -1382,6 +1431,7 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
         source_alive=source_alive,
         sensor_matches=sensor_matches,
         silent_devices=silent_devices,
+        split_from=split_from,
     )
 
 
@@ -1772,6 +1822,9 @@ async def rescope(
     #: #4381: the closes made through a gate held by a person, on source evidence (counted in closing too).
     through_held: list[str] = []
     kept: list[str] = []
+    #: #6854: the cases kept open that lost members, and how many members.
+    thinned: list[str] = []
+    members_closed = 0
     by_reason: Counter[str] = Counter()
     kept_by_reason: Counter[str] = Counter()
     by_path: Counter[str] = Counter()
@@ -1806,6 +1859,15 @@ async def rescope(
         if not closes:
             kept.append(str(case.id))
             kept_by_reason[why] += 1
+            ended = ended_members(why, mine, verdicts)
+            gone = len(ended)
+            if ended and not dry_run:
+                gone = await _close_ended_members(
+                    db, organization_id, case.id, ended, actor=actor or rules.SYSTEM_ACTOR, at=at, pending=pending
+                )
+            if gone:
+                members_closed += gone
+                thinned.append(str(case.id))
             if not dry_run:
                 labels_refreshed += _relabel(mine, records, at, stale_days)
                 title = refreshed_title(case.title)
@@ -1945,6 +2007,9 @@ async def rescope(
         "case_ids_close_proposed": proposing[:ID_CAP],
         # #4381: of the closes, those made through a gate held by a person on their source's evidence.
         "would_close_through_held_gate" if dry_run else "closed_through_held_gate": len(through_held),
+        # #6854: the members closed one by one in cases another member keeps open.
+        "would_close_members" if dry_run else "members_closed": members_closed,
+        "case_ids_members_closing" if dry_run else "case_ids_members_closed": thinned[:ID_CAP],
         "by_reason": dict(by_reason),
         "kept_open_by_reason": dict(kept_by_reason),
         "by_path": dict(by_path),
@@ -2020,6 +2085,7 @@ async def daily_blind_spot_pass(
                 "kept_open",
                 "close_proposed",
                 "closed_through_held_gate",
+                "members_closed",
                 "gates_cancelled",
             ):
                 totals[name] += int(out.get(name) or 0)
@@ -2047,13 +2113,84 @@ async def daily_blind_spot_pass(
     }
 
 
+def ended_members(why: str, signals: list[CtemSignal], verdicts: list[Verdict]) -> list[tuple[CtemSignal, Verdict]]:
+    """The members to close in a case kept open for *why* (#6854, pure): those a fact of their own source ended.
+
+    None when the case is kept for another reason than a member that still holds (a validation plan).
+    """
+    if why != OTHER_MEMBER_HOLDS:
+        return []
+    return [(s, v) for s, v in zip(signals, verdicts, strict=True) if proven_by_source([v])]
+
+
+async def _close_ended_members(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    case_id: uuid.UUID,
+    ended: list[tuple[CtemSignal, Verdict]],
+    *,
+    actor: str,
+    at: datetime,
+    pending: Any,
+) -> int:
+    """Close the *ended* members of a case that stays open; how many (#6854).
+
+    The case is locked and its state and open members are read again: one closed or moved since is left alone, and
+    so is a case they would leave with no open member (the next pass closes it whole). Each close is one history
+    row with the verdict's own reason, its signal is released, and the title follows the devices once. The open
+    decisions are neither answered nor cancelled.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services.ctem_case_title_count import follow_devices
+
+    locked = await loop.locked_case(db, case_id)
+    if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
+        return 0
+    current = (await _open_members(db, [case_id])).get(case_id, [])
+    held = {m.external_id: m for m in current if m.source == loop.SIGNAL_SOURCE}
+    closing = [(held[str(s.id)], s, v) for s, v in ended if str(s.id) in held]
+    if not closing or len(closing) == len(current):
+        return 0
+    released: dict[str, list[CtemSignal]] = defaultdict(list)
+    for member, signal, verdict in closing:
+        member.open = False
+        released[verdict.reason].append(signal)
+        db.add(
+            loop._event(
+                case_id,
+                actor,
+                "issue_closed",
+                at,
+                issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                evidence=clip_at_word(f"{EVIDENCE_LEAD}: {verdict.evidence}", 1000),
+                reason=f"no longer holds: {verdict.reason}",
+            )
+        )
+    for why, signals in released.items():
+        await _release(db, organization_id, signals, at=at, why=why, lead=CASE_STAYS_OPEN)
+    if loop._cause_of_key(getattr(locked, "keys", None) or []) is None:
+        await follow_devices(db, locked, now=at)
+    else:
+        await loop.settle_coverage_case(db, locked, now=at)
+    pending.verticals.add(locked.vertical)
+    pending.frame(locked, "issue_closed", at)
+    return len(closing)
+
+
 async def _release(
-    db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal], *, at: datetime, why: str
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    signals: list[CtemSignal],
+    *,
+    at: datetime,
+    why: str,
+    lead: str = CASE_CLOSED,
 ) -> None:
-    """Re-key the signals of a closed case with their decision, and free their attack-surface key.
+    """Re-key the signals of a closed case or member with their decision, and free their attack-surface key.
 
     The record or host that crosses the threshold again then records a new signal (a re-sighting of
-    a ``case_opened`` one raises nothing), so a closed case does not silence the next staleness.
+    a ``case_opened`` one raises nothing), so a closed case or member does not silence the next one. *lead* says
+    whether the case closed with it.
     """
     freed: dict[str, list[str]] = defaultdict(list)
     for s in signals:
@@ -2068,7 +2205,7 @@ async def _release(
         s.decision = {
             **(s.decision if isinstance(s.decision, dict) else {}),
             "outcome": "discarded",
-            "reason": f"the case closed: the member no longer holds ({why})",
+            "reason": f"{lead}: the member no longer holds ({why})",
             "reason_code": REASON_CODE,
             "decided_at": at.isoformat(),
         }
