@@ -517,6 +517,9 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
     from app.services import ctem_case_unaffected_close
 
     monkeypatch.setattr(ctem_case_unaffected_close, "close_unaffected_patch_cases", none_retired)
+    from app.services import ctem_accepted_risk_fixed
+
+    monkeypatch.setattr(ctem_accepted_risk_fixed, "close_fixed_acceptances", none_retired)
     from app.services import ctem_case_owner
 
     async def no_decider(_db):

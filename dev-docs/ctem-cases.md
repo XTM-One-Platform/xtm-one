@@ -138,7 +138,8 @@ counts as its close. A reopening writes a null, so a reopened signal never reads
 read lists (a read continued from a cut one included) and the ones it holds (`exposure-findings.md`, a silent
 device). Only a member whose newest close event is a source close (`closed at source`, by the system) reopens; one a
 person, an asset retirement, a rescope or another module closed stays closed. A case the source close resolved
-reopens with it (`reopen_signal_members`); an accepted risk or a case a person resolved keeps its state.
+reopens with it (`reopen_signal_members`), or goes back under the accepted risk that ended with it (#6841); an
+accepted risk or a case a person resolved keeps its state.
 
 The boot repair `ctem-case-issue-fold` reads the CVE identity alone and folds the
 stored duplicates into the oldest member once, removes their member history rows, writes on the
@@ -1156,12 +1157,15 @@ explained. A single-platform answer draws the card as before.
   that cannot answer makes it write nothing (`applied: false`, the product in
   `missing`): an outage never resolves a case.
 - Accepted risk expiry runs on the scheduler tick (`expire_acceptances`),
-  no model call, not gated on AI.
+  no model call, not gated on AI. A case with nothing left open resolves then
+  (#6841).
 - For each key: an existing case gets the new members the caller sees (history
   `issue_added`, the member id only); a new key creates a case in "needs
   attention"; a case whose members are all closed is moved to "resolved" with
-  the system evidence "every member issue closed at source" (history line),
-  unless it is in "accepted risk", which keeps its state until expiry.
+  the system evidence "every member issue closed at source" (history line). One
+  in "accepted risk" moves too, and its accepted risk ends, once all that risk
+  covers is proven fixed (#6841,
+  [ctem-accepted-risks.md](ctem-accepted-risks.md#when-the-flaw-is-fixed-6841)).
 - A resolved case whose issues return is reopened ("needs attention") with a
   history line "reopened: issues open again at source". A case a person, an
   agent or a gate resolved (its newest `resolved` transition carries evidence
@@ -1343,7 +1347,9 @@ downgrade deletes the shared rows and restores the columns.
 | any -> resolved | evidence: every member closed at source (system) or a reason with a reference (ticket, change, validation run) | system, user; an agent only with a reference |
 | any -> accepted risk | owner, reason, end date (90 days by default, a later one or none when a person says so, #6744) | user; an agent or the platform only applying a gate decision of the case a person answered with an accept (#6001), written as that person with the person's words, the decision named in the history |
 | accepted risk -> accepted risk | a person's answered accept that changes the reason or the expiry date (#6001, #5966); `state_since` kept | user; an agent applying that answered decision |
-| accepted risk -> needs attention | expiry passed (system) or a user | system, user |
+| accepted risk -> needs attention | expiry passed with something still open (system) or a user | system, user |
+| accepted risk -> resolved | all the accepted risk covers proven fixed; the entry ends with it (#6841) | system |
+| resolved -> accepted risk | the flaw is back before the end date, with no new fact, on an entry the system ended as fixed (#6841) | system |
 | resolved -> needs attention | member issues open again (system) or a user | system, user |
 
 Priority comes from the prioritization policy of #11543 (KEV always in, CVSS and
@@ -2942,6 +2948,6 @@ A demo case is a copy of a case staged for a recorded walkthrough of the decisio
 - Recompute keeps state, owner, due date and history; resolved when every
   member closed; reopened when they come back; merges and splits survive.
 - State machine: accepted risk needs owner, reason, expiry; expiry returns to
-  needs attention; an agent cannot accept risk; resolve needs evidence.
+  needs attention, or resolves with nothing left open (#6841); an agent cannot accept risk; resolve needs evidence.
 - API and tool round-trip; existing CTEM tools unchanged (contract test).
 - Layout: saved layouts without `cases` load unchanged.

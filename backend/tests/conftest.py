@@ -501,6 +501,7 @@ def _no_accepted_risk_in_the_ledger(request: pytest.FixtureRequest, monkeypatch:
     """
     if request.node.get_closest_marker("integration") is not None:
         return
+    from app.services import ctem_accepted_risk_fixed
     from app.services import ctem_accepted_risks as ledger
 
     async def nothing(*_args: object, **_kwargs: object) -> tuple[()]:
@@ -513,6 +514,9 @@ def _no_accepted_risk_in_the_ledger(request: pytest.FixtureRequest, monkeypatch:
     monkeypatch.setattr(ledger, "fill_owed", none)
     monkeypatch.setattr(ledger, "entry_of_case", none)
     monkeypatch.setattr(ledger, "accept_case", none)
+    # #6841: nor an entry that ended as fixed.
+    monkeypatch.setattr(ctem_accepted_risk_fixed, "newest_entry", none)
+    monkeypatch.setattr(ctem_accepted_risk_fixed, "restore_for", none)
 
 
 @pytest.fixture(autouse=True)

@@ -94,6 +94,11 @@ async def hold_on_accepted(db: AsyncSession, signal: Any, fix: Any, *, vertical:
 
     reading = await ledger.covering(db, signal, vertical=vertical, now=now)
     if not reading.held:
+        # #6841: the flaw of an accepted risk that ended as fixed came back before its end date.
+        from app.services.ctem_accepted_risk_fixed import restore_for
+
+        reading = await restore_for(db, signal, vertical=vertical, now=now) or reading
+    if not reading.held:
         if await ledger.fill_owed(db, signal.organization_id, vertical):
             logger.info("CTEM #6744: signal %s waits, an accepted risk is not in the ledger yet", signal.id)
             return reading
