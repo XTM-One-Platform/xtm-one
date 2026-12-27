@@ -182,16 +182,13 @@ description of the three servers.
 
 Every listed tool carries a `title` and the MCP tool `annotations`
 (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`),
-read from its name by `backend/app/services/mcp_tool_metadata.py` through the
-platform's one read/write classifier (`services/tool_classification.py`):
-a read is read-only (but a read found on a word of the name, not its verb,
-never outweighs a destructive token: `intune_status_purge` is destructive), `create_*` / `add_*` / `run_*` are additive writes,
-`update_*` / `delete_*` / `remove_*` / `manage_*` are destructive, and a tool
-that starts an agent run (`trigger_assignment`) is annotated like an agent.
+written by `backend/app/services/mcp_tool_metadata.py` from the effects its
+definition declares (`ToolDefinition.effects`, `backend/app/tools/effects.py`):
+the same declaration decides whether the platform asks a person first. A tool
+that starts an agent run (`Effects.RUNS_AGENT`) is annotated like an agent.
 The platform servers act on one platform's data, so `openWorldHint` is `false`.
-`tests/test_mcp_tool_metadata.py` fails on an allow-listed tool whose name the
-rules cannot read: allow-listing a tool with a new verb means teaching that
-module the verb. The same serializer lists the tools of `/mcp/xtm`; an agent
+`tests/test_mcp_tool_metadata.py` fails on an allow-listed tool that declares
+no effects. The same serializer lists the tools of `/mcp/xtm`; an agent
 exposed on `/mcp/user` / `/mcp/global` is annotated as an agent run (not
 read-only, destructive, open world) and its tool name is shortened to the 64
 characters hosted clients accept when its slug is longer (`agent_tool_name()`: the slug's head, `-X` and a
