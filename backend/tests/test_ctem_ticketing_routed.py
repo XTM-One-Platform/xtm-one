@@ -146,7 +146,7 @@ async def test_one_ticket_per_target_never_per_asset_with_182_assets(wired: dict
     assert len(infra.drafts) == 1 and len(apps_adapter.drafts) == 1
     assert "default" not in wired["adapters"] or not wired["adapters"]["default"].drafts
     body = infra.drafts[0].description
-    assert tt.ASSETS_HEADING in body and "120 more assets in the attached CSV (170 in all)." in body
+    assert tt.ASSETS_HEADING in body and "120 more assets, listed on the case (170 in all)." in body
     assert len(infra.attached) == 1 and infra.attached[0][1].count("\n") == 171
     assert apps_adapter.attached == []
     # Each target's ticket carries its own correlation; the description names it.
