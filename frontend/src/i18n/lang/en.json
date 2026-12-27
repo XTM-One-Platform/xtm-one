@@ -25601,5 +25601,10 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "The organization context has no {fields}: the source is not provisioned without it.",
   "Fill the missing fields of the organization context.": "Fill the missing fields of the organization context.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.",
-  "{sentence}.": "{sentence}."
+  "{sentence}.": "{sentence}.",
+  "vs prev. 6 months": "vs prev. 6 months",
+  "vs prev. month": "vs prev. month",
+  "vs prev. quarter": "vs prev. quarter",
+  "vs prev. week": "vs prev. week",
+  "vs prev. year": "vs prev. year"
 }

@@ -144,6 +144,7 @@ function CostCards({ evaluationId }: { evaluationId: string }) {
                   label={t_i18n("in the previous batch")}
                   invertColor
                   formatter={(value) => formatCost(value, intl.locale)}
+                  exact={(value) => exactCost(value, intl.locale) ?? formatCost(value, intl.locale)}
                 />
                 <span className="content-caption text-default-secondary">
                   {change === null
