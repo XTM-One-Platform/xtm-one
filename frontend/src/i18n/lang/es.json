@@ -20175,7 +20175,7 @@
   "Apply a change on production through an integration": "Aplicar un cambio en producción mediante una integración",
   "Accept a residual risk beyond the policy cap": "Aceptar un riesgo residual por encima del límite de la política",
   "Close a case without a passing re-test": "Cerrar un caso sin una nueva prueba superada",
-  "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.": "En automático, los escenarios y las pruebas atómicas de OpenAEV se crean y lanzan sin una persona.",
+  "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.": "En automático, los escenarios y las pruebas atómicas de OpenAEV, y las pruebas en las demás plataformas de validación, se lanzan sin una persona.",
   "When it runs alone, the fleet requests the coverage without an analyst's review.": "En automático, la flota solicita la cobertura sin la revisión de un analista.",
   "When it runs alone, the recommended option is applied and logged as decided by policy.": "En automático, la opción recomendada se aplica y se registra como decidida por la política.",
   "When it runs alone, the fleet applies a change on production through an integration.": "En automático, la flota aplica un cambio en producción mediante una integración.",
