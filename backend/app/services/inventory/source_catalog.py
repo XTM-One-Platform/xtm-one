@@ -53,6 +53,8 @@ class InventorySource:
     key: str
     #: The name a person reads.
     name: str
+    #: The module of ``inventory/connectors`` whose ``READER`` reads it.
+    reader: str
     #: The rank class of its values when records merge (``mdm``, ``edr``, ``cmdb``, ``scm``, ``cspm``, ``vm``,
     #: ``idp``), empty for a source ranked under its own key.
     source_class: str = ""
@@ -98,6 +100,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="openaev",
         name="OpenAEV",
+        reader="openaev",
         sections={
             "assets": ("asset_groups", "tags", "category", "subcategory", "criticality", "platform"),
             "asset_groups": ("tags", "search"),
@@ -133,6 +136,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="opencti",
         name="OpenCTI",
+        reader="opencti",
         sections={
             "assets": (
                 "labels",
@@ -172,6 +176,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #4193: its supporting assets, so its criticality reaches the merged asset.
         key="opencrq",
         name="OpenCRQ",
+        reader="opencrq",
         sections={
             "assets": ("tenant_id", "search", "category", "subcategory", "min_criticality"),
             # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
@@ -208,6 +213,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #1251: devices, systems and software with versions; its groups are the Entra device groups (#1556).
         key="intune",
         name="Microsoft Intune",
+        reader="microsoft",
         source_class="mdm",
         sections={
             "assets": ("operating_system", "compliance", "ownership", "last_seen_days", "include_owner"),
@@ -225,6 +231,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # include_owner (#4911): the account the machine's logged-on users name, opt-in as for the MDM.
         key="defender",
         name="Microsoft Defender for Endpoint",
+        reader="microsoft",
         source_class="edr",
         sections={"assets": ("os_platform", "health_status", "exposure_level", "last_seen_days", "include_owner")},
         categories=("host", "mobile_device"),
@@ -234,6 +241,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="tanium",
         name="Tanium",
+        reader="endpoint_reader",
         source_class="mdm",
         sections={"assets": ("operating_system", "last_seen_days", "skip_software"), "asset_groups": _SEARCH},
         group_rank=3,
@@ -243,6 +251,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="crowdstrike",
         name="CrowdStrike",
+        reader="endpoint_reader",
         source_class="edr",
         sections={"assets": ("platform", "last_seen_days", "filter_query"), "asset_groups": _SEARCH},
         group_rank=4,
@@ -251,6 +260,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="servicenow",
         name="ServiceNow",
+        reader="endpoint_reader",
         source_class="cmdb",
         sections={"assets": ("ci_class", "operational_status", "query"), "asset_groups": _SEARCH},
         group_rank=5,
@@ -259,6 +269,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="github",
         name="GitHub",
+        reader="code",
         source_class="scm",
         sections={"assets": ("organizations", "include_archived", "include_forks", "skip_dependencies")},
         categories=("source_code",),
@@ -268,6 +279,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="gitlab",
         name="GitLab",
+        reader="code",
         source_class="scm",
         sections={"assets": ("groups", "include_archived", "include_forks", "skip_dependencies")},
         categories=("source_code",),
@@ -277,6 +289,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3925: cloud workloads and their technologies; its groups are its projects.
         key="wiz",
         name="Wiz",
+        reader="wiz",
         source_class="cspm",
         sections={
             "assets": ("entity_type", "cloud_platform", "subscription", "project", "skip_software"),
@@ -289,6 +302,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="aws",
         name="AWS",
+        reader="aws",
         source_class="cspm",
         sections={"assets": ("resource_type", "regions"), "asset_groups": _SEARCH},
         group_rank=7,
@@ -298,6 +312,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="azure",
         name="Microsoft Azure",
+        reader="azure",
         source_class="cspm",
         sections={"assets": ("azure_type", "subscriptions"), "asset_groups": _SEARCH},
         group_rank=8,
@@ -308,6 +323,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3929: an agentless inventory of the network, ranked as a CMDB; its groups are its sites.
         key="runzero",
         name="runZero",
+        reader="runzero",
         source_class="cmdb",
         sections={"assets": ("search", "last_seen_days", "skip_software"), "asset_groups": _SEARCH},
         group_rank=16,
@@ -317,6 +333,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="gcp",
         name="Google Cloud",
+        reader="gcp",
         source_class="cspm",
         sections={"assets": ("gcp_type", "asset_query"), "asset_groups": _SEARCH},
         group_rank=9,
@@ -327,6 +344,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3928 S2: what a scanner sees, with or without its agent; its groups are its tags.
         key="tenable",
         name="Tenable",
+        reader="scanner_reader",
         source_class="vm",
         sections={"assets": ("scan_coverage", "last_seen_days", "skip_software"), "asset_groups": _SEARCH},
         group_rank=10,
@@ -337,6 +355,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3928 S2b: no installed software in its list, nor in the next one's.
         key="qualys",
         name="Qualys",
+        reader="scanner_reader",
         source_class="vm",
         sections={"assets": ("scan_coverage", "last_seen_days"), "asset_groups": _SEARCH},
         group_rank=11,
@@ -345,6 +364,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
     InventorySource(
         key="rapid7",
         name="Rapid7 InsightVM",
+        reader="scanner_reader",
         source_class="vm",
         sections={"assets": ("scan_coverage", "last_seen_days"), "asset_groups": _SEARCH},
         group_rank=12,
@@ -354,6 +374,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3928 S3: the cluster's own view of its nodes, workloads and images, ranked with the cloud inventories.
         key="kubernetes",
         name="Kubernetes",
+        reader="kubernetes",
         source_class="cspm",
         sections={"assets": ("k8s_type", "namespaces", "skip_software"), "asset_groups": _SEARCH},
         group_rank=13,
@@ -364,6 +385,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3928 S4: the privileged users, service principals, app registrations and groups of the tenant.
         key="entra",
         name="Microsoft Entra ID",
+        reader="entra",
         source_class="idp",
         sections={"assets": ("entra_type", "include_all_users", "include_disabled")},
         categories=("identity",),
@@ -372,6 +394,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3929: the admin role holders, users, groups and applications of the org.
         key="okta",
         name="Okta",
+        reader="okta",
         source_class="idp",
         sections={"assets": ("okta_type", "include_all_users", "include_disabled")},
         categories=("identity",),
@@ -380,6 +403,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3929: the cloud resources its CSPM scans; its groups are the cloud accounts.
         key="prisma_cloud",
         name="Prisma Cloud",
+        reader="prisma",
         source_class="cspm",
         sections={"assets": ("cloud_platform", "subscription"), "asset_groups": _SEARCH},
         group_rank=15,
@@ -389,6 +413,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3928 S5: agents and their installed applications; its groups are its sites and groups.
         key="sentinelone",
         name="SentinelOne",
+        reader="sentinelone",
         source_class="edr",
         sections={"assets": ("platform", "last_seen_days", "skip_software"), "asset_groups": _SEARCH},
         group_rank=14,
@@ -399,6 +424,7 @@ INVENTORY_SOURCES: tuple[InventorySource, ...] = (
         # #3929: the repositories and container images it monitors, their SBOM as software.
         key="snyk",
         name="Snyk",
+        reader="snyk",
         source_class="scm",
         sections={"assets": ("search", "skip_software")},
         categories=("container_workload", "source_code"),
