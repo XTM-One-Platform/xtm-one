@@ -31,9 +31,6 @@ import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import type { ManagedWebhook } from "@/types";
 
-/** The GitHub events every CTEM GitHub listener reads: every webhook of an integration carries them all (#2822). */
-export const GITHUB_CTEM_EVENTS = ["dependabot_alert", "code_scanning_alert"] as const;
-
 /** The 409 code of a webhook secret that would stop the unsigned deliveries an integration already receives (#2854). */
 const UNSIGNED_IMPACT_CODE = "webhook_secret_breaks_unsigned";
 
@@ -51,6 +48,7 @@ export function integrationHooks(hooks: ManagedWebhook[] | undefined): ManagedWe
 
 export function GitHubWebhookCreateForm({
   integration,
+  events,
   scope,
   onScope,
   target,
@@ -61,6 +59,8 @@ export function GitHubWebhookCreateForm({
   trailing,
 }: {
   integration: CtemSourceIntegration;
+  /** Every event the CTEM sources of GitHub read, as the listeners declare them (#6860): each webhook sends them all. */
+  events: readonly string[];
   scope: "repo" | "org";
   onScope: (scope: "repo" | "org") => void;
   target: string;
@@ -104,7 +104,7 @@ export function GitHubWebhookCreateForm({
         integrationId: integration.id,
         repo: target.trim(),
         org: scope === "org",
-        events: [...GITHUB_CTEM_EVENTS],
+        events: [...events],
         ensure_secret: true,
         ...(confirmed ? { confirm_unsigned_impact: true } : {}),
       },
@@ -239,9 +239,11 @@ function deliveryLine(
 
 export function GitHubWebhookTargets({
   integration,
+  events,
   firstSetupOpen,
 }: {
   integration: CtemSourceIntegration;
+  events: readonly string[];
   /** The first-setup block is shown under the row: while no webhook exists it already offers the form. */
   firstSetupOpen: boolean;
 }) {
@@ -329,6 +331,7 @@ export function GitHubWebhookTargets({
       {showAdd && adding && (
         <GitHubWebhookCreateForm
           integration={integration}
+          events={events}
           scope={scope}
           onScope={setScope}
           target={target}
