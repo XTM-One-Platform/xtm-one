@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.models.assignment import AssignmentRun
 from app.services import assignment_engine as engine
 from app.services import platform_events as pe
 from app.services import sub_agent
@@ -296,15 +297,15 @@ async def test_a_parent_run_stop_ends_the_task_child_run_but_leaves_the_stopped_
 
 def test_a_cancelled_run_stays_out_of_the_member_verdict() -> None:
     now = datetime.now(UTC)
-    error = sub_agent.cancelled_by_run_reason(uuid.uuid4())
-    assert run_outcome("cancelled", error) == OUTCOME_OTHER
+    cancelled = AssignmentRun(status="cancelled", error=sub_agent.cancelled_by_run_reason(uuid.uuid4()))
+    assert run_outcome(cancelled.status, cancelled.interrupted) == OUTCOME_OTHER
     verdict = member_verdict(
-        [RunFact(created_at=now, status="cancelled", error=error), RunFact(created_at=now, status="completed")],
+        [RunFact(created_at=now, status="cancelled"), RunFact(created_at=now, status="completed")],
         now=now,
     )
     assert verdict.failing is False and verdict.recent_failures == 0
     # A real failure still fails the member.
-    failed = member_verdict([RunFact(created_at=now, status="failed", error="boom")], now=now)
+    failed = member_verdict([RunFact(created_at=now, status="failed")], now=now)
     assert failed.failing is True and failed.recent_failures == 1
 
 

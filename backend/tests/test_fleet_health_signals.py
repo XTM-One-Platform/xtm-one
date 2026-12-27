@@ -19,22 +19,22 @@ NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 
 
 def test_three_failed_judged_runs_make_an_assignment_failing():
-    runs = [("failed", "boom")] * 3
+    runs = [("failed", False)] * 3
     assert signals.assignment_is_failing(runs)
 
 
 def test_one_success_among_the_last_three_is_not_failing():
-    assert not signals.assignment_is_failing([("failed", "x"), ("completed", None), ("failed", "x")])
+    assert not signals.assignment_is_failing([("failed", False), ("completed", False), ("failed", False)])
 
 
 def test_fewer_than_three_judged_runs_is_not_failing():
-    assert not signals.assignment_is_failing([("failed", "x"), ("failed", "x")])
+    assert not signals.assignment_is_failing([("failed", False), ("failed", False)])
 
 
 def test_a_platform_interruption_is_not_judged():
-    cut = ("failed", "Run marked as failed by stale-assignment-run cleanup.")
+    cut = ("failed", True)
     # Interruptions in between are skipped: the three judged runs all failed.
-    assert signals.assignment_is_failing([("failed", "x"), cut, ("failed", "y"), cut, ("failed", "z")])
+    assert signals.assignment_is_failing([("failed", False), cut, ("failed", False), cut, ("failed", False)])
     # Interruptions alone never make an assignment failing.
     assert not signals.assignment_is_failing([cut] * 5)
 

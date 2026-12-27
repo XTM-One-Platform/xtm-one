@@ -86,6 +86,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from app.core.failures import FailureKind, failure
 from app.core.utils import format_exception_message
 
 if TYPE_CHECKING:
@@ -113,15 +114,17 @@ CONSULT_DURABLE_AFTER_CUTS = 1
 CONSULT_BUDGET_RESERVE_SECONDS = 30.0
 #: What a consult child run records when its caller is cancelled first (the
 #: agent-tool timeout, or the caller's own turn cut or stopped).
-CONSULT_CANCELLED_ERROR = (
+CONSULT_CANCELLED_ERROR = failure(
     "Consult cancelled before the consulted agent answered: the caller's tool "
-    "call timed out or its turn was cut or stopped."
+    "call timed out or its turn was cut or stopped.",
+    FailureKind.INTERRUPTED,
 )
 #: What a consult child run records when a rollout (its server process
 #: stopping) cut it.
-CONSULT_ROLLOUT_ERROR = (
+CONSULT_ROLLOUT_ERROR = failure(
     "Consult cut by a rollout: its server process was stopping before the "
-    "consulted agent answered; the caller asks again on the next one."
+    "consulted agent answered; the caller asks again on the next one.",
+    FailureKind.INTERRUPTED,
 )
 
 
@@ -147,8 +150,11 @@ class ConsultCutError(ConsultStalledError):
         run = f"child run {child_run_id}" if child_run_id else "no child run recorded"
         Exception.__init__(
             self,
-            f"the consulted turn ({run}) was cut by a rollout: {reason}; its run failed. "
-            "Ask the same question again now: it runs on the next server process.",
+            failure(
+                f"the consulted turn ({run}) was cut by a rollout: {reason}; its run failed. "
+                "Ask the same question again now: it runs on the next server process.",
+                FailureKind.INTERRUPTED,
+            ),
         )
 
 
@@ -367,7 +373,7 @@ async def finalize_consult_child(child_run_id: str | None, error: str) -> None:
         from app.services.sub_agent import update_assignment_run
 
         async with async_session() as db:
-            await update_assignment_run(db, child_run_id, "failed", error=error[:2000])
+            await update_assignment_run(db, child_run_id, "failed", error=failure(error[:2000], error))
             await db.commit()
     except Exception as exc:
         logger.warning(
