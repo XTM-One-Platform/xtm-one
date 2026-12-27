@@ -20,5 +20,7 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="WhatsApp",
     bot_provider="whatsapp_bot",
+    decision_card_surface="whatsapp_card",
+    flow_position=5,
     max_chars=4096,
 )

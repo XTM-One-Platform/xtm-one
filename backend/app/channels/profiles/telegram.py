@@ -20,5 +20,6 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="Telegram",
     bot_provider="telegram_bot",
+    flow_position=4,
     max_chars=4096,
 )

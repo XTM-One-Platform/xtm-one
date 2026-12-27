@@ -489,10 +489,7 @@ class AssignmentAdapter(OrchestrationAdapter):
         # The run binds its assignment as the author of what it posts;
         # released here too, so the next run of this worker starts unbound.
         from app.services import chat_reply_guard
-        from app.services.agent_posts import (
-            reset_posting_assignment,
-            set_posting_assignment,
-        )
+        from app.services.agent_posts import reset_posting_assignment, set_posting_assignment
 
         posting_token = set_posting_assignment(None)
         turn_token = chat_reply_guard.bind_turn(None)

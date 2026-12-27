@@ -20,5 +20,8 @@ from app.channels.profile import ChannelProfile
 ADAPTER = ChannelProfile(
     label="Google Chat",
     bot_provider="googlechat_bot",
+    decision_card_surface="google_chat_card",
+    decision_link_surfaces=("google_chat",),
+    flow_position=6,
     max_chars=4096,
 )

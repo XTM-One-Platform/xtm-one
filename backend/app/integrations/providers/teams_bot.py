@@ -77,7 +77,7 @@ from app.integrations.providers.microsoft._common import (
     _strip_html,
 )
 from app.llm.base import FileRef
-from app.services.agent_posts import record_teams_channel_post
+from app.services.teams_chat_posts import record_teams_channel_post
 from app.services.teams_format import (
     ensure_full_width_card as _ensure_full_width_card,
 )

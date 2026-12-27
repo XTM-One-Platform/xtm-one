@@ -41,16 +41,18 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.profile import channel_profiles
 from app.models.decision import SOURCE_TYPES, Decision, DecisionEvent
 from app.models.decision_hooks import answer_surface
+from app.services.decision_answer_links import LINK_SURFACES
 
 #: The surfaces an answer may name; anything else is recorded as ``router``.
 SURFACES: frozenset[str] = frozenset(
     {"router", "web", "inbox", "bell", "push", "mail"}
     # The in-place cards of the bots (S9, S10, S11, S12).
-    | {"teams_card", "slack_card", "whatsapp_card", "google_chat_card"}
-    # The channels an answer link (S9b, ``decision_answer_links``) is sent on.
-    | {"teams_chat", "teams_channel", "google_chat", "email"}
+    | {profile.decision_card_surface for profile in channel_profiles().values() if profile.decision_card_surface}
+    # The channels an answer link (S9b) is sent on.
+    | LINK_SURFACES
     # An agent an administrator delegated decision answering to (#2878).
     | {"delegate"}
     # The recipient answering in a chat with the item's owning agent (#4519).

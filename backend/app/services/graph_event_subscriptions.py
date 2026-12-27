@@ -772,7 +772,8 @@ async def notified_event(
     by the poller on its next tick instead (``_unreadable``).
     """
     from app.services import event_poller as poller
-    from app.services.agent_posts import is_agent_mail, is_agent_teams_post
+    from app.services.microsoft_posts import is_agent_mail
+    from app.services.teams_chat_posts import is_agent_teams_post
     from app.services.teams_chat_posts import is_agent_teams_chat_post
 
     resource = str(notification.get("resource") or "")

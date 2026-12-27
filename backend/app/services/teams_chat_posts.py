@@ -11,11 +11,12 @@
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
-"""Teams chat messages an assignment's own run posted (``services/agent_posts.py``).
+"""Teams messages an assignment's own run posted (``services/agent_posts.py``).
 
 A ``new_teams_chat_message`` assignment that answers in the chat it watches
 would otherwise run on its own reply. A chat message is its chat and its Graph
-id; the record and the lookup go through the one store of ``agent_posts``.
+id, a channel message its team, its channel and its Graph id; the record and the
+lookup go through the one store of ``agent_posts``.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 from app.services.agent_posts import is_agent_post, record_agent_post
 
 _PROVIDER = "teams_chat"
+_CHANNEL_PROVIDER = "teams"
 
 #: The channel name of Teams sends in ``chat_reply_guard`` (its refusal metric label).
 REPLY_GUARD_CHANNEL = "teams"
@@ -47,3 +49,14 @@ async def record_teams_chat_post(chat_id: str, response: dict) -> None:
 async def is_agent_teams_chat_post(redis, chat_id: str, message_id: str, assignment_id: object) -> bool:
     """The lookup of the Teams chat poller and the chat notifications."""
     return await is_agent_post(redis, _PROVIDER, chat_id, message_id, assignment_id=assignment_id)
+
+
+async def record_teams_channel_post(team_id: str, channel_id: str, response: dict) -> None:
+    """Record the channel message a successful Graph ``POST .../messages`` created."""
+    if isinstance(response, dict):
+        await record_agent_post(_CHANNEL_PROVIDER, team_id, channel_id, response.get("id"))
+
+
+async def is_agent_teams_post(redis, team_id: str, channel_id: str, message_id: str, assignment_id: object) -> bool:
+    """The lookup of the Teams channel poller."""
+    return await is_agent_post(redis, _CHANNEL_PROVIDER, team_id, channel_id, message_id, assignment_id=assignment_id)
