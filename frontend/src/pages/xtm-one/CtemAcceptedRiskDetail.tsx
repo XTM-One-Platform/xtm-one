@@ -35,7 +35,7 @@ import { ACCEPTED_RISKS_PATH } from "@/lib/organization-profile-tabs";
 import { workItemPath } from "@/lib/task-routes";
 import { AcceptedRiskActions } from "./ctem/AcceptedRiskActions";
 import { KnownExploitedMark, RiskEnds, RiskStatusChip, coversLine, endDayText, reportedText } from "./ctem/accepted-risk-text";
-import { reopensItsCase, riskValueLabel } from "./ctem/accepted-risks-model";
+import { flagValue, reopensItsCase, riskValueLabel } from "./ctem/accepted-risks-model";
 import { CaseSeverityChip } from "./ctem/case-loop";
 import { ExactSentence } from "./ctem/loop/ExactSentence";
 import { signalsHref } from "./ctem/loop/signals-route";
@@ -63,6 +63,7 @@ function riskSentence(risk: AcceptedRiskDetail, formatter: Pick<Formatter, "t_i1
 /** The fields a history line names, English, translated where drawn. @i18n-keys */
 const FIELD_LABEL = {
   reason: "Reason",
+  reason_source: "Whose words the reason is",
   expires_at: "End date",
   owner_user_id: "Owner",
   owner_group_id: "Owner",
@@ -270,6 +271,7 @@ export default function CtemAcceptedRiskDetail() {
           <SettingsReadField label={t_i18n("Accepted on")} value={risk.accepted_at ? <UserTime value={risk.accepted_at} /> : t_i18n("Not known")} />
           <SettingsReadField label={t_i18n("Owner")} value={risk.owner?.name || t_i18n("Unassigned")} />
           <SettingsReadField label={t_i18n("End date")} value={<RiskEnds risk={risk} now={now} />} />
+          <SettingsReadField label={t_i18n("Known exploited")} value={words("known_exploited", flagValue(risk.known_exploited))} />
           <SettingsReadField
             wide
             label={t_i18n("Comes from")}

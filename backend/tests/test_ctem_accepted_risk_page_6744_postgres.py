@@ -116,8 +116,8 @@ async def test_the_risk_says_what_it_holds_and_what_is_still_reported(world: Any
     one = await page.call(api.get_accepted_risk, entry.id)
     listed = await page.held(entry.id)
     assert [s["id"] for s in listed["items"]] == [str(held.id)] and one["signals_held"] == listed["total"] == 1
-    # No source issue names this row: whether it is still reported is not known, never "no longer".
-    assert [item["reported_open"] for item in one["items"]] == [None] * len(one["items"])
+    # The case has no source issue: its line reads the signal the entry reads (#6840).
+    assert [item["reported_open"] for item in one["items"]] == [one["reported_open"]] == [1]
 
 
 def test_a_signal_beside_its_issue_is_not_counted_twice() -> None:
