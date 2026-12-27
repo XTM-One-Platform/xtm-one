@@ -22465,6 +22465,7 @@
   "{count, plural, one {# warning} other {# warnings}}": "{count, plural, one {# avertissement} other {# avertissements}}",
   "Waiting for webhook": "En attente du webhook",
   "On, no delivery yet": "Activé, aucune livraison encore",
+  "On, webhook incomplete": "Activé, webhook incomplet",
   "Last delivery: {date}": "Dernière livraison : {date}",
   "Use on this source": "Utiliser sur cette source",
   "OAuth default app": "Application OAuth par défaut",
@@ -25605,5 +25606,14 @@
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "Le cas a changé, mais l'outil de ticketing a refusé la nouvelle description. La prochaine synchronisation réessaiera.",
   "The case changed. The ticket's description is updated at a next sync.": "Le cas a changé. La description du ticket sera mise à jour lors d'une prochaine synchronisation.",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "Le cas ne liste plus aucun actif affecté. Les actifs du ticket ont été laissés tels quels : vérifiez-les dans l'outil de ticketing.",
-  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La description du ticket ne correspond plus au cas. Elle contient du texte que XTM One ne remplace pas : vérifiez-la et corrigez-la dans l'outil de ticketing."
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La description du ticket ne correspond plus au cas. Elle contient du texte que XTM One ne remplace pas : vérifiez-la et corrigez-la dans l'outil de ticketing.",
+  "Alerts already open were not all read. {reason}": "Les alertes déjà ouvertes n'ont pas toutes été lues. {reason}",
+  "An administrator can update it.": "Un administrateur peut le mettre à jour.",
+  "Its webhook was made by hand, so XTM One cannot read which events it sends. In its settings on the provider, check that {events} is ticked.": "Son webhook a été créé à la main : XTM One ne peut pas lire les événements qu'il envoie. Dans ses paramètres chez le fournisseur, vérifiez que {events} est coché.",
+  "On, but a webhook of its integrations does not send the event it reads.": "Activée, mais un webhook de ses intégrations n'envoie pas l'événement qu'elle lit.",
+  "The webhook on {target} does not send {events}, so this source receives nothing from it.": "Le webhook sur {target} n'envoie pas {events} : cette source n'en reçoit rien.",
+  "Update the webhook": "Mettre à jour le webhook",
+  "Update the webhook on {target}": "Mettre à jour le webhook sur {target}",
+  "Webhook updated on {target}.": "Webhook mis à jour sur {target}.",
+  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# source avec un webhook incomplet} other {# sources avec un webhook incomplet}}"
 }
