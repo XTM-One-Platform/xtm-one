@@ -226,6 +226,6 @@ async def test_shared_reads_route_alike_and_scan_the_groups_once() -> None:
         assert shared == alone
         # The last case holds every host of the group: the kinds it is read against are the records left, as before.
         assert [route.owner for route in shared] == [admin, admin, None, admin, None]
-        assert shared[3].reason == "asset group: Hosts (1 of 2 affected assets)"
+        assert shared[3].reason == "asset group: Hosts (1 of 2 devices of the case)"
         # Two scans of every group for the whole pass, whatever the number of cases.
         assert len(scans) == 2

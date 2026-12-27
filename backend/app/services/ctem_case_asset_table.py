@@ -47,6 +47,8 @@ logger = logging.getLogger(__name__)
 #: ``added_by`` of a row no member of the case names (#6596).
 ADDED_BY_FINDING = "finding"
 ADDED_BY_VALIDATION = "validation"
+#: #6724: what the devices listed beside the case are, said to the agents with their count.
+ADDED_NOTE = "not on the case: on none of its issues, not on its ticket, not covered by a risk accepted on it"
 #: The most rows the table answers; the rest are counted in ``more``.
 MAX_ROWS = 500
 #: The most rows an agent's case read carries (``get_ctem_case``), under its answer budget; the rest in ``more``.
@@ -181,6 +183,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "joined": False,
         # #6596: a row no member of the case names, added for a source's finding or for a host a validation ran on.
         "added_by": None,
+        # #6724: whether the row is a device of the case, or one only listed beside it (:func:`_mark_case_rows`).
+        "on_case": True,
         # #6414: a device the scope gate matched for the case's signals (a name match, not confirmed by an
         # owner), carried when nothing else names a device of the case: never a silent empty table.
         "inferred": False,
@@ -876,6 +880,81 @@ def _check_parts(counts: Mapping[str, int]) -> list[str]:
     return parts
 
 
+def _mark_case_rows(rows: Iterable[dict[str, Any]]) -> None:
+    """Set ``on_case`` on each row (#6724): the devices of the case are those its members name.
+
+    A case whose members name none is about what is left: the hosts its validations ran on (its device count, #2395),
+    else the devices its findings sit on, else the ones the inventory adds. A table with rows never counts 0 devices.
+    """
+    rows = list(rows)
+    groups = (
+        [r for r in rows if not r["joined"] and r["added_by"] is None],
+        [r for r in rows if r["added_by"] == ADDED_BY_VALIDATION],
+        [r for r in rows if r["added_by"] == ADDED_BY_FINDING],
+        rows,
+    )
+    of_case = {id(r) for r in next((g for g in groups if g), [])}
+    for row in rows:
+        row["on_case"] = id(row) in of_case
+
+
+def on_case(row: Mapping[str, Any]) -> bool:
+    """Whether *row* is a device of the case; a row no fold marked is one (pure, #6724)."""
+    return bool(row.get("on_case", True))
+
+
+def _reported_open(row: Mapping[str, Any]) -> bool:
+    """Whether a source still holds a finding open on *row*, on any product (pure)."""
+    return any(s["state"] in ("open", "listed") for s in row.get("sources") or ()) or any(
+        _sub_state(o) == "exposed" for o in row.get("other_products") or ()
+    )
+
+
+def holds_close(row: Mapping[str, Any], *, led_by_checks: bool = False) -> bool:
+    """Whether the close waits for *row*, a device that is not on the case (pure, #6724).
+
+    What ``ctem_case_unaffected_close`` waits for: a device the inventory adds below the fix unless it set it aside
+    (#6723), and one a finding of the case is still open on. A host only a validation ran on is weighed by a case its
+    checks close, by no other.
+    """
+    if row["state"] in SETTLED_STATES:
+        return False
+    if row.get("joined"):
+        return row["state"] != "old_reading" or bool((row.get("old_reading") or {}).get("holds_close", True))
+    if row.get("added_by") == ADDED_BY_FINDING:
+        return _reported_open(row)
+    return led_by_checks
+
+
+def _added_sentence(
+    added: list[Mapping[str, Any]], *, joined_more: int, led_by_checks: bool, closed: bool
+) -> tuple[str, int]:
+    """What the closing line says of the devices that are not on the case, and how many hold the close (pure, #6724)."""
+    left = [r for r in added if r["state"] not in SETTLED_STATES]
+    if closed:
+        count = len(left) + joined_more
+        verb = "is" if count == 1 else "are"
+        return (f" {_devices(count)} not on this case {verb} still to act on." if count else ""), 0
+    holding = [r for r in left if holds_close(r, led_by_checks=led_by_checks)]
+    why = [
+        (sum(1 for r in holding if r.get("joined")) + joined_more, "the inventory reads below the fix"),
+        (sum(1 for r in holding if r.get("added_by") == ADDED_BY_FINDING), "a finding is still open on"),
+        (sum(1 for r in holding if r.get("added_by") == ADDED_BY_VALIDATION), "a check has not cleared"),
+    ]
+    count = sum(n for n, _why in why)
+    text = ""
+    if count:
+        reasons = ", ".join(f"{n} {reason}" for n, reason in why if n)
+        text = f" The close also waits for {_devices(count)} not on this case: {reasons}."
+    # The ones set aside for their old reading have their own sentence.
+    free = sum(1 for r in left if r["state"] != "old_reading" or not r.get("joined")) - sum(
+        1 for r in holding if r["state"] != "old_reading" or not r.get("joined")
+    )
+    if free:
+        text += f" {_devices(free)} not on this case {'does' if free == 1 else 'do'} not hold the close."
+    return text, count
+
+
 def hold_when_alone(rows: Iterable[dict[str, Any]]) -> None:
     """Make the old readings hold the close when the case has nothing else (#6723).
 
@@ -908,8 +987,13 @@ def closing(
     not_listed: int = 0,
     cap: int | None = None,
     led_by_checks: bool = False,
+    joined_more: int = 0,
 ) -> dict[str, Any]:
     """What closes the case, computed from its rows (pure, #6338): counts, one sentence, and what blocks it.
+
+    #6724: the counts and the first sentence are about the devices of the case alone. The devices listed beside it
+    (``on_case`` false, *joined_more* of them past the read's cap) are named apart: ``added_holding`` counts the ones
+    the close waits for (:func:`holds_close`).
 
     ``closable`` is false when no path closes it: a device whose fix is not known, or a device no
     source reads, keeps it open until a person decides; ``decision`` names that decision. A device not proven
@@ -926,7 +1010,11 @@ def closing(
     (:func:`check_counts`), with ``closed`` true and the ``unproven`` devices once the case is resolved. A
     device proven exposed or still to check is a condition of the close, never a decision to set it apart.
     """
-    rows = list(rows)
+    every_row = list(rows)
+    rows, added = [r for r in every_row if on_case(r)], [r for r in every_row if not on_case(r)]
+    apart_text, added_holding = _added_sentence(
+        added, joined_more=joined_more, led_by_checks=led_by_checks, closed=case_state in _CLOSED_STATES
+    )
     checks: dict[str, Any] | None = {**check_counts(rows), "closed": False, "unproven": 0} if led_by_checks else None
     past_cap = max(0, int(not_listed or 0))
     past_cap_blocker = (
@@ -944,7 +1032,8 @@ def closing(
         )
         # #6369: a device joined from the inventory below the fix is outside the decision: say so, never hide it.
         # #6723: an old reading below the fix is outside it all the same.
-        outside = sum(1 for r in rows if r.get("joined") and r["state"] in ("exposed", "old_reading"))
+        uncovered = [r for r in every_row if r.get("joined") and r["state"] in ("exposed", "old_reading")]
+        outside = len(uncovered) + joined_more
         blockers: list[str] = []
         if outside:
             blocker = (
@@ -954,6 +1043,11 @@ def closing(
             blockers.append(blocker)
             covers = "it" if outside == 1 else "them"
             text += f" {blocker[0].upper()}{blocker[1:]}: the acceptance does not cover {covers}."
+        # #6724: nor does it cover any other device that is not on the case.
+        if others := sum(1 for r in added if r["state"] not in SETTLED_STATES and r not in uncovered):
+            blocker = f"{_devices(others)} not on this case still to act on"
+            blockers.append(blocker)
+            text += f" {blocker}: the acceptance does not cover {'it' if others == 1 else 'them'}."
         if past_cap:
             blockers.append(past_cap_blocker)
             text += f" {past_cap_blocker[0].upper()}{past_cap_blocker[1:]}: not listed in this table."
@@ -965,6 +1059,7 @@ def closing(
             "decision": None,
             "accepted": True,
             "accepted_until": until,
+            "added_holding": 0,
             "not_listed": past_cap,
             "checks": checks,
         }
@@ -1021,7 +1116,8 @@ def closing(
         reasons = ["the source gave no newer assessment"] if held > undated else []
         reasons += ["no date says whether the check or the inventory is newer"] if undated else []
         blockers.append(f"{_devices(held)} not proven fixed ({', or '.join(reasons)})")
-    old = old_reading_counts(rows)
+    # #6723: only a device the inventory adds is set aside, so the ones that do not hold the close are all counted.
+    old = {**old_reading_counts(every_row), "holding": old_reading_counts(rows)["holding"]}
     if old["holding"]:
         blockers.append(f"{_devices(old['holding'])} last read below the fix, waiting for a new reading")
     if past_cap:
@@ -1041,8 +1137,12 @@ def closing(
             if unproven
             else "Every device is fixed, not exposed or accepted: the case is closed."
         )
+    elif not parts and not blockers and added_holding:
+        text = "Every device of the case is fixed, not affected or accepted."
     elif not parts and not blockers:
         every = "Every other device" if old["released"] else "Every device"
+        if any(r["state"] not in SETTLED_STATES and r["state"] != "old_reading" for r in added):
+            every = "Every device of the case"
         text = f"{every} is fixed, not affected or accepted: the case closes at its next check."
     elif parts:
         text = "Closes when " + " and ".join(parts) + ("; " + ", ".join(blockers) if blockers else "") + "."
@@ -1057,6 +1157,7 @@ def closing(
             f"{'its' if one else 'their'} source no longer returns {'it' if one else 'them'}, "
             f"{old_reading.left_aside(silence, one=one)}."
         )
+    text += apart_text
     decision = None
     if counts["fix_unknown"]:
         decision = "set the fixed version of the product, or accept the risk on those devices"
@@ -1081,6 +1182,17 @@ def closing(
         decision = "review the devices past the cap (split the case or read them), or set them apart"
     elif empty:
         decision = NO_DEVICE_DECISION
+    # #6724: a device beside the case the close waits for, whose state no fix alone settles, needs a person too.
+    unsettled = sum(
+        1
+        for r in added
+        if r["state"] in ("fix_unknown", "no_data", "not_proven", "old_reading")
+        and holds_close(r, led_by_checks=led_by_checks)
+    )
+    if unsettled and case_state not in _CLOSED_STATES:
+        closable = False
+        blockers.append(f"{_devices(unsettled)} not on this case to settle")
+        decision = decision or "read the devices that are not on this case again, or accept the risk on them"
     return {
         "counts": counts,
         "closable": closable,
@@ -1093,6 +1205,7 @@ def closing(
         "decision": decision,
         "accepted": False,
         "accepted_until": None,
+        "added_holding": added_holding,
         "not_listed": past_cap,
         "checks": checks,
     }
@@ -1420,6 +1533,10 @@ def fold(
     #6688: *contacts* is each inventory asset's last contact, replaced records left out: the row's ``last_seen``.
 
     #6750: *flaw* is what the sources state on the case (``ctem_case_versions.flaw_of_case``).
+
+    #6724: ``rows`` holds every device, ``on_case`` true on the ones of the case. Every count is about those alone, so
+    ``total`` is the case's one device count; the others are counted in ``added``. ``open_at_source`` (what contradicts
+    a closed case) and ``findings_unread`` alone cover both.
     """
     from app.services import ctem_case_check_evidence as evidence
     from app.services import ctem_case_versions as case_versions
@@ -1593,7 +1710,11 @@ def fold(
     ids_count = sum(len(v) for v in ids_only.values())
     # #6385: the inventory read answers at most its cap of rows and counts the rest in ``more_assets``; those
     # devices have no row here, so every total carries them and the closing sentence names them.
-    not_listed = max(0, int((affected or {}).get("more_assets") or 0))
+    past_cap = max(0, int((affected or {}).get("more_assets") or 0))
+    # #6724: the devices the inventory adds past the cap are none of the case's.
+    joined_listed = sum(1 for a in (affected or {}).get("assets") or [] if a.get("joined_from") == "inventory")
+    joined_more = min(past_cap, max(0, int((affected or {}).get("joined_count") or 0) - joined_listed))
+    not_listed = past_cap - joined_more
     led_by_checks = evidence.led_by_checks(
         remediation_kind,
         versioned=bool(fix or fix_keys or validated)
@@ -1607,6 +1728,7 @@ def fold(
         for row in rows.values():
             for source in row["sources"]:
                 source["state"] = "open" if source["state"] == "listed" else source["state"]
+    _mark_case_rows(rows.values())
     case_total = sum(1 for r in rows.values() if not r["joined"]) + ids_count + not_listed
     for key, row in rows.items():
         row["key"] = key
@@ -1649,8 +1771,9 @@ def fold(
             row["version_status"] = status
         row["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
         # #6369: a case-wide acceptance covers the members the decision named, never a device joined from the
-        # inventory (``joined``): a joined row is accepted only by a per-device acceptance that names it.
-        if (all_accepted and not row["joined"]) or any(n in accepted for n in names):
+        # inventory (``joined``): a joined row is accepted only by a per-device acceptance that names it. #6724: nor any
+        # other device that is not on the case.
+        if (all_accepted and row["on_case"] and not row["joined"]) or any(n in accepted for n in names):
             row["accepted"] = True
         for sub in row["other_products"]:
             sub["sources"].sort(key=lambda s: (_SOURCE_RANK[s["state"]], s["provider"]))
@@ -1739,7 +1862,8 @@ def fold(
         # "Not read" alone never shows next to a version read: the version status follows the state.
         if row["version_status"] == "not_read" and row["running_versions"]:
             row["version_status"] = "not_comparable"
-    hold_when_alone(rows.values())
+    # A host only a validation ran on is no row of the pass that closes the case.
+    hold_when_alone(r for r in rows.values() if r["added_by"] != ADDED_BY_VALIDATION)
 
     ordered = sorted(
         rows.values(),
@@ -1751,33 +1875,43 @@ def fold(
             _key(r["name"]),
         ),
     )
+    of_case, added = [r for r in ordered if r["on_case"]], [r for r in ordered if not r["on_case"]]
+
     # #6338: one count, from the rows: a row a source still reports open for this CVE, on any product.
-    open_at_source = sum(
-        1
-        for r in ordered
-        if r["state"] != "accepted"
-        and (
-            (r["state"] == "exposed" and any(s["state"] == "open" for s in r["sources"]))
-            or any(o["state"] == "exposed" for o in r["other_products"])
+    def _open_count(group: list[dict[str, Any]]) -> int:
+        return sum(
+            1
+            for r in group
+            if r["state"] != "accepted"
+            and (
+                (r["state"] == "exposed" and any(s["state"] == "open" for s in r["sources"]))
+                or any(o["state"] == "exposed" for o in r["other_products"])
+            )
         )
-    )
+
+    open_at_source = _open_count(ordered)
     fix_label = None
     if fix and len(product_names) <= 1:
         fix_label = f"{product_names[0]} {_fix_text(fix)}" if product_names else _fix_text(fix)
-    joined = sum(1 for r in ordered if r.get("joined"))
+    joined = sum(1 for r in ordered if r.get("joined")) + joined_more
     on_findings = sum(1 for r in ordered if r.get("added_by") == ADDED_BY_FINDING)
     on_validations = sum(1 for r in ordered if r.get("added_by") == ADDED_BY_VALIDATION)
-    ambiguous = sum(1 for r in ordered if _is_ambiguous(r))
+    members = sum(1 for r in ordered if not r["joined"] and r["added_by"] is None) + not_listed
+    ambiguous = sum(1 for r in of_case if _is_ambiguous(r))
     cap = case_versions.MAX_ASSETS if not_listed else None
-    total = len(ordered) + not_listed
+    total = len(of_case) + not_listed
+    listed = {r["key"] for r in (*of_case[:MAX_ROWS], *added[:MAX_ROWS])}
+    unsettled = sum(1 for r in of_case if r["state"] not in SETTLED_STATES)
     return {
-        "rows": ordered[:MAX_ROWS],
+        "rows": [r for r in ordered if r["key"] in listed],
         "total": total,
         "more": max(0, total - MAX_ROWS),
         "not_listed": not_listed,
         "cap": cap,
-        "affected_count": sum(1 for r in ordered if r["affected"]),
-        "not_affected_count": sum(1 for r in ordered if not r["affected"]),
+        # #6724: the devices of the case nothing settles yet, the ones past the cap included.
+        "to_act_on": unsettled + not_listed,
+        "affected_count": sum(1 for r in of_case if r["affected"]),
+        "not_affected_count": sum(1 for r in of_case if not r["affected"]),
         "ids_only": {
             "count": ids_count,
             "providers": sorted(p for p in ids_only if p != "inventory"),
@@ -1786,7 +1920,19 @@ def fold(
         "open_at_source": open_at_source,
         # #6307: the page never shows a closed case over an open finding without saying so; #6302 owns the rule.
         "state_conflict": bool(case_state in _CLOSED_STATES and open_at_source > 0),
-        "state_counts": {s: sum(1 for r in ordered if r["state"] == s) for s in STATES},
+        "state_counts": {s: sum(1 for r in of_case if r["state"] == s) for s in STATES},
+        # #6724: the devices listed beside the case: on none of its issues, not on its ticket, and not covered by a risk
+        # accepted on it. ``unread``: the case names more devices than one read holds, so the inventory added none.
+        "added": {
+            "total": len(added) + joined_more,
+            "more": max(0, len(added) - MAX_ROWS) + joined_more,
+            "to_act_on": sum(1 for r in added if r["state"] not in SETTLED_STATES) + joined_more,
+            "affected_count": sum(1 for r in added if r["affected"]) + joined_more,
+            "open_at_source": _open_count(added),
+            "state_counts": {s: sum(1 for r in added if r["state"] == s) for s in STATES},
+            "unread": not_listed > 0 and "joined_count" in (affected or {}),
+            "note": ADDED_NOTE,
+        },
         "closing": closing(
             ordered,
             ids_only=ids_count,
@@ -1796,19 +1942,20 @@ def fold(
             not_listed=not_listed,
             cap=cap,
             led_by_checks=led_by_checks,
+            joined_more=joined_more,
         ),
         # #6581: no version closes the case: its rows are read from its checks.
         "led_by_checks": led_by_checks,
         # #6338: rows of devices the case's signals do not name, joined because the inventory runs them below
-        # the fix: the table counts them, the case's running versions (its members) do not.
+        # the fix: listed beside the case (#6724), never counted in its running versions.
         "joined_count": joined,
         # #6596: the devices the members of the case name: its device count, as its title, its owner ratio and
         # ``asset_count`` give it. The rows no member names are counted apart, and ``count_note`` says them.
-        "member_count": total - joined - on_findings - on_validations,
+        "member_count": members,
         "finding_only_count": on_findings,
         "validation_only_count": on_validations,
         "count_note": count_note(
-            total - joined - on_findings - on_validations,
+            members,
             joined=joined,
             on_findings=on_findings,
             on_validations=on_validations,
@@ -1816,12 +1963,12 @@ def fold(
         # #6386: the no-data rows whose name several inventory records carry (a person picks the device).
         "ambiguous_count": ambiguous,
         # #6414: the rows carried from the scope gate's name matches (not confirmed by an owner).
-        "inferred_count": sum(1 for r in ordered if r.get("inferred")),
+        "inferred_count": sum(1 for r in of_case if r.get("inferred")),
     }
 
 
 def count_note(members: int, *, joined: int = 0, on_findings: int = 0, on_validations: int = 0) -> str | None:
-    """Why the table lists more devices than the case counts (#6596, pure); ``None`` when it does not."""
+    """What the table lists beside the devices of the case, for the agents (#6596, #6724, pure); ``None``: nothing."""
     parts = [
         f"{count} {why}"
         for count, why in (
@@ -2254,10 +2401,13 @@ def with_head_counts(body: dict[str, Any]) -> dict[str, Any]:
     if "open_at_source_count" in body:
         body["open_at_source_issue_count"] = body["open_at_source_count"]
     body["open_at_source_count"] = int(table.get("open_at_source") or 0)
-    # #6414: an unknown count over the scope gate's inferred devices is their count, never null beside N rows.
-    if body.get("asset_count") is None and int(table.get("inferred_count") or 0) > 0:
+    # #6414: an unknown count over the scope gate's inferred devices is their count, never null beside N rows. #6724: so
+    # is the one of a case whose issues name no device, unless some are hidden from this reader.
+    inferred = int(table.get("inferred_count") or 0) > 0
+    known = int(table.get("total") or 0) > 0 and not body.get("aggregates_restricted")
+    if body.get("asset_count") is None and (inferred or known):
         body["asset_count"] = int(table.get("total") or 0)
-        body["asset_count_source"] = "gate_inferred"
+        body["asset_count_source"] = "gate_inferred" if inferred else "asset_table"
         body.pop("asset_count_reason", None)
     return body
 
@@ -2271,8 +2421,12 @@ def for_agents(answer: Mapping[str, Any]) -> dict[str, Any]:
     table = dict(answer.get("asset_table") or {})
     rows = list(table.get("rows") or [])
     if len(rows) > AGENT_ROWS:
-        table["rows"] = rows[:AGENT_ROWS]
-        table["more"] = max(0, int(table.get("total") or len(rows)) - AGENT_ROWS)
+        shown = rows[:AGENT_ROWS]
+        beside = sum(1 for r in shown if not on_case(r))
+        table["rows"] = shown
+        table["more"] = max(0, int(table.get("total") or len(rows)) - (AGENT_ROWS - beside))
+        if added := table.get("added"):
+            table["added"] = {**added, "more": max(0, int(added["total"]) - beside)}
     return {"asset_table": table, "provenance": answer.get("provenance")}
 
 
