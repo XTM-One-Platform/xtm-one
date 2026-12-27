@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import quote
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PurviewClient, dt, fmt_list, odata_quote, safe_json, trunc
 
@@ -577,6 +578,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="list_purview_ediscovery_cases",
+            effects=Effects.READ,
             description=(
                 "List Microsoft Purview eDiscovery (Premium) cases - the "
                 "containers for legal investigations. Optionally filter by status "
@@ -600,6 +602,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="get_purview_ediscovery_case",
+            effects=Effects.READ,
             description=(
                 "Get one eDiscovery case by id, including its status and "
                 "description. Use list_purview_ediscovery_cases first to find the id."
@@ -614,6 +617,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="create_purview_ediscovery_case",
+            effects=Effects.ADDS,
             description=(
                 "Create a new eDiscovery (Premium) case. Provide a display_name "
                 "and optionally a description and an external case number "
@@ -637,6 +641,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="manage_purview_ediscovery_case",
+            effects=Effects.CHANGES,
             description=(
                 "Lifecycle operations on an eDiscovery case. action is one of: "
                 "'close' (close the case - async), 'reopen', 'update' (change "
@@ -662,6 +667,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_ediscovery_custodians",
+            effects=Effects.READ,
             description=(
                 "List the custodians on an eDiscovery case - the people whose data "
                 "(mailbox, OneDrive, Teams) is in scope. Returns each custodian's "
@@ -681,6 +687,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="manage_purview_ediscovery_custodian",
+            effects=Effects.CHANGES,
             description=(
                 "Manage custodians on an eDiscovery case. action is one of: 'add' "
                 "(add a custodian by email - their data is then held/searchable), "
@@ -712,6 +719,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_ediscovery_searches",
+            effects=Effects.READ,
             description=(
                 "List the searches (source collections) on an eDiscovery case - the "
                 "queries that collect data from Exchange, SharePoint, and Teams. "
@@ -731,6 +739,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="manage_purview_ediscovery_search",
+            effects=Effects.CHANGES,
             description=(
                 "Manage searches on an eDiscovery case. action is one of: 'create' "
                 "(new search with display_name + optional content_query KQL and "
@@ -806,6 +815,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_ediscovery_holds",
+            effects=Effects.READ,
             description=(
                 "List the legal holds on an eDiscovery case (the preservation "
                 "policies that lock content for litigation). Returns each hold's "
@@ -825,6 +835,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_ediscovery_review_sets",
+            effects=Effects.READ,
             description=(
                 "List the review sets on an eDiscovery case - the static collections "
                 "of electronically stored information (ESI) gathered for review and "
@@ -844,6 +855,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
         ),
         ToolDefinition(
             name="list_purview_ediscovery_operations",
+            effects=Effects.READ,
             description=(
                 "List the async operations (jobs) on an eDiscovery case - e.g. case "
                 "close, statistics estimation, holds being applied, or data being "

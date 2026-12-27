@@ -22,6 +22,7 @@ from typing import Any
 
 from app.integrations.http import format_entity_list, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import _PROVIDER, _SOURCE, clamp, client, csv_list, dt, trunc
 
@@ -551,6 +552,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="manage_rf_list",
+            effects=Effects.CHANGES,
             description=(
                 "Manage Recorded Future lists (IOC watchlists / block lists). "
                 "action='create' (needs name, list_type) returns a list id; "
@@ -593,6 +595,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="submit_rf_collective_insights",
+            effects=Effects.ADDS,
             description=(
                 "Submit a detection from your security stack to Recorded Future "
                 "Collective Insights, sharing that you detected an IOC (ip / "
@@ -639,6 +642,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_rf_collective_insights",
+            effects=Effects.READ,
             description=(
                 "Search your organisation's Recorded Future Collective "
                 "Insights detection history - enriched IOC detection events "
@@ -680,6 +684,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="search_rf_leaked_credentials",
+            effects=Effects.READ,
             description=(
                 "Find compromised identities for your domains via Recorded Future "
                 "Identity Intelligence (breach data + stealer-malware logs). "
@@ -707,6 +712,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="lookup_rf_identity_exposures",
+            effects=Effects.READ,
             description=(
                 "Get the full Recorded Future Identity Intelligence exposure "
                 "history for SPECIFIC email addresses: breach dumps, stealer-"
@@ -731,6 +737,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="check_rf_password_exposure",
+            effects=Effects.READ,
             description=(
                 "Check whether password HASHES have appeared in breach data or "
                 "stealer logs (Recorded Future Identity Intelligence). Submit "

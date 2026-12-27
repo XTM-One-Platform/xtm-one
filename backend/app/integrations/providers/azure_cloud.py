@@ -47,6 +47,7 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 logger = logging.getLogger(__name__)
 
@@ -512,9 +513,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         *,
         write: bool,
         always_ask: bool = False,
+        effects: ToolEffects | None = None,
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=_SOURCE,
@@ -530,6 +533,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {},
             [],
             write=False,
+            effects=Effects.READ,
         ),
         _def(
             "list_azure_resource_groups",
@@ -537,6 +541,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {"subscription_id": {"type": "string", "description": "Subscription id."}},
             ["subscription_id"],
             write=False,
+            effects=Effects.READ,
         ),
         _def(
             "query_azure_resource_graph",
@@ -552,6 +557,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["query"],
             write=False,
+            effects=Effects.READ,
         ),
         _def(
             "list_azure_resources",
@@ -565,6 +571,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             [],
             write=False,
+            effects=Effects.READ,
         ),
         _def(
             "get_azure_resource",
@@ -572,6 +579,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {"resource_id": rid_prop, "api_version": {"type": "string", "description": "Default: the newest stable."}},
             ["resource_id"],
             write=False,
+            effects=Effects.READ,
         ),
     ]
     writes = [
@@ -585,9 +593,15 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["resource_id", "tags"],
             write=True,
+            effects=Effects.CHANGES,
         ),
         _def(
-            "start_azure_vm", "Start an Azure virtual machine.", {"resource_id": rid_prop}, ["resource_id"], write=True
+            "start_azure_vm",
+            "Start an Azure virtual machine.",
+            {"resource_id": rid_prop},
+            ["resource_id"],
+            write=True,
+            effects=Effects.ADDS,
         ),
         _def(
             "stop_azure_vm",
@@ -595,6 +609,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             {"resource_id": rid_prop, "deallocate": {"type": "boolean", "description": "Default true."}},
             ["resource_id"],
             write=True,
+            effects=Effects.CHANGES,
         ),
         _def(
             "create_azure_disk_snapshot",
@@ -606,6 +621,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["disk_id", "snapshot_name"],
             write=True,
+            effects=Effects.ADDS,
         ),
         _def(
             "isolate_azure_nsg",
@@ -618,6 +634,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             ["nsg_id"],
             write=True,
             always_ask=True,
+            effects=Effects.IRREVERSIBLE,
         ),
         _def(
             "remove_azure_nsg_rule",
@@ -628,6 +645,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             },
             ["nsg_id", "rule_name"],
             write=True,
+            effects=Effects.REMOVES,
         ),
     ]
     return reads + writes

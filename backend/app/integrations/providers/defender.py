@@ -86,6 +86,7 @@ from app.integrations.providers.social_media import fetch_public_media
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -4919,6 +4920,7 @@ def build_tools(
         # ── 0. Incidents ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_defender_incidents",
+            effects=Effects.READ,
             description=(
                 "List Microsoft Defender XDR incidents, newest first. Filter by status "
                 "(active, resolved, redirected), severity (high/medium/low/"
@@ -4972,6 +4974,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_incident",
+            effects=Effects.READ,
             description=(
                 "Get full details of a Defender XDR incident including severity, "
                 "status, classification, determination, owner, created, updated and "
@@ -5005,6 +5008,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_defender_incident",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Defender XDR incident: status, severity, classification, "
                 "determination, owner, display name, resolving comment, or custom "
@@ -5039,6 +5043,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_defender_incident_comment",
+            effects=Effects.ADDS,
             description="Add an investigation comment to a Defender XDR incident.",
             input_schema={
                 "type": "object",
@@ -5054,6 +5059,7 @@ def build_tools(
         # ── 1. Alerts ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_defender_alerts",
+            effects=Effects.READ,
             description=(
                 "List Defender XDR alerts (alerts_v2) across all Defender "
                 "products (Endpoint, Office 365, Identity, Cloud Apps, Entra ID "
@@ -5090,6 +5096,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_alert",
+            effects=Effects.READ,
             description=(
                 "Get full details of a Defender XDR alert including MITRE "
                 "techniques, recommended actions, and evidence (files, IPs, URLs, "
@@ -5105,6 +5112,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_defender_alert",
+            effects=Effects.CHANGES,
             description=(
                 "Update a Defender XDR alert: status (new, inProgress, resolved), "
                 "classification, determination, or owner."
@@ -5131,6 +5139,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="add_defender_alert_comment",
+            effects=Effects.ADDS,
             description="Add a comment to a Defender XDR alert.",
             input_schema={
                 "type": "object",
@@ -5146,6 +5155,7 @@ def build_tools(
         # ── 2. Advanced Hunting ───────────────────────────────────────────
         ToolDefinition(
             name="run_defender_hunting_query",
+            effects=Effects.ADDS,
             description=(
                 "Run a KQL advanced hunting query across Microsoft Defender XDR "
                 "tables (up to 30 days of raw data). Common tables: "
@@ -5176,6 +5186,7 @@ def build_tools(
         # ── 3. Threat Intelligence (Defender TI) ──────────────────────────
         ToolDefinition(
             name="list_defender_ti_articles",
+            effects=Effects.READ,
             description=(
                 "List Microsoft Defender Threat Intelligence articles (finished "
                 "intel on campaigns, threats, and actors). Requires a Defender "
@@ -5191,6 +5202,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ti_article",
+            effects=Effects.READ,
             description="Get the full body of a Defender Threat Intelligence article.",
             input_schema={
                 "type": "object",
@@ -5202,6 +5214,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_intel_profiles",
+            effects=Effects.READ,
             description=(
                 "List Defender TI intel profiles (threat actors and tools) with "
                 "aliases and summaries. Filter by kind ('actor' or 'tool')."
@@ -5219,6 +5232,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_intel_profile",
+            effects=Effects.READ,
             description=(
                 "Get a Defender TI intel profile (threat actor) with targets, "
                 "origin, summary, description, and tradecraft."
@@ -5233,6 +5247,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ti_host",
+            effects=Effects.READ,
             description=(
                 "Enrich a host/domain/IP with Defender TI base data (registrar, registrant, first/last seen)."
             ),
@@ -5251,6 +5266,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ti_host_reputation",
+            effects=Effects.READ,
             description=(
                 "Get the Defender TI reputation verdict (unknown/neutral/"
                 "suspicious/malicious), score, and scoring rules for a host/IP/"
@@ -5266,6 +5282,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ti_passive_dns",
+            effects=Effects.READ,
             description="Get passive DNS resolution history for a host/IP from Defender TI.",
             input_schema={
                 "type": "object",
@@ -5280,6 +5297,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ti_vulnerability",
+            effects=Effects.READ,
             description=(
                 "Get Defender TI intelligence about a vulnerability (CVE): CVSS, "
                 "exploit availability, active exploitation, chatter, priority "
@@ -5301,6 +5319,7 @@ def build_tools(
         # ── 4. Threat Indicators / IOCs ───────────────────────────────────
         ToolDefinition(
             name="list_defender_indicators",
+            effects=Effects.READ,
             description=(
                 "List custom threat indicators (IOCs) in Defender for Endpoint, following pages up to count; "
                 "MDE returns the oldest first unless orderby is set."
@@ -5329,6 +5348,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_indicator",
+            effects=Effects.READ,
             description="Get one custom threat indicator (IOC) of Defender for Endpoint by id: value, action, severity, expiry.",
             input_schema={
                 "type": "object",
@@ -5340,6 +5360,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_defender_indicator",
+            effects=Effects.ADDS,
             description=(
                 "Create a custom threat indicator (IOC) in Defender for Endpoint "
                 "to block, alert on, or allow a file hash, IP, domain, URL, or "
@@ -5397,6 +5418,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_defender_indicator",
+            effects=Effects.DELETES,
             description="Delete a custom threat indicator (IOC) from Defender for Endpoint by ID.",
             input_schema={
                 "type": "object",
@@ -5409,6 +5431,7 @@ def build_tools(
         # ── 4b. Custom detection rules ───────────────────────────────────
         ToolDefinition(
             name="list_defender_detection_rules",
+            effects=Effects.READ,
             description=(
                 "List Defender XDR custom detection rules (scheduled KQL detections): "
                 "name, id, status, schedule, severity. Run history is only on the rule's page in the "
@@ -5430,6 +5453,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_detection_rule",
+            effects=Effects.READ,
             description=(
                 "Get one Defender XDR custom detection rule by ID: KQL query, status, schedule, "
                 "alert template, impacted assets. Run history is only on the rule's page in the "
@@ -5445,6 +5469,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_defender_detection_rule",
+            effects=Effects.ADDS,
             description=(
                 "Create a Defender XDR custom detection rule that runs a tested KQL "
                 "hunting query on a schedule and raises alerts. Needs "
@@ -5513,6 +5538,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_defender_detection_rule",
+            effects=Effects.CHANGES,
             description=(
                 "Change the given fields of a Defender XDR custom detection rule "
                 "(name, enabled, query, period, alert fields); the others are kept. " + _RULE_LIMITS
@@ -5560,6 +5586,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="delete_defender_detection_rule",
+            effects=Effects.DELETES,
             description="Delete a Defender XDR custom detection rule by ID.",
             input_schema={
                 "type": "object",
@@ -5572,6 +5599,7 @@ def build_tools(
         # ── 5. Devices / Machines ─────────────────────────────────────────
         ToolDefinition(
             name="list_defender_machines",
+            effects=Effects.READ,
             description=(
                 "List onboarded devices in Defender for Endpoint. Filter by health "
                 "status, risk score, OS platform, or a raw OData $filter. Returns "
@@ -5617,6 +5645,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_machine",
+            effects=Effects.READ,
             description="Get full details of a Defender for Endpoint device by ID.",
             input_schema={
                 "type": "object",
@@ -5628,6 +5657,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_machine_vulnerabilities",
+            effects=Effects.READ,
             description="List vulnerabilities (CVEs) discovered on a specific device.",
             input_schema={
                 "type": "object",
@@ -5639,6 +5669,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_machine_logged_on_users",
+            effects=Effects.READ,
             description="List users that logged on to a device (with domain-admin flags).",
             input_schema={
                 "type": "object",
@@ -5651,6 +5682,7 @@ def build_tools(
         # ── 6. Response actions ───────────────────────────────────────────
         ToolDefinition(
             name="isolate_defender_machine",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Isolate a device from the network to contain a threat. Reversible "
                 "via unisolate_defender_machine. IsolationType: Full (block all), "
@@ -5674,6 +5706,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unisolate_defender_machine",
+            effects=Effects.CHANGES,
             description="Release a device from network isolation.",
             input_schema={
                 "type": "object",
@@ -5688,6 +5721,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="offboard_defender_machine",
+            effects=Effects.ASKS,
             description=(
                 "Offboard a device from Defender for Endpoint: stops its sensor; not "
                 "reversible from the API (re-onboard with the local package), on Windows "
@@ -5709,6 +5743,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="tag_defender_machine",
+            effects=Effects.DRAFTS,
             description=(
                 "Add or remove one tag on a Defender for Endpoint device (a write; the "
                 "answer lists the device's tags after it). Tags drive device groups and "
@@ -5728,6 +5763,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_defender_antivirus_scan",
+            effects=Effects.ADDS,
             description="Run a Microsoft Defender Antivirus scan (Quick or Full) on a device.",
             input_schema={
                 "type": "object",
@@ -5747,6 +5783,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="collect_defender_investigation_package",
+            effects=Effects.CHANGES,
             description=(
                 "Collect a forensic investigation package from a device for "
                 "deeper analysis. Returns the machine action id: once the action "
@@ -5766,6 +5803,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="restrict_defender_app_execution",
+            effects=Effects.CHANGES,
             description=(
                 "Restrict application execution on a device — only Microsoft-signed "
                 "binaries are allowed to run. Reversible."
@@ -5783,6 +5821,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unrestrict_defender_app_execution",
+            effects=Effects.CHANGES,
             description="Remove application execution restrictions from a device.",
             input_schema={
                 "type": "object",
@@ -5797,6 +5836,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="stop_and_quarantine_file",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Stop and quarantine a file (by SHA1) on a specific device. Use to "
                 "remediate a confirmed malicious file."
@@ -5815,6 +5855,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_defender_live_response_script",
+            effects=Effects.ADDS,
             description=(
                 "Run a script of the tenant's Live Response library on a device "
                 "(each call asks a person). Undo while pending: "
@@ -5839,6 +5880,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_live_response_library",
+            effects=Effects.READ,
             description="List the scripts of the tenant's Live Response library.",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=src,
@@ -5846,6 +5888,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_live_response_result",
+            effects=Effects.READ,
             description="Read the exit code, output and errors of a finished Live Response script run.",
             input_schema={
                 "type": "object",
@@ -5862,6 +5905,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_machine_actions",
+            effects=Effects.READ,
             description="List recent response/machine actions (isolate, scan, etc.) and their status.",
             input_schema={
                 "type": "object",
@@ -5873,6 +5917,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_machine_action",
+            effects=Effects.READ,
             description="Get the status and details of a specific machine action by ID.",
             input_schema={
                 "type": "object",
@@ -5884,6 +5929,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_investigation_package",
+            effects=Effects.READ,
             description=(
                 "Get the investigation package a collect_defender_investigation_package "
                 "action gathered (a ZIP of the device's forensic data): its time-limited "
@@ -5910,6 +5956,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="cancel_defender_machine_action",
+            effects=Effects.CHANGES,
             description="Cancel a pending or in-progress machine action.",
             input_schema={
                 "type": "object",
@@ -5925,6 +5972,7 @@ def build_tools(
         # ── 7. Threat & Vulnerability Management ──────────────────────────
         ToolDefinition(
             name="list_defender_vulnerabilities",
+            effects=Effects.READ,
             description=(
                 "List vulnerabilities (CVEs) known across the organization from "
                 "Defender Vulnerability Management, with exploit flags."
@@ -5949,6 +5997,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_vulnerability",
+            effects=Effects.READ,
             description="Get TVM details for a specific vulnerability (CVE).",
             input_schema={
                 "type": "object",
@@ -5960,6 +6009,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_vulnerability_machines",
+            effects=Effects.READ,
             description="List devices affected by a specific vulnerability (CVE).",
             input_schema={
                 "type": "object",
@@ -5971,6 +6021,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_software",
+            effects=Effects.READ,
             description=(
                 "List software inventory across the organization with exposure "
                 "metrics (weaknesses, public exploit, active alert, installed "
@@ -5999,6 +6050,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_security_recommendations",
+            effects=Effects.READ,
             description=(
                 "List security recommendations (improvement actions) from Defender "
                 "Vulnerability Management, ranked by severity and exposure."
@@ -6028,6 +6080,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_recommendation",
+            effects=Effects.READ,
             description="Get full details of a security recommendation by ID.",
             input_schema={
                 "type": "object",
@@ -6039,6 +6092,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_exposure_score",
+            effects=Effects.READ,
             description="Get the organization's overall TVM exposure score (lower is better).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=src,
@@ -6046,6 +6100,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_device_secure_score",
+            effects=Effects.READ,
             description="Get the Microsoft Secure Score for Devices (configuration hardening score).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=src,
@@ -6054,6 +6109,7 @@ def build_tools(
         # ── 8. Entity investigation ───────────────────────────────────────
         ToolDefinition(
             name="get_defender_file_info",
+            effects=Effects.READ,
             description=(
                 "Get file metadata and reputation by SHA1 or SHA256: type, size, "
                 "signer, publisher, prevalence, and Microsoft determination. "
@@ -6069,6 +6125,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_file_stats",
+            effects=Effects.READ,
             description=(
                 "Get organization + global prevalence statistics for a file by SHA1 "
                 "(resolve a SHA256 with get_defender_file_info first). "
@@ -6084,6 +6141,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_ip_stats",
+            effects=Effects.READ,
             description=(
                 "Get organization prevalence statistics for an IP address. "
                 "A not-found answer means no Defender record, not a failure."
@@ -6098,6 +6156,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_defender_domain_stats",
+            effects=Effects.READ,
             description=(
                 "Get organization prevalence statistics for a domain. "
                 "A not-found answer means no Defender record, not a failure."
@@ -6113,6 +6172,7 @@ def build_tools(
         # ── 9. Secure Score ───────────────────────────────────────────────
         ToolDefinition(
             name="get_defender_secure_score",
+            effects=Effects.READ,
             description=(
                 "Get recent Microsoft Secure Score snapshots for the tenant (current vs max score, active users)."
             ),
@@ -6126,6 +6186,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_defender_secure_score_controls",
+            effects=Effects.READ,
             description=(
                 "List Microsoft Secure Score control profiles (improvement "
                 "actions) with category, max score, rank, and user impact."

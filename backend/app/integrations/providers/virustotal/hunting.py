@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from app.integrations.http import format_pagination_hint, safe_request
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _PROVIDER,
@@ -560,6 +561,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
     return [
         ToolDefinition(
             name="list_vt_hunting_rulesets",
+            effects=Effects.READ,
             description=(
                 "List your VirusTotal Livehunt YARA rulesets: name, "
                 "enabled/disabled state, match object type, rule count, and "
@@ -581,6 +583,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_hunting_ruleset",
+            effects=Effects.READ,
             description=(
                 "Read one Livehunt ruleset in full, including its YARA "
                 "source, state, match object type, daily notification limit, "
@@ -601,6 +604,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="create_vt_hunting_ruleset",
+            effects=Effects.ADDS,
             description=(
                 "Deploy a new Livehunt YARA ruleset that matches every new "
                 "object entering VirusTotal (files by default; also url, "
@@ -644,6 +648,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="manage_vt_hunting_ruleset",
+            effects=Effects.CHANGES,
             description=(
                 "Manage an existing Livehunt ruleset: 'update' (change name, "
                 "rules, or daily limit), 'enable' / 'disable' matching, or "
@@ -677,6 +682,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="list_vt_hunting_notifications",
+            effects=Effects.READ,
             description=(
                 "List Livehunt match notifications - which YARA rule matched "
                 "which newly-submitted object and when. Filter with "
@@ -698,6 +704,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="delete_vt_hunting_notifications",
+            effects=Effects.DELETES,
             description=(
                 "Permanently delete Livehunt notifications carrying a given "
                 "tag (usually the ruleset or rule name). Use after processing "
@@ -719,6 +726,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="list_vt_retrohunt_jobs",
+            effects=Effects.READ,
             description=(
                 "List your Retrohunt jobs: status (starting / running / "
                 "finished / aborted), progress, match counts, and job ids. "
@@ -739,6 +747,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_retrohunt_job",
+            effects=Effects.READ,
             description=(
                 "Check one Retrohunt job: status, progress percentage, match "
                 "count, corpus, and ETA. When finished, fetch the matched "
@@ -759,6 +768,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="create_vt_retrohunt_job",
+            effects=Effects.ADDS,
             description=(
                 "Launch a Retrohunt job: scan the historical VirusTotal file "
                 "corpus (roughly the last 12 months, ~100TB) with YARA rules. "
@@ -800,6 +810,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="get_vt_retrohunt_matches",
+            effects=Effects.READ,
             description=(
                 "List the files matched by a Retrohunt job (name, SHA-256, "
                 "malicious-detection count, and which rule matched). Chain "
@@ -822,6 +833,7 @@ def register(api: str, headers: dict[str, str], executor: CallableToolExecutor) 
         ),
         ToolDefinition(
             name="manage_vt_retrohunt_job",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a Retrohunt job: 'abort' stops a running job (partial "
                 "matches are kept), 'delete' permanently removes the job and "

@@ -71,6 +71,7 @@ from app.integrations.http import (
     safe_request,
 )
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -1306,6 +1307,7 @@ def build_tools(
         # ── 0. Account context ────────────────────────────────────────────
         ToolDefinition(
             name="get_aws_caller_identity",
+            effects=Effects.READ,
             description=(
                 "Get the AWS account ID and IAM principal ARN this integration "
                 "acts as (STS GetCallerIdentity). Use it first to confirm "
@@ -1318,6 +1320,7 @@ def build_tools(
         # ── 1. GuardDuty ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_guardduty_detectors",
+            effects=Effects.READ,
             description=(
                 "List Amazon GuardDuty detectors in the configured region with "
                 "their status and finding publishing frequency. Other GuardDuty "
@@ -1330,6 +1333,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_guardduty_findings",
+            effects=Effects.READ,
             description=(
                 "List Amazon GuardDuty threat-detection findings sorted by "
                 "severity (highest first), with full details for each result. "
@@ -1380,6 +1384,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_guardduty_finding",
+            effects=Effects.READ,
             description=(
                 "Get the full details of one or more GuardDuty findings by ID "
                 "(comma-separated, up to 50): type, severity, description, "
@@ -1402,6 +1407,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_guardduty_statistics",
+            effects=Effects.READ,
             description=(
                 "Get the count of GuardDuty findings grouped by severity level "
                 "— a fast posture overview before drilling into individual "
@@ -1430,6 +1436,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="archive_guardduty_findings",
+            effects=Effects.CHANGES,
             description=(
                 "Archive GuardDuty findings by ID (comma-separated, up to 50) "
                 "to mark them as triaged / not actionable. Archived findings "
@@ -1453,6 +1460,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="unarchive_guardduty_findings",
+            effects=Effects.CHANGES,
             description=(
                 "Unarchive previously archived GuardDuty findings by ID "
                 "(comma-separated, up to 50), returning them to the active "
@@ -1475,6 +1483,7 @@ def build_tools(
         # ── 2. Security Hub ───────────────────────────────────────────────
         ToolDefinition(
             name="get_securityhub_summary",
+            effects=Effects.READ,
             description=(
                 "Get the AWS Security Hub status for the account/region and "
                 "the list of enabled security standards (e.g. AWS Foundational "
@@ -1487,6 +1496,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_securityhub_findings",
+            effects=Effects.READ,
             description=(
                 "List AWS Security Hub findings (aggregated across GuardDuty, "
                 "Inspector, Macie, config checks, and partner products) newest "
@@ -1542,6 +1552,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_securityhub_finding",
+            effects=Effects.READ,
             description=(
                 "Get the full detail of a single Security Hub finding by its "
                 "Id (from get_securityhub_findings): description, severity, "
@@ -1563,6 +1574,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_securityhub_insights",
+            effects=Effects.READ,
             description=(
                 "List Security Hub custom insights — saved, grouped views over "
                 "findings (e.g. 'findings by resource'). Returns each "
@@ -1587,6 +1599,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_securityhub_insight_results",
+            effects=Effects.READ,
             description=(
                 "Get the grouped result counts of a Security Hub insight (e.g. "
                 "the resources or accounts with the most matching findings). "
@@ -1602,6 +1615,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="update_securityhub_findings_workflow",
+            effects=Effects.CHANGES,
             description=(
                 "Update the workflow status of up to 100 Security Hub findings "
                 "in one call — NEW, NOTIFIED, RESOLVED, or SUPPRESSED — with "
@@ -1649,6 +1663,7 @@ def build_tools(
         # ── 3. CloudTrail ─────────────────────────────────────────────────
         ToolDefinition(
             name="lookup_cloudtrail_events",
+            effects=Effects.READ,
             description=(
                 "Look up AWS CloudTrail management events from the last 90 "
                 "days for audit investigations — who performed which API call, "
@@ -1689,6 +1704,7 @@ def build_tools(
         # ── 4. EC2 network containment ────────────────────────────────────
         ToolDefinition(
             name="isolate_aws_ec2_instance",
+            effects=Effects.IRREVERSIBLE,
             description=(
                 "Isolate an EC2 instance: an empty security group replaces its groups "
                 "(each call asks a person). Undo: release_aws_ec2_instance_isolation."
@@ -1707,6 +1723,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="release_aws_ec2_instance_isolation",
+            effects=Effects.CHANGES,
             description="Release an EC2 instance isolated by isolate_aws_ec2_instance: its security groups are restored.",
             input_schema={
                 "type": "object",
@@ -1722,6 +1739,7 @@ def build_tools(
         # ── 5. EC2 resource actions ────────────────────────────────────
         ToolDefinition(
             name="set_aws_ec2_tags",
+            effects=Effects.CHANGES,
             description="Set tags on an EC2 resource (instance, volume, snapshot, group...), or remove them.",
             input_schema={
                 "type": "object",
@@ -1738,6 +1756,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="start_aws_ec2_instance",
+            effects=Effects.ADDS,
             description="Start a stopped EC2 instance.",
             input_schema={
                 "type": "object",
@@ -1750,6 +1769,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="stop_aws_ec2_instance",
+            effects=Effects.CHANGES,
             description="Stop an EC2 instance; its EBS volumes are kept.",
             input_schema={
                 "type": "object",
@@ -1765,6 +1785,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="create_aws_ebs_snapshot",
+            effects=Effects.ADDS,
             description="Snapshot an EBS volume (forensics or backup before a change).",
             input_schema={
                 "type": "object",

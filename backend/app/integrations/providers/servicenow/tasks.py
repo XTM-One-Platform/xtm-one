@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -121,6 +122,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_servicenow_tasks",
+            effects=Effects.READ,
             description=(
                 "List ServiceNow tasks across ALL task types (incident, change, "
                 "problem, sc_task, change_task...) - the unified 'my work queue'. "
@@ -151,6 +153,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_task",
+            effects=Effects.READ,
             description=(
                 "Get the base-task view of any task by number or sys_id (works for "
                 "every task type). For type-specific fields use the matching "
@@ -166,6 +169,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="add_servicenow_task_work_note",
+            effects=Effects.ADDS,
             description=(
                 "Add a work note (internal, default) or customer-visible comment "
                 "(public=true) to any task by number or sys_id."

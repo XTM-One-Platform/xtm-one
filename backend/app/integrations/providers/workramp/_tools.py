@@ -37,6 +37,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects, effects_of_method
 
 from ._client import PROVIDER, SOURCE, WorkRampClient, rows_of, seg
 
@@ -1059,6 +1060,7 @@ def _derived_tools(client: WorkRampClient, executor: CallableToolExecutor) -> li
     return [
         ToolDefinition(
             name="get_workramp_content_summary",
+            effects=Effects.READ,
             description=(
                 "WorkRamp: what is built, edited, assigned and live, per folder or per item, from the content "
                 "catalog: item counts by type, created, last edited and last assigned dates (ISO 8601 UTC), "
@@ -1098,6 +1100,7 @@ def _derived_tools(client: WorkRampClient, executor: CallableToolExecutor) -> li
         ),
         ToolDefinition(
             name="get_workramp_content_progress",
+            effects=Effects.READ,
             description=(
                 "WorkRamp: one guide, path, challenge or SCORM package's assignments rolled up: assigned, "
                 "completed, in progress, not started, overdue, completion rate, first assigned and last "
@@ -1131,6 +1134,13 @@ def _derived_tools(client: WorkRampClient, executor: CallableToolExecutor) -> li
     ]
 
 
+#: What an operation does when its HTTP method does not say it.
+_EFFECTS = {
+    "unassign_workramp_guide": Effects.REMOVES,
+    "unassign_workramp_path": Effects.REMOVES,
+}
+
+
 def build_operation_tools(client: WorkRampClient, executor: CallableToolExecutor) -> list[ToolDefinition]:
     """A tool for every operation of the table and the two summaries, handlers registered."""
     tools: list[ToolDefinition] = []
@@ -1139,6 +1149,7 @@ def build_operation_tools(client: WorkRampClient, executor: CallableToolExecutor
         tools.append(
             ToolDefinition(
                 name=op.name,
+                effects=_EFFECTS.get(op.name, effects_of_method(op.method)),
                 description=_description(op),
                 input_schema=_schema(op),
                 source=SOURCE,

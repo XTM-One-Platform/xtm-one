@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import PurviewClient, dt, trunc
 
@@ -129,6 +130,7 @@ def register(client: PurviewClient, executor: CallableToolExecutor) -> list[Tool
     return [
         ToolDefinition(
             name="manage_tenant_allow_block_list",
+            effects=Effects.CHANGES,
             description=(
                 "Block senders on the Microsoft Defender for Office 365 Tenant "
                 "Allow/Block List. action is one of: 'list' (blocked senders, "

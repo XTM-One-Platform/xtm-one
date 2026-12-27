@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -225,6 +226,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="list_servicenow_catalog_items",
+            effects=Effects.READ,
             description=(
                 "Browse/search orderable ServiceNow Service Catalog items and return "
                 "their sys_ids. Pair with get_servicenow_catalog_item_variables + "
@@ -244,6 +246,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_catalog_item_variables",
+            effects=Effects.READ,
             description=(
                 "List the variables (form fields) a catalog item needs to be "
                 "ordered - their names, labels, types, and mandatory flags. The "
@@ -259,6 +262,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="order_servicenow_catalog_item",
+            effects=Effects.ASKS,
             description=(
                 "Order a Service Catalog item (order_now) and return the created "
                 "request number. variables maps variable names to values; "
@@ -286,6 +290,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_servicenow_requests",
+            effects=Effects.READ,
             description=(
                 "List Service Catalog requests (sc_request / REQ records), newest-first. active defaults to true."
             ),
@@ -305,6 +310,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_servicenow_request_items",
+            effects=Effects.READ,
             description=(
                 "List requested items (sc_req_item / RITM records). Filter to one "
                 "parent request by number (REQ...) or sys_id via 'request', or use "

@@ -118,6 +118,7 @@ from app.integrations.http import (
 )
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -2216,6 +2217,7 @@ def build_tools(
         # -- 0. SQL warehouses + statement execution -----------------------
         ToolDefinition(
             name="list_databricks_warehouses",
+            effects=Effects.READ,
             description=(
                 "List the Databricks SQL warehouses available in the workspace "
                 "with their ID, state, size and serverless flag. Call this "
@@ -2228,6 +2230,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_databricks_sql",
+            effects=Effects.READ,
             description=(
                 "Run a READ-ONLY SQL query on a Databricks SQL warehouse and "
                 "return the rows as a table. Only SELECT / WITH / SHOW / "
@@ -2278,6 +2281,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="execute_databricks_sql",
+            effects=Effects.CHANGES,
             description=(
                 "Run ANY SQL statement on a Databricks SQL warehouse, including "
                 "INSERT, UPDATE, DELETE, MERGE, COPY INTO, CREATE/ALTER/DROP, "
@@ -2312,6 +2316,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_databricks_statement",
+            effects=Effects.READ,
             description=(
                 "Fetch the status and results of a SQL statement started "
                 "earlier by query_databricks_sql or execute_databricks_sql "
@@ -2331,6 +2336,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="cancel_databricks_statement",
+            effects=Effects.CHANGES,
             description=("Cancel a running Databricks SQL statement by its statement_id, freeing the warehouse."),
             input_schema={
                 "type": "object",
@@ -2343,6 +2349,7 @@ def build_tools(
         # -- 1. Unity Catalog ----------------------------------------------
         ToolDefinition(
             name="list_databricks_catalogs",
+            effects=Effects.READ,
             description=(
                 "List the Unity Catalog catalogs the credential can see (the "
                 "top level of the catalog.schema.table namespace). Start here "
@@ -2364,6 +2371,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_schemas",
+            effects=Effects.READ,
             description=("List the schemas (databases) inside a Unity Catalog catalog, with owner and comment."),
             input_schema={
                 "type": "object",
@@ -2379,6 +2387,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_tables",
+            effects=Effects.READ,
             description=(
                 "List the tables and views in a Unity Catalog schema with their "
                 "type, format and owner. Use describe_databricks_table for the "
@@ -2399,6 +2408,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="describe_databricks_table",
+            effects=Effects.READ,
             description=(
                 "Get a Unity Catalog table's full column schema (names, types, "
                 "nullability, comments) plus owner, format, storage location "
@@ -2421,6 +2431,7 @@ def build_tools(
         # -- 2. Jobs & workflows -------------------------------------------
         ToolDefinition(
             name="list_databricks_jobs",
+            effects=Effects.READ,
             description=(
                 "List Databricks Jobs (Workflows) with their job ID, creator, "
                 "task count and schedule. name_filter matches the EXACT job "
@@ -2446,6 +2457,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_databricks_job",
+            effects=Effects.READ,
             description=(
                 "Get a job's definition: its tasks and their types, the "
                 "dependency graph between them, the cron schedule and pause "
@@ -2461,6 +2473,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_databricks_job",
+            effects=Effects.ADDS,
             description=(
                 "Trigger a Databricks job to run NOW, optionally overriding its "
                 "parameters. This starts real compute and can write data — "
@@ -2487,6 +2500,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_job_runs",
+            effects=Effects.READ,
             description=(
                 "List job runs newest-first with their life-cycle and result "
                 "state, start time and duration. Scope to one job with job_id, "
@@ -2509,6 +2523,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_databricks_job_run",
+            effects=Effects.READ,
             description=(
                 "Get a job run's outcome task by task, with durations, the run "
                 "page URL, and — when a task failed — that task's error message "
@@ -2531,6 +2546,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="cancel_databricks_job_run",
+            effects=Effects.CHANGES,
             description="Cancel a running Databricks job run by its run_id.",
             input_schema={
                 "type": "object",
@@ -2542,6 +2558,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_clusters",
+            effects=Effects.READ,
             description=(
                 "List all-purpose compute clusters with their state, Databricks "
                 "Runtime version, node type and worker count."
@@ -2559,6 +2576,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_databricks_cluster",
+            effects=Effects.READ,
             description=(
                 "Get a cluster's configuration and current state, including its "
                 "termination reason when it is not running."
@@ -2574,6 +2592,7 @@ def build_tools(
         # -- 3. Mosaic AI ----------------------------------------------------
         ToolDefinition(
             name="list_databricks_serving_endpoints",
+            effects=Effects.READ,
             description=(
                 "List Mosaic AI Model Serving endpoints in the workspace with "
                 "their readiness, task type and served models."
@@ -2584,6 +2603,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_databricks_serving_endpoint",
+            effects=Effects.READ,
             description=(
                 "Get a Model Serving endpoint's served entities (model and "
                 "version, workload size, scale-to-zero) and traffic split."
@@ -2598,6 +2618,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_databricks_serving_endpoint",
+            effects=Effects.READ,
             description=(
                 "Invoke a Databricks Model Serving endpoint. Pass prompt for a "
                 "chat/completions endpoint, or payload with a raw JSON body "
@@ -2628,6 +2649,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_vector_indexes",
+            effects=Effects.READ,
             description=(
                 "List the Vector Search indexes served by a Vector Search "
                 "endpoint, with their index type and primary key."
@@ -2647,6 +2669,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="query_databricks_vector_index",
+            effects=Effects.READ,
             description=(
                 "Run a semantic similarity search against a Databricks Vector "
                 "Search index and return the matching rows. Use this to ground "
@@ -2678,6 +2701,7 @@ def build_tools(
         # -- 4. Volumes + files ----------------------------------------------
         ToolDefinition(
             name="list_databricks_volumes",
+            effects=Effects.READ,
             description=(
                 "List the Unity Catalog volumes in a schema with their type, "
                 "owner and /Volumes path (the path to pass to "
@@ -2698,6 +2722,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_databricks_files",
+            effects=Effects.READ,
             description=(
                 "List the files and subdirectories at a path — a Unity "
                 "Catalog volume directory (/Volumes/catalog/schema/volume/...), "
@@ -2718,6 +2743,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="read_databricks_file",
+            effects=Effects.READ,
             description=(
                 "Read the text content of a file stored in a Unity Catalog "
                 "volume, DBFS or the workspace (a notebook's source). Returns a "
@@ -2742,6 +2768,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="download_databricks_file",
+            effects=Effects.READ,
             workspace_ingest=True,
             description=(
                 "Store a whole file as a file of the conversation (download "
@@ -2769,6 +2796,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="upload_databricks_file",
+            effects=Effects.ADDS,
             description=(
                 "Write a file of the conversation (attached, generated or "
                 "downloaded - by file_id) byte-for-byte to a Unity Catalog "

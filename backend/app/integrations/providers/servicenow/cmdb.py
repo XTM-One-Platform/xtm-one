@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._common import (
     _SOURCE,
@@ -166,6 +167,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
     return [
         ToolDefinition(
             name="search_servicenow_cmdb_ci",
+            effects=Effects.READ,
             description=(
                 "Search CMDB configuration items by name, IP, serial, or asset tag. "
                 "ci_class defaults to cmdb_ci (all classes); narrow to a class like "
@@ -192,6 +194,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="get_servicenow_cmdb_ci",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a configuration item by sys_id or name. "
                 "ci_class defaults to cmdb_ci; pass the concrete class to see "
@@ -210,6 +213,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ),
         ToolDefinition(
             name="list_servicenow_ci_relationships",
+            effects=Effects.READ,
             description=(
                 "List a CI's CMDB relationships (both directions) by sys_id - each "
                 "related CI and the relationship type. Resolve the CI sys_id with "
