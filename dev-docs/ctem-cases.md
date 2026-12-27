@@ -380,6 +380,11 @@ products: a new read of the products takes the labels together too, never one st
 fails or reaches `MAX_INVENTORY_JOIN_ROWS` is read label by label. The page reads the running versions while it
 reads the affected assets.
 
+An asset's OS family is read once per asset, never once per installation (`services/inventory/asset_platforms.py`,
+#6303). It is one key of `organization_assets.fields`, a record stored compressed out of the row, and every mention
+of the column in a statement unpacks the whole record: a read that joins the installations to their asset joins
+`asset_platforms`, and a read of the asset's own OS takes both fields from `os_fields`.
+
 The findings of a case's signals (the asset table, `GET /ctem-cases/{id}/findings`, the
 open-at-source read) are matched with `exposure_findings.of_signals`: the source ids are bound
 by themselves beside the `(lower(provider), id)` pairs, so `ix_exposure_findings_org_external`

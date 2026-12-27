@@ -40,7 +40,7 @@ from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from sqlalchemy import ColumnElement, Select, and_, false, func, literal_column, not_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, false, func, literal_column, not_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
@@ -50,6 +50,7 @@ from app.services import ctem_fixed_version as fixed_versions
 from app.services import ctem_version_verdict as verdicts
 from app.services.ctem_program_names import joined, program_key, program_words
 from app.services.inventory import systems
+from app.services.inventory.asset_platforms import asset_platforms, os_fields
 
 if TYPE_CHECKING:
     from app.services.ctem_case_signal_devices import SignalNames
@@ -138,7 +139,12 @@ def asset_verdict(
 
 
 def _key(value: str | None) -> str:
-    return " ".join(str(value or "").split()).casefold()
+    return _folded(str(value or ""))
+
+
+@lru_cache(maxsize=65536)
+def _folded(text: str) -> str:
+    return " ".join(text.split()).casefold()
 
 
 #: Company-form words a publisher name ends with in device inventories (``Google LLC``,
@@ -695,6 +701,12 @@ def matches_case(product_label: str | None, vendor: str | None, product: str | N
     #6720: the name of an installed program is compared without its separators (:mod:`ctem_program_names`:
     ``nodejs`` is ``Node.js``); *package*, a row or a case about a package of a registry, compares it as written.
     """
+    return _names_product(str(product_label or ""), str(vendor or ""), str(product or ""), bool(package))
+
+
+@lru_cache(maxsize=65536)
+def _names_product(product_label: str, vendor: str, product: str, package: bool) -> bool:
+    """The rule of :func:`matches_case` (pure), kept: a case page asks it of a few names on tens of thousands of rows."""
     label = _key(product_label)
     if not label:
         return False
@@ -2673,7 +2685,7 @@ async def inventory_platforms(
     if not wanted:
         return {}
     soft = OrganizationAssetSoftware
-    asset = OrganizationAsset
+    known = asset_platforms(organization_id)
     carried = carried_by_package(soft)
     rows: list[Any] = []
     try:
@@ -2688,13 +2700,12 @@ async def inventory_platforms(
                                 func.min(soft.vendor),
                                 func.min(soft.product),
                                 func.count(func.distinct(soft.asset_id)),
-                                func.array_agg(func.distinct(asset.fields["os_family"]["value"].astext)),
+                                func.array_agg(func.distinct(known.c.platform)),
                                 carried,
                             )
-                            .join(asset, asset.id == soft.asset_id)
+                            .join(known, known.c.id == soft.asset_id)
                             .where(
                                 soft.organization_id == organization_id,
-                                asset.organization_id == organization_id,
                                 soft.product_key.in_(keys),
                                 ~language_package_row(soft),
                             )
@@ -3202,20 +3213,15 @@ def newest_readings(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     after an upgrade, one before): the newest ``last_seen`` wins, whichever source it is. A
     row without a date counts only when no dated row reads that product on that asset.
     """
-    kept = [dict(r) for r in rows]
     newest: dict[tuple[str, str, str], str] = {}
-    for row in kept:
+    kept: list[tuple[Mapping[str, Any], tuple[str, str, str], str | None]] = []
+    for row in rows:
         seen = _seen_at(row.get("last_seen"))
         key = (str(row.get("asset_id") or row.get("name") or ""), _key(row.get("vendor")), _key(row.get("product")))
+        kept.append((row, key, seen))
         if seen and seen > newest.get(key, ""):
             newest[key] = seen
-    out = []
-    for row in kept:
-        key = (str(row.get("asset_id") or row.get("name") or ""), _key(row.get("vendor")), _key(row.get("product")))
-        top = newest.get(key)
-        if top is None or _seen_at(row.get("last_seen")) == top:
-            out.append(row)
-    return out
+    return [dict(row) for row, key, seen in kept if (top := newest.get(key)) is None or seen == top]
 
 
 def one_reading_assets(rows: Iterable[Mapping[str, Any]], product_label: str | None) -> list[str]:
@@ -4059,8 +4065,10 @@ def join_patch_assets(
     return answer
 
 
-def os_case_rows(soft: Any, asset: Any, family: str | None) -> list[ColumnElement[bool]]:
+def os_case_rows(purl: Any, platform: Any, family: str | None) -> list[ColumnElement[bool]]:
     """The conditions an operating system case puts on software rows (#2036), ``[]`` for any other case.
+
+    *purl* is the row's, *platform* its asset's OS family (:func:`asset_platforms`).
 
     A package (a row with a purl: the Rust ``windows`` crate of a repository) is
     never the OS, and an asset whose known ``os_family`` is another OS (a macOS
@@ -4068,8 +4076,7 @@ def os_case_rows(soft: Any, asset: Any, family: str | None) -> list[ColumnElemen
     """
     if not family:
         return []
-    os_family = asset.fields["os_family"]["value"].astext
-    return [soft.purl == "", or_(os_family.is_(None), os_family == "", os_family == family)]
+    return [purl == "", or_(platform.is_(None), platform == "", platform == family)]
 
 
 def language_package_row(soft: Any) -> ColumnElement[bool]:
@@ -4463,6 +4470,7 @@ async def _read_asset_rows(
     disagrees with the newest one is named; the caller still counts the newest only.
     *stored* (#6303): the stored product keys to read when the caller resolved them already, for
     several products at once (:mod:`app.services.ctem_case_plan_reads`); *keys* is then not read.
+    The platform is one value per asset, read once for each (:func:`asset_platforms`), never per row.
     """
     soft, asset = OrganizationAssetSoftware, OrganizationAsset
     named = [_named_assets(names, asset_ids)] if names is not None else []
@@ -4478,7 +4486,6 @@ async def _read_asset_rows(
         soft.product.label("product"),
         soft.version.label("version"),
         soft.sources.label("sources"),
-        asset.fields["os_family"]["value"].astext.label("platform"),
         soft.last_seen_at.label("last_seen"),
         soft.raw_product.label("raw_product"),
         # #4872: where the version is installed, so a case keyed on one file reads that copy only.
@@ -4486,6 +4493,7 @@ async def _read_asset_rows(
         soft.product_key.label("product_key"),
         soft.bundled_in.label("bundled_in"),
         package_flag(soft, case_id).label("package"),
+        soft.purl.label("purl"),
     )
     where = (
         soft.organization_id == organization_id,
@@ -4493,31 +4501,40 @@ async def _read_asset_rows(
         *named,
         product_filter(soft.product_key, stored),
         *renamed_package_rows(soft),
-        *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
     )
+    installed = select(*columns).join(asset, asset.id == soft.asset_id).where(*where).cte("installed")
+    known = asset_platforms(organization_id, select(installed.c.asset_id))
+    row = installed.c
+    # The order the rows are answered in below.
+    answered = (
+        *(row.name_key, row.display, row.asset_id, row.vendor, row.product, row.version, row.sources),
+        *(known.c.platform, row.last_seen, row.raw_product, row.install_path, row.product_key),
+        *(row.bundled_in, row.package),
+    )
+    of_family = os_case_rows(row.purl, known.c.platform, family)
     if names is not None:
-        query: Select[Any] = select(*columns).join(asset, asset.id == soft.asset_id).where(*where)
+        query: Select[Any] = select(*answered).join(known, known.c.id == row.asset_id).where(*of_family)
     else:
-        partition = (soft.asset_id, func.lower(soft.vendor), func.lower(soft.product))
-        newest = func.max(soft.last_seen_at).over(partition_by=partition).label("newest")
+        partition = (row.asset_id, func.lower(row.vendor), func.lower(row.product))
+        newest = func.max(row.last_seen).over(partition_by=partition).label("newest")
         extra = (
             [
                 func.dense_rank()
-                .over(partition_by=partition, order_by=soft.last_seen_at.desc().nulls_last())
+                .over(partition_by=partition, order_by=row.last_seen.desc().nulls_last())
                 .label("reading_rank")
             ]
             if readings > 1
             else []
         )
-        ranked = select(*columns, newest, *extra).join(asset, asset.id == soft.asset_id).where(*where).subquery()
+        ranked = select(*answered, newest, *extra).join(known, known.c.id == row.asset_id).where(*of_family).subquery()
         kept = (
             ranked.c.last_seen == ranked.c.newest
             if readings <= 1
             else and_(ranked.c.last_seen.is_not(None), ranked.c.reading_rank <= readings)
         )
         query = (
-            select(*(ranked.c[c.name] for c in columns))
+            select(*(ranked.c[c.name] for c in answered))
             .where(or_(ranked.c.newest.is_(None), kept))
             .order_by(ranked.c.asset_id)
             .limit(MAX_INVENTORY_JOIN_ROWS)
@@ -4585,21 +4602,19 @@ async def _read_running_names(
 def _platforms_query(organization_id: uuid.UUID, stored: tuple[str, ...]) -> Select[Any]:
     """The platform (``os_family``) of every asset running a product of the *stored* keys (#1572).
 
-    A join on the software rows, never a list of asset ids: the bind parameters
+    A subquery on the software rows, never a list of asset ids: the bind parameters
     are the organization and the product keys, so a product installed on more
     assets than the driver's parameter cap still reads.
     """
-    asset = OrganizationAsset
+    known = asset_platforms(organization_id, _assets_running_keys(organization_id, stored))
+    return select(known.c.id, known.c.platform)
+
+
+def _assets_running_keys(organization_id: uuid.UUID, stored: tuple[str, ...]) -> Select[Any]:
+    """The ids of the assets with an installation of one of the *stored* product keys."""
     soft = OrganizationAssetSoftware
-    return (
-        select(asset.id, asset.fields["os_family"]["value"].astext)
-        .join(soft, soft.asset_id == asset.id)
-        .where(
-            asset.organization_id == organization_id,
-            soft.organization_id == organization_id,
-            product_filter(soft.product_key, stored),
-        )
-        .distinct()
+    return select(soft.asset_id).where(
+        soft.organization_id == organization_id, product_filter(soft.product_key, stored)
     )
 
 
@@ -4615,15 +4630,15 @@ async def _read_platforms(
     return {str(asset_id): _platform(platform) for asset_id, platform in result.all()}
 
 
-def build_record() -> ColumnElement[bool]:
+def build_record(os_version: Any = None) -> ColumnElement[bool]:
     """The source record that gave an asset its OS build, joined to the asset (#6723): the build's date is its last contact.
 
     An asset can hold two records of one source (a computer enrolled again): the field names its record by source
-    and external id, so the date is never the other record's.
+    and external id, so the date is never the other record's. *os_version*: the field, when the read holds it already.
     """
     from app.models.organization_asset import OrganizationAssetSource as Src
 
-    field = OrganizationAsset.fields["os_version"]
+    field = OrganizationAsset.fields["os_version"] if os_version is None else os_version
     return and_(
         Src.asset_id == OrganizationAsset.id,
         Src.source == field["source"].astext,
@@ -4642,20 +4657,23 @@ async def _read_os_assets(
     from app.models.organization_asset import OrganizationAssetSource
 
     asset = OrganizationAsset
-    fields = asset.fields
-    where = [asset.organization_id == organization_id, fields["os_family"]["value"].astext == family]
+    system = os_fields()
+    os_family, os_version = system.c.os_family, system.c.os_version
+    where = [asset.organization_id == organization_id, os_family["value"].astext == family]
     if names is not None:
         where.append(_named_assets(names, asset_ids))
     result = await db.execute(
         select(
             asset.id,
             asset.name_key,
-            fields["os_version"]["value"].astext,
-            func.coalesce(fields["os_version"]["source"].astext, fields["os_family"]["source"].astext),
+            os_version["value"].astext,
+            func.coalesce(os_version["source"].astext, os_family["source"].astext),
             asset.name,
             OrganizationAssetSource.last_seen_at,
         )
-        .outerjoin(OrganizationAssetSource, build_record())
+        .select_from(asset)
+        .join(system, true())
+        .outerjoin(OrganizationAssetSource, build_record(os_version))
         .where(*where)
     )
     return [
@@ -4706,16 +4724,17 @@ async def _read_rows(
     a case (*case_id*) keeps a language package row only as :func:`package_case_rows` says (#2223),
     and only of its own *ecosystems* (:func:`ecosystem_rows`, #3891). *stored*: see :func:`_read_asset_rows`.
     """
-    soft, asset = OrganizationAssetSoftware, OrganizationAsset
+    soft = OrganizationAssetSoftware
     if stored is None:
         stored = await stored_keys_of(db, organization_id, keys)
     if not stored:
         return [], {}, {}
+    known = asset_platforms(organization_id, _assets_running_keys(organization_id, stored))
     where = (
         soft.organization_id == organization_id,
         product_filter(soft.product_key, stored),
         *renamed_package_rows(soft),
-        *os_case_rows(soft, asset, family),
+        *os_case_rows(soft.purl, known.c.platform, family),
         *package_case_rows(soft, case_id),
         *ecosystem_rows(soft, ecosystems),
     )
@@ -4734,9 +4753,9 @@ async def _read_rows(
     listed = select(soft.vendor_key, soft.product_key, soft.version, soft.manifest_path)
     if family is not None:
         # Plain statements joined here (not through a helper) so the route commit analysis reads them as SELECTs.
-        grouped = grouped.join(asset, asset.id == soft.asset_id)
-        sourced = sourced.join(asset, asset.id == soft.asset_id)
-        listed = listed.join(asset, asset.id == soft.asset_id)
+        grouped = grouped.join(known, known.c.id == soft.asset_id)
+        sourced = sourced.join(known, known.c.id == soft.asset_id)
+        listed = listed.join(known, known.c.id == soft.asset_id)
 
     counted = list(
         (
