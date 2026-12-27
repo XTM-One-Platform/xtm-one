@@ -17988,7 +17988,6 @@
   "Announced to the loop": "Announced to the loop",
   "Changed the case": "Changed the case",
   "Changed the due date": "Changed the due date",
-  "Moved the SLA date": "Moved the SLA date",
   "Changed the owner": "Changed the owner",
   "Changed the state to": "Changed the state to",
   "Closed": "Closed",
@@ -18161,8 +18160,6 @@
   "{count, plural, one {Applies to # case} other {Applies to # cases}}": "{count, plural, one {Applies to # case} other {Applies to # cases}}",
   "A team leads each case through its first active manager, else its first active member, who must see at least one issue of each case.": "A team leads each case through its first active manager, else its first active member, who must see at least one issue of each case.",
   "Due date": "Due date",
-  "Due date (SLA)": "Due date (SLA)",
-  "Due date (chosen)": "Due date (chosen)",
   "Case to keep": "Case to keep",
   "It keeps its state, owner and history, and takes the issues and history of the others.": "It keeps its state, owner and history, and takes the issues and history of the others.",
   "It stays an accepted risk and takes the history of the others. An issue the accepted risk does not cover is decided on its own.": "It stays an accepted risk and takes the history of the others. An issue the accepted risk does not cover is decided on its own.",
@@ -25603,5 +25600,10 @@
   "The organization context has no {fields}: the source is not provisioned without it.": "The organization context has no {fields}: the source is not provisioned without it.",
   "Fill the missing fields of the organization context.": "Fill the missing fields of the organization context.",
   "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.": "The same metrics read against your organization context: primary assets, software, sector, regions and PIRs. The more of it is filled, the more of the score holds.",
-  "{sentence}.": "{sentence}."
+  "{sentence}.": "{sentence}.",
+  "Description outdated": "Description outdated",
+  "The case changed, but the ticketing system refused the new description. The next sync tries again.": "The case changed, but the ticketing system refused the new description. The next sync tries again.",
+  "The case changed. The ticket's description is updated at a next sync.": "The case changed. The ticket's description is updated at a next sync.",
+  "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.",
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system."
 }
