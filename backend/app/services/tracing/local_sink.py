@@ -111,7 +111,8 @@ async def _price_usage_parts(
 
     Each part at the price of the model that served it, as the generations of
     its calls are priced. A part whose model has no price adds nothing, like a
-    generation of that model; with no part priced the cost stays unknown.
+    generation of that model; with no part priced the cost stays unknown, and
+    so it does with no part at all (model calls that reported no usage).
     """
     costs: dict[str, Decimal | None] = dict.fromkeys(_STORED_COST_KEYS)
     for part in parts:
@@ -156,7 +157,9 @@ def _cached_input_tokens(usage_details: dict[str, Any] | None) -> int | None:
     if usage is None:
         return None
     parts = usage.get(USAGE_PARTS_KEY)
-    if isinstance(parts, list) and parts:
+    if isinstance(parts, list):
+        if not parts:
+            return None
         return sum(
             cached_input_tokens(_as_dict(part.get("usage_details")) or _as_dict(part.get("usage")))
             for part in parts
@@ -325,7 +328,7 @@ class LocalPGSink:
             return price
 
         usage_parts = (_as_dict(trace.usage_details) or {}).get(USAGE_PARTS_KEY)
-        if isinstance(usage_parts, list) and usage_parts:
+        if isinstance(usage_parts, list):
             trace_costs = await _price_usage_parts(usage_parts, trace.model, _resolve_price)
         else:
             resolved_price = await _resolve_price(trace.model)
