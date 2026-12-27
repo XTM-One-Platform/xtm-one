@@ -365,6 +365,8 @@ describe("the sources side panel (#1445)", () => {
     key: "github:listener",
     event: "A Dependabot alert is opened",
     bound: true,
+    webhook_events: ["dependabot_alert"],
+    provider_webhook_events: ["code_scanning_alert", "dependabot_alert", "secret_scanning_alert"],
     integrations: [
       { id: "i-gh-1", name: "GitHub Filigran", status: "connected", webhook_secret_set: true, last_delivery_at: "2026-11-28T09:00:00Z", used: true },
       { id: "i-gh-2", name: "GitHub Labs", status: "connected", webhook_secret_set: false, last_delivery_at: null, used: true },
@@ -417,6 +419,17 @@ describe("the sources side panel (#1445)", () => {
     expect(screen.getByTestId("ctem-path-source-row").getAttribute("data-state")).toBe("off");
   });
 
+  it("reads incomplete when a webhook leaves out its event, even after a delivery (#6860)", () => {
+    const delivering = { id: "i-gh-1", name: "GitHub Filigran", status: "connected", webhook_secret_set: true, last_delivery_at: "2026-12-27T09:00:00Z", used: true };
+    const path = codePath(
+      GH({ integrations: [{ ...delivering, managed_webhooks: 1, incomplete_webhooks: [{ hook_id: 9, target: "acme", missing: ["secret_scanning_alert"] }] }] }),
+    );
+    open(path);
+    expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("On, webhook incomplete");
+    expect(screen.getByTestId("ctem-path-sources-missing").textContent).toContain("1 source with an incomplete webhook");
+    expect(within(configOf("github")).getByTestId("ctem-path-source-webhook-incomplete").textContent).toContain("secret_scanning_alert");
+  });
+
   it("draws a source's signals (30 days) compact with the exact value on hover (UX round 1 on #5234, B1)", () => {
     const path: CtemSignalPath = {
       ...EXPOSURE,
@@ -463,13 +476,13 @@ describe("the sources side panel (#1445)", () => {
     fireEvent.change(within(setups[0]).getByTestId("ctem-path-source-webhook-target"), { target: { value: "acme" } });
     fireEvent.click(within(setups[0]).getByTestId("ctem-path-source-webhook-create"));
     expect(state.created).toEqual([
-      { integrationId: "i-gh-2", repo: "acme", org: true, events: ["dependabot_alert", "code_scanning_alert"], ensure_secret: true },
+      { integrationId: "i-gh-2", repo: "acme", org: true, events: ["code_scanning_alert", "dependabot_alert", "secret_scanning_alert"], ensure_secret: true },
     ]);
     // By hand: the payload URL to copy, the events, the link to GitHub and Check delivery.
     fireEvent.click(within(setups[0]).getByTestId("ctem-path-source-webhook-by-hand"));
     const manual = within(setups[0]).getByTestId("ctem-path-source-webhook-manual");
     expect(manual.textContent).toContain("https://one.example/api/hooks/integrations/i-gh-2");
-    expect(manual.textContent).toContain("dependabot_alert, code_scanning_alert");
+    expect(manual.textContent).toContain("code_scanning_alert, dependabot_alert, secret_scanning_alert");
     expect(within(manual).getByTestId("ctem-path-source-webhook-open-github").getAttribute("href")).toBe(
       "https://github.com/organizations/acme/settings/hooks/new",
     );

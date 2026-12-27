@@ -73,6 +73,15 @@ marks a finding fixed. Only an asset a sync read covered whole has its
 no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
 closes nothing.
 
+A source read as several lists closes list by list (#6860). GitHub's open
+Dependabot, code scanning and secret scanning alerts
+(`inventory/connectors/code.GITHUB_ALERT_LISTS`) each fail, are reported and
+close alone: `covers` tells `record` which issue ids the read speaks of
+(`alert_scope`), and an issue of a list not read whole stays open behind its
+row (`exposure_finding_issues.keep_uncovered`). A 404 on the secret scanning
+list is "not read", never "no secret". That list is asked with
+`hide_secret=true` and only `SECRET_ALERT_FIELDS` of an alert are kept.
+
 ### A source that drops a silent device's findings (#6632)
 
 Defender shows the vulnerabilities of a device that stopped reporting for up to

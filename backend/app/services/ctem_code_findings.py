@@ -236,18 +236,17 @@ def gone_ids(stored: set[str], current: set[str], read_projects: set[str]) -> se
     return {key for key in stored - current if key.split(":", 1)[0] in read_projects}
 
 
-async def _stored_ids(
-    db: AsyncSession,
-    organization_id: uuid.UUID,
-    projects: set[str],
-    provider: str,
-    covers: Callable[[str], bool] | None = None,
-) -> set[str]:
-    """The source ids of the signals in a case that the read speaks of: of its *projects*, or the ones it *covers*."""
-    from app.models.ctem_signal import CtemSignal
-
+async def _stored_ids(db: AsyncSession, organization_id: uuid.UUID, projects: set[str], provider: str) -> set[str]:
     if not projects:
         return set()
+    ids = await _ids_in_a_case(db, organization_id, provider)
+    return {key for key in ids if key.split(":", 1)[0] in projects}
+
+
+async def _ids_in_a_case(db: AsyncSession, organization_id: uuid.UUID, provider: str) -> set[str]:
+    """The source ids of the signals of *provider* that are in a case."""
+    from app.models.ctem_signal import CtemSignal
+
     rows = await db.execute(
         select(CtemSignal.source_external_id).where(
             CtemSignal.organization_id == organization_id,
@@ -255,8 +254,7 @@ async def _stored_ids(
             CtemSignal.case_id.is_not(None),
         )
     )
-    spoken_of = covers or (lambda key: key.split(":", 1)[0] in projects)
-    return {key for key in rows.scalars().all() if key and spoken_of(key)}
+    return {key for key in rows.scalars().all() if key}
 
 
 def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
@@ -617,8 +615,12 @@ async def record_findings(
             return counts
         if batched:
             counts["routed"] = routed
-        stored = await _stored_ids(db, organization_id, projects, spec.provider, covers)
-        gone = stored - current if covers is not None else gone_ids(stored, current, projects)
+        if covers is None:
+            stored = await _stored_ids(db, organization_id, projects, spec.provider)
+            gone = gone_ids(stored, current, projects)
+        else:
+            stored = {key for key in await _ids_in_a_case(db, organization_id, spec.provider) if covers(key)}
+            gone = stored - current
         held_back: set[str] = set()
         if activity is not None and gone:
             held_back = await exposure_finding_holds.held_ids(

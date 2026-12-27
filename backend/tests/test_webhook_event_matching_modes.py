@@ -88,6 +88,13 @@ def test_the_former_prefix_match_is_refused(event_key, selected):
 def test_no_selection_admits_every_event(selected):
     assert webhooks._event_selected("push", selected)
 
+def test_a_private_vulnerability_report_reaches_only_a_trigger_that_names_it():
+    """#6860: the CTEM webhooks deliver it too; a trigger that selects no event never receives its text."""
+    assert not webhooks._event_selected("repository_advisory.reported", None)
+    assert webhooks._event_selected("repository_advisory.published", None)
+    assert webhooks._event_selected("repository_advisory.reported", "repository_advisory")
+    assert webhooks._event_selected("repository_advisory.reported", None, events_filter=["repository_advisory"])
+
 
 @pytest.mark.parametrize("selected", [[], {}, 0, False])
 def test_an_empty_value_that_is_not_none_or_blank_admits_nothing(selected):
