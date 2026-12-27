@@ -22468,6 +22468,7 @@
   "{count, plural, one {# warning} other {# warnings}}": "{count, plural, one {# advertencia} other {# advertencias}}",
   "Waiting for webhook": "Esperando el webhook",
   "On, no delivery yet": "Activado, sin entregas aún",
+  "Webhook incomplete": "Webhook incompleto",
   "Last delivery: {date}": "Última entrega: {date}",
   "Use on this source": "Usar en esta fuente",
   "OAuth default app": "Aplicación OAuth predeterminada",
@@ -25608,5 +25609,19 @@
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "El caso ha cambiado, pero el sistema de tickets rechazó la nueva descripción. La próxima sincronización lo intentará de nuevo.",
   "The case changed. The ticket's description will be updated at an upcoming sync.": "El caso ha cambiado. La descripción del ticket se actualizará en una próxima sincronización.",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "El caso ya no incluye ningún activo afectado. Los activos del ticket se dejaron como estaban: revíselos en el sistema de tickets.",
-  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La descripción del ticket ya no coincide con el caso. Contiene texto que XTM One no reemplaza: revísela y corríjala en el sistema de tickets."
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "La descripción del ticket ya no coincide con el caso. Contiene texto que XTM One no reemplaza: revísela y corríjala en el sistema de tickets.",
+  "An administrator can update it.": "Un administrador puede actualizarlo.",
+  "Its webhook was made by hand, so XTM One cannot read which events it sends. In its settings on the provider, check that {events} is ticked.": "Su webhook se creó a mano, por lo que XTM One no puede leer qué eventos envía. En su configuración en el proveedor, compruebe que {events} esté marcado.",
+  "On, but a webhook of its integrations does not send the event it reads.": "Activada, pero un webhook de sus integraciones no envía el evento que lee.",
+  "The webhook on {target} does not send {events}, so this source receives nothing from it.": "El webhook en {target} no envía {events}, por lo que esta fuente no recibe nada de él.",
+  "Update the webhook": "Actualizar el webhook",
+  "Update the webhook on {target}": "Actualizar el webhook en {target}",
+  "Webhook updated on {target}.": "Webhook actualizado en {target}.",
+  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# fuente con un webhook incompleto} other {# fuentes con un webhook incompleto}}",
+  "Open alerts were not all read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the list is too long.": "No se leyeron todas las alertas abiertas en {count, plural, one {{shown} repositorio} other {{shown} repositorios}} ({names}): la lista es demasiado larga.",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the feature is off there, or the integration cannot see it.": "No se leyeron las alertas abiertas en {count, plural, one {{shown} repositorio} other {{shown} repositorios}} ({names}): la función está desactivada allí o la integración no puede verla.",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the integration needs the permission {permission}.": "No se leyeron las alertas abiertas en {count, plural, one {{shown} repositorio} other {{shown} repositorios}} ({names}): la integración necesita el permiso {permission}.",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.": "No se leyeron las alertas abiertas en {count, plural, one {{shown} repositorio} other {{shown} repositorios}} ({names}): se alcanzó el límite de solicitudes del proveedor. La próxima lectura diaria lo intentará de nuevo.",
+  "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the read failed. The next daily read tries again.": "No se leyeron las alertas abiertas en {count, plural, one {{shown} repositorio} other {{shown} repositorios}} ({names}): la lectura falló. La próxima lectura diaria lo intentará de nuevo.",
+  "{count, plural, one {{shown} repository} other {{shown} repositories}}": "{count, plural, one {{shown} repositorio} other {{shown} repositorios}}"
 }

@@ -1398,22 +1398,29 @@ def _usable_event_selection(selected: object) -> bool:
     return bool(_event_name(selected))
 
 
+#: #6860: the webhooks the CTEM sources set up also deliver these: a vulnerability reported to a repository's
+#: maintainers in private. Never put in the run of a trigger that did not ask for the event by name.
+_CONFIDENTIAL_EVENTS = frozenset({"repository_advisory.reported"})
+
+
 def _event_selected(
     event_key: object,
     selected: object,
     *,
     assignment_id: object = None,
+    events_filter: object = None,
 ) -> bool:
     """Whether a delivery keyed *event_key* passes an ``event`` selection.
 
     No selection (absent, ``null``, ``""``) admits every event of the
-    provider. A selection matches exactly, across the dot boundary
-    (``_event_key_matches``); one that names no event - a list, a number, an
-    empty list, a blank string - admits none and is reported. The former
-    prefix matching is removed.
+    provider, except a confidential one (:data:`_CONFIDENTIAL_EVENTS`), which
+    only a trigger naming its events in *events_filter* receives. A selection
+    matches exactly, across the dot boundary (``_event_key_matches``); one that
+    names no event - a list, a number, an empty list, a blank string - admits
+    none and is reported. The former prefix matching is removed.
     """
     if selected is None or selected == "":
-        return True
+        return event_key not in _CONFIDENTIAL_EVENTS or _events_allow_list(events_filter) is not None
     if not _usable_event_selection(selected):
         _report_unusable_selection(assignment_id, "event", selected)
         return False
@@ -1754,7 +1761,9 @@ def _matcher_admits(m: _AssignmentMatcher, provider: str, event_key: str) -> boo
     allow-list, each in the assignment's own matching mode.
     """
     if m.trigger_type == "integration_event":
-        return m.provider == provider and _event_selected(event_key, m.event, assignment_id=m.assignment_id)
+        return m.provider == provider and _event_selected(
+            event_key, m.event, assignment_id=m.assignment_id, events_filter=m.events_filter
+        )
     if m.trigger_type == "webhook":
         return m.path == provider and _event_key_allowed(event_key, m.events_filter, assignment_id=m.assignment_id)
     return False  # pragma: no cover - the snapshot only holds the two types
@@ -3706,7 +3715,9 @@ async def _handle_hubspot_webhook(
             }
 
             for agent, wf, config in agent_assignments:
-                if not _event_selected(event_key, config.get("event"), assignment_id=wf.id):
+                if not _event_selected(
+                    event_key, config.get("event"), assignment_id=wf.id, events_filter=config.get("events")
+                ):
                     continue
 
                 # Check events filter list too (if set)
@@ -4305,6 +4316,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                             event_key,
                             config.get("event"),
                             assignment_id=wf.id,
+                            events_filter=config.get("events"),
                         ):
                             continue
                         # The trigger's filter: no run, no gate, counted.
@@ -5167,7 +5179,9 @@ async def receive_assignment_webhook(
                 # always the catalog id.
                 wf_event = config.get("event")
                 github_delivery = provider == "github" and bool(request.headers.get("X-GitHub-Event"))
-                if github_delivery and not _event_selected(event_key, wf_event, assignment_id=assignment_id):
+                if github_delivery and not _event_selected(
+                    event_key, wf_event, assignment_id=assignment_id, events_filter=config.get("events")
+                ):
                     logger.info(
                         "Per-assignment webhook: GitHub event %s is not the event %s selected for assignment %s",
                         event_key,

@@ -179,7 +179,7 @@ async def test_its_api_link_is_served_as_the_link_a_person_opens() -> None:
     [
         ("jira", 32000, 250, {"P1": "Highest", "P2": "High", "P3": "Medium"}, "Task"),
         ("servicenow", 4000, 160, {"P1": "1", "P2": "2", "P3": "3"}, "incident"),
-        ("github", 4000, 250, {}, ""),
+        ("github", 65000, 250, {}, ""),
     ],
 )
 def test_the_shipped_declarations(
@@ -187,6 +187,8 @@ def test_the_shipped_declarations(
 ) -> None:
     system = contract.ticketing_providers()[key]
     assert (system.key, system.description_limit, system.title_limit) == (key, description, title)
+    # #6870: the three systems take a comment as long as a description.
+    assert system.comment_limit == description
     assert dict(system.default_priorities) == priorities
     assert system.default_record_type == record_type
     assert system.has_priority is (key != "github")

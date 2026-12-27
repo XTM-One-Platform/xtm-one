@@ -200,6 +200,24 @@ def paths_with_listener() -> frozenset[str]:
     return frozenset(row.trigger_path for row in LISTENERS)
 
 
+def webhook_events(provider: str, trigger_path: str | None = None, source: str = "") -> list[str]:
+    """#6860: the webhook events the listeners of *provider* read, or those of its one *source* on *trigger_path* (pure).
+
+    The one list behind the webhook XTM One creates, the manual steps and the check of an existing one. A delivery key
+    is ``<event>.<action>`` when the provider subscribes a webhook event by event; any other key names no such event.
+    """
+    return sorted(
+        {
+            key.split(".", 1)[0]
+            for row in LISTENERS
+            if row.provider == provider
+            and (trigger_path is None or (row.trigger_path == trigger_path and row.source == source))
+            for key in row.event_keys
+            if "." in key
+        }
+    )
+
+
 def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
