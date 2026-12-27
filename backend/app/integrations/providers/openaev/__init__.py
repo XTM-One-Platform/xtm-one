@@ -93,9 +93,6 @@ from .threat_arsenal import register as register_threat_arsenal
 
 logger = logging.getLogger(__name__)
 
-# #6849: the default of a CTEM validation when it is connected, with its own launch path.
-register_validation_platform(ValidationPlatform("openaev", "OpenAEV", native=True))
-
 __all__ = [
     "_aev_link",
     "_fmt_asset",
@@ -106,6 +103,9 @@ __all__ = [
     "_fmt_team",
     "build_tools",
 ]
+
+# #6849: the default of a CTEM validation when it is connected, with its own launch path.
+register_validation_platform(ValidationPlatform("openaev", "OpenAEV", native=True))
 
 
 def build_tools(
