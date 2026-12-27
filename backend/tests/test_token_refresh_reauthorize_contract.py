@@ -35,11 +35,13 @@ import socket
 import urllib.parse
 import uuid
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 import app.core.database as database
@@ -1131,7 +1133,7 @@ async def test_a_github_app_install_started_from_github_reconnects_nothing(monke
     monkeypatch.setattr(token_refresh, "redis_client", AsyncMock(return_value=fake_redis))
     db = _GitHubInstallDB(integration)
 
-    await app_installations.handle_app_install("the-code", "4242", db)
+    await app_installations.handle_app_install("the-code", "4242", cast("AsyncSession", db))
 
     assert integration.status == "reauthorize"
     assert (integration.access_token_enc, integration.refresh_token_enc) == ("old-access", "old-refresh")
