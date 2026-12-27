@@ -339,11 +339,16 @@ def test_an_accepted_risk_and_a_device_nothing_was_read_on_are_unchanged() -> No
 def test_a_version_proven_gone_is_not_said_to_be_running() -> None:
     checks = [_failed(), _passed()]
     folded = _fold(*checks)
-    assert matching.with_validated_versions(None, checks, table=folded) is None
+    assert matching.with_validated_versions(None, checks, remediation_kind="upgrade", table=folded) is None
     # With no table the size of the case is not known: only a check that names the device counts.
-    alone = matching.with_validated_versions(None, checks)
+    alone = matching.with_validated_versions(None, checks, remediation_kind="upgrade")
     assert alone is not None and alone["versions"][0]["version"] == BELOW
-    assert matching.with_validated_versions(None, [_failed(), _passed(run_order=[HOST])]) is None
+    named = [_failed(), _passed(run_order=[HOST])]
+    assert matching.with_validated_versions(None, named, remediation_kind="patch") is None
+    # A case that is no patch or upgrade keeps every version its checks read.
+    for kind in ("close_exposure", None):
+        kept = matching.with_validated_versions(None, named, remediation_kind=kind)
+        assert kept is not None and kept["versions"][0]["version"] == BELOW
 
 
 @pytest.mark.parametrize(
@@ -353,7 +358,8 @@ def test_a_version_proven_gone_is_not_said_to_be_running() -> None:
 )
 def test_a_version_nothing_proved_gone_is_still_running(newest: dict[str, Any]) -> None:
     checks = [_failed(), newest]
-    running = matching.with_validated_versions(None, checks, table=_fold(*checks, assets=(HOST, OTHER)))
+    folded = _fold(*checks, assets=(HOST, OTHER))
+    running = matching.with_validated_versions(None, checks, remediation_kind="upgrade", table=folded)
     assert running is not None and [v["version"] for v in running["versions"]] == [BELOW]
 
 

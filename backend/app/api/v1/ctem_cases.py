@@ -1789,7 +1789,13 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             # The versions the case's product runs on the assets (#1252), never a typed software version.
             # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
             "running_versions": _with_history(
-                version_match.with_validated_versions(running, case.validations, table=table["asset_table"]), events
+                version_match.with_validated_versions(
+                    running,
+                    case.validations,
+                    remediation_kind=case.remediation_kind,
+                    table=table["asset_table"],
+                ),
+                events,
             ),
             "affected_assets": affected,
         }

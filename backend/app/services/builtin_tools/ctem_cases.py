@@ -1191,7 +1191,10 @@ async def case_read_extra(
     folded = await ctem_case_asset_table.agent_read(db, case, rendered)
     # The running versions a conclusive check read on the hosts (#2980): served and matched.
     running = matching.with_validated_versions(
-        running, getattr(case, "validations", None), table=folded.get("asset_table")
+        running,
+        getattr(case, "validations", None),
+        remediation_kind=getattr(case, "remediation_kind", None),
+        table=folded.get("asset_table"),
     )
     match = (
         matching.version_match(

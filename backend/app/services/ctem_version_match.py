@@ -335,7 +335,11 @@ def _without_removed(
 
 
 def with_validated_versions(
-    running: Mapping[str, Any] | None, validations: Any, *, table: Mapping[str, Any] | None = None
+    running: Mapping[str, Any] | None,
+    validations: Any,
+    *,
+    remediation_kind: str | None = None,
+    table: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """*running* (``ctem_case_versions.for_case``) completed with what conclusive validations read (pure, #2980).
 
@@ -346,10 +350,15 @@ def with_validated_versions(
     serves (``sources`` a list, ``version_count``, ``more_versions``): the case page reads
     every row's ``sources`` (#3316). ``None`` stays ``None`` when no validation read a version.
 
-    #6839: a version a newer check proved gone from its device is not running any more; *table* is the case's asset
-    table, which says which devices the case holds (:func:`_without_removed`).
+    #6839: on a patch or upgrade case (*remediation_kind*), a version a newer check proved gone from its device is not
+    running any more; *table* is the case's asset table, which says which devices the case holds
+    (:func:`_without_removed`).
     """
-    read = _without_removed(validated_versions(validations), validations, table)
+    from app.services.ctem_case_loop import VERSION_REMEDIATIONS
+
+    read = validated_versions(validations)
+    if read and str(remediation_kind or "") in VERSION_REMEDIATIONS:
+        read = _without_removed(read, validations, table)
     if not read:
         return dict(running) if running is not None else None
     out: dict[str, Any] = dict(running or {})
@@ -766,7 +775,7 @@ async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     # #3485: a dependency case opened with no product label is named by the package its signals name.
     label = (running or {}).get("product_label") or case.product_label
     # The running versions a conclusive check read on the hosts complete the inventory's (#2980, #3245).
-    running = with_validated_versions(running, validations)
+    running = with_validated_versions(running, validations, remediation_kind=case.remediation_kind)
     # No OpenCTI range here: the gate is written without a viewer's OpenCTI read; the comparison
     # with the fixed version and the exposure validations decide instead (#3245). A package case
     # whose signals name their vulnerable ranges (Dependabot, GitHub advisory, GitLab) states them (#4360).
