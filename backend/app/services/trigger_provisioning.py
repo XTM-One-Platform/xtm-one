@@ -30,7 +30,8 @@ from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
-#: provider -> module exposing ``maintain(db)`` and ``deprovision(db, assignment)``.
+#: provider -> module exposing ``maintain(db)``, ``deprovision(db, assignment)`` and
+#: ``STATE_KEY``, the ``trigger_config`` key it keeps the ids of what it provisioned under.
 _PROVISIONERS: dict[str, str] = {
     "opencti": "app.services.opencti_trigger_provisioning",
     "openaev": "app.services.openaev_trigger_provisioning",
@@ -43,6 +44,16 @@ _PROVISIONERS: dict[str, str] = {
 
 def _module(provider: str) -> Any:
     return importlib.import_module(_PROVISIONERS[provider])
+
+
+def provisioning_state_keys() -> tuple[str, ...]:
+    """The ``trigger_config`` keys the provisioners write (ids of rows of a source platform).
+
+    They belong to the assignment they were written on: the seed keeps them when it rewrites a
+    built-in's ``trigger_config`` (without them a disabled assignment's triggers could never be
+    removed), and a copy never carries them (it would remove or reuse the source's).
+    """
+    return tuple(_module(provider).STATE_KEY for provider in _PROVISIONERS)
 
 
 async def maintain_trigger_provisioning(db: Any) -> None:
