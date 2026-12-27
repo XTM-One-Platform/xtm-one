@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 from ._shared import logger
 
@@ -231,6 +232,7 @@ def build_retest_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefinit
     executor.register(RETEST_TOOL, retest_ctem_case)
     definition = ToolDefinition(
         name=RETEST_TOOL,
+        effects=Effects.ADDS,
         description=(
             "Re-test a finding on the platform that raised it, or file the person's decision. "
             "Without finding: lists them."

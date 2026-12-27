@@ -45,6 +45,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
+from app.tools.effects import Effects
 
 from . import endpoints
 
@@ -1084,6 +1085,7 @@ def build_tools(
         # ── 0. Assessments ────────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_assessments",
+            effects=Effects.READ,
             description=(
                 "List and search AttackIQ assessments (projects) - the "
                 "top-level Breach & Attack Simulation exercises. Optional "
@@ -1116,6 +1118,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_assessment",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one AttackIQ assessment by ID: state, "
                 "version, description, template, test/asset counts, schedule, "
@@ -1131,6 +1134,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_assessment_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -1148,6 +1152,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_attackiq_assessment_runs",
+            effects=Effects.READ,
             description=(
                 "List the historical runs of an AttackIQ assessment (each "
                 "execution with its state and start/end times). Use a run's ID "
@@ -1170,6 +1175,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_attackiq_assessment",
+            effects=Effects.ADDS,
             description=(
                 "Run (launch) all tests in an AttackIQ assessment - the core "
                 "'emulate the adversary' action that executes the assessment's "
@@ -1190,6 +1196,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_attackiq_assessment",
+            effects=Effects.CHANGES,
             description=(
                 "Manage the AttackIQ assessment lifecycle long tail via an "
                 "action enum. action='activate' activates an assessment; "
@@ -1237,6 +1244,7 @@ def build_tools(
         # ── 1. Tests (master jobs) ────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_tests",
+            effects=Effects.READ,
             description=(
                 "List the tests (ScenarioMasterJobs / 'master jobs') inside an "
                 "AttackIQ assessment. Each test bundles scenarios and assets. "
@@ -1259,6 +1267,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_test",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one AttackIQ test (master job) by ID: "
                 "assessment, description, runnable/cron, asset count, and the "
@@ -1274,6 +1283,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_test_status",
+            effects=Effects.READ,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(
@@ -1292,6 +1302,7 @@ def build_tools(
         # ── 2. Scenarios ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_scenarios",
+            effects=Effects.READ,
             description=(
                 "List and search AttackIQ scenarios - the attack content "
                 "library (individual TTPs / adversary behaviours). Optional "
@@ -1316,6 +1327,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_scenario",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one AttackIQ scenario by ID: description, "
                 "supported platforms, multi-asset/runnable flags, and "
@@ -1332,6 +1344,7 @@ def build_tools(
         # ── 3. Results ────────────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_results",
+            effects=Effects.READ,
             description=(
                 "List AttackIQ result summaries (per scenario+asset "
                 "prevention/detection outcomes). Pass assessment_id to scope "
@@ -1365,6 +1378,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_result",
+            effects=Effects.READ,
             description=(
                 "Get detail of a single AttackIQ result by ID: scenario, "
                 "asset, prevention/detection outcome, and job state."
@@ -1379,6 +1393,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_attackiq_phase_results",
+            effects=Effects.READ,
             description=(
                 "List per-phase results for an AttackIQ assessment (the "
                 "phase-by-phase breakdown within an assessment run). Pass "
@@ -1403,6 +1418,7 @@ def build_tools(
         # ── 4. Assets ─────────────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_assets",
+            effects=Effects.READ,
             description=(
                 "List AttackIQ assets - the on-prem endpoints / test points "
                 "where scenarios execute. Pass assessment_id to list the "
@@ -1429,6 +1445,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_asset",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one AttackIQ asset (test point) by ID: "
                 "hostname, status, IPs, MAC, OS/arch, domain, user, and asset "
@@ -1445,6 +1462,7 @@ def build_tools(
         # ── 5. Tags ───────────────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_tags",
+            effects=Effects.READ,
             description=(
                 "List and search AttackIQ tags (labels used to organise "
                 "scenarios, assessments, and assets). Returns tag IDs, display "
@@ -1467,6 +1485,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_attackiq_tag",
+            effects=Effects.MARKS,
             description=(
                 "Manage AttackIQ tags and tag assignments via an action enum. "
                 "action='create' creates a tag (needs name + tag_set UUID); "
@@ -1515,6 +1534,7 @@ def build_tools(
         # ── 6. Detection rules ────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_detection_rules",
+            effects=Effects.READ,
             description=(
                 "List and search AttackIQ detection rules (unified "
                 "mitigations) - the SIEM/EDR detection content (Sigma, YARA, "
@@ -1538,6 +1558,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_detection_rule",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one AttackIQ detection rule (unified "
                 "mitigation) by ID: type, description, and rule content/query."
@@ -1553,6 +1574,7 @@ def build_tools(
         # ── 7. Connectors ─────────────────────────────────────────────────
         ToolDefinition(
             name="list_attackiq_connectors",
+            effects=Effects.READ,
             description=(
                 "List the connectors/integrations configured in the AttackIQ "
                 "platform (e.g. SIEM/EDR integrations used for detection "
@@ -1574,6 +1596,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_attackiq_connector",
+            effects=Effects.READ,
             description=(
                 "Get full detail of one AttackIQ platform connector by ID: type, enabled state, and description."
             ),

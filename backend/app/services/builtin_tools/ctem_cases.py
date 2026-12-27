@@ -5918,6 +5918,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="list_ctem_case_header_texts",
+            effects=Effects.READ,
             description="Header texts of every case and needs_rewrite: fields with an id or loop step.",
             input_schema={
                 "type": "object",

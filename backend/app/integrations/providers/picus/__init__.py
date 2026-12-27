@@ -60,6 +60,7 @@ from app.integrations.http import (
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
+from app.tools.effects import Effects
 
 from . import endpoints
 
@@ -1483,6 +1484,7 @@ def build_tools(
         # -- 0. Simulations & results -------------------------------------
         ToolDefinition(
             name="list_picus_simulations",
+            effects=Effects.READ,
             description=(
                 "List Picus Breach and Attack Simulations with their last "
                 "prevention and detection security scores. Filter by status "
@@ -1512,6 +1514,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_simulation",
+            effects=Effects.READ,
             description=(
                 "Get a Picus simulation's full detail and its run history "
                 "(each run's ID, status, and start/complete time). Use the run "
@@ -1528,6 +1531,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_simulation_result",
+            effects=Effects.READ,
             description=(
                 "Get the prevention and detection analytics for a simulation "
                 "run: prevention score with blocked/not-blocked threat counts "
@@ -1552,6 +1556,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_picus_simulation_threats",
+            effects=Effects.READ,
             description=(
                 "List the threat / objective / action results for a simulation "
                 "run - which threats were blocked or unblocked, and (when "
@@ -1573,6 +1578,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_summary",
+            effects=Effects.READ,
             description=(
                 "Get the account-wide security-validation posture summary over "
                 "a period (WEEK, MONTH, QUARTER): overall prevention score with "
@@ -1601,6 +1607,7 @@ def build_tools(
         # -- 1. Simulation lifecycle --------------------------------------
         ToolDefinition(
             name="create_picus_simulation",
+            effects=Effects.ADDS,
             description=(
                 "Create a Picus simulation from a threat template and run it "
                 "immediately (a one-off ONCE schedule) by default. Requires a "
@@ -1632,6 +1639,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="run_picus_simulation",
+            effects=Effects.ADDS,
             description=(
                 "Re-run an existing Picus simulation now (simulate-now). "
                 "Returns the new run ID and status; poll results with "
@@ -1648,6 +1656,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="manage_picus_simulation",
+            effects=Effects.CHANGES,
             description=(
                 "Manage a Picus simulation's lifecycle. action='update' renames "
                 "/ re-describes / toggles active (name, description, is_active) "
@@ -1678,6 +1687,7 @@ def build_tools(
         # -- 2. Threat library --------------------------------------------
         ToolDefinition(
             name="list_picus_threats",
+            effects=Effects.READ,
             description=(
                 "List threats in the Picus Threat Library with severity, "
                 "affected OS, and MITRE ATT&CK tactics. Filter by severities "
@@ -1703,6 +1713,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_threat",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a Picus threat: severity, affected OS, "
                 "MITRE tactics, threat actors, objective flows, and the actions "
@@ -1718,6 +1729,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_picus_threat_actions",
+            effects=Effects.READ,
             description=(
                 "List attack actions in the Picus Threat Library (the atomic "
                 "attacks that make up threats). Optionally filter by "
@@ -1738,6 +1750,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_threat_action",
+            effects=Effects.READ,
             description=(
                 "Get full detail of a Picus attack action: attack module, "
                 "category, affected OS/products, MITRE mapping, payloads, and "
@@ -1753,6 +1766,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_picus_threat_actors",
+            effects=Effects.READ,
             description="List the threat actors tracked in the Picus Threat Library.",
             input_schema={
                 "type": "object",
@@ -1768,6 +1782,7 @@ def build_tools(
         # -- 3. Templates -------------------------------------------------
         ToolDefinition(
             name="list_picus_templates",
+            effects=Effects.READ,
             description=(
                 "List Picus threat templates - the reusable threat collections "
                 "used to build simulations. Filter by category_name and "
@@ -1788,6 +1803,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_template",
+            effects=Effects.READ,
             description=(
                 "Get a Picus template's detail: content type, category, "
                 "applicable agent types, and the threats it contains."
@@ -1803,6 +1819,7 @@ def build_tools(
         # -- 4. Agents ----------------------------------------------------
         ToolDefinition(
             name="list_picus_agents",
+            effects=Effects.READ,
             description=(
                 "List Picus simulation agents (the endpoints that execute "
                 "simulations) with status, type (Windows, Linux, macOS, "
@@ -1822,6 +1839,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_agent",
+            effects=Effects.READ,
             description=(
                 "Get a Picus agent's detail: status, type, platform, "
                 "created time, mitigation devices, and attack modules."
@@ -1837,6 +1855,7 @@ def build_tools(
         # -- 5. Integrations ----------------------------------------------
         ToolDefinition(
             name="list_picus_integrations",
+            effects=Effects.READ,
             description=(
                 "List Picus detection integrations (SIEM/EDR products wired to "
                 "Picus for detection analytics) with their health status and "
@@ -1849,6 +1868,7 @@ def build_tools(
         # -- 6. Mitigations: prevention & detection -----------------------
         ToolDefinition(
             name="list_picus_mitigation_devices",
+            effects=Effects.READ,
             description=(
                 "List Picus mitigation (prevention) devices - the security "
                 "controls (firewalls, IPS, WAF, ...) Picus evaluates - with "
@@ -1860,6 +1880,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="get_picus_mitigation_device",
+            effects=Effects.READ,
             description=(
                 "Get a mitigation device's prevention stats: blocked count, not-blocked count, total, and block score."
             ),
@@ -1873,6 +1894,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_picus_device_signatures",
+            effects=Effects.READ,
             description=(
                 "List the vendor signatures for specific attack actions on a "
                 "mitigation device - the prevention content (signature IDs, "
@@ -1896,6 +1918,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_picus_prevention_recommendations",
+            effects=Effects.READ,
             description=(
                 "List not-blocked actions with their vendor prevention "
                 "recommendations and mitigation signatures - the prevention "
@@ -1921,6 +1944,7 @@ def build_tools(
         ),
         ToolDefinition(
             name="list_picus_detection_rules",
+            effects=Effects.READ,
             description=(
                 "List detection-content rules for a source - the SIEM detection "
                 "rule recommendations (e.g. Sigma/vendor rules) Picus maps to "
@@ -1947,6 +1971,7 @@ def build_tools(
         # -- 7. Admin / long tail (consolidated read) ---------------------
         ToolDefinition(
             name="manage_picus_admin",
+            effects=Effects.CHANGES,
             description=(
                 "Read Picus admin and long-tail resources via one tool. "
                 "action: 'list_integration_agents' (detection integration "

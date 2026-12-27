@@ -18,6 +18,7 @@ from app.integrations.file_delivery import PersistFileFn, deliver_file, fetch_fi
 from app.integrations.graphql_documents import document_names, read_only_refusal
 from app.services.web_fetch import validate_outbound_url_async
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
+from app.tools.effects import Effects
 
 from ._common import (
     MAX_PAGE_SIZE,
@@ -429,6 +430,7 @@ def register(
     ) -> ToolDefinition:
         return ToolDefinition(
             name=name,
+            effects=Effects.READ,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=SOURCE,

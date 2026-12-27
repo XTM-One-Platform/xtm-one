@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
+from app.tools.effects import Effects, ToolEffects
 
 from ._common import PROVIDER, SOURCE, GqlResult, NodeZeroClient, csv, show
 
@@ -435,11 +436,12 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
     launch = StartsTest()
 
     def _write(
-        fn: Any, description: str, properties: dict[str, Any], required: list[str], **flags: Any
+        fn: Any, effects: ToolEffects, description: str, properties: dict[str, Any], required: list[str], **flags: Any
     ) -> ToolDefinition:
         executor.register(fn.__name__, fn)
         return ToolDefinition(
             name=fn.__name__,
+            effects=effects,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=SOURCE,
@@ -451,6 +453,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
     return [
         _write(
             create_nodezero_pentest,
+            Effects.ADDS,
             "Start a NodeZero pentest from a template or an explicit scope. It attacks live systems: a person "
             "approves each call.",
             {
@@ -466,6 +469,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             rerun_nodezero_pentest,
+            Effects.ADDS,
             "Run a past pentest again with the same scope and settings. It attacks live systems: a person approves "
             "each call.",
             {**op_id, "op_name": {**text, "description": "Name of the new pentest."}, **runner},
@@ -474,15 +478,23 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             resume_nodezero_pentest,
+            Effects.CHANGES,
             "Resume a paused pentest: the attack goes on. A person approves each call.",
             op_id,
             ["op_id"],
             starts_test=launch,
         ),
-        _write(pause_nodezero_pentest, "Pause a running pentest.", op_id, ["op_id"]),
-        _write(cancel_nodezero_pentest, "End a pentest early. What it found so far is kept.", op_id, ["op_id"]),
+        _write(pause_nodezero_pentest, Effects.CHANGES, "Pause a running pentest.", op_id, ["op_id"]),
+        _write(
+            cancel_nodezero_pentest,
+            Effects.CHANGES,
+            "End a pentest early. What it found so far is kept.",
+            op_id,
+            ["op_id"],
+        ),
         _write(
             verify_nodezero_weaknesses,
+            Effects.ADDS,
             "Start a 1-Click Verify: a targeted re-test telling whether weaknesses are fixed, with the scope of the "
             "pentest that found them. It attacks live systems: a person approves each call. To re-test a CTEM case, "
             "use the case's own re-test.",
@@ -498,6 +510,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             save_nodezero_template,
+            Effects.CHANGES,
             "Create a pentest template, or change one with template_uuid. A template runs nothing by itself, but a "
             "schedule may use the one you change: a person approves a change.",
             {
@@ -510,12 +523,14 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             delete_nodezero_template,
+            Effects.DELETES,
             "Delete a pentest template.",
             {"template_uuid": {**text, "description": "Template to delete."}},
             ["template_uuid"],
         ),
         _write(
             schedule_nodezero_pentest,
+            Effects.ADDS,
             "Schedule a recurring action on pentests, a run from a template by default. Runs attack live systems: a "
             "person approves each call.",
             {
@@ -532,6 +547,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             set_nodezero_schedule_enabled,
+            Effects.CHANGES,
             "Enable or disable a pentest schedule. A person approves enabling one; disabling is never held.",
             {**schedule, "enabled": {"type": "boolean", "description": "true to enable, false to disable."}},
             ["schedule_name", "enabled"],
@@ -540,6 +556,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             trigger_nodezero_schedule,
+            Effects.ADDS,
             "Run a schedule's pentest now. It attacks live systems: a person approves each call.",
             schedule,
             ["schedule_name"],
@@ -547,6 +564,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             create_nodezero_asset_group,
+            Effects.ADDS,
             "Create an asset group from domains and IP ranges. Its assets are not attacked until authorized.",
             {
                 "name": {**text, "description": "Asset group name."},
@@ -557,6 +575,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             set_nodezero_asset_authorization,
+            Effects.CHANGES,
             "Authorize domains or IP addresses of an asset group for external pentests, or withdraw it. Authorize "
             "only assets the organization owns.",
             {
@@ -569,6 +588,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             annotate_nodezero_weakness_series,
+            Effects.CHANGES,
             "Set the status your team gives to weakness series in the Vulnerability Management Hub. It changes no "
             "CTEM case.",
             {
@@ -580,6 +600,7 @@ def register(client: NodeZeroClient, executor: CallableToolExecutor) -> list[Too
         ),
         _write(
             test_nodezero_tripwire,
+            Effects.ADDS,
             "Trigger a test alert from a tripwire, to check who receives it.",
             {"tripwire_uuid": {**text, "description": "Tripwire uuid (list_nodezero_tripwires)."}},
             ["tripwire_uuid"],

@@ -81,10 +81,13 @@ VOCABULARIES: dict[tuple[str, str], str] = {
 }
 
 _TIME = "time windows, not the operating system"
+_FIELD = "the fields portal_url and portal_op_state of the platform's own answer"
 #: ``(module, name)`` where the word means something else.
 OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("agents/ctem_ai_security.py", "mitre atlas"): "the public knowledge base of attacks on AI systems",
     ("agents/ctem_third_party_risk.py", "acme"): "an invented company, in the example of a schema",
+    ("integrations/providers/horizon3/retest.py", "portal"): _FIELD,
+    ("integrations/providers/horizon3/signals.py", "portal"): _FIELD,
     ("services/builtin_tools/ctem_admin.py", "windows"): _TIME,
     ("services/ctem_case_delete.py", "flow"): "the platform's own flows",
     ("services/ctem_case_loop.py", "someone"): "the pronoun, a vendor in a fixture",
