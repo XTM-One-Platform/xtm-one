@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.ctem_case import CASE_PRIORITIES, CASE_STATES, CLOSED_STATES
+from app.models.ctem_case import CASE_PRIORITIES, CASE_STATES, CLOSED_STATES, RESOLUTION_KINDS
 from app.models.ctem_signal import TRIGGER_PATHS
 from app.services import ctem_copy_simulation as copy_sim
 from app.services import ctem_remediation_decision as _rd
@@ -47,6 +47,7 @@ from app.tools.effects import Effects
 
 from ._shared import logger
 from .ctem_accepted_risks import LOOP_TOOL_NAMES, build_accepted_risk_tools
+from .ctem_case_list import ASSET_COUNT_KEYS, CASE_SORTS, CATCH_UP_KEYS, VERSION_KEYS, case_list_options
 from .ctem_retest import RETEST_TOOL, build_retest_tools
 
 if TYPE_CHECKING:
@@ -1594,6 +1595,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         asset: str = "",
         signal_type: list[str] | str | None = None,
         owner_group_id: str = "",
+        state_since_from: str = "",
+        resolution_kind: str = "",
+        remediation_kind: str = "",
+        sort: str = "",
+        compact: bool = False,
+        fields: list[str] | str | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_cases_store as store
@@ -1614,6 +1621,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         signal_types, refusal = _signal_type_values(signal_type)
         if refusal:
             return refusal
+        # The closing filters, the sort and the short form (#6996).
+        options, refusal = case_list_options(
+            state_since_from=state_since_from,
+            resolution_kind=resolution_kind,
+            remediation_kind=remediation_kind,
+            sort=sort,
+            compact=compact,
+            fields=fields,
+        )
+        if refusal:
+            return refusal
         page_size = max(1, min(int(limit or 20), 50))
         start = max(0, int(offset or 0))
         try:
@@ -1632,6 +1650,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 asset_name, assets, refusal = await _asset_filter(db, org_id, cases, view, str(asset or "").strip())
                 if refusal:
                     return refusal
+                undated: list[str] = []
                 # Every row matching the filters, then the page (#4208): matched is the filtered total.
                 matching, counts = view_of.list_for_viewer(
                     cases,
@@ -1646,14 +1665,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # Its inventory id (#6873), as the REST list's asset_id.
                     assets=assets,
                     signal_type=signal_types or None,
+                    resolution_kind=resolution_kind or None,
+                    remediation_kind=remediation_kind or None,
+                    state_since_from=options.state_since_from,
+                    undated=undated,
+                    latest_state_first=sort == "state_since",
                     limit=len(cases) + 1,
                     offset=0,
                 )
                 rows = matching[start : start + page_size]
                 from app.services import ctem_case_version_history as version_history
 
+                # #6996: a read whose keys the answer leaves out is not made, so a short answer is a cheap one.
+                versions_wanted = options.wants(VERSION_KEYS)
                 # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
-                history = await store.events_of(db, [uuid.UUID(row["id"]) for row in rows])
+                history: dict[uuid.UUID, list[Any]] = {}
+                if versions_wanted or options.wants(ASSET_COUNT_KEYS):
+                    history = await store.events_of(db, [uuid.UUID(row["id"]) for row in rows])
                 for row in rows:
                     version_history.with_asset_count(row, history.get(uuid.UUID(row["id"]), []))
                     # The case page on the XTM One host (#3063), as get_ctem_case serves it.
@@ -1665,7 +1693,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 version_missing.with_requests(rows, history)
                 # #5903: the inventory's running versions clear "no running version reported", as get_ctem_case reads it.
                 # #6247: a row whose inventory read failed or is still running says so (version_inventory_unread).
-                versions_unread = await version_match.reconcile_rows_unverified(db, rows)
+                versions_unread = await version_match.reconcile_rows_unverified(db, rows) if versions_wanted else []
                 from .ctem_signals import case_signal_scope
 
                 # Which signal rule applied, so an empty list is never read as no case (#1359), and the
@@ -1676,7 +1704,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 from app.services import ctem_case_routing as routing
 
                 # A case the catch-up has not asked yet names its place in the backlog (#2345).
-                places = await routing.catch_up_places(db, [row["id"] for row in rows])
+                places: dict[str, dict[str, Any]] = {}
+                if options.wants(CATCH_UP_KEYS):
+                    places = await routing.catch_up_places(db, [row["id"] for row in rows])
                 for row in rows:
                     if row["id"] in places:
                         row["catch_up"] = places[row["id"]]
@@ -1686,7 +1716,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "counts": {s: counts.get(s, 0) for s in _STATES},
                         # The cases matching every filter before paging (#4208): no paging to count them.
                         "matched": len(matching),
-                        "cases": rows,
+                        # #6996: the cases the date filter could not place in time, so the list is never read as whole.
+                        **({"left_out_undated": len(undated)} if options.state_since_from else {}),
+                        "cases": [options.row(row) for row in rows],
                         "scope": scope_block,
                         # #6247: the rows whose inventory versions were not read now: say so, never guess them.
                         **({"versions_unread": versions_unread} if versions_unread else {}),
@@ -5374,8 +5406,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="list_ctem_cases",
             effects=Effects.READ,
             description=(
-                "CTEM cases you can see, top priority first, counts by "
-                "state. Null count: unknown (aggregates_reason); scope.hidden_cases: refused; "
+                "CTEM cases you can see, top priority first. matched: the filtered total; counts by state: "
+                "narrowed by asset only. Null count: unknown (aggregates_reason); scope.hidden_cases: refused; "
                 "scope.unjudged_cases: unreadable (scope.view)."
             ),
             input_schema={
@@ -5391,6 +5423,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
                         "description": "Signal paths (OR); none: no signal.",
                     },
+                    "state_since_from": {
+                        "type": "string",
+                        "description": "ISO-8601: entered its state since. left_out_undated: cases with no date.",
+                    },
+                    "resolution_kind": {"type": "string", "enum": list(RESOLUTION_KINDS)},
+                    "remediation_kind": {"type": "string"},
+                    "sort": {"type": "string", "enum": list(CASE_SORTS), "description": "state_since: latest first."},
+                    "compact": {"type": "boolean", "description": "id, title, state, state_since, resolution_kind."},
+                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
                     "limit": {"type": "integer", "description": "Default 20, max 50."},
                     "offset": {"type": "integer"},
                 },

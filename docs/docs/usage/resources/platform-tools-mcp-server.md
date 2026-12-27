@@ -37,7 +37,7 @@ Every tool comes with a title and the standard MCP annotations: reads (`list_*`,
 
 ### CTEM reads
 
-On an XTM One deployment (not in Copilot mode), a caller with a CTEM right (an administrator, or a group granting `view` or `decide`) also gets three reads: `list_ctem_cases`, `get_ctem_case` (the case with its fix, issues, assets, running versions, asset count, who opened it and why each empty section is empty) and `list_ctem_signals`. They answer exactly what the CTEM pages show that person. No CTEM write is offered here, and a read-only API key keeps the three reads.
+On an XTM One deployment (not in Copilot mode), a caller with a CTEM right (an administrator, or a group granting `view` or `decide`) also gets three reads: `list_ctem_cases`, `get_ctem_case` (the case with its fix, issues, assets, running versions, asset count, who opened it and why each empty section is empty) and `list_ctem_signals`. They answer exactly what the CTEM pages show that person. `list_ctem_cases` also finds the cases that entered their state since a date (`state_since_from`) or closed for a reason (`resolution_kind`), latest first with `sort=state_since`; `compact` or `fields` keep the answer short. No CTEM write is offered here, and a read-only API key keeps the three reads.
 
 This is how an agent of another XTM One instance verifies a case directly instead of asking a CTEM agent: give a service account a CTEM `view` right, create a read-only API key for it, enable this server, then bind `https://<your-xtm-one>/mcp/xtm` as a remote MCP server of the reading agent with that key.
 
