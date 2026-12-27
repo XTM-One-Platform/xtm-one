@@ -84,6 +84,23 @@ describe("SourceWebhookEvents (#6860)", () => {
     );
   });
 
+  it.each(["permission", "not_visible", "rate_limited", "cut", "failed"])("draws 1,234 repositories compact, the exact count on keyboard focus (%s)", async (reason) => {
+    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ read_gaps: [{ reason, count: 1_234, names: ["acme/a"] }] })} isAdmin={false} />);
+    const line = screen.getByTestId("ctem-path-source-read-gap-count");
+    expect(line.textContent).toContain("read on 1.2K repositories (acme/a, ...)");
+    expect(line.tabIndex).toBe(0);
+    await act(async () => {
+      line.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toContain("1,234 repositories");
+  });
+
+  it("adds no focus stop under 1,000, where the count is already exact", () => {
+    renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ read_gaps: [{ reason: "failed", count: 999, names: ["acme/a"] }] })} isAdmin={false} />);
+    expect(screen.getByTestId("ctem-path-source-read-gap").textContent).toContain("read on 999 repositories");
+    expect(screen.queryByTestId("ctem-path-source-read-gap-count")).toBeNull();
+  });
+
   it("draws nothing when the webhook sends the event and everything was read", () => {
     renderWithProviders(<SourceWebhookEvents source={source} integration={integration({ incomplete_webhooks: [], read_gaps: [] })} isAdmin />);
     expect(screen.queryByTestId("ctem-path-source-webhook-events")).toBeNull();

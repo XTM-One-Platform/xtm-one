@@ -12,18 +12,42 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
+import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import type { CtemSignalPathSource, CtemSourceIntegration } from "@/hooks/api/useCtemSignalsApi";
 import { useCompleteGitHubWebhookEvents } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
+import { exactCount, formatCount, isCompacted } from "@/lib/number-format";
+import { cn } from "@/lib/utils";
 
 /** Why open alerts were not read, and what follows. An unknown reason reads as a failed read. @i18n-keys */
 const GAP_LABEL = {
-  permission: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the integration needs the permission {permission}.",
-  not_visible: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the feature is off there, or the integration cannot see it.",
-  rate_limited: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.",
-  cut: "Open alerts were not all read on {count, plural, one {# repository} other {# repositories}} ({names}): the list is too long.",
-  failed: "Open alerts were not read on {count, plural, one {# repository} other {# repositories}} ({names}): the read failed. The next daily read tries again.",
+  permission: "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the integration needs the permission {permission}.",
+  not_visible: "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the feature is off there, or the integration cannot see it.",
+  rate_limited: "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the provider's rate limit was reached. The next daily read tries again.",
+  cut: "Open alerts were not all read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the list is too long.",
+  failed: "Open alerts were not read on {count, plural, one {{shown} repository} other {{shown} repositories}} ({names}): the read failed. The next daily read tries again.",
 } as const;
+
+type ReadGap = NonNullable<CtemSourceIntegration["read_gaps"]>[number];
+
+/** One reason, its count compact from 1,000 with the exact one on hover and keyboard focus. */
+function ReadGapText({ gap }: { gap: ReadGap }) {
+  const { t_i18n, intl } = useFormatter();
+  const text = t_i18n(GAP_LABEL[gap.reason as keyof typeof GAP_LABEL] ?? GAP_LABEL.failed, {
+    count: gap.count,
+    shown: formatCount(intl.locale, gap.count),
+    names: gap.names.join(", ") + (gap.count > gap.names.length ? ", ..." : ""),
+    permission: gap.permission ?? "",
+  });
+  if (!isCompacted(gap.count)) return <span className="min-w-0 break-words">{text}</span>;
+  return (
+    <Tip content={t_i18n("{count, plural, one {{shown} repository} other {{shown} repositories}}", { count: gap.count, shown: exactCount(intl.locale, gap.count) })}>
+      <span tabIndex={0} className={cn("min-w-0 break-words", TIP_WRAP_FOCUS_RING)} data-testid="ctem-path-source-read-gap-count">
+        {text}
+      </span>
+    </Tip>
+  );
+}
 
 export function SourceWebhookEvents({
   source,
@@ -99,13 +123,7 @@ export function SourceWebhookEvents({
       {gaps.map((gap) => (
         <span key={gap.reason} className="flex min-w-0 items-start gap-1.5" data-testid="ctem-path-source-read-gap">
           <Icon name="triangle-alert" size={16} className="mt-0.5 shrink-0 text-feedback-warning-primary" aria-hidden />
-          <span className="min-w-0 break-words">
-            {t_i18n(GAP_LABEL[gap.reason as keyof typeof GAP_LABEL] ?? GAP_LABEL.failed, {
-              count: gap.count,
-              names: gap.names.join(", ") + (gap.count > gap.names.length ? ", ..." : ""),
-              permission: gap.permission ?? "",
-            })}
-          </span>
+          <ReadGapText gap={gap} />
         </span>
       ))}
       {message && (
