@@ -24,6 +24,10 @@ def _no_author(_obj: Mapping[str, Any]) -> set[str]:
     return set()
 
 
+def _never(_obj: Mapping[str, Any]) -> bool:
+    return False
+
+
 def _not_ours(_obj: Mapping[str, Any], _authors: set[str]) -> bool:
     return False
 
@@ -44,3 +48,5 @@ class Destination:
     more_authors: Callable[[Mapping[str, Any]], set[str]] = _no_author
     #: What else marks an object as XTM One's own, given its (folded) author ids.
     also_ours: Callable[[Mapping[str, Any], set[str]], bool] = _not_ours
+    #: Whether the destination has since proved the object itself: its origin field no longer makes it XTM One's.
+    proved_there: Callable[[Mapping[str, Any]], bool] = _never

@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from app.services import ctem_case_loop as case_loop
+from app.services.ctem_ticket_ownership import RemoteBody
 
 #: The rank of each severity in a priority scheme read highest first.
 SEVERITY_RANK = {"P1": 0, "P2": 1, "P3": 2}
@@ -157,6 +158,23 @@ class OffersFields(Protocol):
     async def field_options(self, issue_type: str, field_ids: Sequence[str] = ()) -> dict[str, Any] | None: ...
 
     async def assignable_users(self, query: str = "", account_id: str = "") -> list[dict[str, str]] | None: ...
+
+
+@runtime_checkable
+class KeepsLabels(Protocol):
+    """An adapter whose tickets carry labels, on which releases before #6871 wrote one per case.
+
+    A system that also keeps a list of the labels in use offers ``drop_labels(key, names)``: it deletes from that list
+    the ones no ticket carries any more.
+    """
+
+    async def read_labels(self, key: str) -> list[str]: ...
+
+    async def read_body(self, key: str) -> RemoteBody: ...
+
+    async def add_labels(self, key: str, labels: Sequence[str]) -> None: ...
+
+    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None: ...
 
 
 # --- Rules shared by the adapters ------------------------------------------------

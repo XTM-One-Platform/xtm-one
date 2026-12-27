@@ -765,15 +765,19 @@ class JiraAdapter:
                 json={"update": {"labels": [{"add": label} for label in wanted]}},
             )
 
+    async def read_labels(self, key: str) -> list[str]:
+        """The labels of the issue *key*."""
+        issue = await self._issue_call(
+            key, "get", f"issue/{key}", f"read the labels of {key}", params={"fields": "labels"}
+        )
+        return [str(label) for label in (issue.get("fields") or {}).get("labels") or []]
+
     async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
         """#6692: take the labels *left* off the issue in one write; any other label stays.
 
         *reference* is on no label (#6871): the description names it.
         """
-        issue = await self._issue_call(
-            key, "get", f"issue/{key}", f"read the labels of {key}", params={"fields": "labels"}
-        )
-        labels = [str(label) for label in (issue.get("fields") or {}).get("labels") or []]
+        labels = await self.read_labels(key)
         moves = [{"remove": label} for label in dict.fromkeys(left) if label in labels]
         if moves:
             await self._issue_call(key, "put", f"issue/{key}", f"label {key}", json={"update": {"labels": moves}})
