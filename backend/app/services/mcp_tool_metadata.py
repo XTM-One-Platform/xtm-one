@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+from collections.abc import Mapping
 from typing import Any
 
 from app.tools.base import ToolDefinition, fit_descriptions_to_surface
@@ -71,7 +72,8 @@ def _product_names() -> dict[str, str]:
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.services.hitl_whitelist_platform import PLATFORM_PROVIDERS
 
-    return {key: str(PROVIDER_CATALOG[key]["name"]) for key in PLATFORM_PROVIDERS if key in PROVIDER_CATALOG}
+    catalog: Mapping[str, Any] = PROVIDER_CATALOG
+    return {key: str(catalog[key]["name"]) for key in PLATFORM_PROVIDERS if key in catalog}
 
 
 def tool_title(name: str) -> str:

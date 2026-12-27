@@ -95,16 +95,22 @@ def _name_of(path: Path, call: ast.Call) -> str | None:
     return str(getattr(importlib.import_module(module), written[0].id))
 
 
-def written_tools() -> dict[str, ToolDefinition]:
-    """The tools of :func:`_definition_calls` by name, each with the effects written beside it."""
-    tools: dict[str, ToolDefinition] = {}
+def written_definitions() -> Iterator[ToolDefinition]:
+    """The tools of :func:`_definition_calls` whose name is written, each with the effects written beside it."""
     for path, call in _definition_calls():
         name = _name_of(path, call)
         if name is None:
             continue
         effects = next((ast.unparse(k.value) for k in call.keywords if k.arg == "effects"), "")
         declared = getattr(Effects, effects.removeprefix("Effects.")) if effects.startswith("Effects.") else None
-        tools.setdefault(name, ToolDefinition(name=name, description="", effects=declared))
+        yield ToolDefinition(name=name, description="", effects=declared)
+
+
+def written_tools() -> dict[str, ToolDefinition]:
+    """:func:`written_definitions` by name, the first one of a name."""
+    tools: dict[str, ToolDefinition] = {}
+    for definition in written_definitions():
+        tools.setdefault(definition.name, definition)
     return tools
 
 
