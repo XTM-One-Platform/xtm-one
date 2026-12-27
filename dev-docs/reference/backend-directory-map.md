@@ -23,6 +23,7 @@ backend/
 │   │   ├── csp.py           ← Content-Security-Policy on every HTML document: report-only / enforce / off, the SPA policy, per-page policies (`register_page_policy`), inline scripts allowed by hash
 │   │   ├── database.py      ← Async engine, session factory, Base class; JSON columns written through `json_serializer` (NUL / lone surrogates sanitized by `sanitize_json_strings`, known secrets redacted)
 │   │   ├── db_availability.py ← Getting through a short PostgreSQL outage without a flood of 500s
+│   │   ├── db_limit.py      ← A time limit on work that uses a database session, which never interrupts a statement (`limited`)
 │   │   ├── destination_policy.py ← Which network addresses a backend-initiated request may reach
 │   │   ├── egress.py        ← The one choke point for the platform's outbound HTTP
 │   │   ├── email_domains.py ← Allowed email domains: which addresses may get a new account

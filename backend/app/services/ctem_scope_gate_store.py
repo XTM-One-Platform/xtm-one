@@ -39,6 +39,7 @@ from typing import Any, Literal, cast
 from sqlalchemy import case, func, inspect, literal_column, select, text, true, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_limit import limited
 from app.models.ctem_signal import (
     HOLD_RULE_KEY,
     PARKED_PROOF,
@@ -4584,7 +4585,8 @@ async def _decide_rows(
                     if limit is None:
                         await decide()
                     else:
-                        await asyncio.wait_for(decide(), timeout=limit)
+                        # #6831: never cut inside a statement, which would lose the session and the batch with it.
+                        await limited(decide, limit)
             except ScenariosUnansweredError:
                 # #6628: OpenCRQ did not answer and its risk scenarios could change this row's outcome: it keeps the
                 # decision it has, behind the others, still owed. Nothing was written before the raise.

@@ -187,20 +187,28 @@ async def test_a_scenario_read_longer_than_the_pass_serves_the_next_one(world: _
     assert await world.owed() == 0
 
 
+@pytest.mark.parametrize("slow", ["wait", "statement"])
 async def test_a_cut_row_and_a_kept_decision_go_behind_and_are_still_owed(
-    world: _World, monkeypatch: pytest.MonkeyPatch
+    world: _World, monkeypatch: pytest.MonkeyPatch, slow: str
 ) -> None:
     real = store.evaluate
 
     async def evaluate(db: Any, row: Any, **kw: Any) -> Any:
-        if row.subject_ref == HIGH:
+        if row.subject_ref == HIGH and slow == "wait":
             await asyncio.sleep(60)
+        if row.subject_ref == HIGH:
+            # #6831: past the row's limit while PostgreSQL answers: the session, and the other rows, go on.
+            await db.execute(text("SELECT pg_sleep(1)"))
+            await real(db, row, **kw)
         if row.subject_ref == LOW:
             return None
         return await real(db, row, **kw)
 
     monkeypatch.setattr(store, "evaluate", evaluate)
     monkeypatch.setattr(store, "LOOKUP_RETRY_ROW_SECONDS", 0.2)
+    # The first row alone is cut: a slow server never cuts the others.
+    limits = iter([0.2])
+    monkeypatch.setattr(store, "_row_limit", lambda _row, _deadline: next(limits, 30.0))
     started = time.monotonic()
     assert await world.run() == {"deferred": 1, store.KEPT_DECISION: 1, "to_validate": 1}
     assert time.monotonic() - started < 15
