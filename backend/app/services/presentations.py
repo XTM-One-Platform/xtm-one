@@ -2061,14 +2061,16 @@ def format_template_choice(options: Sequence[TemplateOption], *, proposed: str |
     remember this - the tool simply does not create the deck until the choice
     is settled (:func:`template_choice_settled`).
     """
-    proposed_name = None
-    if proposed:
-        wanted = proposed.strip().lower()
-        if wanted == TEMPLATE_NONE:
-            proposed_name = "no template"
-        else:
-            proposed_name = next((o.name for o in options if str(o.id) == wanted), None)
-    if proposed_name:
+    wanted = (proposed or "").strip().lower()
+    proposed_name = next((o.name for o in options if str(o.id) == wanted), None)
+    if wanted == TEMPLATE_NONE:
+        opening = (
+            "No deck was created yet: the call opted out of a template, and this "
+            "user can pick from several. When the user asked for a deck without a "
+            "template, call again with template_id 'none' and it is created. "
+            "Otherwise the choice is theirs. Available:"
+        )
+    elif proposed_name:
         opening = (
             f"No deck was created yet: the call picked '{proposed_name}', but "
             "nothing the user wrote asked for it, and this user can pick from "
@@ -2104,7 +2106,7 @@ def format_template_choice(options: Sequence[TemplateOption], *, proposed: str |
     lines.append(
         "Ask the user which template to use - one short question listing these "
         f"names - and generate once they answer.{recommend} A request that already "
-        "names one of these (or asks for no template) is accepted as the answer. "
+        "names one of these is accepted as the answer. "
         "Settle this BEFORE writing the slides next time: the choice never depends "
         "on the content. The user can change the template and the theme later from "
         "the deck's Design panel."
@@ -2122,30 +2124,6 @@ def fold_text(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return " ".join(stripped.split())
-
-
-#: How a request says "no template" in the languages the platform's users
-#: write in (folded, see :func:`fold_text`). Only checked when the call opts out
-#: (a :data:`TEMPLATE_NONE` ``template_id``): the phrase is what makes
-#: the opt-out the USER'S, not the model's.
-_NO_TEMPLATE_PHRASES: tuple[str, ...] = (
-    "no template",
-    "without template",
-    "without a template",
-    "without any template",
-    "not use a template",
-    "don't use a template",
-    "do not use a template",
-    "plain look",
-    "plain deck",
-    "free deck",
-    "sans template",  # fr
-    "sans modele",  # fr, folded
-    "aucun template",  # fr
-    "aucun modele",  # fr, folded
-    "sin plantilla",  # es
-    "ohne vorlage",  # de
-)
 
 
 def template_choice_settled(
@@ -2170,9 +2148,11 @@ def template_choice_settled(
       gate exists to close. When several option names appear (``Filigran Brand
       Deck`` is a substring of ``Filigran Brand Deck (copy)``), only the
       LONGEST match counts, so a call picking the base template out of a
-      request that named the copy is refused;
-    * or the request asks for no template in so many words
-      (:data:`_NO_TEMPLATE_PHRASES`) and the call opts out.
+      request that named the copy is refused.
+
+    Opting out (:data:`TEMPLATE_NONE`) names nothing the text could be searched
+    for: the first such call is answered with the choice, which says how to
+    confirm it (:func:`format_template_choice`).
 
     A conversation in which the question was already put to the user (see
     :func:`template_choice_asked`) is the other way the choice becomes theirs;
@@ -2184,7 +2164,7 @@ def template_choice_settled(
     text = fold_text(request_text)
     wanted = template_id.strip().lower()
     if wanted == TEMPLATE_NONE:
-        return any(phrase in text for phrase in _NO_TEMPLATE_PHRASES)
+        return False
     if wanted in text:
         return True
     matched = [o for o in options if _names_template(text, o.name)]

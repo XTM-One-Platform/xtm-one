@@ -22,12 +22,13 @@ from app.agents.builtin_agents import (
     CTEM_SEED_GUARDRAILS,
 )
 from app.agents.seed import SEED_DATA_DIR
+from app.core.failures import kind_of
 from app.services import frictions
 from app.services.shared_state import apply_list_ops
 from tests.test_frictions import AGENT, RUN, USER, published, store  # noqa: F401 - fixtures
 
 SERVER_500 = (
-    "Error: OpenAEV server error (500) while trying to read expectation target results. "
+    f"{frictions.SERVER_ERROR_MARKER} Error: OpenAEV server error (500) while trying to read expectation target results. "
     "OpenAEV answered: Internal Server Error."
 )
 NOT_FOUND = "Error: OpenCTI resource not found for read entity after delete."
@@ -55,24 +56,16 @@ def _dispose(friction: dict, friction_class: str, disposition: str, ref: str = "
 
 
 @pytest.mark.parametrize(
-    "evidence",
-    [
-        SERVER_500,
-        "Error: OpenCTI returned HTTP 502 while trying to delete entity.",
-        "Error: the module answered status 503: Service Unavailable",
-        "Error: status_code: 504 gateway timeout",
-    ],
+    ("status", "product_failed"),
+    [(500, True), (502, True), (503, True), (504, True), (404, False), (401, False), (429, False), (None, False)],
 )
-def test_a_5xx_is_recognised(evidence: str) -> None:
-    assert frictions.carries_server_error(evidence)
-
-
-@pytest.mark.parametrize(
-    "evidence",
-    [NOT_FOUND, "Error: OpenAEV returned HTTP 404 while trying to read inject.", "took 500 ms", "5000 rows"],
-)
-def test_a_non_5xx_is_left_alone(evidence: str) -> None:
-    assert not frictions.carries_server_error(evidence)
+def test_the_typed_failure_of_the_result_says_the_product_failed(monkeypatch, status, product_failed) -> None:
+    """What the raiser typed decides, never the wording of the answer (#6761)."""
+    noted: list[str] = []
+    monkeypatch.setattr(frictions, "note_friction", lambda kind, tool, evidence: noted.append(evidence))
+    frictions.note_tool_error("read_opencti_entity", "Error: HTTP 500 is a word of this text", kind_of(status))
+    assert frictions.carries_server_error(noted[0]) is product_failed
+    assert noted[0].endswith("Error: HTTP 500 is a word of this text")
 
 
 def test_a_500_tool_error_cannot_be_disposed_platform_acceptable(store):  # noqa: F811

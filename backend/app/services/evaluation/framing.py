@@ -95,20 +95,25 @@ _OPTION_ENUM_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Choice cues that, combined with enumerated options, indicate a request to pick.
-_CHOICE_CUES = (
-    "would you like",
-    "which option",
-    "let me know",
-    "should i",
-    "do you want",
-    "please confirm",
-    "please choose",
-    "choose",
-    "which one",
-    "your preference",
-    "how would you like",
-)
+# The characters that end a question in the languages the platform writes.
+_QUESTION_MARKS = ("?", "\uff1f", "\u061f")
+
+# What may close the output after its last word: whitespace and markdown wrappers.
+_TRAILING_WRAPPERS = "*_`>)\"' \t\r\n"
+
+
+def _question_before_options(text: str) -> bool:
+    """Whether *text* closes on a list of options whose introduction is a question.
+
+    ``Which format?`` followed by ``A) JSON`` and ``B) YAML``: read from the
+    shape of the output, so in any language.
+    """
+    lines = [line for line in text.splitlines() if line.strip()]
+    options = 0
+    while lines and _OPTION_ENUM_RE.match(lines[-1]):
+        lines.pop()
+        options += 1
+    return options > 1 and bool(lines) and lines[-1].rstrip(_TRAILING_WRAPPERS).endswith(_QUESTION_MARKS)
 
 
 def detect_confirmation_seeking(text: str | None) -> bool:
@@ -117,23 +122,15 @@ def detect_confirmation_seeking(text: str | None) -> bool:
     Conservative (a false positive would skip the judge): returns True only when
     the trimmed trailing output either
       (a) ends with a question mark, OR
-      (b) contains an enumerated-options pattern combined with a choice cue.
+      (b) ends with a list of options introduced by a question.
     Returns False for empty/whitespace input. Pure — same input, same output.
     """
     if not text:
         return False
 
-    # Strip trailing whitespace and common markdown emphasis/wrappers.
-    stripped = text.strip()
-    if not stripped:
-        return False
-
-    trailing = stripped.rstrip("*_`>)\"' \t\r\n")
-    if trailing.endswith("?"):
+    if text.rstrip(_TRAILING_WRAPPERS).endswith(_QUESTION_MARKS):
         return True
-
-    lowered = stripped.lower()
-    return bool(_OPTION_ENUM_RE.search(stripped)) and any(cue in lowered for cue in _CHOICE_CUES)
+    return _question_before_options(text)
 
 
 # --- Transient execution-error anomaly --------------------------------------

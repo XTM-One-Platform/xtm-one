@@ -59,6 +59,10 @@ from app.services.evaluation.framing import (
         "I can do this two ways. Would you like A) JSON or B) YAML?",
         "Here are the options:\nA) full bundle\nB) summary\nC) both\nWhich option would you like?",
         "Do you want me to include the indicators?",
+        # A question then its options, in any language and with no word looked for (#6761).
+        "Two formats fit. Which one?\n\nA) JSON\nB) YAML",
+        "**Quel format voulez-vous ?**\n1. JSON\n2. YAML",
+        "\u3069\u3061\u3089\u306b\u3057\u307e\u3059\u304b\uff1f",
     ],
 )
 def test_detects_confirmation_seeking(text):
@@ -78,6 +82,9 @@ def test_detects_confirmation_seeking(text):
         "The bundle is ready above. Let me know if you need anything else.",
         # An A)/B)/C) list that does not ask the user to choose: a flag skips the judge.
         "The malware exhibits three behaviors: A) persistence B) exfiltration C) evasion.",
+        # A numbered deliverable, its courtesy sentence naming a choice.
+        "1. Patch the servers\n2. Rotate the keys\nLet me know which one you prefer to start with.",
+        "Who is behind it?\nThe report names two groups:\n1. APT28\n2. APT29",
         "",
         "   \n\t  ",
         None,

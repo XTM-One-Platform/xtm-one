@@ -1481,8 +1481,8 @@ def build_presentation_tools(
                 # The template of a NEW deck is the user's choice. In a
                 # chat where the user can pick from several templates, the deck
                 # is only created once the choice is demonstrably theirs: their
-                # request names the template (or asks for none), or the
-                # question was already put to them in this conversation and the
+                # request names the template, or the question was already
+                # put to them in this conversation and the
                 # call relays their answer. Anything else - a blank template_id,
                 # or one the model picked on its own after a search_templates -
                 # creates nothing and returns the list for the agent to ask

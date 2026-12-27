@@ -6851,7 +6851,7 @@ def _log_tool_result(tc: ToolCall, result: ToolResult, probe: str | None = None)
                 f"{AUTH_FAILURE_RECORDED_REF}: {result.auth_failure_recorded}",
             )
         else:
-            note_tool_error(tc.name, result.content)
+            note_tool_error(tc.name, result.content, result.failure_kind)
     if result.is_error:
         logger.warning(
             "Tool '%s' returned error (id=%s): %.500s",

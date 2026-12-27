@@ -533,6 +533,19 @@ async def get_state_data(state: str) -> dict | None:
     return None
 
 
+def token_endpoint_client_options(integration: Any) -> dict[str, Any]:
+    """``httpx.AsyncClient`` options of a token request of *integration*; empty for a provider's own endpoint.
+
+    An integration whose token URL is the user's own gets a connection pinned
+    to the address the destination guard admits, with its client certificate.
+    """
+    if integration.provider != "openapi":
+        return {}
+    from app.integrations.providers.openapi import token_client_options
+
+    return token_client_options(integration)
+
+
 async def exchange_code_for_tokens_with_integration(
     integration,
     code: str,
@@ -580,13 +593,7 @@ async def exchange_code_for_tokens_with_integration(
     request_kwargs = build_token_request(integration.provider, client_id, client_secret, params)
 
     await assert_token_endpoint_allowed(token_url)
-    client_options: dict[str, Any] = {}
-    if integration.provider == "openapi":
-        # A user-supplied token URL: pinned connection, client certificate.
-        from app.integrations.providers.openapi import token_client_options
-
-        client_options = token_client_options(integration)
-    async with egress_client(**client_options) as client:
+    async with egress_client(**token_endpoint_client_options(integration)) as client:
         response = await client.post(token_url, **request_kwargs)
         response.raise_for_status()
         return response.json()
