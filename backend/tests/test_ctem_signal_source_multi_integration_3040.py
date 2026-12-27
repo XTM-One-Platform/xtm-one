@@ -140,12 +140,10 @@ async def test_the_aikido_resync_attributes_each_integrations_issues(monkeypatch
         async def request(self, *_a: Any, **_k: Any) -> tuple[Any, None]:
             return SimpleNamespace(data=[{"id": 1, "first_detected_at": "2026-11-29T00:00:00Z"}]), None
 
-    import app.integrations.providers.aikido._client as aikido_client
-
     monkeypatch.setattr(resync, "visible_integrations", _integrations)
     monkeypatch.setattr(resync, "starter_token", _token)
-    monkeypatch.setattr(aikido_client, "AikidoClient", _Client)
-    monkeypatch.setattr(aikido_client, "parse_aikido_token", lambda t: t)
+    monkeypatch.setattr(aikido_resync, "AikidoClient", _Client)
+    monkeypatch.setattr(aikido_resync, "parse_aikido_token", lambda t: t)
     seen: list[str | None] = []
 
     async def _note(provider: str, event: str, payload: dict[str, Any], **kw: Any) -> bool:

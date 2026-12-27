@@ -183,11 +183,9 @@ async def test_the_resync_replay_resolves_the_same_assets_as_a_live_delivery(mon
     async def token(*_a: Any) -> str:
         return "eu||id||secret"
 
-    import app.integrations.providers.aikido._client as client_module
-
     monkeypatch.setattr(resync, "visible_integrations", integrations)
     monkeypatch.setattr(resync, "starter_token", token)
-    monkeypatch.setattr(client_module, "AikidoClient", _Client)
+    monkeypatch.setattr(aikido_resync, "AikidoClient", _Client)
     await aikido_resync.resync_signals(None, actor_id="admin", windows={"aikido": None}, now=NOW, note=note)
     [(event_key, payload, integration_id)] = seen
     assert event_key == "issue_open_created" and integration_id == "int-1"
