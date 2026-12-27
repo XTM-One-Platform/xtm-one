@@ -8,7 +8,7 @@ Lock profile: one metadata-only ``ADD COLUMN`` and the check constraint swapped 
 transaction, then validated on its own (``SHARE UPDATE EXCLUSIVE``: reads and writes go on).
 
 Revision ID: e6858ended01
-Revises: r6761intr01
+Revises: r6880sigkeys1
 Create Date: 2026-12-27 14:30:00.000000
 """
 
@@ -22,7 +22,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "e6858ended01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "r6761intr01"
+down_revision: str | Sequence[str] | None = "r6880sigkeys1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
