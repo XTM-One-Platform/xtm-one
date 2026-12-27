@@ -200,6 +200,12 @@ _HEADS: tuple[str, ...] = tuple(name + " " for system in SYSTEMS for name in sys
 _PUBLISHERS: tuple[str, ...] = tuple(p + " " for system in SYSTEMS for p in system.publishers if p not in system.names)
 
 
+def without_publisher(name: str) -> str:
+    """*name* without the publisher a source writes first (``Microsoft Windows 11`` is ``Windows 11``)."""
+    low = name.lower()
+    return name[len(next((p for p in _PUBLISHERS if low.startswith(p)), "")) :]
+
+
 def opens_with_system(text: str) -> bool:
     """Whether *text* (folded) opens with a system's name, behind its publisher or not, and goes on (``windows 10``)."""
     lead = next((p for p in _PUBLISHERS if text.startswith(p)), "")

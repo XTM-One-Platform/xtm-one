@@ -88,7 +88,7 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
     from app.services.ctem_product_identity import ECOSYSTEM_TARGETS
     from app.services.flow_import_n8n_apps import CTEM_CANDIDATES
-    from app.services.inventory import rows, systems
+    from app.services.inventory import security_products, systems
     from app.services.inventory.connectors import microsoft
 
     # ``mac`` and ``win`` name a system after ``for`` alone: elsewhere they are a MAC address or a win.
@@ -97,7 +97,7 @@ def vocabulary() -> dict[tuple[str, ...], str]:
     named |= {words(name) for name, _family in microsoft._OS_FAMILY}
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
     providers = {words(text) for slug, entry in catalog.items() for text in (slug, str(entry.get("name")))}
-    products = {words(text) for product in rows.SECURITY_PRODUCTS for text in product}
+    products = {words(text) for product in security_products.SECURITY_PRODUCTS for text in product}
     products |= {words(name) for name, _use in CTEM_CANDIDATES.values()}
     products |= {words(name) for names in ECOSYSTEM_TARGETS.values() for name in names}
     for path in sorted(TESTS.glob("test_*.py")):

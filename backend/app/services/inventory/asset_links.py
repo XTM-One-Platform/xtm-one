@@ -23,7 +23,7 @@ record in its product, so a person pivots from the asset to the original:
     of the Microsoft Defender portal, keyed on the machine id the ``/api/machines`` read stores;
   - OpenCRQ ``/{tenantId}/assets/{id}`` (#4659): the supporting asset page of OpenCRQ's front
     router (``front/src/routes/_auth/$tenantId/{-$organizationId}/assets/$supportingAssetId.tsx``,
-    the organization segment optional). The tenant is required: :func:`opencrq_tenant` reads the
+    the organization segment optional). The tenant is required: the source's own reader (:data:`_TENANT_OF`) gives the
     one the OpenCRQ inventory sync names, else the sole tenant of the connection; none known, no
     link. An OpenCRQ record's ``fields.url`` is the supporting asset's own address (a web
     application's URL), not its page in OpenCRQ, so it never stands for the record's page.
@@ -33,8 +33,7 @@ record in its product, so a person pivots from the asset to the original:
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -42,31 +41,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.platform_registration import PlatformRegistration
+from app.services.inventory import opencrq_tenant
+from app.services.inventory.source_catalog import MODULE_SOURCES, inventory_source
 
-logger = logging.getLogger(__name__)
-
-#: The module whose registration gives the base URL, per record source.
-_MODULE_OF_SOURCE: dict[str, str] = {
-    "opencti": "opencti",
-    "openaev": "openaev",
-    "opencrq": "opencrq",
-}
-#: The record route of each module under its base URL (``{id}`` and ``{tenant}`` quoted).
-_MODULE_ROUTES: dict[str, str] = {
-    "opencti": "/dashboard/id/{id}",
-    "openaev": "/admin/assets/{id}",
-    "opencrq": "/{tenant}/assets/{id}",
-}
-#: The modules whose route needs the tenant the record lives in; the key of *bases* that carries it.
-_TENANT_KEYS: dict[str, str] = {"opencrq": "opencrq_tenant"}
-#: The modules whose record ``fields.url`` is the asset's own address, never its page in the module.
-_URL_IS_THE_ASSET: frozenset[str] = frozenset({"opencrq"})
-#: The record page of a cloud product, whatever the tenant (the portal opens the signed-in one).
-_PORTAL_ROUTES: dict[str, str] = {
-    "intune": "https://intune.microsoft.com/#view/Microsoft_Intune_Devices/DeviceSettingsMenuBlade/~/overview/mdmDeviceId/{id}",
-    "defender": "https://security.microsoft.com/machines/v2/{id}",
-}
 MAX_URL = 2000
+#: The source whose records live in a tenant -> how the tenant is read, for an administrator.
+_TENANT_OF: dict[str, Callable[[AsyncSession, str], Awaitable[str]]] = {
+    opencrq_tenant.SOURCE: opencrq_tenant.record_tenant,
+}
 
 
 def safe_http_url(value: Any) -> str | None:
@@ -88,30 +70,26 @@ def safe_http_url(value: Any) -> str | None:
 def record_url(source: str, external_id: str, fields: Mapping[str, Any] | None, bases: Mapping[str, str]) -> str | None:
     """The page of one source record in its product, or ``None`` when no reliable address is known.
 
-    *bases* maps a module (``opencti``, ``openaev``, ``opencrq``) to its registered base URL
-    (:func:`module_bases`), and ``opencrq_tenant`` to the OpenCRQ tenant (:func:`opencrq_tenant`).
+    *bases* maps a module to its registered base URL and, for one whose records live in a tenant, its
+    tenant key to that tenant (:func:`record_bases`). The product's routes are the source catalog's.
     """
-    key = (source or "").strip().lower()
-    module = _MODULE_OF_SOURCE.get(key)
-    stored = None if module in _URL_IS_THE_ASSET else safe_http_url((fields or {}).get("url"))
+    entry = inventory_source(source)
+    stored = None if entry and entry.url_is_the_asset else safe_http_url((fields or {}).get("url"))
     if stored:
         return stored
     ident = (external_id or "").strip()
-    if not ident:
+    if not ident or entry is None:
         return None
     quoted = quote(ident, safe="")
-    portal = _PORTAL_ROUTES.get(key)
-    if portal:
-        return portal.format(id=quoted)
-    base = safe_http_url(bases.get(module)) if module else None
-    if not module or not base:
+    if entry.portal_route:
+        return entry.portal_route.format(id=quoted)
+    base = safe_http_url(bases.get(entry.key)) if entry.module_route else None
+    if not base:
         return None
-    tenant = ""
-    if module in _TENANT_KEYS:
-        tenant = str(bases.get(_TENANT_KEYS[module]) or "").strip()
-        if not tenant:
-            return None
-    return base.rstrip("/") + _MODULE_ROUTES[module].format(id=quoted, tenant=quote(tenant, safe=""))
+    tenant = str(bases.get(entry.tenant_key) or "").strip() if entry.tenant_key else ""
+    if entry.tenant_key and not tenant:
+        return None
+    return base.rstrip("/") + entry.module_route.format(id=quoted, tenant=quote(tenant, safe=""))
 
 
 async def module_bases(db: AsyncSession) -> dict[str, str]:
@@ -123,7 +101,7 @@ async def module_bases(db: AsyncSession) -> dict[str, str]:
     rows = (
         await db.execute(
             select(PlatformRegistration.platform_identifier, PlatformRegistration.platform_url).where(
-                PlatformRegistration.platform_identifier.in_(tuple(_MODULE_OF_SOURCE)),
+                PlatformRegistration.platform_identifier.in_(MODULE_SOURCES),
                 PlatformRegistration.status == "active",
             )
         )
@@ -135,43 +113,14 @@ async def module_bases(db: AsyncSession) -> dict[str, str]:
     return out
 
 
-async def opencrq_tenant(db: AsyncSession, user_id: str) -> str:
-    """The OpenCRQ tenant the inventory's OpenCRQ records live in, or ``""`` when none is known.
-
-    The tenant the OpenCRQ syncs name (``filters.tenant_id``) when they name exactly one; else
-    the sole tenant the OpenCRQ connection of *user_id* reaches. Several tenants, no connection
-    or a read that fails: ``""`` (no link), never a guess and never an error on the asset page.
-    """
-    from app.models.organization_profile import OrganizationContextSync
-
-    filters = (
-        (await db.execute(select(OrganizationContextSync.filters).where(OrganizationContextSync.source == "opencrq")))
-        .scalars()
-        .all()
-    )
-    named = {str((f or {}).get("tenant_id") or "").strip() for f in filters} - {""}
-    if len(named) == 1:
-        return named.pop()
-    if named:
-        return ""
-    try:
-        from app.integrations.providers.opencrq._common import _resolve_tenant
-        from app.services.inventory.opencrq_primary_assets import _opencrq_connection
-
-        connection = await _opencrq_connection(db, user_id)
-        if isinstance(connection, str):
-            return ""
-        base_url, headers = connection
-        tenant, err = await _resolve_tenant(base_url, headers, "")
-    except Exception as exc:  # the asset page never fails on a link
-        logger.info("Asset links: OpenCRQ tenant unreadable: %s", exc)
-        return ""
-    return "" if err else str(tenant or "").strip()
-
-
-def has_source(records: list[dict[str, Any]], module: str) -> bool:
-    """Whether one of *records* comes from *module*."""
-    return any(_MODULE_OF_SOURCE.get(str(r.get("source") or "").strip().lower()) == module for r in records)
+async def record_bases(db: AsyncSession, records: list[dict[str, Any]], user_id: str) -> dict[str, str]:
+    """:func:`module_bases` with the tenant of each registered module one of *records* comes from and needs it."""
+    bases = await module_bases(db)
+    for source in dict.fromkeys(str(r.get("source") or "") for r in records):
+        entry = inventory_source(source)
+        if entry and entry.tenant_key and entry.key in bases and entry.tenant_key not in bases:
+            bases[entry.tenant_key] = await _TENANT_OF[entry.key](db, user_id)
+    return bases
 
 
 def with_record_urls(records: list[dict[str, Any]], bases: Mapping[str, str]) -> list[dict[str, Any]]:

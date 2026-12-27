@@ -23,7 +23,7 @@ An administrator runs the reconcile on demand
   asset): left to the import, which supersedes it, never removed here;
 - a primary asset an outbound primary-asset sync created is XTM One's own row: never pulled
   back (no echo loop, #5263);
-- nothing is written to OpenCRQ here: the outbound sync writes (``outbound.plan_outbound``).
+- nothing is written to OpenCRQ here: the outbound sync writes (``outbound_opencrq_primary_assets``).
 
 :func:`plan_sync` is the pure rule; :func:`run_sync` reads OpenCRQ through
 the company-managed integration with a token minted for the administrator
