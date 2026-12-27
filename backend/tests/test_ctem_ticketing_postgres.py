@@ -320,7 +320,9 @@ async def test_the_shown_priority_is_known_only_when_every_open_member_is_a_scor
             recorded_by="system",
             evidence={"cvss": 9.8},
         )
-        session.add_all([signal, CtemCaseIssue(case_id=case_id, source="signal", external_id=str(signal.id), open=True)])
+        session.add_all(
+            [signal, CtemCaseIssue(case_id=case_id, source="signal", external_id=str(signal.id), open=True)]
+        )
         await session.flush()
         assert await store.shown_priority(session, case) == "critical"
         signal.evidence = {}
