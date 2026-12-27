@@ -481,7 +481,8 @@ export function SignalsOverviewTab() {
         <TopList
           title={t_i18n("Top sources, 30 days")}
           entries={topSources}
-          total={[...providerCounts.values()].reduce((a, b) => a + b, 0)}
+          // The share is of the distinct signals: one that two providers saw is on both rows, once in the total (#6855).
+          total={topMeasure === "signals" ? (bySource.data?.total ?? 0) : [...providerCounts.values()].reduce((a, b) => a + b, 0)}
           viewAll={configurationHref("sources", topMeasure === "signals" ? "?src_sort=signals%3Adesc" : "?src_sort=findings%3Adesc")}
           empty={topMeasure === "signals" ? t_i18n("No source recorded a signal in 30 days") : t_i18n("No source read an open finding in 30 days")}
           testId="ctem-signals-overview-top-sources"

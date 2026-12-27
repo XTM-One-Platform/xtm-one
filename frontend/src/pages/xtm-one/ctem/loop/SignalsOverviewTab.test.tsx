@@ -53,6 +53,7 @@ const fedPath = (id: string, count: number): CtemSignalPath =>
   }) as CtemSignalPath;
 
 let findingRows: (day: string) => unknown[] = () => [];
+let sourceCounts: { total: number; rows: unknown[] } = { total: 5, rows: [{ source: "github", count: 5 }] };
 
 function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations: unknown[] = []) {
   const today = new Date();
@@ -63,7 +64,7 @@ function serve(sources: CtemAddedSource[], paths: CtemSignalPath[], destinations
     if (url === "/ctem-signals/paths") return { paths };
     if (url === "/exposure-findings/destinations") return { destinations };
     if (url.includes("group_by=recorded_day")) return { total: 5, group_by: ["recorded_day", "lens"], rows: [{ recorded_day: day, lens: "inside", count: 5 }] };
-    if (url.includes("group_by=source")) return { total: 5, group_by: ["source"], rows: [{ source: "github", count: 5 }] };
+    if (url.includes("group_by=source")) return { ...sourceCounts, group_by: ["source"] };
     if (url.startsWith("/exposure-findings/by-day")) return { rows: findingRows(day) };
     return {};
   });
@@ -82,6 +83,7 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     get.mockReset();
     auth.isAdmin = true;
     findingRows = () => [];
+    sourceCounts = { total: 5, rows: [{ source: "github", count: 5 }] };
   });
 
   it("draws the findings tile as one measure: open now, first seen and closed, no delta over the value (#5698)", async () => {
@@ -134,6 +136,30 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(target.pathname).toBe("/ctem/signals");
     expect(target.searchParams.get("s_f_source")).toBe("github");
     expect(target.searchParams.get("recorded_since")).toBeTruthy();
+  });
+
+  it("draws a signal two providers saw on each of their rows, each row with its own link and share (#6855)", async () => {
+    // 20 distinct signals: 10 both saw, 5 and 5 one alone; Shodan is added, Censys is not.
+    sourceCounts = {
+      total: 20,
+      rows: [
+        { source: "shodan+censys", providers: ["shodan", "censys"], count: 10 },
+        { source: "shodan", providers: ["shodan"], count: 5 },
+        { source: "censys", providers: ["censys"], count: 5 },
+      ],
+    };
+    serve([source("shodan", "s-1")], [fedPath("new_exposure", 5)]);
+    renderTab();
+    const top = await screen.findByTestId("ctem-signals-overview-top-sources");
+    const first = await within(top).findByRole("link", { name: /Shodan/ });
+    const second = within(top).getByRole("link", { name: /Censys/ });
+    expect(within(top).queryByRole("link", { name: /Shodan, Censys/ })).toBeNull();
+    expect(first.getAttribute("href")).not.toContain("s_f_source");
+    expect(new URL(second.getAttribute("href") ?? "", "http://x").searchParams.get("s_f_source")).toBe("censys");
+    for (const row of [first, second]) {
+      expect(row.textContent).toContain("15");
+      expect(row.textContent).toContain("75.0%");
+    }
   });
 
   it("links a top source with one added source to that source's page", async () => {
