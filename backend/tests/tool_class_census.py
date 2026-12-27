@@ -26,7 +26,7 @@ from tests import app_sources
 SNAPSHOT = Path(__file__).with_name("data") / "tool_classes.tsv"
 
 #: The columns of the snapshot after the name.
-COLUMNS = ("source", "approval", "badge", "named_write", "workset", "impact")
+COLUMNS = ("source", "approval", "badge", "named_write", "workset", "impact", "mcp", "title")
 
 
 @dataclass(frozen=True)
@@ -95,10 +95,13 @@ def known_tools() -> dict[str, KnownTool]:
 def classes_of(tool: KnownTool) -> tuple[str, ...]:
     """What each consumer answers for *tool*, in the order of :data:`COLUMNS`."""
     from app.services.fleet_gate_proposals import tool_impact
+    from app.services.mcp_tool_metadata import tool_to_mcp
     from app.services.tool_classification import definition_tool_type, infer_tool_type
     from app.tools.agent_loop import _is_named_write
 
     name = tool.definition.name
+    told = tool_to_mcp(tool.definition)
+    hints = [key.removesuffix("Hint") for key, value in told["annotations"].items() if value is True]
     return (
         tool.source,
         infer_tool_type(name),
@@ -106,6 +109,8 @@ def classes_of(tool: KnownTool) -> tuple[str, ...]:
         "named" if _is_named_write(name) else "-",
         "workset" if offers_workset_ingest(tool.definition) else "-",
         (tool_impact(name) or "never") if tool.source == "integration" else "-",
+        "+".join(hints) or "-",
+        told["title"],
     )
 
 
