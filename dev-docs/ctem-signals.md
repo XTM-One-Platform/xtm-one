@@ -590,41 +590,6 @@ what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
 new, they mirror no default-on source), one integration taken off them per
 #2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 
-The validation platforms (#6849, `services/ctem/sources/reads.py`): one detached read every 6
-hours per provider (background pass `validation platforms`) of each connected
-Horizon3 NodeZero, Picus Security and AttackIQ integration, off by default, one
-integration taken off per #2736, never on copilot. The shared module holds the
-slot, the exclusions and the recording; each provider's reader answers a
-`SourceRead`. A read that failed or was cut records and closes nothing, and a
-finding the read does not mention stays as it is: only a finding a reader reports
-as proven gone closes its members, an `Observation` is a note on the case. Each finding
-is a group of its own, so none closes another; the findings layer files it under the
-machine it names (`FindingSpec.asset_of`), never under its own id, and one that names no
-machine (a credential) is a signal only.
-
-- **NodeZero** (`providers/horizon3/signals.py`): open and regressed weakness series, on
-  `proven_exploitable` when the last weakness has `has_proof`, else on
-  `new_vulnerability`; subject the CVE when it has one, else the asset. Rapid
-  Response assets no series tracks. Credentials a pentest captured and used, on
-  `credential_leak`: account, type and fingerprint, the secret never requested. Only
-  a completed 1-Click Verify that names the weakness closes; `MITIGATED` without it
-  and `NO_LONGER_FOUND` are notes. A person's annotation in NodeZero is shown and
-  decides nothing. A tripwire alert is not a signal: no trigger path fits it. Its
-  webhook (`providers/horizon3/webhooks.py`, header `X-NodeZero-Webhook-Token`,
-  registered in `integrations/webhook_senders.py`)
-  starts the assignments listening to `nodezero_tripwire_alert`,
-  `nodezero_tripwire_test` or `nodezero_tripwire_unlabelled`: the vendor documents
-  no body, so an event with no `is_test` label is never announced as a real alert.
-- **Picus and AttackIQ** (`providers/picus/signals.py`, `providers/attackiq/signals.py`, one rule in
-  `services/ctem/sources/simulations.py`): the last two completed runs of each simulation or
-  assessment. An attack that reached its objective is `proven_exploitable` on the
-  machine; one stopped before and not now, or a score down 10 points or more, is
-  `mitigation_regression`. The first run read has no baseline, so it proves no
-  regression. No CVE is ever written: a simulation proves a control failed on that
-  machine. An attack a control stops is a note and closes nothing. AttackIQ publishes
-  no reference of its result names; any name other than `Prevented` and
-  `Not Prevented` says nothing.
-
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
 repository's components that carry a PURL and a known version are looked up in
@@ -854,13 +819,36 @@ An integration used on a webhook listener that has no secret or no delivery yet 
 one next step under its row in the path drawer (`SourceWebhookSetup`): for GitHub, an
 administrator creates the webhook through the integration
 (`POST /integrations/{id}/github-webhooks` with `org` for an organization webhook,
-`events` `dependabot_alert` and `code_scanning_alert`, `ensure_secret` generating the
+`events` the ones the listeners declare, `ensure_secret` generating the
 integration's `webhook_secret` when it has none, kept in its encrypted config only), then
 asks GitHub for a test delivery (`/github-webhooks/{hook_id}/ping`). By hand: the payload
 URL, the secret generated once and shown once (`/github-webhooks/secret`, refused 409
 once a secret is set), the content type, the events and the GitHub settings link. The
 drawer header counts the sources waiting for their webhook and those not connected; a
 source not connected shows Connect on its row.
+
+The webhook events have one source (#6860): `ctem_signal_listeners.webhook_events` derives
+them from `LISTENERS`, for one source (`webhook_events` on `GET /ctem-signals/paths`) or for
+every source of its provider (`provider_webhook_events`, what a created webhook and the steps
+by hand use). A new listener needs no second list. A last delivery proves nothing about
+another event, so each integration also carries `incomplete_webhooks` (the webhooks XTM One
+made that leave out an event of the source), `managed_webhooks` (none while it delivers: made
+by hand, its events cannot be read, the event to check is named) and `read_gaps` (per reason
+code, the repositories whose open alerts the last findings read did not list; the screen words
+the code). A webhook that leaves out an event makes the source read "Webhook incomplete"
+(`SourceWebhookEvents`). An administrator adds what is missing on a click
+(`POST /github-webhooks/{hook_id}/events`): the events are read on GitHub first and all kept,
+and the URL, the secret and the state are never sent.
+
+`repository_advisory` also delivers vulnerabilities reported in private. Its listener keeps
+published advisories only, and `repository_advisory.reported` reaches no assignment that
+selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
+
+The open secret scanning alerts are also read daily and recorded as their deliveries are
+(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
+than the webhook opens its case and a delivered one no second. They are routed in batches of
+100, and a run cut by an error is continued by the next one. A signal an agent recorded under
+another id is not matched to its alert.
 
 One GitHub integration feeds the listeners from any number of organizations and
 repositories: one webhook each, all on the integration's payload URL and signed with its

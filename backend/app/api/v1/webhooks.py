@@ -192,7 +192,6 @@ from app.core.utils import (
     request_client_ip,
     safe_uuid,
 )
-from app.integrations import webhook_senders
 from app.integrations.providers.aikido.webhooks import SIGNATURE_HEADER as AIKIDO_SIGNATURE_HEADER
 from app.integrations.providers.aikido.webhooks import trigger_event as aikido_trigger_event
 from app.integrations.providers.aikido.webhooks import verify_signature as verify_aikido_signature
@@ -280,7 +279,6 @@ from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphe
 
 if TYPE_CHECKING:
     from app.integrations.pull_request_events import PullRequestEvent
-    from app.integrations.webhook_senders import TokenSender
     from app.services.ctem_signal_source_admission import SourceFacts
 
 logger = logging.getLogger(__name__)
@@ -1400,22 +1398,29 @@ def _usable_event_selection(selected: object) -> bool:
     return bool(_event_name(selected))
 
 
+#: #6860: the webhooks the CTEM sources set up also deliver these: a vulnerability reported to a repository's
+#: maintainers in private. Never put in the run of a trigger that did not ask for the event by name.
+_CONFIDENTIAL_EVENTS = frozenset({"repository_advisory.reported"})
+
+
 def _event_selected(
     event_key: object,
     selected: object,
     *,
     assignment_id: object = None,
+    events_filter: object = None,
 ) -> bool:
     """Whether a delivery keyed *event_key* passes an ``event`` selection.
 
     No selection (absent, ``null``, ``""``) admits every event of the
-    provider. A selection matches exactly, across the dot boundary
-    (``_event_key_matches``); one that names no event - a list, a number, an
-    empty list, a blank string - admits none and is reported. The former
-    prefix matching is removed.
+    provider, except a confidential one (:data:`_CONFIDENTIAL_EVENTS`), which
+    only a trigger naming its events in *events_filter* receives. A selection
+    matches exactly, across the dot boundary (``_event_key_matches``); one that
+    names no event - a list, a number, an empty list, a blank string - admits
+    none and is reported. The former prefix matching is removed.
     """
     if selected is None or selected == "":
-        return True
+        return event_key not in _CONFIDENTIAL_EVENTS or _events_allow_list(events_filter) is not None
     if not _usable_event_selection(selected):
         _report_unusable_selection(assignment_id, "event", selected)
         return False
@@ -1756,7 +1761,9 @@ def _matcher_admits(m: _AssignmentMatcher, provider: str, event_key: str) -> boo
     allow-list, each in the assignment's own matching mode.
     """
     if m.trigger_type == "integration_event":
-        return m.provider == provider and _event_selected(event_key, m.event, assignment_id=m.assignment_id)
+        return m.provider == provider and _event_selected(
+            event_key, m.event, assignment_id=m.assignment_id, events_filter=m.events_filter
+        )
     if m.trigger_type == "webhook":
         return m.path == provider and _event_key_allowed(event_key, m.events_filter, assignment_id=m.assignment_id)
     return False  # pragma: no cover - the snapshot only holds the two types
@@ -2128,10 +2135,6 @@ def _extract_event_key(request: Request, payload: dict) -> str:
     if is_wiz_delivery(request.headers, payload):
         return wiz_event_key(payload)
 
-    # A sender its provider registered by its own token header (#6849).
-    if (sender := _token_sender(request)) is not None:
-        return sender.event_key(payload)
-
     # Generic / OpenCTI
     return payload.get("type", payload.get("action", "unknown"))
 
@@ -2173,8 +2176,6 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
         return spendesk_event_key(payload)
     if is_wiz_delivery(request.headers, payload):
         return wiz_event_key(payload)  # type: ignore[arg-type]
-    if (sender := _token_sender(request)) is not None:
-        return sender.event_key(payload)
     gh_action = payload.get("action", "") if isinstance(payload, dict) else ""
     gh_event = request.headers.get("X-GitHub-Event", "")
     return f"{gh_event}.{gh_action}" if gh_event else gh_action
@@ -2514,21 +2515,6 @@ async def _finalize_dedup(redis_key: str | None, response: dict) -> dict:
 # its events through ``/api/hooks/integrations/{id}`` instead.
 
 
-def _token_sender(request: Request) -> TokenSender | None:
-    """The registered sender whose token header *request* carries (#6849). Every provider package is loaded
-    first: one not loaded yet would leave its token header unknown, so never compared."""
-    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
-
-    return webhook_senders.token_sender(request.headers)
-
-
-def _sender_token_headers() -> frozenset[str]:
-    """The token headers of the registered senders, loaded as :func:`_token_sender` does: secrets to scrub."""
-    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
-
-    return webhook_senders.token_headers()
-
-
 def _verify_signature(
     body: bytes,
     secret: str,
@@ -2562,7 +2548,6 @@ def _verify_signature(
     webhook_token = next((value for header in _STATIC_TOKEN_HEADERS if (value := request.headers.get(header, ""))), "")
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
     wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
-    token_sender = _token_sender(request)
 
     # HubSpot signatures (any version present → use the dedicated verifier)
     hs_sig = (
@@ -2619,10 +2604,6 @@ def _verify_signature(
         # as a custom header the administrator adds (#3925).
         if not timing_safe_header_eq(wiz_token, secret):
             raise HTTPException(status_code=401, detail="Invalid Wiz webhook token")
-    elif token_sender is not None:
-        # A registered sender carries the integration's webhook_secret in its own header (#6849).
-        if not timing_safe_header_eq(request.headers[token_sender.token_header], secret):
-            raise HTTPException(status_code=401, detail=f"Invalid {token_sender.label} webhook token")
     else:
         generic_sig = request.headers.get("X-Signature", "")
         if generic_sig:
@@ -2874,11 +2855,10 @@ def _safe_webhook_headers(request: Request) -> dict[str, str]:
     # Compare on the lowercased name: HTTP header names are case-insensitive
     # and HTTP/1.1 servers surface them as sent (``X-Forwarded-For``), so a
     # case-sensitive prefix check would let proxy headers slip through.
-    secret_headers = _SENSITIVE_WEBHOOK_HEADERS | _sender_token_headers()
     return {
         k: v
         for k, v in request.headers.items()
-        if not k.lower().startswith("x-forwarded") and k.lower() not in secret_headers
+        if not k.lower().startswith("x-forwarded") and k.lower() not in _SENSITIVE_WEBHOOK_HEADERS
     }
 
 
@@ -3735,7 +3715,9 @@ async def _handle_hubspot_webhook(
             }
 
             for agent, wf, config in agent_assignments:
-                if not _event_selected(event_key, config.get("event"), assignment_id=wf.id):
+                if not _event_selected(
+                    event_key, config.get("event"), assignment_id=wf.id, events_filter=config.get("events")
+                ):
                     continue
 
                 # Check events filter list too (if set)
@@ -4334,6 +4316,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                             event_key,
                             config.get("event"),
                             assignment_id=wf.id,
+                            events_filter=config.get("events"),
                         ):
                             continue
                         # The trigger's filter: no run, no gate, counted.
@@ -5196,7 +5179,9 @@ async def receive_assignment_webhook(
                 # always the catalog id.
                 wf_event = config.get("event")
                 github_delivery = provider == "github" and bool(request.headers.get("X-GitHub-Event"))
-                if github_delivery and not _event_selected(event_key, wf_event, assignment_id=assignment_id):
+                if github_delivery and not _event_selected(
+                    event_key, wf_event, assignment_id=assignment_id, events_filter=config.get("events")
+                ):
                     logger.info(
                         "Per-assignment webhook: GitHub event %s is not the event %s selected for assignment %s",
                         event_key,
