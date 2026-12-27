@@ -572,7 +572,8 @@ async def test_the_close_pass_reads_the_build_each_finding_was_closed_on(
     monkeypatch.setattr(ctem_case_owner, "case_signal_asset_names", lambda _signal: ["host-1"])
 
     async def execute(_query: Any) -> Any:
-        return SimpleNamespace(all=lambda: [("defender", "x1", closed_on, state)])
+        row = SimpleNamespace(source_provider="defender", external_id="x1", installed_version=closed_on, state=state)
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [row]))
 
     db: Any = SimpleNamespace(execute=execute)
     rows = [{"name": "host-1", "status": "not_comparable", "versions": [f"Windows {F26}"]}]
