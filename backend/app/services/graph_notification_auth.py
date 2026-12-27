@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+from typing import Any
 
 from redis.asyncio import Redis
 
@@ -91,7 +92,7 @@ def _parse_graph_record(raw: str | bytes) -> tuple[str, str] | None:
 
 
 async def graph_notification_assignment(
-    redis: Redis, notification: dict, *, require_verification: bool | None = None
+    redis: Redis, notification: dict[str, Any], *, require_verification: bool | None = None
 ) -> str | None:
     """The assignment a Graph change notification may trigger, or ``None`` to discard it.
 
@@ -122,7 +123,7 @@ GRAPH_RECORD_FETCH_CHUNK = 500
 
 
 async def graph_notification_assignments(
-    redis: Redis, notifications: list[dict], *, require_verification: bool | None = None
+    redis: Redis, notifications: list[dict[str, Any]], *, require_verification: bool | None = None
 ) -> list[str | None]:
     """``graph_notification_assignment`` for every notification of a batch, in order.
 
@@ -150,7 +151,7 @@ async def graph_notification_assignments(
     ]
 
 
-def _subscription_id(notification: dict) -> str | None:
+def _subscription_id(notification: dict[str, Any]) -> str | None:
     subscription_id = notification.get("subscriptionId")
     return subscription_id if isinstance(subscription_id, str) and subscription_id else None
 
@@ -163,7 +164,7 @@ def _legacy_graph_assignment(raw: str | bytes) -> str | None:
     return raw if is_valid_uuid(raw) else None
 
 
-def _expected_client_state(raw: object, strict: bool) -> tuple[str, str | None] | None:
+def _expected_client_state(raw: str | bytes | None, strict: bool) -> tuple[str, str | None] | None:
     """``(assignment id, clientState)`` of a subscription record, ``None`` when unusable.
 
     The clientState is ``None`` for a legacy record accepted for compatibility.
@@ -172,7 +173,7 @@ def _expected_client_state(raw: object, strict: bool) -> tuple[str, str | None] 
         return None
     record = _parse_graph_record(raw)
     if record is None:
-        legacy = _legacy_graph_assignment(raw) if isinstance(raw, (str, bytes)) else None
+        legacy = _legacy_graph_assignment(raw)
         if legacy is not None and not strict:
             log_across_processes(
                 "graph-legacy",
@@ -212,7 +213,7 @@ def _expected_client_state(raw: object, strict: bool) -> tuple[str, str | None] 
     return assignment_id, expected
 
 
-def _matched_assignment(notification: dict, record: tuple[str, str | None] | None) -> str | None:
+def _matched_assignment(notification: dict[str, Any], record: tuple[str, str | None] | None) -> str | None:
     """The record's assignment when *notification* echoes its clientState, else ``None``."""
     if record is None:
         return None

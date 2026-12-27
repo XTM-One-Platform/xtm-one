@@ -160,7 +160,9 @@ async def test_a_bot_whose_platform_lists_no_channel_answers_an_empty_list(provi
     assert await channel_bots._list_platform_channels(SimpleNamespace(provider=provider)) == []  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("provider", ["slack_bot", "teams_bot", "whatsapp_bot", "telegram_bot", "googlechat_bot", "discord_bot"])
+@pytest.mark.parametrize(
+    "provider", ["slack_bot", "teams_bot", "whatsapp_bot", "telegram_bot", "googlechat_bot", "discord_bot"]
+)
 async def test_a_bot_lists_the_tools_its_catalog_entry_shows(provider: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def _bot(*_args: object, **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(id="b", provider=provider)

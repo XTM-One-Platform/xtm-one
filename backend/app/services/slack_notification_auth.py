@@ -26,6 +26,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,7 +87,7 @@ class _UnreadableConfigError(Exception):
     """A stored configuration that cannot be decrypted or is not a JSON object."""
 
 
-def _read_config(config_enc: str | None) -> dict:
+def _read_config(config_enc: str | None) -> dict[str, Any]:
     """A decrypted JSON-object ``extra_config`` (``{}`` when none is stored)."""
     if not config_enc:
         return {}

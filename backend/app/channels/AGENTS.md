@@ -16,7 +16,7 @@ Slack, Teams, WhatsApp, Telegram, Discord, Google Chat and web chat: an adapter 
 ## Rules
 
 - Bot credentials live only in `channel_bots` (Fernet), read with `get_channel_bot()` + `reveal_field()` (vault references); never env vars or integrations.
-- Channel types come from `ChannelType` (`types.py`). A generic layer names no channel: it reads the channel's `ChannelProfile` (`profile.py`, one module per channel in `profiles/`); a new fact or behaviour is a field there.
+- Channel types come from `ChannelType` (`types.py`). A generic layer names no channel: it reads its `ChannelProfile` (`profiles/<channel>.py`).
 - `router.handle_message()` is the single entry point of every bot channel; agent accounts run their own pipeline (`services/agent_accounts/`).
 - A webhook answers 200 at once and dispatches via `spawn_channel_task()`, never a bare `asyncio.create_task`; platform file lookups run in that task.
 - No log line at INFO or above carries message text, a sender's name, email or number, or an attachment's name or URL: use `log_id()` and `log_preview()` (DEBUG only). Telegram Bot API URLs carry the token: never log one.
@@ -46,7 +46,7 @@ Slack, Teams, WhatsApp, Telegram, Discord, Google Chat and web chat: an adapter 
 1. Adapter `<name>.py`: a `BaseChannel` subclass (`send_message`, `send_typing_indicator`), a webhook route that reads credentials with `get_channel_bot("<name>_bot")` + `reveal_field()`, builds an `InboundMessage` and calls `handle_message()` via `spawn_channel_task()`.
 2. Register the router in `backend/app/main.py` under `/api/channels`.
 3. Add the `ChannelType` value (`types.py`).
-4. Add `profiles/<name>.py`: its `ChannelProfile` (label, bot provider, setup form, markup rules, notices, and the behaviours it has). No env vars: admins create the bot in Settings > Integrations > Channels & Bots. Then the per-platform checklist, `ROUTING.md` section 11.
+4. Add `profiles/<name>.py`: its `ChannelProfile` (`profile.py` documents each field). No env vars: admins create the bot in Settings > Integrations > Channels & Bots. Then the per-platform checklist, `ROUTING.md` section 11.
 
 ## Tests
 
