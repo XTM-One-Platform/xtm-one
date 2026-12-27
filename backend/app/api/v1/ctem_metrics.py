@@ -65,10 +65,7 @@ _POSTURE_PRODUCTS: tuple[str, ...] = tuple(
     product
     for product in PRODUCT_IDS
     if any(
-        product in read
-        for stages in STAGE_PRODUCTS.values()
-        for parts in stages.values()
-        for read in parts.values()
+        product in read for stages in STAGE_PRODUCTS.values() for parts in stages.values() for read in parts.values()
     )
 )
 

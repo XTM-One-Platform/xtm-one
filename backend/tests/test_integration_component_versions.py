@@ -7,10 +7,12 @@ with a component object; a first sight or a blank version raises nothing.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import inspect
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -21,7 +23,13 @@ from app.services.integration_versions import INTEGRATION_VERSION_CHANGED_EVENT
 
 
 def _component(cid: str, version: str, name: str = "Connector") -> dict[str, str]:
-    return {"kind": opencti_versions.COMPONENT_CONNECTOR, "id": cid, "name": name, "slug": name.lower(), "version": version}
+    return {
+        "kind": opencti_versions.COMPONENT_CONNECTOR,
+        "id": cid,
+        "name": name,
+        "slug": name.lower(),
+        "version": version,
+    }
 
 
 def test_a_first_sight_is_recorded_and_raises_nothing():
@@ -52,7 +60,7 @@ def test_the_opencti_answer_maps_connectors_to_components():
     assert opencti_versions.components_of({}) == []
 
 
-def test_every_product_that_reports_component_versions_has_its_reader():
+def test_every_product_that_reports_component_versions_has_its_reader() -> None:
     """The step imports ``component_versions`` of the product's provider by name: a product with the ability has one."""
     assert icv.COMPONENT_PROVIDERS == products_with(Can.REPORT_COMPONENT_VERSIONS) == ("opencti",)
     for provider in icv.COMPONENT_PROVIDERS:
@@ -135,7 +143,7 @@ async def test_a_platform_tick_records_and_publishes_one_event_per_upgrade(monke
         published.append((name, dict(data), event_id))
         return event_id
 
-    async def read(db, provider, integration, user_ids):
+    async def read(db: Any, provider: str, integration: Any, user_ids: list[Any]) -> list[dict[str, str]]:
         assert provider == "opencti"
         return [_component("c-1", "rolling-new"), _component("c-2", "6.8.2")]
 
@@ -207,31 +215,30 @@ async def test_the_read_goes_through_the_person_scoped_resolver(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("auth_type", "probed"), [("platform_managed", True), ("api_key", False)])
-async def test_only_a_registered_platform_is_read_behind_the_capability_probe(monkeypatch, auth_type, probed):
+async def test_only_a_registered_platform_is_read_behind_the_capability_probe(
+    monkeypatch: pytest.MonkeyPatch, auth_type: str, probed: bool
+) -> None:
     """A refused read as one person is tried as the next; the probe rides on a minted token only."""
     from app.integrations.providers.opencti import _common, capabilities
     from app.services import platform_access
 
     probes: list[str] = []
 
-    async def resolve(db, user_id, integration_id, provider):
+    async def resolve(db: Any, user_id: Any, integration_id: Any, provider: str) -> Any:
         return SimpleNamespace(base_url="https://cti.example", headers={"Authorization": "Bearer t"})
 
-    class _Client:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-    async def graphql(client, base, headers, query):
+    async def graphql(client: Any, base: str, headers: Any, query: str) -> tuple[None, str]:
         assert headers["Content-Type"] == "application/json"
         return None, "no MODULES capability"
 
+    def attach_probe(headers: Any, base: str) -> Any:
+        probes.append(base)
+        return headers
+
     monkeypatch.setattr(platform_access, "resolve_platform_client", resolve)
-    monkeypatch.setattr(_common, "_client", lambda headers, timeout=30: _Client())
+    monkeypatch.setattr(_common, "_client", lambda headers, timeout=30: contextlib.nullcontext())
     monkeypatch.setattr(_common, "_graphql", graphql)
-    monkeypatch.setattr(capabilities, "attach_probe", lambda headers, base: probes.append(base) or headers)
+    monkeypatch.setattr(capabilities, "attach_probe", attach_probe)
     integration = SimpleNamespace(id=uuid.uuid4(), auth_type=auth_type)
     assert await icv._read_components(None, "opencti", integration, [uuid.uuid4(), uuid.uuid4()]) is None
     assert probes == (["https://cti.example"] * 2 if probed else [])

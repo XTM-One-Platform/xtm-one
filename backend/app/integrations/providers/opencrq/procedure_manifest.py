@@ -49,6 +49,7 @@ _TIMEOUT = 5.0
 # An instance without the query, or one that refuses the token, answers these: nothing to warn about.
 _EXPECTED_STATUSES = {401, 403, 404, 405}
 
+
 @functools.cache
 def load_tool_procedures(path: Path = TOOL_PROCEDURES_PATH) -> Mapping[str, tuple[str, ...]]:
     """The procedures each tool sends, as ``scripts/dump_opencrq_tool_procedures.py`` wrote them."""

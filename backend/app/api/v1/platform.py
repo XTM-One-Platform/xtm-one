@@ -361,6 +361,11 @@ class ModuleCoverage(BaseModel):
         return cls()
 
 
+def _no_module_covered() -> dict[str, ModuleCoverage]:
+    """Every product of the suite, none of them covered."""
+    return {product_id: ModuleCoverage() for product_id in PRODUCT_IDS}
+
+
 class SubLicenses(BaseModel):
     """Sub-licensing platform IDs from the Filigran license.
 
@@ -371,9 +376,7 @@ class SubLicenses(BaseModel):
     opencti_ids: list[str] = []
     openaev_ids: list[str] = []
     opencrq_ids: list[str] = []
-    modules: dict[str, ModuleCoverage] = Field(
-        default_factory=lambda: {product_id: ModuleCoverage() for product_id in PRODUCT_IDS}
-    )
+    modules: dict[str, ModuleCoverage] = Field(default_factory=_no_module_covered)
 
     @classmethod
     def from_license(cls, info: XTMLicenseInfo) -> SubLicenses:
@@ -384,8 +387,7 @@ class SubLicenses(BaseModel):
             openaev_ids=info.openaev_ids,
             opencrq_ids=info.opencrq_ids,
             modules={
-                product_id: ModuleCoverage.from_ids(xtm_sublicensed_ids(info, product_id))
-                for product_id in PRODUCT_IDS
+                product_id: ModuleCoverage.from_ids(xtm_sublicensed_ids(info, product_id)) for product_id in PRODUCT_IDS
             },
         )
 

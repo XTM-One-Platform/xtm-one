@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,11 +41,12 @@ from app.models.integration import Integration
 
 logger = logging.getLogger(__name__)
 
+_CATALOG = cast("Mapping[str, Mapping[str, Any]]", PROVIDER_CATALOG)
 PLATFORM_PROVIDERS: tuple[str, ...] = PRODUCT_IDS
 #: What the resolver reaches: the platforms, and what the catalog declares a dashboard is shared on.
 RESOLVABLE_PROVIDERS: tuple[str, ...] = (
     *PLATFORM_PROVIDERS,
-    *(provider for provider, entry in PROVIDER_CATALOG.items() if entry.get("shares_dashboards")),
+    *(provider for provider, entry in _CATALOG.items() if entry.get("shares_dashboards")),
 )
 
 
@@ -145,7 +148,7 @@ async def resolve_platform_client(
         tenant_id = ""
     headers = {"Authorization": f"Bearer {api_token}"}
     # What the platform needs on every request to answer from its live data, as its catalog entry declares.
-    headers.update((PROVIDER_CATALOG.get(provider) or {}).get("live_request_headers") or {})
+    headers.update(_CATALOG.get(provider, {}).get("live_request_headers") or {})
     return PlatformClient(
         integration_id=iid,
         provider=provider,
