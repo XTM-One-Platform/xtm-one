@@ -28,12 +28,9 @@ from app.services import ctem_accepted_risks as ledger
 from app.services import ctem_access, ctem_case_loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_view as view_of
-from app.services.audit import log_audit
 from app.services.ctem_verticals import normalize_vertical
 
 router = APIRouter(dependencies=[Depends(cases_api._require_ctem_right)])
-
-ADMIN_ONLY = "Only an administrator changes an accepted risk that comes from no case or covers everywhere."
 
 
 class CoveredItem(BaseModel):
@@ -144,21 +141,11 @@ async def _found(db: AsyncSession, risk_id: uuid.UUID, user: User, *, lock: bool
     return entry
 
 
-async def refusal(db: AsyncSession, user: User, entry: CtemAcceptedRisk, items: Any = None) -> str | None:
-    """Why *user* may not change *entry*, to cover *items* when given; ``None`` when they may."""
-    if await ctem_access.level(db, user) == "admin":
-        return None
-    covers = items if items is not None else [ledger.item_of(raw) for raw in entry.covers or []]
-    if entry.case_id is None or any(item.where == ledger.EVERYWHERE for item in covers):
-        return ADMIN_ONLY
-    return await ctem_access.refusal(db, user, write=True)
-
-
 async def _answer(db: AsyncSession, entry: CtemAcceptedRisk, user: User) -> dict[str, Any]:
     rows, _ = await views.read_rows(
         db, entry.organization_id, entry.vertical, now=datetime.now(UTC), sees=lambda _rows: True, only=entry.id
     )
-    refused = await refusal(db, user, entry)
+    refused = await edits.refusal(db, user, entry)
     detail = views.detail_of(entry, rows[0], await views.names_in(db, entry))
     return {**detail, "can_change": refused is None, "change_refusal": refused}
 
@@ -262,7 +249,7 @@ async def change_accepted_risk(
     """Correct or end an accepted risk: 422 when it is refused, 409 when it changed since it was read."""
     entry = await _found(db, risk_id, user, lock=True)
     change, now = _change(body), datetime.now(UTC)
-    if (refused := await refusal(db, user, entry, change.items)) is not None:
+    if (refused := await edits.refusal(db, user, entry, change.items)) is not None:
         raise HTTPException(status_code=403, detail=refused)
     pending = ctem_case_loop.PendingEvents()
     try:
@@ -283,7 +270,7 @@ async def change_accepted_risk(
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except (edits.RiskChangeError, rules.CaseRuleError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    await _audit(db, user, "end" if change.end else "update", entry, body.why)
+    await edits.audit(db, user, "end" if change.end else "update", entry, body.why)
     await db.commit()
     await ctem_case_loop.publish_pending(pending)
     await db.refresh(entry)
@@ -296,8 +283,8 @@ async def add_accepted_risk(
 ) -> dict[str, Any]:
     """Accept a risk that comes from no case (administrators)."""
     organization_id, vertical = await _scope(db, user)
-    if await ctem_access.level(db, user) != "admin":
-        raise HTTPException(status_code=403, detail=ADMIN_ONLY)
+    if (refused := await edits.refusal(db, user, None)) is not None:
+        raise HTTPException(status_code=403, detail=refused)
     now, until = datetime.now(UTC), rules.as_utc(body.expires_at)
     if (until is None) is not body.no_end_date:
         raise HTTPException(status_code=422, detail="Give an end date, or say that it has none.")
@@ -320,19 +307,6 @@ async def add_accepted_risk(
         at=now,
     )
     await db.flush()
-    await _audit(db, user, "create", entry, body.reason)
+    await edits.audit(db, user, "create", entry, body.reason)
     await db.commit()
     return await _answer(db, entry, user)
-
-
-async def _audit(db: AsyncSession, user: User, action: str, entry: CtemAcceptedRisk, why: str) -> None:
-    await log_audit(
-        db,
-        user=user,
-        action=action,
-        entity_type="ctem_accepted_risk",
-        entity_id=entry.id,
-        entity_name=entry.title[:255],
-        summary=f"Accepted risk {entry.title!r}: {action}"[:500],
-        details={"why": why, "case_id": str(entry.case_id) if entry.case_id else None},
-    )
