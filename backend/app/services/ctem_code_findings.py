@@ -70,6 +70,10 @@ class FindingSpec:
     source_kind: str = ""
     #: #5173: the read feeds the findings layer only; the source's deliveries own its signals.
     layer_only: bool = False
+    #: #6849: the asset a finding is about, for a read whose groups are the findings themselves (``<id>:1`` alone in
+    #: the group ``<id>``, so one never closes another). The findings layer then files each under that asset, never
+    #: under its group; a finding that names none is not written there. ``None``: the group is the asset.
+    asset_of: Callable[[Mapping[str, Any]], str] | None = None
 
 
 def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -325,6 +329,49 @@ def asset_chunks(findings: Mapping[str, list[dict[str, Any]]], size: int = LAYER
     return chunks
 
 
+async def _by_asset(
+    db: AsyncSession,
+    chunk: Mapping[str, list[dict[str, Any]]],
+    *,
+    organization_id: uuid.UUID,
+    spec: FindingSpec,
+    integration_id: str | None,
+) -> dict[str, list[dict[str, Any]]]:
+    """#6849: *chunk*, whose groups are findings, by the asset each finding names (``FindingSpec.asset_of``).
+
+    The rows of the findings the source proved gone (an empty group) are marked fixed here, with those an earlier
+    read filed under another name of the asset: the write that follows only adds.
+    """
+    from app.models.exposure_finding import ExposureFinding as F
+    from app.services import exposure_finding_issues, exposure_findings
+
+    by_asset: dict[str, list[dict[str, Any]]] = {}
+    named: dict[str, str] = {}
+    for items in chunk.values():
+        for finding in items:
+            if spec.asset_of is not None and (asset := spec.asset_of(finding).strip()):
+                by_asset.setdefault(asset, []).append(finding)
+                named[str(finding["external_id"])] = asset
+    ended = {f"{group}:1" for group, items in chunk.items() if not items}
+    if named:
+        stored = await db.execute(
+            select(F.asset_key, F.external_id, F.other_issues).where(
+                F.organization_id == organization_id,
+                F.source_provider == exposure_findings.provider_key(spec.provider),
+                F.integration_id == str(integration_id or "").lower()[:64],
+                F.state == "open",
+                exposure_finding_issues.names_issue(named),
+            )
+        )
+        for row in stored.all():
+            ended |= {i for i in exposure_finding_issues.issue_ids(row) if named.get(i, row.asset_key) != row.asset_key}
+    if ended:
+        await exposure_findings.mark_fixed_at_source(
+            db, organization_id=organization_id, provider=spec.provider, external_ids=sorted(ended)
+        )
+    return by_asset
+
+
 async def _write_layer(
     db: AsyncSession,
     chunk: Mapping[str, list[dict[str, Any]]],
@@ -343,8 +390,10 @@ async def _write_layer(
     read (``exposure_findings.MAX_FINDINGS_PER_READ``) counts every chunk before, and once a finding was skipped no
     later chunk closes a gone finding, as a read written in one pass did.
     """
-    from app.services import exposure_findings
+    from app.services import exposure_finding_assets, exposure_findings
 
+    if spec.asset_of is not None:
+        chunk = await _by_asset(db, chunk, organization_id=organization_id, spec=spec, integration_id=integration_id)
     rows, keys = exposure_findings.rows_of_read(chunk, spec.fields, trigger_path=spec.trigger_path)
     args: dict[str, Any] = {
         "organization_id": organization_id,
@@ -352,7 +401,8 @@ async def _write_layer(
         "source_kind": spec.source_kind or "sync",
         "integration_id": integration_id,
         "rows": rows,
-        "close_gone": totals["skipped"] == 0,
+        # #6849: findings filed by asset are not all the source knows of that asset, so none closes another.
+        "close_gone": totals["skipped"] == 0 and spec.asset_of is None,
         "written_before": totals["written"],
         "activity": activity,
         "settled": settled,
@@ -362,6 +412,16 @@ async def _write_layer(
         if layer_committed
         else await exposure_findings.record(db, **args)
     )
+    if spec.asset_of is not None and rows:
+        # A write that closes nothing leaves its links to the hourly pass; this one is a whole scheduled read.
+        await exposure_finding_assets.link_read(
+            db,
+            organization_id=organization_id,
+            provider=exposure_findings.provider_key(spec.provider),
+            integration_id=str(integration_id or "").lower()[:64],
+            rows=rows,
+            assets=list(rows),
+        )
     del args, rows
     totals["written"] += layer.written
     totals["skipped"] += layer.skipped

@@ -84,7 +84,15 @@ def series_finding(row: Mapping[str, Any], proof: Mapping[str, Any], integration
     """The finding of one open weakness series, with what its last weakness says (pure)."""
     host = proof.get("affected_host")
     host = host if isinstance(host, Mapping) else {}
-    names = [text_of(host.get("host_name")), *(text_of(n) for n in host.get("host_names") or [])]
+    names = [
+        text_of(host.get("host_name")),
+        *(text_of(n) for n in host.get("host_names") or []),
+        text_of(row.get("ip")),
+    ]
+    affected = text_of(row.get("affected_asset_name"))
+    if not any(names) and row.get("port"):
+        # The affected asset is named with its port and service (``srv-1:445``): the machine is what comes before.
+        names.append(affected.partition(f":{row['port']}")[0])
     return {
         "external_id": series_id(row, integration_id),
         "event": "nodezero_weakness",
@@ -92,7 +100,7 @@ def series_finding(row: Mapping[str, Any], proof: Mapping[str, Any], integration
         "vuln_id": text_of(row.get("vuln_id")),
         "name": text_of(row.get("vuln_name")) or text_of(row.get("name")),
         "severity": text_of(row.get("severity")).lower(),
-        "assets": [n for n in names if n] + [text_of(row.get("ip")), text_of(row.get("affected_asset_name"))],
+        "assets": [n for n in [*names, affected] if n],
         "facts": {
             "integration_id": integration_id,
             "proof_of_exploitation": bool(proof.get("has_proof")),
@@ -210,8 +218,13 @@ def credential_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def asset_of(finding: Mapping[str, Any]) -> str:
+    """The machine a finding is about; empty for a credential whose machine NodeZero does not name (pure)."""
+    return next((a for a in finding["assets"] if a), "")
+
+
 def _spec(path: str, lens: str, subject: str, fields: Any) -> FindingSpec:
-    return FindingSpec(PROVIDER, path, lens, subject, fields, source_kind=SOURCE_KIND)
+    return FindingSpec(PROVIDER, path, lens, subject, fields, source_kind=SOURCE_KIND, asset_of=asset_of)
 
 
 #: A weakness with a CVE has the CVE as its subject, so it joins the case another source opened on it.

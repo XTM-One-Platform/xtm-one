@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/testing/providers";
 import type { AssetGroupRecord } from "@/hooks/api/useInventoryApi";
 import { ValidationSampleCard } from "./ValidationSampleCard";
-import { openaevGroups, samplesOf, validationScopeLine } from "./validation-sample";
+import { openaevGroups, samplesOf, validationProgress, validationScopeLine } from "./validation-sample";
 
 const state = vi.hoisted(() => ({ samples: [] as unknown[], imported: [] as unknown[], refetch: vi.fn(), importResult: { plan: { counts: { new: 1 }, error: null as string | null, error_reason: null as string | null }, applied: true } }));
 const toasts = vi.hoisted(() => ({ calls: [] as { title: string; description?: string; variant?: string }[] }));
@@ -38,7 +38,8 @@ const t = (key: string, values?: Record<string, string | number>) => {
   // The en catalog's plural, enough to read the count back.
   const count = Number(values?.count ?? 0);
   const assets = count === 0 ? "no asset" : count === 1 ? "1 asset" : `${count} assets`;
-  if (key.startsWith("{count")) return `Validated on ${assets}${values?.where ? ` (${values.where})` : ""}`;
+  const verb = /\{(Validated|Runs|Planned) on/.exec(key)?.[1];
+  if (verb) return `${verb} on ${assets}${values?.where ? ` (${values.where})` : ""}`;
   return key.replace("{label}", String(values?.label ?? "")).replace("{groups}", String(values?.groups ?? ""));
 };
 
@@ -110,6 +111,18 @@ describe("validation sample groups (#3023)", () => {
     expect(validationScopeLine({ asset_count: 4, scope: "case_assets" }, t)).toBe("Validated on 4 assets (case assets)");
     expect(validationScopeLine({ asset_count: 2, scope: "custom", scope_label: "web-01, web-02" }, t)).toBe("Validated on 2 assets (assets named: web-01, web-02)");
     expect(validationScopeLine({ scope: "sample" }, t)).toBeNull();
+  });
+
+  it("never reads as validated before there is a result (#6849)", () => {
+    const v = { asset_count: 1, scope: "custom", scope_label: "web-01" };
+    const line = (entry: Parameters<typeof validationProgress>[0]) => validationScopeLine(v, t, validationProgress(entry));
+    expect(line({ result: "pending", run: { state: "running" } })).toBe("Runs on 1 asset (assets named: web-01)");
+    expect(line({ result: "pending" })).toBe("Runs on 1 asset (assets named: web-01)");
+    expect(line({ result: "pending", run: { state: "unknown" } })).toBe("Planned on 1 asset (assets named: web-01)");
+    expect(line({ result: "pending", run: { state: "launching" } })).toBe("Planned on 1 asset (assets named: web-01)");
+    expect(line({ result: "passed", run: { state: "unknown" } })).toBe("Validated on 1 asset (assets named: web-01)");
+    expect(validationScopeLine({ asset_count: 2 }, t, "running")).toBe("Runs on 2 assets");
+    expect(validationScopeLine({ asset_count: 2 }, t, "unconfirmed")).toBe("Planned on 2 assets");
   });
 
   it("never repeats the scope word a label already opens with (#4805)", () => {

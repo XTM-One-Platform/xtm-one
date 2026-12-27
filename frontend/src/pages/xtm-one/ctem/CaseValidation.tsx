@@ -31,7 +31,7 @@ import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } f
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
-import { namedRunGroups, splitValidationNote, validationScopeLine } from "./validation-sample";
+import { namedRunGroups, splitValidationNote, validationProgress, validationScopeLine } from "./validation-sample";
 import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
 import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
@@ -57,6 +57,9 @@ const RESULT_LABEL = {
   inconclusive: "Inconclusive",
 } as const;
 
+/** The badge word of a re-test whose platform never confirmed that it started (#6849). @i18n-keys */
+const START_NOT_CONFIRMED = { label: "Start not confirmed" } as const;
+
 const RESULT_TONE: Record<keyof typeof RESULT_LABEL, HotTone> = {
   passed: "green",
   not_exposed: "green",
@@ -81,7 +84,8 @@ function shownResult<V extends { result: string; conclusive?: boolean | null; ev
 }
 
 /** The badge word of a validation reference: the reported result kept on an inconclusive pass (#2466). */
-function resultLabel(v: { result: string; reported_result?: string; evidence_type?: string }): string | null {
+function resultLabel(v: { result: string; reported_result?: string; evidence_type?: string; run?: { state?: string } | null }): string | null {
+  if (validationProgress(v) === "unconfirmed") return START_NOT_CONFIRMED.label;
   if (isExposureProof(v) && v.result in EXPOSURE_RESULT_LABEL) return EXPOSURE_RESULT_LABEL[v.result as keyof typeof EXPOSURE_RESULT_LABEL];
   if (v.result === "inconclusive" && v.reported_result && v.reported_result in REPORTED_INCONCLUSIVE_LABEL) {
     return REPORTED_INCONCLUSIVE_LABEL[v.reported_result as keyof typeof REPORTED_INCONCLUSIVE_LABEL];
@@ -305,7 +309,7 @@ export function CaseValidation({
               const label = resultLabel({ ...v, result });
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
-              const scopeLine = validationScopeLine(v, t_i18n);
+              const scopeLine = validationScopeLine(v, t_i18n, validationProgress(v));
               // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
               const order = namedRunGroups(v.run_order);
               const exposure = isExposureProof(v);
@@ -324,7 +328,7 @@ export function CaseValidation({
                     {label ? (
                       <ToneBadge
                         tone={RESULT_TONE[result as keyof typeof RESULT_LABEL]}
-                        icon={<CaseIcon name={RESULT_ICON[result as keyof typeof RESULT_LABEL]} />}
+                        icon={<CaseIcon name={validationProgress(v) === "unconfirmed" ? "triangle-alert" : RESULT_ICON[result as keyof typeof RESULT_LABEL]} />}
                         data-testid="ctem-case-validation-result"
                       >
                         {t_i18n(label)}

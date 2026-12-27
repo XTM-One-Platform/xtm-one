@@ -9904,7 +9904,7 @@ PROVIDER_CATALOG = {
     },
     "horizon3": {
         "name": "Horizon3 NodeZero",
-        "description": "Autonomous pentesting (Horizon3 NodeZero) - pentests with their weaknesses, attack paths, captured credentials, hosts, security control events, action logs and reports, weaknesses tracked across pentests, asset groups, templates, schedules, runners, Rapid Response advisories and tripwire alerts; writes: start, re-run, pause and cancel pentests, 1-Click Verify, templates, schedules, asset authorization and weakness annotations",
+        "description": "Autonomous pentesting - read pentests, proven weaknesses, attack paths and tripwire alerts; start pentests and 1-Click Verify",
         "logo": "/logos/horizon3.svg",
         "category": "integration",
         "integration_category": "exposure_management",

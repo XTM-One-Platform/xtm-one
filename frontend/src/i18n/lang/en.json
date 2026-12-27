@@ -25621,5 +25621,11 @@
   "The NodeZero read finds a weakness with proof of exploitation on an asset": "The NodeZero read finds a weakness with proof of exploitation on an asset",
   "The NodeZero read finds a weakness without proof of exploitation on an asset": "The NodeZero read finds a weakness without proof of exploitation on an asset",
   "The Picus read finds a simulated attack that reached its objective on an asset": "The Picus read finds a simulated attack that reached its objective on an asset",
-  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped"
+  "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped": "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped",
+  "Re-test result received": "Re-test result received",
+  "Start not confirmed": "Start not confirmed",
+  "{count, plural, =0 {Planned on no asset ({where})} one {Planned on # asset ({where})} other {Planned on # assets ({where})}}": "{count, plural, =0 {Planned on no asset ({where})} one {Planned on # asset ({where})} other {Planned on # assets ({where})}}",
+  "{count, plural, =0 {Planned on no asset} one {Planned on # asset} other {Planned on # assets}}": "{count, plural, =0 {Planned on no asset} one {Planned on # asset} other {Planned on # assets}}",
+  "{count, plural, =0 {Runs on no asset ({where})} one {Runs on # asset ({where})} other {Runs on # assets ({where})}}": "{count, plural, =0 {Runs on no asset ({where})} one {Runs on # asset ({where})} other {Runs on # assets ({where})}}",
+  "{count, plural, =0 {Runs on no asset} one {Runs on # asset} other {Runs on # assets}}": "{count, plural, =0 {Runs on no asset} one {Runs on # asset} other {Runs on # assets}}"
 }

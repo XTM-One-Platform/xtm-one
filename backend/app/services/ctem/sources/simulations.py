@@ -187,9 +187,14 @@ def signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"external_id": finding["external_id"], "ref": assets[0][:_TEXT_CAP], "label": label, "evidence": evidence}
 
 
+def asset_of(finding: Mapping[str, Any]) -> str:
+    """The machine a finding was measured on (pure)."""
+    return next((n for v in finding.get("names") or [] if (n := text_of(v))), "")
+
+
 def specs(provider: str) -> dict[str, FindingSpec]:
     """How the findings of :func:`compare` become signals of *provider*."""
     return {
-        "proven": FindingSpec(provider, PROVEN_PATH, "inside", "asset", signal_fields, source_kind=SOURCE_KIND),
-        "regression": FindingSpec(provider, REGRESSION_PATH, "inside", "asset", signal_fields, source_kind=SOURCE_KIND),
+        name: FindingSpec(provider, path, "inside", "asset", signal_fields, source_kind=SOURCE_KIND, asset_of=asset_of)
+        for name, path in (("proven", PROVEN_PATH), ("regression", REGRESSION_PATH))
     }

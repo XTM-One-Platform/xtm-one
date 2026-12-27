@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.integrations.providers.horizon3 import signals as nodezero
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
+from app.models.exposure_finding import ExposureFinding
 from app.models.role import Role
 from app.services import capabilities as caps
 from app.services import ctem_case_loop as loop
@@ -102,6 +103,35 @@ async def test_a_verified_fix_closes_the_member_and_a_new_sighting_reopens_it(wo
     assert not await world.member()
     assert (await _read(world, [FINDING]))["reopened"] == 1
     assert await world.member()
+
+
+async def test_the_findings_layer_files_it_under_the_machine(world: base.World) -> None:
+    """UX round 1, B1: its row names the machine, a second one closes nothing, a proven fix closes it alone."""
+    other = nodezero.series_finding({**ROW, "vuln_id": "CVE-2020-1472"}, {}, "i-1")
+
+    async def _rows() -> dict[str, tuple[str, str]]:
+        found = await world.session.execute(select(ExposureFinding))
+        return {r.external_id: (r.asset_key, r.state) for r in found.scalars().all()}
+
+    async def _record(groups: dict[str, list[dict[str, Any]]]) -> None:
+        done = await ctem_code_findings.record_findings(
+            world.session, groups, organization_id=world.org, spec=nodezero.SPECS["unproven_cve"], integration_id="i-1"
+        )
+        assert "error" not in done, done
+        await world.session.commit()
+        world.session.expire_all()
+
+    await _record({GROUP: [FINDING]})
+    await _record({other["external_id"].split(":", 1)[0]: [other]})
+    assert await _rows() == {KEY: ("10.0.0.5", "open"), other["external_id"]: ("10.0.0.5", "open")}
+    # The host is named by a later read: the finding moves to that name, the other one stays.
+    named = nodezero.series_finding(ROW, {"affected_host": {"host_name": "srv-1"}}, "i-1")
+    await _record({GROUP: [named]})
+    found = (await world.session.execute(select(ExposureFinding.asset_key, ExposureFinding.state))).all()
+    assert sorted(map(tuple, found)) == [("10.0.0.5", "fixed"), ("10.0.0.5", "open"), ("srv-1", "open")]
+    await _record({GROUP: []})
+    open_rows = {k for k, (_asset, state) in (await _rows()).items() if state == "open"}
+    assert open_rows == {other["external_id"]}
 
 
 async def test_a_person_without_a_ctem_right_reads_none_of_it(world: base.World) -> None:

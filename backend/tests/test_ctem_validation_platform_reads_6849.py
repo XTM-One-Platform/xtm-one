@@ -20,7 +20,7 @@ from app.integrations.providers.horizon3._common import GqlResult
 from app.integrations.providers.picus import signals as picus
 from app.services.ctem.sources import simulations
 from app.services.ctem.sources.contract import SourceRead
-from app.services.ctem.sources.reads import recordable
+from app.services.ctem.sources.reads import readings
 
 ALL = (nodezero.PROVEN_PATH, nodezero.VULNERABILITY_PATH, nodezero.CREDENTIAL_PATH)
 SECRET = "Summ3r-2026-secret"
@@ -249,8 +249,34 @@ async def test_a_read_past_its_bound_is_cut_and_a_full_page_is_followed(monkeypa
     assert (await nodezero.read_account("us||k", ALL, "i-1")).errors
 
 
-def test_an_empty_group_no_case_holds_is_dropped() -> None:
-    assert recordable({"a": [], "b": [], "c": [{"x": 1}]}, {"b"}) == {"b": [], "c": [{"x": 1}]}
+def test_every_source_files_its_findings_under_the_machine_and_never_under_a_finding_id() -> None:
+    """UX round 1, B1: a finding filed under its own id became a machine of the case."""
+    for reading in readings():
+        assert all(spec.asset_of is not None for spec in reading.specs.values()), reading.provider
+    simulated = {"external_id": "reg-1:1", "names": ["", "web-01.lab.example", "10.0.0.1"]}
+    for provider in ("picus", "attackiq"):
+        for spec in simulations.specs(provider).values():
+            assert spec.asset_of is not None and spec.asset_of(simulated) == "web-01.lab.example"
+
+
+@pytest.mark.parametrize(
+    ("over", "host", "machine"),
+    [
+        ({}, {"host_name": "srv-app-1"}, "srv-app-1"),
+        ({}, {}, "10.0.0.5"),
+        ({"ip": None, "affected_asset_name": "srv-9:8080/tcp"}, {}, "srv-9"),
+        ({"ip": None, "port": None, "affected_asset_name": "shop.example.com"}, {}, "shop.example.com"),
+    ],
+)
+def test_a_nodezero_weakness_names_its_machine_first(over: dict[str, Any], host: dict[str, Any], machine: str) -> None:
+    finding = nodezero.series_finding(_series(**over), {"affected_host": host}, "i-1")
+    assert nodezero.asset_of(finding) == machine
+
+
+def test_a_credential_without_a_machine_names_none() -> None:
+    row = {"user_name": "svc", "is_validated": True, "cred_type": "NTLM"}
+    finding = nodezero.credential_finding(row, "op-1", "i-1")
+    assert finding is not None and nodezero.asset_of(finding) == ""
 
 
 # ── Picus ────────────────────────────────────────────────────────────────

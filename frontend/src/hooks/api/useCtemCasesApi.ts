@@ -292,6 +292,8 @@ interface CtemCaseValidation {
   running_versions?: { asset?: string | null; product?: string | null; version?: string | null }[];
   /** "active" (it probed the asset) or "passive"; absent when the writer did not say. */
   source_mode?: string | null;
+  /** #6849: a re-test launched from the case; `state` "unknown" or "launching": the platform did not confirm its start. */
+  run?: { state?: string } | null;
 }
 
 /** A member issue the caller sees. */

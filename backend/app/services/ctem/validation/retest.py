@@ -149,17 +149,28 @@ def _listed(names: Iterable[str]) -> str:
     return ", ".join(rows[:CARD_ASSETS]) + (f" and {more} more" if more > 0 else "")
 
 
+def _in_case(count: int, beyond: list[str]) -> str:
+    """What the case holds of the *count* machines of a launch, in a sentence of its own per count (pure)."""
+    if count == 1:
+        return "This machine is not in this case." if beyond else "This machine is in this case."
+    if not beyond:
+        return f"All {count} machines are in this case."
+    if len(beyond) == count:
+        return f"None of these {count} machines is in this case."
+    if len(beyond) == 1:
+        return f"1 of these {count} machines is not in this case: {beyond[0]}."
+    return f"{len(beyond)} of these {count} machines are not in this case: {_listed(beyond)}."
+
+
 def card(platform: ValidationPlatform, wanted: Wanted, what: str, beyond: list[str]) -> dict[str, Any]:
     """The decision card of a launch, written from its real scope (pure)."""
     from app.services.decision_ask import MAX_CONTEXT_CHARS, MAX_QUESTION_CHARS, fit
 
     count = len(wanted.scope.assets)
-    where = wanted.scope.assets[0] if count == 1 else f"{count} machines"
+    where, these = (wanted.scope.assets[0], "this machine") if count == 1 else (f"{count} machines", "these machines")
     lines = [
         f"It runs {wanted.scope.target} on {_listed(wanted.scope.assets)}.",
-        f"{len(beyond)} of them are not in this case: {_listed(beyond)}."
-        if beyond
-        else "All of them are in this case.",
+        _in_case(count, beyond),
         f"The finding re-tested: {what}.",
     ]
     if platform.controls_only:
@@ -171,7 +182,7 @@ def card(platform: ValidationPlatform, wanted: Wanted, what: str, beyond: list[s
             {
                 "key": RUN,
                 "label": "Start the re-test",
-                "effect": f"{platform.label} attacks these machines once, now; the result is written on the case.",
+                "effect": f"{platform.label} attacks {these} once, now; the result is written on the case.",
             },
             {"key": DO_NOT_RUN, "label": "Do not start it", "effect": "Nothing runs; the case stays as it is."},
         ],
@@ -353,6 +364,10 @@ async def settle(
         db.add(case_loop._event(case.id, actor, "note", now, reason=f"Re-test not started: {launch.error}"[:500]))
         return
     run = {**((entry or {}).get("run") or {}), "state": "unknown" if launch.unknown else "running"}
+    if launch.unknown:
+        logger.warning("CTEM re-test %s on %s: start not confirmed: %s", claimed, wanted.provider, launch.error)
+    platform = platform_of(wanted.provider)
+    label = platform.label if platform else wanted.provider
     assets = wanted.scope.assets
     await case_loop.record_validation(
         db,
@@ -362,7 +377,8 @@ async def settle(
         ref=launch.ref or claimed,
         result=PENDING,
         note=(
-            f"Nobody knows whether {wanted.scope.target} started: {launch.error}. It is not sent again."
+            f"{label} did not confirm that {wanted.scope.target} started. Look in {label} whether it runs. "
+            "XTM One does not send it a second time."
             if launch.unknown
             else f"Running {wanted.scope.target}"
         ),

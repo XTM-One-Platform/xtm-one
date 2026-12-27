@@ -597,7 +597,10 @@ integration taken off per #2736, never on copilot. The shared module holds the
 slot, the exclusions and the recording; each provider's reader answers a
 `SourceRead`. A read that failed or was cut records and closes nothing, and a
 finding the read does not mention stays as it is: only a finding a reader reports
-as proven gone closes its members, an `Observation` is a note on the case.
+as proven gone closes its members, an `Observation` is a note on the case. Each finding
+is a group of its own, so none closes another; the findings layer files it under the
+machine it names (`FindingSpec.asset_of`), never under its own id, and one that names no
+machine (a credential) is a signal only.
 
 - **NodeZero** (`providers/horizon3/signals.py`): open and regressed weakness series, on
   `proven_exploitable` when the last weakness has `has_proof`, else on

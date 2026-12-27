@@ -8,6 +8,7 @@
  */
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
 import { eventIssueLabel } from "./case-issue-label";
+import { validationProviderName } from "./validation-provider";
 
 export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   created: "Created the case",
@@ -114,6 +115,22 @@ export function heldSignalLabel(event: Pick<EventWords, "kind" | "to">): string 
   return (event.kind === "signal" && event.to && HELD_SIGNAL_LABEL[event.to]) || null;
 }
 
+/** The `to` of a `source_event` written when a re-test launched from the case ends (`retest.RUN_FINISHED`, #6849). */
+const RETEST_FINISHED = "validation_run_finished";
+
+/** The words of that event: the platform that answered is any validation platform, named beside them. @i18n-keys */
+const RETEST_EVENT_LABELS = { finished: "Re-test result received" } as const;
+
+/** Whether an event is the end of a re-test launched from the case (#6849). */
+export function isRetestFinished(event: Pick<EventWords, "kind" | "to">): boolean {
+  return event.kind === "source_event" && event.to === RETEST_FINISHED;
+}
+
+/** The name of the platform whose re-test ended (its evidence is `provider:run`), null for any other event (#6849). */
+export function retestPlatform(event: EventWords): string | null {
+  return isRetestFinished(event) ? validationProviderName((event.evidence ?? "").split(":", 1)[0]) || null : null;
+}
+
 /**
  * The words of an event, untranslated: its kind's label, an evidence request by its step
  * (#4352), a held signal by what the case kept (#6714). Null for a kind with no words; the caller says "Changed the case".
@@ -121,6 +138,7 @@ export function heldSignalLabel(event: Pick<EventWords, "kind" | "to">): string 
 export function caseEventLabel(event: EventWords): string | null {
   const step = evidenceRequestStep(event);
   if (step) return EVIDENCE_REQUEST_EVENT_LABELS[step];
+  if (isRetestFinished(event)) return RETEST_EVENT_LABELS.finished;
   return heldSignalLabel(event) ?? ((event.kind && CASE_EVENT_LABEL[event.kind]) || null);
 }
 
@@ -158,6 +176,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
  */
 export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | null {
   if (MEMBER_EVENT_KINDS.has(event.kind)) return eventIssueLabel(event, t);
+  if (isRetestFinished(event)) return retestPlatform(event);
   const step = evidenceRequestStep(event);
   if (step === "closed") return t("Case closed by the platform");
   if (step) return (event.reason ?? "").trim() || null;

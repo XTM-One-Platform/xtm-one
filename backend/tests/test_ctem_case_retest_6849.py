@@ -97,9 +97,29 @@ def test_the_card_names_the_machines_beyond_the_case() -> None:
     beyond = retest.beyond_case(SCOPE.assets, ["SRV-1.corp.example"])
     assert beyond == ["srv-2"]
     card = retest.card(platform, WANTED, "Ransomware reached its objective", beyond)
-    assert "srv-1, srv-2" in card["context"] and "1 of them are not in this case: srv-2" in card["context"]
+    assert "srv-1, srv-2" in card["context"] and "1 of these 2 machines is not in this case: srv-2." in card["context"]
     assert "not that the weakness is fixed" in card["context"]
     assert [o["key"] for o in card["options"]] == ["run", "do_not_run"] and card["recommendation"] == "run"
+
+
+@pytest.mark.parametrize(
+    ("assets", "beyond", "said"),
+    [
+        (("a",), ["a"], "This machine is not in this case."),
+        (("a",), [], "This machine is in this case."),
+        (("a", "b"), [], "All 2 machines are in this case."),
+        (("a", "b"), ["a", "b"], "None of these 2 machines is in this case."),
+        (("a", "b", "c"), ["b", "c"], "2 of these 3 machines are not in this case: b, c."),
+    ],
+)
+def test_the_card_reads_right_for_one_machine_and_for_several(
+    assets: tuple[str, ...], beyond: list[str], said: str
+) -> None:
+    wanted = retest.Wanted("picus", "i-1", "sim-1:1", RetestScope("the simulation", assets, {}))
+    card = retest.card(platforms()["picus"], wanted, "it", beyond)
+    assert said in card["context"]
+    these = "this machine" if len(assets) == 1 else "these machines"
+    assert f"attacks {these} once, now" in card["options"][0]["effect"]
 
 
 def test_the_native_platform_is_declared_and_has_no_adapter() -> None:

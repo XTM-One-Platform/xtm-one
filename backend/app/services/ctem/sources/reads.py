@@ -10,7 +10,7 @@ each connected integration, and the recording through ``ctem_code_findings.recor
 What a read says of a finding it no longer sees open is explicit, never deduced from its absence:
 
 - a group with its finding: recorded, and reopened when the source had closed it;
-- a group left empty: the source PROVED the finding gone, its case member closes;
+- a group left empty: the source PROVED the finding gone, it is fixed and its case member closes;
 - an ``Observation``: said on the case, nothing closes;
 - a finding the read does not mention: nothing happens.
 
@@ -23,7 +23,6 @@ import asyncio
 import importlib
 import logging
 import uuid
-from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sqlalchemy import select
@@ -44,7 +43,7 @@ def readings() -> tuple[SourceReading, ...]:
 
 
 async def _known_ids(db: AsyncSession, organization_id: uuid.UUID, provider: str) -> set[str]:
-    """The findings of *provider* a case holds: the only ones a close or an observation can be about."""
+    """The findings of *provider* a case holds: the only ones an observation can be about."""
     from app.models.ctem_signal import CtemSignal
 
     rows = await db.execute(
@@ -55,14 +54,6 @@ async def _known_ids(db: AsyncSession, organization_id: uuid.UUID, provider: str
         )
     )
     return {key for key in rows.scalars().all() if key}
-
-
-def recordable(
-    groups: Mapping[str, list[dict[str, Any]]], known_groups: Iterable[str]
-) -> dict[str, list[dict[str, Any]]]:
-    """*groups* without the empty ones no case holds: they would close nothing (pure)."""
-    known = set(known_groups)
-    return {group: items for group, items in groups.items() if items or group in known}
 
 
 async def sync(
@@ -93,14 +84,12 @@ async def sync(
             counts["failed"] += 1
             continue
         known = await _known_ids(db, organization_id, reading.provider)
-        known_groups = {key.split(":", 1)[0] for key in known}
         for name, groups in read.findings.items():
             spec = reading.specs[name]
-            kept = recordable(groups, known_groups)
-            if spec.trigger_path not in paths or not kept:
+            if spec.trigger_path not in paths or not groups:
                 continue
             done = await ctem_code_findings.record_findings(
-                db, kept, organization_id=organization_id, spec=spec, integration_id=integration_id
+                db, groups, organization_id=organization_id, spec=spec, integration_id=integration_id
             )
             await db.commit()
             counts["recorded"] += done["recorded"]
