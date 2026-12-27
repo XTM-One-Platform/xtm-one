@@ -189,6 +189,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "api/v1/integration_catalog.py",
         "core/config.py",
         "core/security_controls.py",
+        "core/suite_products.py",
         "llm/model_limits.py",
         "services/flow_import_n8n_apps.py",
         "services/hitl_whitelist_platform.py",

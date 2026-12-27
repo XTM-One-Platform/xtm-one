@@ -604,14 +604,6 @@
         "app.channels.teams"
       ]
     },
-    "core/module_versions.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
     "core/platform_identity.py": {
       "family": "suite_products",
       "imports": [
@@ -1366,17 +1358,6 @@
         "_NEW_DUE"
       ]
     },
-    "services/fleet_run_as.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 2,
-        "opencrq": 2,
-        "opencti": 2
-      }
-    },
     "services/fleet_setup_status.py": {
       "family": "suite_products",
       "literals": {
@@ -1529,12 +1510,6 @@
       "imports": [
         "app.integrations.providers.odoo"
       ]
-    },
-    "services/integration_live_writes.py": {
-      "family": "suite_products",
-      "literals": {
-        "opencti": 1
-      }
     },
     "services/integration_notification_auth.py": {
       "family": "messaging_channels",
@@ -2000,25 +1975,6 @@
         "slack": 1,
         "telegram": 1,
         "whatsapp": 1
-      }
-    },
-    "services/module_identity.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
-    "services/module_run_as.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenAEV": 1,
-        "OpenCRQ": 1,
-        "OpenCTI": 1,
-        "openaev": 2,
-        "opencrq": 3,
-        "opencti": 2
       }
     },
     "services/notification_feed.py": {
