@@ -96,13 +96,18 @@ function Section({ title, children, testId }: { title: string; children: ReactNo
 function CoveredTable({ risk }: { risk: AcceptedRiskDetail }) {
   const formatter = useFormatter();
   const { t_i18n } = formatter;
-  const what = (item: AcceptedRiskItem) => [...(item.cves ?? []), ...(item.subjects ?? []).map(([, name]) => name)].join(", ") || "-";
+  // A signal's subject may be the flaw itself, in lower case: it is written once.
+  const what = (item: AcceptedRiskItem) => {
+    const cves = item.cves ?? [];
+    const named = (item.subjects ?? []).map(([, name]) => name).filter((name) => !cves.includes(name.toUpperCase()));
+    return [...cves, ...named].join(", ") || "-";
+  };
   const where = (item: AcceptedRiskItem) =>
     item.where === "everywhere" ? t_i18n("Everywhere") : item.names?.join(", ") || t_i18n("No device");
   const columns: DataTableColumn<AcceptedRiskItem & { key: string }>[] = [
     { key: "what", header: "What is accepted", cell: (item) => <TruncatedText text={what(item)} className="font-medium" />, sortValue: what, csv: what },
-    { key: "where", header: "Where", cell: (item) => <TruncatedText text={where(item)} />, sortValue: where, csv: where },
-    { key: "reported", header: "Still reported", width: 144, cell: (item) => reportedText(item, formatter), sortValue: (item) => item.reported_open, csv: (item) => reportedText(item, formatter) },
+    { key: "where", header: "Where", hideable: true, cell: (item) => <TruncatedText text={where(item)} />, sortValue: where, csv: where },
+    { key: "reported", header: "Still reported", hideable: true, width: 144, cell: (item) => reportedText(item, formatter), sortValue: (item) => item.reported_open, csv: (item) => reportedText(item, formatter) },
   ];
   return (
     <DataTable
@@ -114,6 +119,7 @@ function CoveredTable({ risk }: { risk: AcceptedRiskDetail }) {
       noFilters="what one accepted risk covers: searched and sorted"
       defaultPageSize={10}
       exportName="accepted-risk-covers"
+      storageKey="ctem-accepted-risk-covers"
       emptyLabel={t_i18n("Nothing recorded")}
       rowTestId="ctem-accepted-risk-item"
     />
@@ -159,14 +165,14 @@ export default function CtemAcceptedRiskDetail() {
         actionLabel={gone ? "Open the accepted risks" : "Retry"}
         onAction={() => (gone ? navigate(ACCEPTED_RISKS_PATH) : void refetch())}
         backTo={ACCEPTED_RISKS_PATH}
-        backLabel="Back to Accepted risks"
+        backLabel="Back to Accepted Risks"
       />
     );
   }
   if (!risk) {
     return (
       <div className="space-y-4" aria-busy="true">
-        <EntityPageHeaderSkeleton backTo={ACCEPTED_RISKS_PATH} backLabel="Back to Accepted risks" descriptionLines={1} />
+        <EntityPageHeaderSkeleton backTo={ACCEPTED_RISKS_PATH} backLabel="Back to Accepted Risks" descriptionLines={1} />
         <ListSkeleton label={t_i18n("Loading…")} variant="card" rows={3} />
       </div>
     );
@@ -178,7 +184,7 @@ export default function CtemAcceptedRiskDetail() {
     <div className="space-y-4">
       <EntityPageHeader
         backTo={ACCEPTED_RISKS_PATH}
-        backLabel="Back to Accepted risks"
+        backLabel="Back to Accepted Risks"
         title={risk.title}
         wrapTitle
         description={riskSentence(risk, formatter)}

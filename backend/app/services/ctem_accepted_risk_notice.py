@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -92,8 +92,7 @@ async def tell_before_the_end(db: AsyncSession, *, now: datetime) -> int:
             db,
             str(person),
             title=title,
-            summary="On that day the case reopens as New and the signals it holds are judged again. "
-            "Extend it, end it now, or let it reopen.",
+            summary=_what_happens(told_of.rows),
             source_label=SOURCE_LABEL,
             extra_data={
                 "notification_source": "ctem_accepted_risks",
@@ -103,6 +102,16 @@ async def tell_before_the_end(db: AsyncSession, *, now: datetime) -> int:
         )
         sent += 1
     return sent
+
+
+def _what_happens(rows: Sequence[CtemAcceptedRisk]) -> str:
+    """What the end of *rows* does: a case reopens only for a risk accepted on one (pure)."""
+    on_cases = sum(row.case_id is not None for row in rows)
+    if len(rows) > 1:
+        reopens = "their cases reopen as New and " if on_cases else ""
+        return f"On its end date each stops applying: {reopens}the signals held are judged again. Extend or end them."
+    reopens = "its case reopens as New and " if on_cases else ""
+    return f"On that day {reopens}the signals it holds are judged again. Extend it, end it now, or let it end."
 
 
 def _end(row: CtemAcceptedRisk) -> str:

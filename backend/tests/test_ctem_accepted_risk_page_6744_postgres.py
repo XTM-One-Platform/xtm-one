@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.models.ctem_case import CtemCase
 from app.models.user import User
 from app.services import ctem_accepted_risk_notice as notice
+from app.services import ctem_accepted_risk_view as view
 from app.services import ctem_accepted_risks as ledger
 from app.services import notification_feed as feed
 from app.services import notify
@@ -110,6 +112,19 @@ async def test_the_risk_says_what_it_holds_and_what_is_still_reported(world: Any
     assert [s["id"] for s in one["signals"]] == [str(held.id)] and one["signals_held"] == 1
     # No source issue names this row: whether it is still reported is not known, never "no longer".
     assert [item["reported_open"] for item in one["items"]] == [None] * len(one["items"])
+
+
+def test_a_signal_beside_its_issue_is_not_counted_twice() -> None:
+    signal, issue = (SimpleNamespace(source=source, external_id="x") for source in ("signal", "opencti"))
+    assert view.source_issues([signal, issue]) == [issue]
+    assert view.source_issues([signal]) == [signal]
+
+
+def test_the_notice_promises_a_reopened_case_only_when_there_is_one() -> None:
+    direct, on_case = CtemAcceptedRisk(case_id=None), CtemAcceptedRisk(case_id=uuid.uuid4())
+    assert "case" not in notice._what_happens([direct]) and "case" not in notice._what_happens([direct, direct])
+    assert "its case reopens" in notice._what_happens([on_case])
+    assert "their cases reopen" in notice._what_happens([direct, on_case])
 
 
 async def test_adding_a_risk_says_first_what_it_reaches(world: Any, page: _Page) -> None:

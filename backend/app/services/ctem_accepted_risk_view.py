@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_accepted_risk import CtemAcceptedRisk
 from app.services import ctem_accepted_risks as ledger
+from app.services.ctem_case_devices import SIGNAL_SOURCE
 
 #: An entry that ends within this many days is ending soon.
 SOON_DAYS = 14
@@ -178,7 +179,8 @@ def row_of(
         "id": str(row.id),
         "title": row.title,
         "cves": cves,
-        "subjects": sorted({ref for item in items for kind, ref in item.subjects if ref} - set(cves)),
+        # A signal's subject may be the flaw itself, in lower case: it is listed once.
+        "subjects": sorted({ref for item in items for _, ref in item.subjects if ref and ref.upper() not in cves}),
         "subject_kinds": subject_kinds(items),
         "products": products_of(items, case),
         "primary_asset": primary_asset,
@@ -246,7 +248,8 @@ async def read_rows(
     for entry in shown:
         case = cases.get(entry.case_id) if entry.case_id else None
         rows = members.get(entry.case_id, []) if entry.case_id else []
-        open_items = (sum(1 for r in rows if is_open(r, view)), len(rows)) if rows else None
+        issues = source_issues(rows)
+        open_items = (sum(1 for r in issues if is_open(r, view)), len(issues)) if issues else None
         held = counts[str(entry.id)] + (counts[str(entry.case_id)] if entry.case_id else 0)
         out.append(
             row_of(
@@ -261,6 +264,11 @@ async def read_rows(
             )
         )
     return out, len(entries) - len(shown)
+
+
+def source_issues(members: Sequence[Any]) -> list[Any]:
+    """The issues of a case, each once: a signal beside them is the record of one, and counts only alone (pure)."""
+    return [m for m in members if m.source != SIGNAL_SOURCE] or list(members)
 
 
 def is_open(member: Any, view: Any) -> bool:

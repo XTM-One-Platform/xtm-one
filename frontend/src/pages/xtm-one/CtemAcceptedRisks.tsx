@@ -7,7 +7,7 @@
  * a link and the notice sent before the end open the same list. The toggles are column filters set in one press.
  */
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { BackButton } from "@/components/ui/back-button";
 import { CompactFigure } from "@/components/ui/compact-figure";
 import { DataTable, type DataTableColumn, type DataTableFilter, type DataTableGroupBy } from "@/components/ui/data-table";
@@ -176,13 +176,15 @@ export default function CtemAcceptedRisks() {
 
   const day = (iso: string | null) => iso?.slice(0, 10) ?? "";
   const originText = (risk: AcceptedRisk) => risk.case?.title ?? (risk.origin === "case" ? t_i18n("A case merged or deleted since") : t_i18n("Added directly"));
+  // Fixed widths: at each `hideBelow` step the columns drawn leave the title the rest, about 200 px at the least.
   const columns: DataTableColumn<AcceptedRisk>[] = [
     { key: "title", header: "Accepted risk", cell: (r) => <TruncatedText text={r.title} className="font-medium" />, sortValue: (r) => r.title, csv: (r) => r.title },
-    { key: "covers", header: "Covers", hideable: true, width: 136, cell: (r) => <RiskCovers covers={r.covers} />, csv: (r) => coversLine(r.covers, formatter) },
+    { key: "covers", header: "Covers", hideable: true, width: 120, cell: (r) => <RiskCovers covers={r.covers} />, csv: (r) => coversLine(r.covers, formatter) },
     {
       key: "priority",
       header: "Priority",
       hideable: true,
+      hideBelow: "3xl",
       width: 104,
       cell: (r) =>
         r.priority || r.known_exploited ? (
@@ -197,15 +199,15 @@ export default function CtemAcceptedRisks() {
       firstSort: "asc",
       csv: (r) => r.priority ?? "",
     },
-    { key: "accepted_by", header: "Accepted by", hideable: true, hideBelow: "4xl", width: 136, cell: (r) => r.accepted_by?.name || t_i18n("Not known"), csv: (r) => r.accepted_by?.name ?? "" },
-    { key: "accepted_at", header: "Accepted on", hideable: true, hideBelow: "8xl", width: 144, cell: (r) => <DateTimeCell value={r.accepted_at} />, sortValue: (r) => r.accepted_at, firstSort: "desc", csv: (r) => day(r.accepted_at) },
-    { key: "expires_at", header: "Ends", width: 208, cell: (r) => <RiskEnds risk={r} now={now} />, sortValue: (r) => r.expires_at, firstSort: "asc", csv: (r) => day(r.expires_at) },
+    { key: "accepted_by", header: "Accepted by", hideable: true, hideBelow: "6xl", width: 120, cell: (r) => r.accepted_by?.name || t_i18n("Not known"), csv: (r) => r.accepted_by?.name ?? "" },
+    { key: "accepted_at", header: "Accepted on", hideable: true, hideBelow: "9xl", width: 144, cell: (r) => <DateTimeCell value={r.accepted_at} />, sortValue: (r) => r.accepted_at, firstSort: "desc", csv: (r) => day(r.accepted_at) },
+    { key: "expires_at", header: "Ends", width: 184, cell: (r) => <RiskEnds risk={r} now={now} />, sortValue: (r) => r.expires_at, firstSort: "asc", csv: (r) => day(r.expires_at) },
     {
       key: "why",
       header: "Why",
       hideable: true,
-      hideBelow: "6xl",
-      width: 200,
+      hideBelow: "7xl",
+      width: 176,
       cell: (r) => <TruncatedText text={r.reason || t_i18n("No reason was given")} tip={r.reason_source ? `${r.reason}\n${words("reason_source", r.reason_source, "")}` : undefined} />,
       csv: (r) => r.reason,
     },
@@ -213,17 +215,9 @@ export default function CtemAcceptedRisks() {
       key: "origin",
       header: "Comes from",
       hideable: true,
-      hideBelow: "7xl",
-      width: 176,
-      interactive: true,
-      cell: (r) =>
-        r.case ? (
-          <Link to={`/ctem/cases/${r.case.id}`} className="block min-w-0 text-accent hover:underline">
-            <TruncatedText text={r.case.title} />
-          </Link>
-        ) : (
-          <TruncatedText text={originText(r)} />
-        ),
+      hideBelow: "8xl",
+      width: 160,
+      cell: (r) => <TruncatedText text={originText(r)} />,
       csv: originText,
     },
     {
@@ -231,13 +225,13 @@ export default function CtemAcceptedRisks() {
       header: "Still reported",
       hint: t_i18n("How many of the issues it covers your sources still list open."),
       hideable: true,
-      hideBelow: "4xl",
-      width: 128,
+      hideBelow: "3xl",
+      width: 136,
       cell: (r) => reportedText(r, formatter),
       csv: (r) => reportedText(r, formatter),
     },
-    { key: "signals_held", header: "Signals held", hint: t_i18n("Signals that open no case because this risk is accepted."), hideable: true, hideBelow: "7xl", width: 112, align: "right", cell: (r) => <CompactFigure exact={exactCount(intl.locale, r.signals_held)}>{formatCount(intl.locale, r.signals_held)}</CompactFigure>, sortValue: (r) => r.signals_held, csv: (r) => r.signals_held },
-    { key: "status", header: "Status", hideable: true, hideBelow: "3xl", width: 120, cell: (r) => <RiskStatusChip risk={r} />, sortValue: (r) => r.status, csv: (r) => t_i18n(RISK_VALUE_LABEL.status[r.status]) },
+    { key: "signals_held", header: "Signals held", hint: t_i18n("Signals that open no case because this risk is accepted."), hideable: true, hideBelow: "9xl", width: 160, align: "right", cell: (r) => <CompactFigure exact={exactCount(intl.locale, r.signals_held)}>{formatCount(intl.locale, r.signals_held)}</CompactFigure>, sortValue: (r) => r.signals_held, csv: (r) => r.signals_held },
+    { key: "status", header: "Status", hideable: true, hideBelow: "6xl", width: 120, cell: (r) => <RiskStatusChip risk={r} />, sortValue: (r) => r.status, csv: (r) => t_i18n(RISK_VALUE_LABEL.status[r.status]) },
     { key: "flaws", header: "Flaws", hideable: true, defaultHidden: true, width: 176, cell: (r) => <TruncatedText text={[...r.cves, ...r.subjects].join(", ") || "-"} />, csv: (r) => [...r.cves, ...r.subjects].join(", ") },
     { key: "owner", header: "Owner", hideable: true, defaultHidden: true, width: 136, cell: (r) => r.owner?.name || t_i18n("Unassigned"), csv: (r) => r.owner?.name ?? "" },
     { key: "cvss", header: "CVSS", hideable: true, defaultHidden: true, width: 88, align: "right", cell: (r) => (r.cvss === null ? "-" : formatCount(intl.locale, r.cvss)), sortValue: (r) => r.cvss, csv: (r) => r.cvss ?? "" },
