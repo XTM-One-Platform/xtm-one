@@ -234,6 +234,7 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> _Held:
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
+    from app.services.ctem_accepted_risk_edit import within
     from app.services.ctem_decision_devices import member_of, recorded_members
 
     event = CtemCaseEvent
@@ -274,11 +275,12 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> _Held:
     recorded = await recorded_members(db, case)
     all_newer = merged_all_newer(events, since)
     held = _Held(events, keys, bool(merged))
-    members, doubtful = held.members, held.doubtful
+    members, doubtful, late = held.members, held.doubtful, []
     for signal in signals:
         issue, ref = ledger.source_issue_of(signal), f"signal:{signal.id}"
         joined_later = first.get(issue if issue in refs else ref)
         if joined_later:
+            late.append(signal)
             continue
         record = recorded.get(ref)
         member = record or member_of(signal), issue
@@ -294,6 +296,12 @@ async def _held_at(db: AsyncSession, case: Any, since: datetime) -> _Held:
         held.said.append(figures.said_at(signal, record, since))
     members += [(member, "") for member in recorded.values()]
     held.said += [figures.Said(member.facts, member.facts) for member in recorded.values()]
+    covered = ledger.group_items(members)
+    for signal in late if merged else []:
+        # What a later merge brought is named, not a duplicate of what the case held.
+        [item] = ledger.group_items([(member_of(signal), "")])
+        if not within(item, covered):
+            doubtful += item.devices.names or (str(signal.subject_label or signal.subject_ref),)
     issues = [ref for ref in refs if not ref.startswith(f"{loop.SIGNAL_SOURCE}:") and not first.get(ref, False)]
     if merged:
         # Neither an issue nor a recorded CVE says which case held it: only those a kept signal carries are known.
@@ -474,7 +482,14 @@ async def _repair(db: AsyncSession, entry: CtemAcceptedRisk, case: Any, held: _H
     recheck_at = entry.recheck_at
     to_confirm = figures.with_doubt(to_confirm, doubt)
     ledger.amend(
-        db, entry, actor=rules.SYSTEM_ACTOR, at=now, why=" ".join(why), covers=covers, to_confirm=to_confirm, facts=facts
+        db,
+        entry,
+        actor=rules.SYSTEM_ACTOR,
+        at=now,
+        why=" ".join(why),
+        covers=covers,
+        to_confirm=to_confirm,
+        facts=facts,
     )
     entry.recheck_at = recheck_at  # It covers no less: the signals it holds are not read again.
     return True
