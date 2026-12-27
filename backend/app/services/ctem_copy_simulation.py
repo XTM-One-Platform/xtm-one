@@ -193,11 +193,35 @@ def select_gate(rows: Iterable[Any]) -> CaseGate:
     return CaseGate(answered=None, waiting=waiting)
 
 
-async def case_gate(case_id: str, why: str = "Validation gate") -> CaseGate | None:
+def oldest_waiting(rows: Iterable[Any]) -> GateItem | None:
+    """The oldest gate item of *rows* (newest first) that still waits, whatever was answered since (pure)."""
+    waiting = [row for row in rows if is_waiting(str(row.status or ""), row.needs_human, row.payload)]
+    return select_gate(waiting[-1:]).waiting
+
+
+#: #6849: the payload key of a gate filed for one launch on another validation platform (``ctem_case_retest``).
+LAUNCH_KEY = "validation_launch"
+
+
+def own_gates(rows: Iterable[Any]) -> list[Any]:
+    """*rows* without the answered gates of another platform's launch: they authorise nothing here (pure, #6849)."""
+    return [
+        row
+        for row in rows
+        if not (
+            isinstance(row.payload, Mapping)
+            and row.payload.get(LAUNCH_KEY)
+            and is_answered(str(row.status or ""), row.needs_human, row.payload)
+        )
+    ]
+
+
+async def case_gate(case_id: str, why: str = "Validation gate", *, every_platform: bool = False) -> CaseGate | None:
     """#6044: the validation gate of *case_id* a launch is bound to, else ``None``. Never raises.
 
     Reads the case's gate items (``ctem:validation:`` and ``ctem:f2:validate:`` and the case id), newest
     first, and selects with :func:`select_gate`. ``None`` when the guard is off or the database cannot be read.
+    A gate answered for a launch on another platform counts only with *every_platform* (#6849).
     """
     wanted = str(case_id or "").strip()
     if not CASE_GUARD_ACTIVE or not wanted:
@@ -227,7 +251,11 @@ async def case_gate(case_id: str, why: str = "Validation gate") -> CaseGate | No
     except Exception:
         logger.warning("%s of CTEM case %s not read for the launch", why, wanted, exc_info=True)
         return None
-    return select_gate(rows)
+    if not every_platform:
+        return select_gate(own_gates(rows))
+    gate = select_gate(rows)
+    # A decision filed before the answered one holds a launch on another platform too.
+    return CaseGate(answered=gate.answered, waiting=gate.waiting or oldest_waiting(rows))
 
 
 async def _newest_gate_payload(case_id: str, why: str) -> Any:
@@ -290,7 +318,7 @@ def waiting_gate_refusal(case_id: str, gate: CaseGate | None) -> str | None:
     )
 
 
-async def _answered_card(item_id: str) -> Mapping[str, Any] | None:
+async def answered_card(item_id: str) -> Mapping[str, Any] | None:
     """#6101: the card a person answered on work item *item_id*, else ``None``. Never raises.
 
     The item drops its ask once answered; its newest answered decision keeps it.
@@ -338,7 +366,7 @@ async def nothing_approved_refusal(
     answered = gate.answered if gate is not None else None
     if answered is None or not launches_nothing(answered.payload):
         return None
-    if not launches_nothing(answered.payload, await _answered_card(answered.id)):
+    if not launches_nothing(answered.payload, await answered_card(answered.id)):
         return None
     return (
         f"Refused: the newest answered validation gate of CTEM case {case_id} (item {answered.id}) approved no "

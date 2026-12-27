@@ -43,7 +43,18 @@ from app.integrations.http import (
     safe_request,
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
+
+register_validation_platform(
+    ValidationPlatform(
+        "attackiq",
+        "AttackIQ",
+        module="app.services.ctem_attackiq_retest",
+        launch_tool="run_attackiq_assessment",
+        controls_only=True,
+    )
+)
 
 # #6849: off until an administrator includes them, as every source added since #2436.
 register_signal_sources(

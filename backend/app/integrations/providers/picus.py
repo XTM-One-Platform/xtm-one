@@ -58,9 +58,20 @@ from app.integrations.http import (
     set_cached_app_token,
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 
 logger = logging.getLogger(__name__)
+
+register_validation_platform(
+    ValidationPlatform(
+        "picus",
+        "Picus Security",
+        module="app.services.ctem_picus_retest",
+        launch_tool="run_picus_simulation",
+        controls_only=True,
+    )
+)
 
 # #6849: off until an administrator includes them, as every source added since #2436.
 register_signal_sources(

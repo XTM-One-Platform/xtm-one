@@ -110,7 +110,7 @@ def compare(
                 continue
             if threat.outcome != REACHED:
                 continue
-            facts = _facts(simulation, run, threat)
+            facts = _facts(integration_id, simulation, run, threat)
             what = f"{threat.name} reached its objective"
             read.add("proven", _finding(proven, "simulation_attack_reached", what, machine, facts))
             old = previous.get(key)
@@ -131,6 +131,22 @@ def compare(
     return read
 
 
+def verdict(integration_id: str, simulation: str, run: TestedRun, finding: str) -> tuple[str, str]:
+    """What *run* says of the finding a re-test was launched for: ``(result, why)`` (pure).
+
+    A finding the run does not settle (its threat not played, a score) is inconclusive.
+    """
+    for machine_key, threats in run.threats.items():
+        for key, threat in threats.items():
+            if finding not in {finding_id(k, integration_id, simulation, machine_key, key) for k in ("sim", "reg")}:
+                continue
+            where = _first(run.machines[machine_key])
+            if threat.outcome == REACHED:
+                return "failed", f"{threat.name} still reaches its objective on {where}"
+            return "passed", f"{threat.name} was stopped on {where}: a control holds, the weakness may remain"
+    return "inconclusive", "the run says nothing of the attack this finding is about"
+
+
 def merge(into: SourceRead, read: SourceRead) -> None:
     """Add what *read* answers to *into*."""
     for name, groups in read.findings.items():
@@ -142,8 +158,9 @@ def _first(machine: Machine) -> str:
     return next((n for n in machine.names if n), machine.key)
 
 
-def _facts(simulation: Simulation, run: TestedRun, threat: Threat) -> dict[str, Any]:
+def _facts(integration_id: str, simulation: Simulation, run: TestedRun, threat: Threat) -> dict[str, Any]:
     return {
+        "integration_id": integration_id,
         "threat": threat.name,
         "simulation": simulation.name,
         "simulation_id": simulation.ref,

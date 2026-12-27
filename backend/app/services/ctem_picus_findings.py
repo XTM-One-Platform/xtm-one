@@ -25,7 +25,7 @@ MAX_PAGES = 40
 COMPLETED = "COMPLETED"
 
 
-class _CutReadError(Exception):
+class CutReadError(Exception):
     """A list that failed or went past its bound."""
 
 
@@ -85,7 +85,7 @@ def tested_run(
     )
 
 
-class _Account:
+class Account:
     """The reads of one Picus account; any failure voids the read."""
 
     def __init__(self, api: Any) -> None:
@@ -95,7 +95,7 @@ class _Account:
         """One GET."""
         body, err = await self._api("get", path, action, params=params)
         if err:
-            raise _CutReadError(err)
+            raise CutReadError(err)
         return body
 
     async def rows(self, path: str, key: str, action: str) -> list[Mapping[str, Any]]:
@@ -105,11 +105,25 @@ class _Account:
             body = await self.get(path, action, {"limit": PAGE_SIZE, "offset": page * PAGE_SIZE})
             found = body.get(key) if isinstance(body, Mapping) else body
             if not isinstance(found, list):
-                raise _CutReadError(f"{action}: unexpected answer")
+                raise CutReadError(f"{action}: unexpected answer")
             rows.extend(r for r in found if isinstance(r, Mapping))
             if len(found) < PAGE_SIZE:
                 return rows
-        raise _CutReadError(f"{action}: cut at {MAX_PAGES} pages")
+        raise CutReadError(f"{action}: cut at {MAX_PAGES} pages")
+
+    async def simulation(self, ref: str) -> Mapping[str, Any]:
+        """One simulation with its agent and its run history; empty when the answer holds none."""
+        body = await self.get(f"/v1/simulations/{ref}", "read a simulation")
+        detail = body.get("Simulations") if isinstance(body, Mapping) else None
+        detail = detail if isinstance(detail, Mapping) else body
+        return detail if isinstance(detail, Mapping) else {}
+
+    async def run(self, ref: str, run_id: str, machine: simulations.Machine) -> simulations.TestedRun:
+        """One completed run of a simulation with its threats."""
+        base = f"/v1/simulations/{ref}/run/{run_id}"
+        result = await self.get(base, "read a run")
+        threats = await self.rows(f"{base}/threats", "threats", "list the threats of a run")
+        return tested_run(run_id, machine, result if isinstance(result, Mapping) else {}, threats)
 
     async def machine(self, agent: Mapping[str, Any], known: dict[str, simulations.Machine]) -> simulations.Machine:
         """The machine of a simulation agent, with the addresses the inventory may know it by."""
@@ -127,32 +141,23 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
     """Every simulation of the account read against its previous completed run, or the error that cut the read."""
     from app.integrations.providers.picus import api_client
 
-    account, read = _Account(api_client(token)), SourceRead()
+    account, read = Account(api_client(token)), SourceRead()
     machines: dict[str, simulations.Machine] = {}
     try:
         for row in await account.rows("/v1/simulations", "simulations", "list simulations"):
             ref = _text(row.get("simulation_id"))
             if not ref:
                 continue
-            body = await account.get(f"/v1/simulations/{ref}", "read a simulation")
-            detail = body.get("Simulations") if isinstance(body, Mapping) else None
-            detail = detail if isinstance(detail, Mapping) else body
-            agent = detail.get("agent") if isinstance(detail, Mapping) else None
-            runs = completed_runs(detail) if isinstance(detail, Mapping) else []
+            detail = await account.simulation(ref)
+            agent, runs = detail.get("agent"), completed_runs(detail)
             if not runs or not isinstance(agent, Mapping):
                 continue
             machine = await account.machine(agent, machines)
-            tested: list[simulations.TestedRun] = []
-            for run in runs[:2]:
-                run_id = _text(run.get("id"))
-                base = f"/v1/simulations/{ref}/run/{run_id}"
-                result = await account.get(base, "read a run")
-                threats = await account.rows(f"{base}/threats", "threats", "list the threats of a run")
-                tested.append(tested_run(run_id, machine, result if isinstance(result, Mapping) else {}, threats))
+            tested = [await account.run(ref, _text(run.get("id")), machine) for run in runs[:2]]
             simulation = simulations.Simulation(ref, _text(detail.get("simulation_name")) or f"Simulation {ref}")
             before = tested[1] if len(tested) > 1 else None
             simulations.merge(read, simulations.compare(LABEL, integration_id, simulation, tested[0], before))
-    except _CutReadError as exc:
+    except CutReadError as exc:
         return SourceRead(errors=[str(exc)])
     return read
 

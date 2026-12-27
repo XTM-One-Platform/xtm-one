@@ -3053,6 +3053,15 @@ OBSERVED_AT_SKEW = timedelta(hours=1)
 VALIDATION_SCOPES: tuple[str, ...] = ("case_assets", "default", "sample", "custom")
 
 
+def _run_of(validations: list[dict[str, Any]], entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The run a validation of the same reference was launched as (#6849), newest first."""
+    for v in reversed(validations):
+        if isinstance(v, dict) and v.get("provider") == entry["provider"] and v.get("ref") == entry["ref"]:
+            found = v.get("run")
+            return found if isinstance(found, Mapping) else None
+    return None
+
+
 def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     """*validations* with *entry* written once per ``(provider, ref)`` (#1692), and whether it repeats.
 
@@ -3312,12 +3321,18 @@ async def record_validation(
     partial_scenario: dict[str, Any] | None = None,
     protocol_mismatch: str | None = None,
     open_ports: list[str] | None = None,
+    run: Mapping[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``run`` (#6849): what the platform needs to read the run it launched for the case
+    (``ctem_case_retest``), kept on the pending entry and on the final one of the same reference. An
+    entry of a validation platform other than the native one is ``validation`` evidence whatever the
+    writer said, never a source re-scan, and ``mitigation_only`` when that platform tests controls.
 
     ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
     the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
@@ -3388,6 +3403,13 @@ async def record_validation(
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
     if not (provider or "").strip() or not (ref or "").strip():
         raise rules.CaseRuleError("a validation reference needs its provider and its id")
+    from app.services.ctem_validation_contract import platform_of
+
+    platform = platform_of(provider)
+    if platform is not None and not platform.native:
+        evidence_type = VALIDATION_EVIDENCE if evidence_type != EXPOSURE_EVIDENCE else evidence_type
+        kind = "retest" if (kind or "").strip() == RESCAN_KIND else kind
+        mitigation_only = mitigation_only or platform.controls_only
     now = now or datetime.now(UTC)
     at = now.isoformat()
     entry: dict[str, Any] = {
@@ -3399,6 +3421,9 @@ async def record_validation(
         "mitigation_only": bool(mitigation_only),
         "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
+    known_run = run or _run_of(case.validations or [], entry)
+    if known_run:
+        entry["run"] = dict(known_run)
     if (protocol_mismatch or "").strip():
         entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_DETAIL_MAX)
     if open_ports and result == "failed":

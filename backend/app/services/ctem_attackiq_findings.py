@@ -29,7 +29,7 @@ MAX_PAGES = 50
 NOT_PREVENTED, PREVENTED = "not prevented", "prevented"
 
 
-class _CutReadError(Exception):
+class CutReadError(Exception):
     """A list that failed or went past its bound."""
 
 
@@ -85,7 +85,7 @@ def tested_run(ref: str, finished_at: str, assessment: str, results: list[Mappin
     return simulations.TestedRun(ref=ref, finished_at=finished_at, threats=threats, machines=machines)
 
 
-class _Tenant:
+class Tenant:
     """The reads of one AttackIQ tenant; any failure voids the read."""
 
     def __init__(self, api: Any) -> None:
@@ -95,14 +95,14 @@ class _Tenant:
         """One GET."""
         body, err = await self._api("get", path, action, params=params)
         if err:
-            raise _CutReadError(err)
+            raise CutReadError(err)
         return body
 
     async def page(self, path: str, action: str, params: dict[str, Any]) -> tuple[list[Mapping[str, Any]], bool]:
         """One page of a ``{count, next, results}`` list, and whether another follows."""
         body = await self.get(path, action, params)
         if not isinstance(body, Mapping) or not isinstance(body.get("results"), list):
-            raise _CutReadError(f"{action}: unexpected answer")
+            raise CutReadError(f"{action}: unexpected answer")
         return [r for r in body["results"] if isinstance(r, Mapping)], bool(body.get("next"))
 
     async def rows(self, path: str, action: str, params: dict[str, Any] | None = None) -> list[Mapping[str, Any]]:
@@ -113,7 +113,12 @@ class _Tenant:
             rows.extend(found)
             if not more:
                 return rows
-        raise _CutReadError(f"{action}: cut at {MAX_PAGES} pages")
+        raise CutReadError(f"{action}: cut at {MAX_PAGES} pages")
+
+    async def results(self, assessment: str, run_id: str) -> list[Mapping[str, Any]]:
+        """The results of one run of an assessment."""
+        params = {"project_id": assessment, "run_id": run_id, "assessment_results": "true"}
+        return await self.rows("/v1/results", "list the results of a run", params)
 
     async def running(self, assessment: str) -> bool:
         """Whether an on-demand run of the assessment is going: its results are then still partial."""
@@ -133,7 +138,7 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
     """Every assessment of the tenant read against its previous run, or the error that cut the read."""
     from app.integrations.providers.attackiq import api_client
 
-    tenant, read = _Tenant(api_client(token)), SourceRead()
+    tenant, read = Tenant(api_client(token)), SourceRead()
     try:
         for row in await tenant.rows("/v1/assessments", "list assessments"):
             ref, name = _text(row.get("id")), _text(row.get("name"))
@@ -148,14 +153,13 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
             tested: list[simulations.TestedRun] = []
             for run in runs:
                 run_id = _text(run.get("id"))
-                params = {"project_id": ref, "run_id": run_id, "assessment_results": "true"}
-                results = await tenant.rows("/v1/results", "list the results of a run", params)
+                results = await tenant.results(ref, run_id)
                 finished = _text(run.get("modified") or run.get("ended_at"))
                 tested.append(tested_run(run_id, finished, name or f"Assessment {ref}", results))
             before = tested[1] if len(tested) > 1 else None
             simulation = simulations.Simulation(ref, name or f"Assessment {ref}")
             simulations.merge(read, simulations.compare(LABEL, integration_id, simulation, tested[0], before))
-    except _CutReadError as exc:
+    except CutReadError as exc:
         return SourceRead(errors=[str(exc)])
     return read
 

@@ -14,10 +14,20 @@ from __future__ import annotations
 
 from app.integrations.file_delivery import PersistFileFn
 from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from . import reads, writes
 from ._common import NodeZeroClient, region_error, request_token
+
+register_validation_platform(
+    ValidationPlatform(
+        "horizon3",
+        "Horizon3 NodeZero",
+        module="app.services.ctem_nodezero_retest",
+        launch_tool="verify_nodezero_weaknesses",
+    )
+)
 
 # #6849: off until an administrator includes them, as every source added since #2436. A tripwire alert is
 # no signal: no trigger path fits it, so its webhook only starts the assignments listening to it.

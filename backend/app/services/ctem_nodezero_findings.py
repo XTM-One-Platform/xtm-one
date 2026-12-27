@@ -112,6 +112,7 @@ def series_finding(row: Mapping[str, Any], proof: Mapping[str, Any], integration
         "severity": _text(row.get("severity")).lower(),
         "assets": [n for n in names if n] + [_text(row.get("ip")), _text(row.get("affected_asset_name"))],
         "facts": {
+            "integration_id": integration_id,
             "proof_of_exploitation": bool(proof.get("has_proof")),
             "nodezero_status": _text(row.get("status")),
             "marked_as": _text(row.get("annotation_status")),
@@ -251,7 +252,7 @@ def tracked(findings: Iterable[tuple[str, Iterable[str]]]) -> set[tuple[str, str
     return {(vuln.lower(), a.lower()) for vuln, assets in findings for a in assets if vuln and a}
 
 
-class _CutReadError(Exception):
+class CutReadError(Exception):
     """A list that failed or went past its bound."""
 
 
@@ -265,26 +266,26 @@ class _Reads:
         """The data of one query."""
         result = await self._client.call(document, variables, action)
         if result.error or result.data is None:
-            raise _CutReadError(result.error or f"{action}: no answer")
+            raise CutReadError(result.error or f"{action}: no answer")
         data: dict[str, Any] = result.data
         return data
 
     async def pages(
         self, document: str, page: str, items: str, *, extra: dict[str, Any] | None = None, **page_input: Any
     ) -> list[Mapping[str, Any]]:
-        """Every row of a paged list, or :class:`_CutReadError`."""
+        """Every row of a paged list, or :class:`CutReadError`."""
         rows: list[Mapping[str, Any]] = []
         for number in range(1, MAX_PAGES + 1):
             variables = {**(extra or {}), "page_input": {"page_num": number, "page_size": PAGE_SIZE, **page_input}}
             data = await self.one(document, variables, f"list {items.replace('_', ' ')}")
             holder = data.get(page)
             if not isinstance(holder, Mapping) or not isinstance(holder.get(items), list):
-                raise _CutReadError(f"{items}: unexpected answer")
+                raise CutReadError(f"{items}: unexpected answer")
             found = _rows(holder[items])
             rows.extend(found)
             if len(holder[items]) < PAGE_SIZE:
                 return rows
-        raise _CutReadError(f"{items}: cut at {MAX_PAGES} pages")
+        raise CutReadError(f"{items}: cut at {MAX_PAGES} pages")
 
 
 async def _proofs(reads: _Reads, uuids: list[str]) -> dict[str, Mapping[str, Any]]:
@@ -397,7 +398,7 @@ async def read_account(token: str, paths: tuple[str, ...], integration_id: str) 
             await _read_weaknesses(reads, integration_id, read)
         if CREDENTIAL_PATH in paths:
             await _read_credentials(reads, integration_id, read)
-    except _CutReadError as exc:
+    except CutReadError as exc:
         return SourceRead(errors=[str(exc)])
     return read
 

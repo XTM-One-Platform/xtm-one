@@ -54,6 +54,7 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_nodezero_findings.py": "reads Horizon3 NodeZero's weaknesses and credentials",
     "services/ctem_okta_risk_events.py": "reads Okta's risk events",
     "services/ctem_picus_findings.py": "reads Picus Security's simulation results",
+    "services/ctem_picus_retest.py": "runs a Picus Security simulation again",
     "services/ctem_prisma_alerts.py": "reads Prisma Cloud's alerts",
     "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
     "services/ctem_runzero_unknown_assets.py": "reads runZero's assets",

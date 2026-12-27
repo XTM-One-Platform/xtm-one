@@ -441,6 +441,17 @@ async def _atomic_test_watch(deadline: float) -> None:
         logger.info("CTEM atomic test watch: %s", counts)
 
 
+async def _retest_watch(deadline: float) -> None:
+    """#6849: the re-tests a case waits on outside the native platform; a finished one moves its case."""
+    from app.services import ctem_case_retest
+
+    if await _paused():
+        return
+    counts = await ctem_case_retest.watch(deadline)
+    if counts.get("finished"):
+        logger.info("CTEM re-test watch: %s", counts)
+
+
 async def _coverage_watchdog(deadline: float) -> None:
     """#4964: a coverage with no scenario is reported once; a launch card filed before the scenario is withdrawn."""
     from app.services import ctem_coverage_watchdog
@@ -955,6 +966,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("settled recheck", _settled_recheck),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
+    ("re-test watch", _retest_watch),
     ("coverage watchdog", _coverage_watchdog),
     ("detection desk gaps", _detection_desk_gaps),
     ("pir desk case fold", _pir_desk_case_fold),

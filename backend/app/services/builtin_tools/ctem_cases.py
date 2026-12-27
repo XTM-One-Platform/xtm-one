@@ -46,6 +46,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._shared import logger
 from .ctem_accepted_risks import LOOP_TOOL_NAMES, build_accepted_risk_tools
+from .ctem_retest import RETEST_TOOL, build_retest_tools
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -77,6 +78,7 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "rewrite_ctem_case_header_texts",
     "find_ctem_case_owner",
     *LOOP_TOOL_NAMES,
+    RETEST_TOOL,
 )
 _SOURCE = "builtin:ctem_cases"
 #: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
@@ -5897,4 +5899,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
     for name in LOOP_TOOL_NAMES:
         executor.register(name, risk_exec.handler(name))  # type: ignore[arg-type]
     definitions += [dataclasses.replace(d, source=_SOURCE) for d in risk_defs if d.name in LOOP_TOOL_NAMES]
+    # The re-test on the platform that raised a finding (#6849).
+    retest_defs, retest_exec = build_retest_tools(user_id=user_id, agent_id=agent_id)
+    executor.register(RETEST_TOOL, retest_exec.handler(RETEST_TOOL))  # type: ignore[arg-type]
+    definitions += retest_defs
     return definitions, executor

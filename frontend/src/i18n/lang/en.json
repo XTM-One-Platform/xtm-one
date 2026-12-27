@@ -20175,7 +20175,7 @@
   "Apply a change on production through an integration": "Apply a change on production through an integration",
   "Accept a residual risk beyond the policy cap": "Accept a residual risk beyond the policy cap",
   "Close a case without a passing re-test": "Close a case without a passing re-test",
-  "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.": "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.",
+  "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.": "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.",
   "When it runs alone, the fleet requests the coverage without an analyst's review.": "When it runs alone, the fleet requests the coverage without an analyst's review.",
   "When it runs alone, the recommended option is applied and logged as decided by policy.": "When it runs alone, the recommended option is applied and logged as decided by policy.",
   "When it runs alone, the fleet applies a change on production through an integration.": "When it runs alone, the fleet applies a change on production through an integration.",
