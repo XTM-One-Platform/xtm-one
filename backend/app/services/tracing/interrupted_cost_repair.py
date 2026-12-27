@@ -52,7 +52,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, cast, func, select, update
+from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,9 +96,9 @@ def _at_zero(day: date) -> tuple[Any, ...]:
 def _merged_metadata(basis: dict[str, Any]) -> Any:
     stored = case(
         (func.jsonb_typeof(LLMTrace.metadata_json) == "object", LLMTrace.metadata_json),
-        else_=cast({}, JSONB),
+        else_=literal({}, JSONB),
     )
-    return stored.op("||")(cast({COST_BASIS_KEY: basis}, JSONB))
+    return stored.op("||")(literal({COST_BASIS_KEY: basis}, JSONB))
 
 
 async def _count_without_spans(db: AsyncSession, day: date) -> int:
