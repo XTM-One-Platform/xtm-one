@@ -293,6 +293,14 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
         # token only logs in and reads the open policy alerts and Code Security secrets (read-only).
         "services/ctem_prisma_alerts.py",
+        # CTEM validation platform reads (#6849): each connected NodeZero, Picus or AttackIQ integration
+        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
+        # token only reads findings and run results.
+        "services/ctem/sources/reads.py",
+        # CTEM case re-test (#6849): to scope and start one test, an integration the acting agent holds
+        # with write access, for the person the turn or run acts for (acting_token, after the case's
+        # validation gate); to read that run's result, the same integration for its owner.
+        "services/ctem/validation/retest.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
         # reads the delivered scenario's assertion flag (stamp_reachability_assertion). The state pass

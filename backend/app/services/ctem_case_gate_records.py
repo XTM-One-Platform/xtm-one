@@ -327,8 +327,22 @@ def resolve(
         record = _record(gate, events, chosen, history, names, now, open_item=open_item is not None)
         # A gate can read waiting with no decision anyone can answer (#1954): the page says so.
         record["decision_filed"] = (filed or {}).get(gate) if record["status"] == WAITING else None
+        record["title"] = _launch_title(open_item) if record["status"] == WAITING else None
         records.append(record)
     return records
+
+
+def _launch_title(item: Mapping[str, Any] | None) -> str | None:
+    """The title of a gate *item* filed for a launch on another validation platform (#6849), else ``None`` (pure).
+
+    The gate's own label names the OpenAEV action, which such a decision never starts.
+    """
+    from app.services.ctem_copy_simulation import LAUNCH_KEY
+
+    payload = (item or {}).get("payload")
+    if item is None or not isinstance(payload, Mapping) or not payload.get(LAUNCH_KEY):
+        return None
+    return str(item.get("title") or "") or None
 
 
 def _record(

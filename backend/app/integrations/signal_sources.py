@@ -49,6 +49,9 @@ class ProviderSignals:
     #: The module reading what a finding sits on when the evidence also holds the source's own ids (#6672): its
     #: ``read_subject(evidence)`` answers a ``ctem_finding_subject.FindingSubject``. Imported at the first read.
     finding_subject: str = ""
+    #: The module reading the provider on the CTEM schedule (#6849): its ``READING`` is a
+    #: ``services.ctem.sources.contract.SourceReading``. Imported at the first pass.
+    scheduled_read: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -62,10 +65,12 @@ def register_signal_sources(
     order: int = 1000,
     one_device_events: tuple[str, ...] = (),
     finding_subject: str = "",
+    scheduled_read: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
-    _PROVIDERS = {**_PROVIDERS, provider: ProviderSignals(sources, aliases, order, one_device_events, finding_subject)}
+    signals = ProviderSignals(sources, aliases, order, one_device_events, finding_subject, scheduled_read)
+    _PROVIDERS = {**_PROVIDERS, provider: signals}
 
 
 def signal_sources() -> Mapping[str, ProviderSignals]:

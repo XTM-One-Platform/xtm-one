@@ -70,8 +70,11 @@ const SOURCE_LINK_KEYS = ["link", "platform_url"] as const;
 /** Evidence keys that are the source object's id for the pivot (path 11 `opencti_id`), not a fact. */
 const SOURCE_ID_KEYS = ["opencti_id"] as const;
 
+/** The ids a validation platform's finding is re-tested with (#6849): kept on the signal, never a fact on screen. */
+const VALIDATION_INTERNAL_KEYS = ["integration_id", "weakness_uuid", "pentest", "simulation_id", "run", "before", "credential_fingerprint"] as const;
+
 /** Machine provenance of a signal raised again from the stored baseline (#2815): kept for the audit, never a fact on screen. */
-const INTERNAL_EVIDENCE_KEYS = ["origin", "baseline_pass_at", ...PORT_SCAN_INTERNAL_KEYS] as const;
+const INTERNAL_EVIDENCE_KEYS = ["origin", "baseline_pass_at", ...VALIDATION_INTERNAL_KEYS, ...PORT_SCAN_INTERNAL_KEYS] as const;
 
 /** The link to the source object a signal's evidence carries, if any. */
 export function signalSourceLink(evidence: Record<string, unknown> | null | undefined): string | undefined {

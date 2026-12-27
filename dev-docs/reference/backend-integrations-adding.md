@@ -126,6 +126,15 @@ An integration built on an open-source project (its engine, rule format or rule 
 
 `register_lifecycle(provider, on_connect=, on_disconnect=, on_update=)`: `on_connect` runs when the integration lands connected, `on_disconnect` when it is deleted, `on_update` after every `PUT /integrations/{id}` once the edit is flushed, handed an `IntegrationUpdate` (the actor, the request, the route's `AfterCommit` for a cache drop). `on_connect` / `on_disconnect` are best-effort and never raise; `on_update` keeps state in step with the integration, so its failure fails the edit (409, nothing committed). Nova seeds its rule source on connect; OpenRouter, Abliteration, MeraGPT and OVHcloud AI Endpoints copy a replaced key into the LLM provider they feed on update (`integration_llm_provider.credential_follower(FEED)`, from `services/<provider>_llm_provider.py`, registered by the imports in `api/v1/integrations.py`).
 
+### Feeding CTEM (`signals.py`, `retest.py`)
+
+What knows a vendor stays in its package, `providers/<provider>/`; `services/ctem/` holds the neutral code and imports no provider (`test_ctem_layout.py`). The package `__init__.py` declares, and nothing shared is edited:
+
+- `signals.py`, the findings read on the CTEM schedule: `register_signal_sources(..., scheduled_read=f"{__name__}.signals")`. Its `READING` is a `SourceReading` (`services/ctem/sources/contract.py`). A platform that runs simulations uses the rule of `services/ctem/sources/simulations.py`.
+- `retest.py`, the re-test of a finding from its case: `register_validation_platform(ValidationPlatform(..., module=f"{__name__}.retest"))`. Its `RETEST` is a `RetestAdapter` (`services/ctem/validation/contract.py`).
+
+Both go through the client of the agent tools and reuse their queries; a separate query says why. `providers/horizon3/` is the model.
+
 ### Autonomous runs of a product (`run_policy.py`)
 
 A product whose runs one agent drives alone declares what each of its tools may do around such a run in a `RunPolicy` (`providers/openaev/run_policy.py`): the tools that change the product, the ones that take the id of a run, and the library tool with the actions each part is refused. Register it in `run_policies()`. The gates of `services/builtin_tools/filtering.py` read every registered policy by tool name and name no product; the agents hold their part in their seed (`run_role`, `writes_tradecraft`). `tests/test_run_gates_every_tool.py` pins what each gate removes from the real registry.

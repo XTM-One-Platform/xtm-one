@@ -26,25 +26,25 @@ SHIPPED: dict[str, str] = {
     "new_vulnerability": (
         "opencti:listener opencti:pir_playbook opencti:cases_reader github:listener defender:sync tenable:sync "
         "cloudflare:sync qualys:sync rapid7:sync crowdstrike:sync sentinelone:sync wiz:listener:vulnerability~ "
-        "prisma_cloud:sync~"
+        "prisma_cloud:sync~ horizon3:sync~"
     ),
     "relevant_threat": "opencti:listener opencti:pir_playbook opencti:listener:indicator_sighting~",
     "code_flaw": (
         "aikido:listener github:listener github:listener:code_scanning~ wiz:listener:configuration~ snyk:sync~ "
         "prisma_cloud:sync~"
     ),
-    "proven_exploitable": "openaev:listener openaev:cases_reader",
+    "proven_exploitable": "openaev:listener openaev:cases_reader attackiq:sync~ horizon3:sync~ picus:sync~",
     "new_exposure": (
         "openaev:listener openaev:listener:finding_created~ wiz:listener:exposure~ prisma_cloud:sync~ shodan:pass "
         "censys:pass gti:pass"
     ),
     "stale_asset": "openaev:listener shodan:pass censys:pass gti:pass xtm_one:pass",
     "surface_drift": "shodan:pass censys:pass gti:pass openaev:listener:asset_created~ runzero:sync~",
-    "mitigation_regression": "openaev:listener",
+    "mitigation_regression": "openaev:listener attackiq:sync~ picus:sync~",
     "control_decay": "opencrq:pass",
     "credential_leak": (
         "aikido:listener opencti:listener github:listener:secret_scanning~ wiz:listener:secret~ okta:sync~ "
-        "prisma_cloud:sync~ entra:sync~"
+        "prisma_cloud:sync~ entra:sync~ horizon3:sync~"
     ),
     "third_party_event": "opencti:listener securityscorecard:sync~",
     "blind_spot": "opencrq:pass xtm_one:pass~",
@@ -77,6 +77,7 @@ def test_the_shipped_scanners_measure_and_the_others_do_not() -> None:
         "defender:sync",
         "github:listener",
         "github:listener:code_scanning",
+        "horizon3:sync",
         "prisma_cloud:sync",
         "qualys:sync",
         "rapid7:sync",

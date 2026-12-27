@@ -617,6 +617,12 @@ async def test_provider_connectivity(
             f"{runzero_base_url(extra.get('base_url', ''))}/api/v1.0/org",
             build_runzero_headers(token or ""),
         )
+    elif provider == "horizon3":
+        # Exchange the key, then read its account (a one-hour token, so no static check).
+        from app.integrations.providers.horizon3 import validate_connection as horizon3_validate
+
+        ok, message = await horizon3_validate(str(extra.get("region") or ""), token or "")
+        return {"status": "ok" if ok else "error", "message": message}
     elif provider == "prisma_cloud":
         # Log in with the access key, then list the cloud account names: proves
         # the key, its role and the stack's API URL (a JWT, so no static check).

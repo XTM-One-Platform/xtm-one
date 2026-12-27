@@ -9430,9 +9430,12 @@ async def _complete_case_ask(
     in OpenCRQ and its recurrence (``ctem_control_measurement``, #2369). A
     remediation or mobilize card names the hosts its case's validations ran on
     and how each was chosen (``ctem_case_assets``, #2395). Any other item's ask
-    is returned as given.
+    is returned as given, and so is the card of a launch on another validation platform (#6849): the platform
+    wrote it from the machines of that launch, which no option can change.
     """
-    if not ask:
+    from app.services.ctem_copy_simulation import LAUNCH_KEY
+
+    if not ask or (isinstance(payload, dict) and payload.get(LAUNCH_KEY)):
         return ask
     from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options, ctem_validation_scenario
     from app.services.ctem_version_match import complete_gate_ask

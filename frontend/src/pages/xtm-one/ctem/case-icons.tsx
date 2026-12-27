@@ -107,6 +107,8 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
  */
 export function caseEventIcon(kind: string, outcome?: string | null): IconName {
   if (kind === "gate" && outcome === "cancelled") return "ban";
+  // A re-test of any validation platform (#6849), never the OpenAEV emblem of the other source events.
+  if (kind === "source_event" && outcome === "validation_run_finished") return CASE_EVENT_ICON.validation;
   return CASE_EVENT_ICON[kind] ?? "circle";
 }
 

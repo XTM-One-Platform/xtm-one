@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -56,10 +57,44 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
+from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 from app.tools.effects import Effects
 
+from . import endpoints
+
 logger = logging.getLogger(__name__)
+
+register_validation_platform(
+    ValidationPlatform(
+        "picus",
+        "Picus Security",
+        module=f"{__name__}.retest",
+        launch_tool="run_picus_simulation",
+        controls_only=True,
+    )
+)
+
+# #6849: off until an administrator includes them, as every source added since #2436.
+register_signal_sources(
+    "picus",
+    SignalSource(
+        "proven_exploitable",
+        "sync",
+        "The Picus read finds a simulated attack that reached its objective on an asset",
+        default_on=False,
+        measures=False,
+    ),
+    SignalSource(
+        "mitigation_regression",
+        "sync",
+        "The Picus read finds an attack that was stopped before and no longer is, or a prevention score that dropped",
+        default_on=False,
+        measures=False,
+    ),
+    scheduled_read=f"{__name__}.signals",
+)
 
 _PROVIDER = "Picus Security"
 _DEFAULT_BASE_URL = "https://api.picussecurity.com"
@@ -323,17 +358,12 @@ def _envelope_error(data: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str,
-    executor: CallableToolExecutor,
-    **_kwargs: Any,
-) -> list[ToolDefinition]:
-    """Build Picus Security tools.
+#: ``(method, path, action, params=, json=) -> (body, error)`` of one Picus account.
+Api = Callable[..., Awaitable[tuple[Any, str | None]]]
 
-    ``token`` is the compound ``base_url||refresh_token`` assembled by
-    ``integration_tools._get_token`` from the integration's stored manager URL
-    and refresh token.
-    """
+
+def api_client(token: str) -> Api:
+    """The request helper of one Picus account, from its compound ``base_url||refresh_token``."""
     # ``parse_compound_token`` does not strip its segments - a refresh token
     # stored with surrounding whitespace (pasted with a trailing newline)
     # would otherwise be sent verbatim to the token endpoint and fail auth
@@ -411,6 +441,22 @@ def build_tools(
                     "base URL."
                 )
 
+    return _api
+
+
+def build_tools(
+    token: str,
+    executor: CallableToolExecutor,
+    **_kwargs: Any,
+) -> list[ToolDefinition]:
+    """Build Picus Security tools.
+
+    ``token`` is the compound ``base_url||refresh_token`` assembled by
+    ``integration_tools._get_token`` from the integration's stored manager URL
+    and refresh token.
+    """
+    _api = api_client(token)
+
     # =====================================================================
     # 0. SIMULATIONS & RESULTS (read)
     # =====================================================================
@@ -440,7 +486,7 @@ def build_tools(
         if prevention_result_gte >= 0:
             params["prevention_result_gte"] = prevention_result_gte
 
-        data, err = await _api("get", "/v1/simulations", "list simulations", params=params)
+        data, err = await _api("get", endpoints.SIMULATIONS, "list simulations", params=params)
         if err:
             return err
         sims = _list_from(data, "simulations")
@@ -466,7 +512,7 @@ def build_tools(
 
     async def get_picus_simulation(simulation_id: int) -> str:
         """Get a Picus simulation's detail and run history (run IDs + status)."""
-        data, err = await _api("get", f"/v1/simulations/{simulation_id}", f"get simulation {simulation_id}")
+        data, err = await _api("get", endpoints.simulation(simulation_id), f"get simulation {simulation_id}")
         if err:
             return err
         s = data.get("Simulations") if isinstance(data, dict) else None
@@ -500,10 +546,7 @@ def build_tools(
 
         Omit ``run_id`` (or pass 0) for the latest run.
         """
-        if run_id:
-            path = f"/v1/simulations/{simulation_id}/run/{run_id}"
-        else:
-            path = f"/v1/simulations/{simulation_id}/run/latest"
+        path = endpoints.run(simulation_id, run_id or "latest")
         data, err = await _api("get", path, f"get simulation {simulation_id} result")
         if err:
             return err
@@ -555,10 +598,7 @@ def build_tools(
         Omit ``run_id`` (or pass 0) for the latest run.
         """
         params = {"limit": min(limit, 50), "offset": max(offset, 0)}
-        if run_id:
-            path = f"/v1/simulations/{simulation_id}/run/{run_id}/threats"
-        else:
-            path = f"/v1/simulations/{simulation_id}/run/latest/threats"
+        path = endpoints.threats(simulation_id, run_id or "latest")
         data, err = await _api("get", path, f"list simulation {simulation_id} threats", params=params)
         if err:
             return err
@@ -667,7 +707,7 @@ def build_tools(
                 "day_of_week": [],
                 "day_of_month": [],
             }
-        data, err = await _api("post", "/v1/simulations", "create simulation", json=body)
+        data, err = await _api("post", endpoints.SIMULATIONS, "create simulation", json=body)
         if err:
             return err
         env_err = _envelope_error(data)
@@ -685,7 +725,7 @@ def build_tools(
         """Re-run an existing Picus simulation now (simulate-now)."""
         data, err = await _api(
             "post",
-            f"/v1/simulations/{simulation_id}/simulate-now",
+            endpoints.launch(simulation_id),
             f"run simulation {simulation_id}",
         )
         if err:
@@ -729,7 +769,7 @@ def build_tools(
                 return "Error: provide at least one of name, description, or is_active for action='update'."
             data, err = await _api(
                 "put",
-                f"/v1/simulations/{simulation_id}",
+                endpoints.simulation(simulation_id),
                 f"update simulation {simulation_id}",
                 json=body,
             )
@@ -742,7 +782,7 @@ def build_tools(
         if act == "cancel":
             data, err = await _api(
                 "put",
-                f"/v1/simulations/{simulation_id}/cancel",
+                f"{endpoints.simulation(simulation_id)}/cancel",
                 f"cancel simulation {simulation_id}",
             )
             if err:
@@ -754,7 +794,7 @@ def build_tools(
         # delete
         data, err = await _api(
             "delete",
-            f"/v1/simulations/{simulation_id}",
+            endpoints.simulation(simulation_id),
             f"delete simulation {simulation_id}",
         )
         if err:
@@ -999,7 +1039,7 @@ def build_tools(
     async def list_picus_agents(limit: int = 100, offset: int = 0) -> str:
         """List Picus simulation agents (the endpoints that run simulations)."""
         params = {"limit": min(limit, 100), "offset": max(offset, 0)}
-        data, err = await _api("get", "/v1/agents", "list agents", params=params)
+        data, err = await _api("get", endpoints.AGENTS, "list agents", params=params)
         if err:
             return err
         agents = _list_from(data, "agents", "result")
@@ -1020,7 +1060,7 @@ def build_tools(
 
     async def get_picus_agent(agent_id: int) -> str:
         """Get a Picus agent's detail: status, platform, mitigation devices, modules."""
-        data, err = await _api("get", f"/v1/agents/{agent_id}", f"get agent {agent_id}")
+        data, err = await _api("get", endpoints.agent(agent_id), f"get agent {agent_id}")
         if err:
             return err
         a = data if isinstance(data, dict) else {}
@@ -1595,6 +1635,7 @@ def build_tools(
             },
             source=src,
             priority=1,
+            starts_test=StartsTest(unattended=True, when="run_now", by_default=True),
         ),
         ToolDefinition(
             name="run_picus_simulation",
@@ -1611,6 +1652,7 @@ def build_tools(
             },
             source=src,
             priority=1,
+            starts_test=StartsTest(unattended=True),
         ),
         ToolDefinition(
             name="manage_picus_simulation",

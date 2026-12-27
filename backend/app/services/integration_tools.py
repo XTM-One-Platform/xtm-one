@@ -121,6 +121,7 @@ from app.integrations.providers.gti import build_tools as gti_tools
 from app.integrations.providers.hackerone import build_tools as hackerone_tools
 from app.integrations.providers.harfanglab import build_tools as harfanglab_tools
 from app.integrations.providers.hibob import build_tools as hibob_tools
+from app.integrations.providers.horizon3 import build_tools as horizon3_tools
 from app.integrations.providers.hubspot import build_tools as hubspot_tools
 from app.integrations.providers.infoblox import build_tools as infoblox_tools
 from app.integrations.providers.intel471 import build_tools as intel471_tools
@@ -1120,6 +1121,7 @@ PROVIDER_TOOLS = {
     "snyk": snyk_tools,
     "runzero": runzero_tools,
     "prisma_cloud": prisma_cloud_tools,
+    "horizon3": horizon3_tools,
     "zscaler": zscaler_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
@@ -1232,6 +1234,7 @@ _PERSIST_FILE_PROVIDERS = frozenset(
         "onepassword",
         "openaev",
         "opencti",
+        "horizon3",
         "perk",
         "rydoo",
         "quotapath",
@@ -3755,6 +3758,23 @@ async def _resolve_token(
                 integ.name,
             )
         return f"{api_endpoint_url}||{wiz_client_id}||{client_secret}"
+
+    # --- Horizon3 NodeZero (API key exchanged for a one-hour JWT) ---
+    # NodeZero needs ``region||api_key``: the key in api_key_enc, the region (us
+    # when empty) in extra_config. A missing key surfaces at call time, as Prisma Cloud.
+    if provider == "horizon3":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (horizon3): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        api_key = (await reveal_field(integ, "api_key_enc")) or ""
+        return f"{str(extra.get('region') or '').strip()}||{api_key}"
 
     # --- Prisma Cloud (access key exchanged for a login JWT) ---
     # The provider needs ``api_url||access_key_id||secret_key``: the secret key

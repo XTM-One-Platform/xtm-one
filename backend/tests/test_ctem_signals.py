@@ -1068,6 +1068,7 @@ async def test_the_paths_name_their_sources_status_and_30_day_activity(client: A
         ("sentinelone", "sync", False),
         ("wiz", "listener", False),
         ("prisma_cloud", "sync", False),
+        ("horizon3", "sync", False),
     }
     assert paths["code_flaw"]["status"] == "not_connected"
     assert paths["stale_asset"]["count_30d"] == 1 and paths["stale_asset"]["last_signal_at"]

@@ -331,6 +331,11 @@ SUBJECT_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.finding_subject for p, signals in declared.items() if signals.finding_subject}
 )
 
+#: #6849: the module that reads each provider on the CTEM schedule (``services/ctem/sources/reads``).
+SCHEDULED_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.scheduled_read for p, signals in declared.items() if signals.scheduled_read}
+)
+
 
 def attack_surface_providers() -> tuple[str, ...]:
     """The providers the attack-surface pass reads: those declaring a ``pass`` source."""

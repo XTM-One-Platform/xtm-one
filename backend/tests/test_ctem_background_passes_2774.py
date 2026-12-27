@@ -61,6 +61,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "settled recheck",
         "dropped case catch-up",
         "atomic test watch",
+        "re-test watch",
         "coverage watchdog",
         "detection desk gaps",
         "pir desk case fold",
@@ -78,6 +79,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "okta risk events",
         "snyk issues",
         "prisma cloud alerts",
+        "validation platforms",
         "matcher stack warm-up",
     ]
 
