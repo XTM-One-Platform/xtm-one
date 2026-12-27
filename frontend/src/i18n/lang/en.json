@@ -22465,6 +22465,7 @@
   "{count, plural, one {# warning} other {# warnings}}": "{count, plural, one {# warning} other {# warnings}}",
   "Waiting for webhook": "Waiting for webhook",
   "On, no delivery yet": "On, no delivery yet",
+  "On, webhook incomplete": "On, webhook incomplete",
   "Last delivery: {date}": "Last delivery: {date}",
   "Use on this source": "Use on this source",
   "OAuth default app": "OAuth default app",
@@ -25605,5 +25606,14 @@
   "The case changed, but the ticketing system refused the new description. The next sync tries again.": "The case changed, but the ticketing system refused the new description. The next sync tries again.",
   "The case changed. The ticket's description is updated at a next sync.": "The case changed. The ticket's description is updated at a next sync.",
   "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.": "The case lists no affected asset now. The assets on the ticket were left as they are: check them in the ticketing system.",
-  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system."
+  "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.": "The ticket's description no longer matches the case. It holds text XTM One does not replace: check it and correct it in the ticketing system.",
+  "Alerts already open were not all read. {reason}": "Alerts already open were not all read. {reason}",
+  "An administrator can update it.": "An administrator can update it.",
+  "Its webhook was made by hand, so XTM One cannot read which events it sends. In its settings on the provider, check that {events} is ticked.": "Its webhook was made by hand, so XTM One cannot read which events it sends. In its settings on the provider, check that {events} is ticked.",
+  "On, but a webhook of its integrations does not send the event it reads.": "On, but a webhook of its integrations does not send the event it reads.",
+  "The webhook on {target} does not send {events}, so this source receives nothing from it.": "The webhook on {target} does not send {events}, so this source receives nothing from it.",
+  "Update the webhook": "Update the webhook",
+  "Update the webhook on {target}": "Update the webhook on {target}",
+  "Webhook updated on {target}.": "Webhook updated on {target}.",
+  "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}": "{count, plural, one {# source with an incomplete webhook} other {# sources with an incomplete webhook}}"
 }
