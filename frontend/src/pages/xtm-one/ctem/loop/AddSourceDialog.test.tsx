@@ -200,7 +200,8 @@ describe("what the write answers", () => {
     fireEvent.click(await box("a1"));
     await submit();
     expect(await screen.findByText("Source added")).toBeInTheDocument();
-    expect(screen.getByText(/The trigger paths were not set\. Set them on the source page\.\s+routes refused/)).toBeInTheDocument();
+    // Whole text: the screen reader copy of the toast starts with "Notification" and must not match.
+    expect(screen.getByText("The trigger paths were not set. Set them on the source page. routes refused")).toBeInTheDocument();
     expect(onAdded).not.toHaveBeenCalled();
   });
 });
