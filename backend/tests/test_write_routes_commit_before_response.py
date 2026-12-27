@@ -237,25 +237,6 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "write, the notified event of a Google Chat decision card, is committed where it is "
         "added (google_chat_decision_cards.send_decision_card)"
     ),
-    r"passes the session to adapter\.app_installed\(\) in app\.api\.oauth_callbacks\.oauth_callback": (
-        "#6761: the one adapter that declares it (GitHub's handle_app_install) commits what it records, or "
-        "rolls back, before it returns the redirect"
-    ),
-    r"passes the session to adapter\.read_on_connect\(\) in app\.api\.oauth_callbacks\._complete_integration_callback": (
-        "#6761: read before anything is written: the one adapter that declares it (GitHub) refreshes the integration "
-        "and writes nothing; the callback commits at its end"
-    ),
-    r"passes the session to adapter\.client_edited\(\) in app\.api\.v1\.integrations\.update_integration": (
-        "#6761: the one adapter that declares it (A2A) clears the credential error in the caller's transaction, "
-        "which update_integration commits with the edit"
-    ),
-    r"passes the session to issue_credential\(\) in app\.api\.v1\.integrations\.regenerate_a2a_credential": (
-        "#6761: the one adapter that declares it (A2A's mint_credential) flushes; the route commits right after"
-    ),
-    r"session captured by ToolBuild\(\) in app\.services\.integration_tools\._build_integration_tools_inner": (
-        "#6761: what a tool build adapter reads its options with; the two that use the session only read "
-        "(the OpenAPI document, the OpenCRQ registration in a savepoint)"
-    ),
     r"passes the session to llm_factory\(\) in app\.services\.health\.analysis\.analyse_module": (
         "Platform Health analysis (#101 S9): the factory only resolves the routing model "
         "and its provider (reads); analyse_module commits every write it makes (the "
