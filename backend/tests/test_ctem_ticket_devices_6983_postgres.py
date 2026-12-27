@@ -142,7 +142,7 @@ class Desk:
 
 
 @pytest.fixture
-async def desk(world: World, monkeypatch: pytest.MonkeyPatch) -> Desk:  # noqa: F811 - the fixture
+async def desk(world: World, monkeypatch: pytest.MonkeyPatch) -> Desk:
     made = Desk(world)
     for slug in ("x", "y"):
         team = Group(name=f"Team {slug.upper()}")
@@ -371,7 +371,7 @@ async def test_the_corrected_list_is_written_once(desk: Desk) -> None:
     writes: list[str] = []
     rewrite = tracker.rewrite_body
 
-    async def counted(key: str, draft: tk.TicketDraft) -> None:
+    async def counted(key: str, draft: Any) -> None:
         writes.append(key)
         await rewrite(key, draft)
 

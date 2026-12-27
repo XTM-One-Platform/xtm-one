@@ -5584,7 +5584,7 @@ async def sync_case_routed(
         else:
             # #6983: a ticket whose devices all recovered, or that carries none any more, keeps the list it has.
             shown = tt.listed(part.assets)
-            lines = tt.assets_block(shown, base_url=base_url)[0] if shown or not facts else None
+            said_lines = tt.assets_block(shown, base_url=base_url)[0] if shown or not facts else None
             pulled = False
             if push_due(case, ticket):
                 step = await push_case_state(db, case, adapter, sync, base_url=base_url, now=now, target=target.id)
@@ -5592,9 +5592,9 @@ async def sync_case_routed(
             else:
                 said = (
                     await _refresh_body(
-                        db, case, adapter, sync, base_url=base_url, now=now, target=target.id, asset_lines=lines
+                        db, case, adapter, sync, base_url=base_url, now=now, target=target.id, asset_lines=said_lines
                     )
-                    if lines is not None
+                    if said_lines is not None
                     else []
                 )
                 step = await pull_ticket_status(
@@ -5615,7 +5615,7 @@ async def sync_case_routed(
                     base_url=base_url,
                     now=now,
                     target=target.id,
-                    asset_lines=lines if lines is not None else tt.assets_block(part.assets, base_url=base_url)[0],
+                    asset_lines=said_lines or tt.assets_block(part.assets, base_url=base_url)[0],
                 )
             if pulled:
                 await _keep_current(
@@ -5627,7 +5627,7 @@ async def sync_case_routed(
                     now=now,
                     base_url=base_url,
                     target=target.id,
-                    asset_lines=lines,
+                    asset_lines=said_lines,
                     read_after=read_after,
                     budget=budget,
                 )
