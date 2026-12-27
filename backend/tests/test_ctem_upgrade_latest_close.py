@@ -125,10 +125,11 @@ class _Rows(list):
 
 
 def test_the_priority_recomputes_from_the_cves_left_and_may_relax() -> None:
-    case = SimpleNamespace(state="new", severity="P1", sla_due_at=NOW + timedelta(hours=24))
+    first = NOW + timedelta(hours=24)
+    case = SimpleNamespace(state="new", severity="P1", sla_due_at=first, due_at=first)
     left = [_cve("2", "26.0.0", cvss=7.5)]
     assert store._rerank(case, left, NOW) is True
-    assert case.severity == "P2" and case.sla_due_at == NOW + timedelta(hours=72)
+    assert case.severity == "P2" and case.sla_due_at == case.due_at == NOW + timedelta(hours=72)
 
 
 def test_the_priority_is_kept_when_nothing_is_left_to_rank() -> None:

@@ -310,6 +310,7 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
 
     One scan reports its ports one by one, so the case may open on 443 a moment before 8080 is known.
     """
+    from app.services import ctem_case_due as case_due
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.organization import profile as org_context
@@ -334,11 +335,14 @@ async def _raise_web_case(db: AsyncSession, row: CtemSignal, found: list[dict[st
         pending.verticals.add(case.vertical)
         pending.frame(case, "title", now)
     if case.severity is None or loop.severity_rank(severity) < loop.severity_rank(case.severity):
+        urgency = case_due.urgency_of(case)
         before, case.severity = case.severity, severity
         due = now + timedelta(hours=hours)
         current = rules.as_utc(case.sla_due_at)
         if current is None or current > due:
-            case.sla_due_at = due
+            case_due.move_sla(case, due)
+        if (moved := case_due.moved_event(case, urgency, now)) is not None:
+            db.add(moved)
         ports = ", ".join(facts.named_ports(row.evidence)[:10])
         db.add(
             loop._event(

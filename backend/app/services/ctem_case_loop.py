@@ -52,6 +52,7 @@ from app.models.ctem_case import (
     CtemCaseIssue,
 )
 from app.models.ctem_signal import CtemSignal
+from app.services import ctem_case_due as case_due
 from app.services import ctem_case_status as case_status
 from app.services import ctem_cases as rules
 
@@ -97,6 +98,9 @@ CASE_EVENTS: tuple[str, ...] = (
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
 DEFAULT_SLA_HOURS: dict[str, int] = {"P1": 24, "P2": 72, "P3": 720}
+#: The most SLA breaches one sweep raises, the most urgent first (#6869): each can start an agent run, and an
+#: upgrade that clears old breach marks must not raise them all at once. The next sweep raises the rest.
+SLA_BREACHES_PER_SWEEP = 25
 
 #: Which fix a signal's trigger path asks for when its subject names no product to upgrade.
 PATH_REMEDIATION: dict[str, str] = {
@@ -2391,13 +2395,16 @@ async def open_from_signal(
             db.add(ctem_case_owner.owner_event(case.id, route, now=now, actor=rules.SYSTEM_ACTOR))
     else:
         # A second signal on the same fix: the most urgent severity and the earliest SLA win.
+        urgency = case_due.urgency_of(case)
         if severity and (case.severity is None or _SEVERITY_RANK[severity] < _SEVERITY_RANK.get(case.severity, 9)):
             case.severity = severity
         if hours:
             due = now + timedelta(hours=hours)
             current = rules.as_utc(case.sla_due_at)
             if current is None or current > due:
-                case.sla_due_at = due
+                case_due.move_sla(case, due)
+        if (moved := case_due.moved_event(case, urgency, now)) is not None:
+            db.add(moved)
         case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
         if not case.product_label:  # #2755: a case opened without its product takes the one a joining signal names
             case.product_label = _product_label(signal)
@@ -6344,7 +6351,8 @@ async def sweep(
         rows = (
             (
                 await db.execute(
-                    select(CtemCase).where(
+                    select(CtemCase)
+                    .where(
                         CtemCase.state.in_(OPEN_STATES),
                         # No SLA runs on a demo case (#3475).
                         CtemCase.demo.is_(False),
@@ -6354,6 +6362,8 @@ async def sweep(
                         # An unproven case's SLA is indicative only (#4312).
                         CtemCase.sla_provisional.is_(False),
                     )
+                    .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc(), CtemCase.id)
+                    .limit(SLA_BREACHES_PER_SWEEP)
                 )
             )
             .scalars()
@@ -6368,7 +6378,10 @@ async def sweep(
             )
             counts["sla_breached"] += 1
             if events is not None:
-                events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, "sla"))
+                # #6869: one id per SLA date, so the breach of a later SLA is never dropped as a repeat.
+                sla = rules.as_utc(case.sla_due_at)
+                marker = f"sla:{sla.isoformat()}" if sla else "sla"
+                events.add(CASE_SLA_BREACHED, case_data(case), _event_id(CASE_SLA_BREACHED, case, marker))
                 events.frame(case, "sla_breached", now)
 
     async def _merge() -> None:
@@ -8319,10 +8332,13 @@ async def _fold_keeping_urgency(
     slas = [due for c in joined if (due := rules.as_utc(c.sla_due_at)) is not None]
     if not await _fold_cases(db, organization_id, vertical, survivor, others, reason, now):
         return False
+    urgency = case_due.urgency_of(survivor)
     if severities:
         survivor.severity = min(severities, key=severity_rank)
     if slas:
-        survivor.sla_due_at = min(slas)
+        case_due.move_sla(survivor, min(slas))
+    if (moved := case_due.moved_event(survivor, urgency, now)) is not None:
+        db.add(moved)
     return True
 
 

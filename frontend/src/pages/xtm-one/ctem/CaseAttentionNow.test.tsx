@@ -297,6 +297,18 @@ describe("CaseAttentionNow: the why of a case by its type (#5128)", () => {
     expect(screen.getByTestId("ctem-case-age").textContent).toBe("Today");
   });
 
+  // #6869: the date of the lists, and what it is.
+  it("says whether the due date is the SLA or a chosen date, with the SLA beside a chosen one", () => {
+    const sla = "2026-11-24T11:00:00Z";
+    const { unmount } = render(kase({ due_at: sla, sla_due_at: sla, due_source: "sla" }));
+    expect(screen.getByTestId("ctem-case-due").textContent).toContain("Due date (SLA)");
+    expect(screen.queryByTestId("ctem-case-due-sla")).toBeNull();
+    unmount();
+    render(kase({ due_at: "2026-12-25T11:00:00Z", sla_due_at: sla, due_source: "chosen" }));
+    expect(screen.getByTestId("ctem-case-due").textContent).toContain("Due date (chosen)");
+    expect(screen.getByTestId("ctem-case-due-sla").textContent).toContain("SLA");
+  });
+
   it("draws no due date when the case has none", () => {
     render(kase({ due_at: null, sla_due_at: null }));
     expect(screen.queryByTestId("ctem-case-due")).toBeNull();

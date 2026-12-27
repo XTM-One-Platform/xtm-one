@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.models.ctem_case import CASE_STATES, OPEN_STATES
+from app.services.ctem_case_due import deadline_of
 from app.services.ctem_scoring import STAGE_KEYS
 
 #: The scope chips (``?state=``), the link-only scope ``in_work`` (#4492), and one status a link names.
@@ -116,10 +117,19 @@ def _parse(value: Any) -> datetime | None:
 
 
 def due_flags(row: dict[str, Any], now: datetime) -> list[str]:
-    """``overdue`` (an open case past its due date) and ``expiring`` (an accepted risk ending soon): ``caseDueFlags``."""
+    """``overdue`` (an open case past its deadline) and ``expiring`` (an accepted risk ending soon): ``caseDueFlags``.
+
+    The deadline is the earlier of the SLA that runs and the due date someone chose (#6869,
+    ``ctem_case_due.deadline_of``). An unproven case's SLA is indicative (#4312): it never counts.
+    """
     flags: list[str] = []
-    due = _parse(row.get("due_at"))
-    if row.get("state") in OPEN_STATES and due is not None and due < now:
+    deadline = deadline_of(
+        due=_parse(row.get("due_at")),
+        source=row.get("due_source"),
+        sla=_parse(row.get("sla_due_at")) or _parse(row.get("sla_breached_at")),
+        provisional=bool(row.get("sla_provisional")),
+    )
+    if row.get("state") in OPEN_STATES and deadline is not None and deadline <= now:
         flags.append("overdue")
     until = _parse(row.get("accepted_until"))
     if (
@@ -199,11 +209,7 @@ def passes_toggle(toggle: str, row: dict[str, Any], now: datetime, me: str | Non
     if toggle == "unassigned":
         return not row.get("owner_user_id") and not row.get("owner_group_id")
     if toggle == "overdue":
-        # An unproven case's SLA is indicative (#4312): a breach recorded before the verdict never counts.
-        breached = (
-            bool(row.get("sla_breached_at")) and not row.get("sla_provisional") and row.get("state") in OPEN_STATES
-        )
-        return breached or "overdue" in due_flags(row, now)
+        return "overdue" in due_flags(row, now)
     return row.get("priority") in ("critical", "high")
 
 
