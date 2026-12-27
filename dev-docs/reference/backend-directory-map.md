@@ -155,6 +155,7 @@ backend/
 │   │       ├── metrics.py   ← Prometheus metrics endpoint (token-protected)
 │   │       ├── xtm_auth.py  ← JWKS public keys for cross-platform JWT verification
 │   │       ├── integration_github_webhooks.py ← GitHub webhook receiver
+│   │       ├── integration_notion_webhook.py ← What a Notion webhook subscription needs
 │   │       ├── graph_pagination.py ← Shared graph/connection pagination helper
 │   │       ├── platform_settings_helpers.py ← PlatformSettings load/update helpers
 │   │       ├── versioning_helpers.py ← Entity version snapshot/rollback helpers

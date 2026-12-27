@@ -130,6 +130,8 @@ _PENDING_EXTRA_CONFIG = (
 #: The same column name on a model whose column refuses references: ``decrypt_value``
 #: fails closed on one, and the write paths never store one there.
 OTHER_COLUMN_READS: dict[str, str] = {
+    # The account type of an OAuth integration (person or page), which picks its scopes; never a credential.
+    "api/oauth_callbacks.py:_complete_integration_callback": _PENDING_EXTRA_CONFIG,
     "api/v1/integration_github_webhooks.py:_get_extra_config": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:_merge_masked_extra_config": _PENDING_EXTRA_CONFIG,
     "api/v1/integrations.py:_merge_registration_extra_config": _PENDING_EXTRA_CONFIG,

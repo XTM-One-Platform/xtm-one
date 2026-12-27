@@ -1425,8 +1425,9 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Microsoft Teams channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["team_id", "channel_id"],
-                #: Its tools hold a selection as a boundary; how the refusals name it.
+                #: Its tools hold a selection as a boundary; how the refusals name it, and in which order.
                 "enforceable_as": "Microsoft Teams channels",
+                "enforceable_rank": 3,
                 "multiple": True,
             },
         ],
@@ -1921,6 +1922,7 @@ PROVIDER_CATALOG = {
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["full_name"],
                 "enforceable_as": "GitHub repositories",
+                "enforceable_rank": 1,
                 "multiple": True,
                 "allow_manual_input": True,
             },
@@ -2116,6 +2118,7 @@ PROVIDER_CATALOG = {
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["channel_id"],
                 "enforceable_as": "Slack channels",
+                "enforceable_rank": 2,
                 "multiple": True,
             },
         ],
@@ -2455,6 +2458,7 @@ PROVIDER_CATALOG = {
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["object_type"],
                 "enforceable_as": "HubSpot CRM object types",
+                "enforceable_rank": 4,
                 "multiple": True,
             },
         ],

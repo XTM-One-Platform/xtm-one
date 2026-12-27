@@ -150,12 +150,10 @@ def _element_types() -> Iterator[tuple[str, dict[str, Any]]]:
 
 @functools.cache
 def enforceable_scope_labels() -> dict[str, str]:
-    """The element-binding keys a provider enforces, with how a person reads them."""
-    return {
-        f"{provider}:{element['type']}": element["enforceable_as"]
-        for provider, element in _element_types()
-        if element.get("enforceable_as")
-    }
+    """The element-binding keys a provider enforces, with how a person reads them, in the order a refusal lists them."""
+    enforced = [(provider, element) for provider, element in _element_types() if element.get("enforceable_as")]
+    enforced.sort(key=lambda declared: declared[1]["enforceable_rank"])
+    return {f"{provider}:{element['type']}": element["enforceable_as"] for provider, element in enforced}
 
 
 def enforceable_scope_keys() -> frozenset[str]:

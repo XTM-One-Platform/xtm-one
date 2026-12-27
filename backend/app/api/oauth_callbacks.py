@@ -292,7 +292,7 @@ async def _complete_integration_callback(
 
     adapter = connection_adapter(provider)
     # Some answers nest the token of the person who signed in, with what they granted.
-    granted = tokens.get(adapter.signed_in_user_key, tokens) if adapter.signed_in_user_key else tokens
+    granted = tokens.get(adapter.user_token_key, tokens) if adapter.user_token_key else tokens
     access_token = granted.get("access_token", "")
     refresh_token = granted.get("refresh_token")
 

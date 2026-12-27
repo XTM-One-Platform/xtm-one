@@ -272,7 +272,7 @@ def github(monkeypatch):
         kwargs.pop("limits", None)
         return real_client(*args, transport=httpx.MockTransport(holder["gh"].handler), **kwargs)
 
-    monkeypatch.setattr(installs.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(httpx, "AsyncClient", _client)
 
     def _configure(**kwargs):
         holder["gh"] = _GitHub(**kwargs)
