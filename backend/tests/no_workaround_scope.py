@@ -324,8 +324,6 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
     # ids: a gateway serves a family under any provider's name, so the rule
     # belongs to the model and not to one adapter.
     "llm/model_capabilities.py": frozenset({"MODEL_PARAMETER_RULES"}),
-    # The routes of each adapter, mounted by the composition root.
-    "main.py": frozenset({"application.include_router"}),
     # The tools each suite product may call over MCP: allow lists, a security boundary.
     "api/v1/mcp_platform.py": frozenset(
         {

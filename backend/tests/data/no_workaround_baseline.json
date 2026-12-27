@@ -16,17 +16,9 @@
       "what": "words of a document, a work item, a mail or a report decide its meaning",
       "replaced_by": "a structured field, a standard header or a structured answer of the model"
     },
-    "model_providers": {
-      "what": "a model provider or a model family is named where any provider is served",
-      "replaced_by": "a capability the provider adapter or the model catalog declares"
-    },
     "messaging_channels": {
       "what": "a messaging vendor is named where any channel is served",
       "replaced_by": "a capability or a method of the channel adapter, reached through channels.router"
-    },
-    "suite_products": {
-      "what": "OpenCTI, OpenAEV or OpenCRQ is named where any registered platform is served",
-      "replaced_by": "one registry of the suite modules, read generically"
     },
     "integration_events": {
       "what": "the events, webhooks or polls of a vendor are read in the generic path",
@@ -70,14 +62,6 @@
         "entra_a2a": 1,
         "google_a2a": 1,
         "oauth_a2a": 1
-      }
-    },
-    "agents/seed.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 1,
-        "openaev-assistant": 1,
-        "opencti-assistant": 1
       }
     },
     "api/auth_sso.py": {
@@ -186,15 +170,6 @@
         "app.channels.teams"
       ]
     },
-    "api/v1/ctem_signals.py": {
-      "family": "suite_products",
-      "literals": {
-        "/openaev/asset-created/redecide": 1,
-        "/openaev/finding-labels": 1,
-        "/sources/legacy-opencti-objects": 1,
-        "opencti_wait": 1
-      }
-    },
     "api/v1/custom_tool_sources.py": {
       "family": "content_sources",
       "literals": {
@@ -209,14 +184,6 @@
         "/github-import": 1,
         "/github-preview": 1,
         "/github-tree": 1
-      }
-    },
-    "api/v1/exposure_findings.py": {
-      "family": "suite_products",
-      "literals": {
-        "/destination-modules/opencti/markings": 1,
-        "openaev": 1,
-        "opencrq": 1
       }
     },
     "api/v1/integration_elements.py": {
@@ -307,15 +274,6 @@
         "app.integrations.providers.openapi"
       ]
     },
-    "api/v1/investigation_packs.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenCTI": 1,
-        "VirusTotal": 1,
-        "opencti": 1,
-        "virustotal": 1
-      }
-    },
     "api/v1/knowledge_bases.py": {
       "family": "content_sources",
       "literals": {
@@ -331,25 +289,6 @@
         "microsoft": 1,
         "microsoft-drive": 2,
         "notion": 5
-      }
-    },
-    "api/v1/llm_proxy.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 5,
-        "anthropic-beta": 1,
-        "anthropic-messages-proxy": 1,
-        "anthropic-unknown": 1,
-        "anthropic-version": 1,
-        "https://api.anthropic.com": 1
-      }
-    },
-    "api/v1/mcp_platform.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
       }
     },
     "api/v1/organization_profile.py": {
@@ -379,12 +318,6 @@
         "tanium": 3,
         "tenable": 3,
         "wiz": 3
-      }
-    },
-    "api/v1/platform.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev_run_id": 9
       }
     },
     "api/v1/schemas/sso.py": {
@@ -536,14 +469,6 @@
         "https://github.com/": 1
       }
     },
-    "enterprise/platform_license_validator.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev": 1,
-        "opencrq": 1,
-        "opencti": 1
-      }
-    },
     "evaluation_metrics/quality/families/stix_bundle/alignment.py": {
       "family": "free_text_words",
       "word_lists": [
@@ -572,100 +497,6 @@
         "app.integrations.providers.openapi"
       ]
     },
-    "llm/base.py": {
-      "family": "model_providers",
-      "literals": {
-        "openai": 1
-      }
-    },
-    "llm/decisions.py": {
-      "family": "model_providers",
-      "literals": {
-        "openai_decisions": 1
-      }
-    },
-    "llm/file_resolver.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 3,
-        "gemini": 3,
-        "openai": 4,
-        "openai_compat": 2
-      }
-    },
-    "llm/gateway_provider.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 3,
-        "gemini": 5,
-        "openai": 1
-      }
-    },
-    "llm/litellm_provider.py": {
-      "family": "model_providers",
-      "literals": {
-        "gemini-3.8-flash": 1
-      }
-    },
-    "llm/model_capabilities.py": {
-      "family": "model_providers",
-      "literals": {
-        "gemini-": 1,
-        "mistral-": 1,
-        "mistral-medium-2604": 1,
-        "mistral-medium-3-5": 1,
-        "mistral-medium-3.5": 1,
-        "mistral-medium-latest": 1,
-        "mistral-small-2603": 1,
-        "mistral-small-4": 1,
-        "mistral-small-latest": 1,
-        "open-mistral": 1
-      }
-    },
-    "llm/model_catalog.py": {
-      "family": "model_providers",
-      "literals": {
-        "github.com": 1,
-        "www.github.com": 1
-      }
-    },
-    "llm/openai_compat.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 3,
-        "gemini": 1,
-        "openai_compat": 3
-      }
-    },
-    "llm/router.py": {
-      "family": "model_providers",
-      "literals": {
-        "gemini": 1,
-        "mistral": 1,
-        "openai": 2
-      }
-    },
-    "llm/transcription.py": {
-      "family": "model_providers",
-      "literals": {
-        "OpenAI": 2,
-        "openai": 1
-      }
-    },
-    "main.py": {
-      "family": "suite_products",
-      "literals": {
-        "custom_openai": 1,
-        "https://*.office.events.data.microsoft.com": 1,
-        "https://appsforoffice.microsoft.com": 1,
-        "https://browser.pipe.aria.microsoft.com": 1,
-        "microsoft-office": 1
-      },
-      "imports": [
-        "app.channels.discord",
-        "app.channels.teams_graph_worker"
-      ]
-    },
     "models/custom_tool_source.py": {
       "family": "content_sources",
       "literals": {
@@ -673,24 +504,10 @@
         "gitlab": 1
       }
     },
-    "models/investigation.py": {
-      "family": "suite_products",
-      "literals": {
-        "source.opencti_known": 2,
-        "source.opencti_none_known": 2,
-        "source.opencti_unavailable": 2
-      }
-    },
     "models/sso_config.py": {
       "family": "single_sign_on",
       "literals": {
         "Microsoft": 1
-      }
-    },
-    "services/_sandbox_utils.py": {
-      "family": "model_providers",
-      "literals": {
-        "google": 1
       }
     },
     "services/action_register.py": {
@@ -1359,37 +1176,6 @@
         "opencrq": 1
       }
     },
-    "services/investigation_pack_builder.py": {
-      "family": "suite_products",
-      "literals": {
-        "opencti": 8
-      }
-    },
-    "services/investigation_packs.py": {
-      "family": "suite_products",
-      "literals": {
-        " OpenCTI ": 1,
-        "check_opencti": 1,
-        "hop_opencti": 2,
-        "https://internetdb.shodan.io/{value}": 1,
-        "opencti": 11,
-        "virustotal": 1
-      }
-    },
-    "services/investigation_queriers.py": {
-      "family": "suite_products",
-      "literals": {
-        "OpenCTI ": 1,
-        "opencti": 1,
-        "source.opencti_known": 2,
-        "source.opencti_none_known": 2,
-        "source.opencti_unavailable": 1
-      },
-      "imports": [
-        "app.integrations.providers.opencti",
-        "app.integrations.providers.virustotal"
-      ]
-    },
     "services/kb_sync.py": {
       "family": "content_sources",
       "literals": {
@@ -1489,12 +1275,6 @@
         "app.channels.whatsapp"
       ]
     },
-    "services/orchestration_adapters/autonomous.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev_run_id": 4
-      }
-    },
     "services/organization/profile.py": {
       "family": "inventory_sources",
       "literals": {
@@ -1531,27 +1311,6 @@
         "teams": 1,
         "telegram": 1,
         "whatsapp": 1
-      }
-    },
-    "services/pir_desk_case_fold.py": {
-      "family": "suite_products",
-      "literals": {
-        ":threat/opencti:": 1,
-        "opencti": 8,
-        "opencti:pir-desk:": 1,
-        "threat/opencti:": 1
-      },
-      "imports": [
-        "app.integrations.providers.opencti"
-      ]
-    },
-    "services/platform_events.py": {
-      "family": "suite_products",
-      "literals": {
-        "openaev.event": 1,
-        "openaev.resource_id": 1,
-        "openaev.resource_type": 1,
-        "openaev_simulation": 2
       }
     },
     "services/presentations.py": {
@@ -1698,12 +1457,6 @@
         "wordsmith": 1
       }
     },
-    "services/url_guard.py": {
-      "family": "suite_products",
-      "literals": {
-        "teams": 1
-      }
-    },
     "services/vault/config.py": {
       "family": "integration_connection",
       "literals": {
@@ -1727,16 +1480,6 @@
       "word_lists": [
         "_ENGLISH_WORDS"
       ]
-    },
-    "services/web_search.py": {
-      "family": "model_providers",
-      "literals": {
-        "anthropic": 4,
-        "anthropic-version": 1,
-        "https://api.anthropic.com/v1": 1,
-        "https://api.openai.com/v1": 1,
-        "openai": 3
-      }
     },
     "services/webhook_refusals.py": {
       "family": "integration_events",
