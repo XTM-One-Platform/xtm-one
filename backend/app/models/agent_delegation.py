@@ -10,11 +10,12 @@ Replaces the narrower ``sub_agent_tasks`` model with a single source of truth.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.core.database import Base
+from app.core.failures import is_interruption
 
 
 class AgentDelegation(Base):
@@ -83,6 +84,8 @@ class AgentDelegation(Base):
     # Result from the target agent
     result: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Whether the platform ended the delegation itself: ``AssignmentRun.interrupted``.
+    interrupted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     # Duration in milliseconds (computed on completion)
     duration_ms: Mapped[int | None] = mapped_column(nullable=True)
@@ -102,3 +105,8 @@ class AgentDelegation(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+    @validates("error")
+    def _mark_interruption(self, _key: str, error: str | None) -> str | None:
+        self.interrupted = is_interruption(error)
+        return error

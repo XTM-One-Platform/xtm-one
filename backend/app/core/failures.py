@@ -41,6 +41,8 @@ class FailureKind(StrEnum):
     UNREACHABLE = "unreachable"
     #: The platform's own database or Redis: a statement stopped by a timeout or a lock, a cut connection.
     STORE = "store"
+    #: The platform ended the work itself: a rollout, a restart, a worker lost, a caller gone first.
+    INTERRUPTED = "interrupted"
 
 
 #: The kinds that pass by themselves: the same call may well succeed later.
@@ -94,6 +96,11 @@ def kind_of(cause: object) -> FailureKind | None:
 def failure(text: str, cause: object) -> FailureText:
     """*text*, with the kind of *cause*: the failure it rewords, or a :class:`FailureKind` the caller knows."""
     return FailureText(text, cause if isinstance(cause, FailureKind) else kind_of(cause))
+
+
+def is_interruption(cause: object) -> bool:
+    """Whether *cause* (a failure text or an exception) says the platform ended the work itself."""
+    return kind_of(cause) is FailureKind.INTERRUPTED
 
 
 def _exception_kind(exc: BaseException) -> FailureKind | None:

@@ -7754,6 +7754,7 @@ async def execute_assignment_run(
                                         # answers at once. This handler makes
                                         # no child run: nothing is left
                                         # "running" when it is cancelled.
+                                        from app.core.failures import failure
                                         from app.services.consult_partner_tasks import ConsultPartnerTasks
                                         from app.services.consult_watchdog import (
                                             ConsultBudgetCutError,
@@ -7893,7 +7894,7 @@ async def execute_assignment_run(
                                                     target_agent_id=_target_id,
                                                     description=question[:TRUNCATE_QUESTION],
                                                     status="failed",
-                                                    error=str(e)[:TRUNCATE_ERROR],
+                                                    error=failure(str(e)[:TRUNCATE_ERROR], e),
                                                     duration_ms=_elapsed,
                                                     metadata={
                                                         "source_agent_name": agent.name,
