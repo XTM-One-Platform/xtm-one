@@ -273,7 +273,6 @@ export default function CtemAcceptedRiskDetail() {
           <SettingsReadField label={t_i18n("End date")} value={<RiskEnds risk={risk} now={now} />} />
           <SettingsReadField label={t_i18n("Known exploited")} value={words("known_exploited", flagValue(risk.known_exploited))} />
           <SettingsReadField
-            wide
             label={t_i18n("Comes from")}
             value={
               <span className="flex flex-wrap gap-x-4 gap-y-1">
