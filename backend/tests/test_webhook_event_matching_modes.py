@@ -440,7 +440,7 @@ async def test_hubspot_fan_out(mode, monkeypatch):
     wf = _assignment(agent, "integration_event", _config(mode, provider="hubspot", event="entity"))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    await webhooks._handle_hubspot_webhook(
+    await webhooks._handle_webhook_batch(
         str(integration.id),
         integration,
         b"[]",
@@ -456,7 +456,7 @@ async def test_hubspot_per_assignment(mode, monkeypatch):
     wf = _assignment(agent, "integration_event", _config(mode, provider="hubspot", event="entity"))
     trigger = _serve(monkeypatch, integration=integration, agents=[agent], assignments=[wf])
 
-    await webhooks._handle_hubspot_assignment_webhook(
+    await webhooks._handle_assignment_webhook_batch(
         str(integration.id),
         integration,
         b"[]",

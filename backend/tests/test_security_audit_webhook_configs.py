@@ -667,7 +667,7 @@ async def test_an_unreadable_linkedin_client_secret_logs_the_error_that_made_it_
     monkeypatch.setattr("app.core.security.decrypt_stored_value", _undecryptable)
     delivery = _delivery([("X-LI-Signature", b"signature")])
     with caplog.at_level(logging.ERROR, logger=webhooks.logger.name), pytest.raises(HTTPException) as exc_info:
-        await webhooks._verify_linkedin_provider_signature(_BODY, "linkedin", "enc", delivery)
+        await webhooks._verify_client_secret_signature(_BODY, "linkedin", "enc", delivery)
 
     _assert_unverifiable(exc_info.value)
     message = _logged(caplog, logging.ERROR)
@@ -700,7 +700,7 @@ async def test_an_unreadable_linkedin_client_secret_logs_the_error_that_made_it_
 )
 def test_an_unusable_hubspot_secret_is_refused_with_the_same_warning(caplog, config, context, logged):
     with caplog.at_level(logging.WARNING, logger=webhooks.logger.name), pytest.raises(HTTPException) as exc_info:
-        webhooks._hubspot_secret(_stored(config), context=context)
+        webhooks._verify_integration_signature(_BODY, "hubspot", _stored(config), _delivery([]), context=context)
 
     assert (exc_info.value.status_code, exc_info.value.detail) == (401, "Invalid HubSpot signature")
     assert exc_info.value.headers is None

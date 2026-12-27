@@ -159,6 +159,7 @@ async def test_the_receiver_refuses_a_delivery_without_the_token(monkeypatch):
     from fastapi import HTTPException
 
     from app.api.v1 import webhooks
+    from app.integrations.webhook_adapter import webhook_adapter
 
     monkeypatch.setattr(webhooks, "_read_webhook_config", lambda enc, *, context: {dw.TOKEN_FIELD: TOKEN})
     dispatched: list[tuple] = []
@@ -169,23 +170,23 @@ async def test_the_receiver_refuses_a_delivery_without_the_token(monkeypatch):
 
     monkeypatch.setattr(dw, "dispatch_delivery", dispatch)
 
-    def request(headers):
-        return SimpleNamespace(headers=headers)
+    receive = webhook_adapter("drata").receive
+    assert receive is not None
+
+    def delivery(headers):
+        request = SimpleNamespace(headers=headers)
+        return webhooks._webhook_delivery(INTEGRATION, "enc", request, b"", EVIDENCE, "integration=x")
 
     for headers in ({}, {"authorization": "Bearer wrong"}):
         with pytest.raises(HTTPException) as refused:
-            await webhooks._handle_drata_webhook(INTEGRATION, "enc", EVIDENCE, request(headers))
+            await receive(delivery(headers))
         assert refused.value.status_code == 401
     assert not dispatched
 
-    await webhooks._handle_drata_webhook(
-        INTEGRATION, "enc", EVIDENCE, request({"authorization": f"Bearer {TOKEN}", "svix-id": "msg_9"})
-    )
+    await receive(delivery({"authorization": f"Bearer {TOKEN}", "svix-id": "msg_9"}))
     assert dispatched == [(INTEGRATION, "msg_9")]
 
     monkeypatch.setattr(webhooks, "_read_webhook_config", lambda enc, *, context: {})
     with pytest.raises(HTTPException) as refused:
-        await webhooks._handle_drata_webhook(
-            INTEGRATION, "enc", EVIDENCE, request({"authorization": f"Bearer {TOKEN}"})
-        )
+        await receive(delivery({"authorization": f"Bearer {TOKEN}"}))
     assert refused.value.status_code == 401

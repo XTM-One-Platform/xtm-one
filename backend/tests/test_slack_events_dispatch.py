@@ -1378,9 +1378,9 @@ async def test_the_webhook_receiver_keeps_its_own_overflow_policy(monkeypatch):
 
 _PUSHED_RECEIVERS = [
     ("app/api/v1/webhooks.py", "receive_provider_webhook"),
-    ("app/api/v1/webhooks.py", "_handle_hubspot_webhook"),
+    ("app/api/v1/webhooks.py", "_handle_webhook_batch"),
     ("app/api/v1/webhooks.py", "receive_integration_webhook"),
-    ("app/api/v1/webhooks.py", "_handle_hubspot_assignment_webhook"),
+    ("app/api/v1/webhooks.py", "_handle_assignment_webhook_batch"),
     ("app/api/v1/webhooks.py", "receive_assignment_webhook"),
     ("app/api/v1/integration_notifications.py", "microsoft_graph_notification"),
     ("app/api/v1/integration_notifications.py", "linkedin_social_action_notification"),
