@@ -139,12 +139,18 @@ def member_verdict(
     days = (now - last[1]).days if last else None
     seen_text = f"last seen {last[1]:%Y-%m-%d} by {last[0]} ({days} days)" if last else "last seen unknown"
     tail = f"; signal {signal_id}" if signal_id else ""
-    if not asset_id or not row.get("in_inventory"):
+    # #6705: a name several assets carry, read on the fix on every one of them.
+    every_one = bool(row.get("ambiguous")) and not asset_id and row.get("status") == "fixed"
+    if not every_one and (not asset_id or not row.get("in_inventory")):
         return Verdict(name, EXPOSED, f"{name}: exposed, not held by the inventory{tail}")
     # #6302: a source that still reports the finding open on the asset outweighs every inventory read.
     open_at = str(row.get("open_at_source") or "")
     if open_at:
         return Verdict(name, EXPOSED, f"{name}: exposed, finding open at {open_at}{tail}")
+    if every_one:
+        # No date: the last contact of each asset is not read here, so it never answers a hold of the close.
+        line = f"{name}: not affected, every inventory asset of this name is on the fix{tail}"
+        return Verdict(name, NOT_AFFECTED, line, on_fix=True)
     signal_version = str(row.get("signal_version") or "")
     # #6264: "product not seen" is the inventory's read only; a member whose own signal reports the
     # product running is exposed, never not affected (the disagreement counts as doubt).

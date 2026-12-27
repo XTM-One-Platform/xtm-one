@@ -3078,16 +3078,17 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
     if not keys:
         return answer
     names = [_key(a["name"]) for a in answer["assets"]]
-    pinned = {str(a["asset_id"]): _key(a["name"]) for a in answer["assets"] if a.get("asset_id")}
-    by_id: dict[str, Any] = {"asset_ids": list(pinned)} if pinned else {}
     family = os_family_of(label)
     try:
+        shared = await names_of_several(db, case, answer["assets"])
+        pinned = {str(a["asset_id"]): _key(a["name"]) for a in answer["assets"] if a.get("asset_id")}
+        by_id: dict[str, Any] = {"asset_ids": list(pinned)} if pinned else {}
         async with db.begin_nested():
             found = await _read_asset_rows(
                 db, case.organization_id, keys, names, family, getattr(case, "id", None), **by_id
             )
             os_assets = await _read_os_assets(db, case.organization_id, family, names, **by_id) if family else []
-            found, os_assets = on_own_names(found, pinned), on_own_names(os_assets, pinned)
+            found, os_assets = on_own_names(found, pinned, shared), on_own_names(os_assets, pinned, shared)
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case asset versions unavailable", exc_info=True)
         return answer
@@ -3103,6 +3104,7 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         fixed_ranges=tuple(ranges),
         flaw=CaseFlaw(upgrade=True),
     )
+    fold_shared_names(by_asset, answer["assets"])
     answer["platform_unverified"] = any(s.get("status_reason") == FIX_NOT_KNOWN_FOR_PLATFORM for s in by_asset.values())
     answer["version_source"] = "inventory"
     for row in answer["assets"]:
@@ -3112,27 +3114,123 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         row["product_read"] = row["in_inventory"] = seen is not None
         if seen:
             row.update(seen)
+        if row.get("ambiguous"):
+            row["in_inventory"] = False  # #4417: no one asset is picked
     return answer
 
 
-def on_own_names(rows: list[dict[str, Any]], pinned: Mapping[str, str]) -> list[dict[str, Any]]:
+#: Between a name several assets carry and the id of one of them, while what each runs is read apart (#6705).
+_ONE_OF = "\x00"
+#: #6705: the ``status_reason`` of a name several assets carry whose assets read are fixed, the others not read.
+SHARED_NAME_IN_PART = "the inventory reads the product on some of the assets of this name only"
+
+
+async def names_of_several(db: AsyncSession, case: Any, rows: Iterable[dict[str, Any]]) -> frozenset[str]:
+    """The names of the affected-asset *rows* several inventory assets carry and the case settles on none (#6705).
+
+    One statement; the rest only when a name is shared. A name the case settles (:func:`_case_names`, the rule of the
+    totals and of the closes, then the device id of ``ctem_case_assets.resolve_named_rows``) gives its row that
+    ``asset_id``; any other marks its row ``ambiguous``. Raises when the inventory cannot be read.
+    """
+    from app.services import ctem_case_assets as case_assets
+
+    organization_id = getattr(case, "organization_id", None)
+    by_name = {_key(r["name"]): r for r in rows if not r.get("asset_id")}
+    if not by_name or organization_id is None:
+        return frozenset()
+    asset = OrganizationAsset
+    several = (
+        select(asset.name_key)
+        .where(asset.organization_id == organization_id, asset.name_key.in_([n[:300] for n in by_name]))
+        .group_by(asset.name_key)
+        .having(func.count() > 1)
+    )
+    async with db.begin_nested():
+        names = [n for n in (await db.execute(several)).scalars() if n in by_name]
+    if not names:
+        return frozenset()
+    members = await case_members(db, case)
+    asked = [*members.names, *(a for n in names for a in (n, *(by_name[n].get("aliases") or ())))]
+    async with db.begin_nested():
+        _ids, _found, settled = await _case_names(db, organization_id, asked, members)
+    for name in names:
+        if hit := settled.get(case_assets.asset_key(name)):
+            by_name[name]["asset_id"] = hit[0]
+    left = [by_name[n] for n in names if not by_name[n].get("asset_id")]
+    if left:
+        device_ids = await case_assets.case_device_ids(db, getattr(case, "id", None))
+        await case_assets.resolve_named_rows(db, organization_id, left, device_ids=device_ids)
+    for row in left:
+        if not row.get("asset_id"):
+            row["ambiguous"] = True
+    return frozenset(n for n in names if not by_name[n].get("asset_id"))
+
+
+def fold_shared_names(by_name: dict[str, dict[str, Any]], rows: Iterable[Mapping[str, Any]]) -> None:
+    """The entries :func:`on_own_names` kept apart, one per shared name again, in place (pure, #6705)."""
+    held: dict[str, list[dict[str, Any]]] = {}
+    for key in [k for k in by_name if _ONE_OF in k]:
+        held.setdefault(key.partition(_ONE_OF)[0], []).append(by_name.pop(key))
+    matches = {_key(r["name"]): r.get("inventory_matches") for r in rows}
+    for name, entries in held.items():
+        by_name[name] = _one_of_several(entries, matches.get(name))
+
+
+def _one_of_several(entries: list[dict[str, Any]], matches: Any) -> dict[str, Any]:
+    """What is read of the assets of one name, never as one computer's (pure, #6705): no asset, the worst status.
+
+    *matches* is how many assets carry the name: with one of them not read, it is never on the fix.
+    """
+    statuses = [e.get("status") for e in entries]
+    settled = {"fixed", "not_affected"}
+    worst = next((s for s in ("below_fixed", *statuses) if s in statuses and s not in settled), None)
+    out: dict[str, Any] = {
+        key: list(dict.fromkeys(v for e in entries for v in e.get(key) or ()))
+        for key in ("versions", "sources", "also_reported", "affected_no_fix")
+        if any(e.get(key) for e in entries)
+    }
+    if worst:
+        out["status"] = worst
+        if why := next((e.get("status_reason") for e in entries if e.get("status") == worst), None):
+            out["status_reason"] = why
+    elif any(statuses):
+        if len(entries) == matches:
+            out["status"] = "fixed" if "fixed" in statuses else "not_affected"
+        else:
+            out["status"], out["status_reason"] = "not_comparable", SHARED_NAME_IN_PART
+    # The newest reading below the fix says it is exposed; every reading, so the oldest, says it is not.
+    deciding = [e for e in entries if e.get("status") == worst] if worst else entries
+    pick = max if worst == "below_fixed" else min
+    if all(e.get("version_reading") for e in deciding):
+        out["version_reading"] = pick((e["version_reading"] for e in deciding), key=lambda r: r["synced_at"])
+    if all(e.get("products_read_at") for e in deciding):
+        out["products_read_at"] = pick(e["products_read_at"] for e in deciding)
+    return out
+
+
+def on_own_names(
+    rows: list[dict[str, Any]], pinned: Mapping[str, str], shared: Collection[str] = ()
+) -> list[dict[str, Any]]:
     """The inventory *rows* under the name the case gives their asset (pure, #6688).
 
     *pinned* maps the assets a device id decided to that name. Another asset of the same name keeps one of its own,
-    so what one computer runs is never said of the other.
+    so what one computer runs is never said of the other. #6705: nor is it for the assets of a *shared* name, each
+    kept apart until :func:`fold_shared_names`.
     """
-    if not pinned:
+    if not pinned and not shared:
         return rows
     taken = set(pinned.values())
     out = []
     for row in rows:
         asset_id, name = str(row.get("asset_id") or ""), _key(row.get("name"))
+        if name in shared:
+            out.append({**row, "name": f"{name}{_ONE_OF}{asset_id}"})
         if asset_id in pinned:
             out.append({**row, "name": pinned[asset_id]})
-        elif name in taken:
+        elif name in taken and name not in shared:
             own = f"({asset_id[:8]})"
             out.append({**row, "name": f"{name} {own}", "display": f"{row.get('display') or row.get('name')} {own}"})
-        else:
+        elif name not in shared:
             out.append(row)
     return out
 
@@ -3252,6 +3350,11 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     products = patch_products(case)
     if not products:
         return answer
+    try:
+        shared = await names_of_several(db, case, answer["assets"])
+    except Exception:  # the inventory never breaks a case read
+        logger.info("CTEM patch case names unavailable", exc_info=True)
+        return answer
     # #6325: a product the case names that follows a map product's builds (WebView2 Runtime with Edge) is read too,
     # so its member is never set apart as running no affected product.
     _names, named, _ids = await patch_case_members(db, case)
@@ -3267,7 +3370,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
     try:
         for family, product_fixes in by_family.items():
             async with db.begin_nested():
-                family_assets = on_own_names(await _read_os_assets(db, case.organization_id, family), pinned)
+                family_assets = on_own_names(await _read_os_assets(db, case.organization_id, family), pinned, shared)
             on_product, off_line = os_assets_by_product(family_assets, product_fixes)
             placed.update(on_product)
             unplaced += [{**a, "family": family} for a in off_line]
@@ -3293,7 +3396,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
                     found = await _read_asset_rows(
                         db, case.organization_id, keys, None, os_family_of(product), case_id, readings=2
                     )
-            found = on_own_names(found, pinned)
+            found = on_own_names(found, pinned, shared)
             if product in placed:
                 counted = {str(r["asset_id"]) for r in found if row_matches(product, r)}
                 found = [*found, *os_rows(placed[product], product_label=product, skip=counted)]
@@ -3330,6 +3433,7 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
         return answer
     for label, _fixed, states in verified:
         _fold_product_states(merged, shown, label, states)
+    fold_shared_names(merged, answer["assets"])
     return exposed_first(join_patch_assets(answer, merged, shown))
 
 
@@ -3996,6 +4100,8 @@ def join_patch_assets(
         row["product_read"] = row["in_inventory"] = held is not None
         if held:
             row.update(held)
+        if row.get("ambiguous"):
+            row["in_inventory"] = False  # #4417: no one asset is picked
     joined = [
         {
             "name": (shown or {}).get(key, key),
@@ -4186,6 +4292,14 @@ async def _case_scope(
         return (await _read_scope_ids(db, organization_id, names) if names else None), []
     if not names and not members.ids:
         return None, []
+    ids, found, settled = await _case_names(db, organization_id, names or [], members)
+    return {*members.ids, *ids}, [frozenset(i) for n, i in found.items() if len(i) > 1 and n not in settled]
+
+
+async def _case_names(
+    db: AsyncSession, organization_id: uuid.UUID, names: list[str], members: CaseMembers
+) -> tuple[set[str], dict[str, list[str]], dict[str, tuple[str, str]]]:
+    """``(ids, the assets of each of the case's names, the asset of each shared name the case settles)`` (#6705)."""
     from app.services.ctem_case_assets import asset_key, settle_ambiguous
 
     found: dict[str, list[str]] = {}
@@ -4195,7 +4309,7 @@ async def _case_scope(
     certain |= {f"id:{i}": (i, i) for i in members.ids}
     unknown = {asset_key(n) for n in members.unknown}
     settled = settle_ambiguous([*found, *certain], certain, {n: v for n, v in several.items() if n not in unknown})
-    return {*members.ids, *ids}, [frozenset(found[n]) for n in several if n not in settled]
+    return ids, found, settled
 
 
 async def _read_scope_ids(
