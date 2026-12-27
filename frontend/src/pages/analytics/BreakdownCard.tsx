@@ -5,14 +5,14 @@ import { Info, Layers } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ChartCard } from "@/components/ui/charts/chart-card";
 import { CompanyManagedBadge } from "@/components/ui/company-managed-badge";
-import { CostShare, CostValue, HintText } from "@/components/ui/charts/breakdown-shared";
+import { CostShare, CostValue, CountValue, HintText, LatencyValue } from "@/components/ui/charts/breakdown-shared";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { TagList } from "@/components/ui/tag-list";
 import { useFormatter } from "@/i18n";
-import { cn, formatCompactNumber, formatModelLabel } from "@/lib/utils";
+import { cn, formatModelLabel } from "@/lib/utils";
 import { BREAKDOWN_LABELS, type Breakdown } from "@/pages/analytics/constants";
-import { formatLatency, formatScore } from "@/pages/analytics/format";
+import { formatScore } from "@/pages/analytics/format";
 import { TopAgentStatusBadge, topAgentHref, topAgentLabel } from "@/pages/analytics/top-agents";
 import type {
   TraceAnalyticsCostByAgentItem,
@@ -183,7 +183,7 @@ export function BreakdownCard({
         key: "traces",
         hideable: true,
         header: HEADERS.traces,
-        cell: (item) => formatCompactNumber(item.trace_count),
+        cell: (item) => <CountValue value={item.trace_count} />,
         sortValue: (item) => item.trace_count,
         csv: (item) => item.trace_count,
         align: "right",
@@ -226,7 +226,7 @@ export function BreakdownCard({
         hideable: true,
         header: HEADERS.latency,
         csvHeader: HEADERS.latencyCsv,
-        cell: (item) => formatLatency(item.avg_duration_ms),
+        cell: (item) => <LatencyValue value={item.avg_duration_ms} />,
         sortValue: (item) => item.avg_duration_ms,
         csv: (item) => Math.round(item.avg_duration_ms),
         align: "right",
@@ -311,7 +311,7 @@ export function BreakdownCard({
         key: "traces",
         hideable: true,
         header: HEADERS.traces,
-        cell: (item) => formatCompactNumber(item.trace_count),
+        cell: (item) => <CountValue value={item.trace_count} />,
         sortValue: (item) => item.trace_count,
         csv: (item) => item.trace_count,
         align: "right",
@@ -320,7 +320,7 @@ export function BreakdownCard({
         key: "tokens",
         hideable: true,
         header: HEADERS.tokens,
-        cell: (item) => formatCompactNumber(item.total_tokens),
+        cell: (item) => <CountValue value={item.total_tokens} />,
         sortValue: (item) => item.total_tokens,
         csv: (item) => item.total_tokens,
         align: "right",
@@ -395,7 +395,7 @@ export function BreakdownCard({
         key: "traces",
         hideable: true,
         header: HEADERS.traces,
-        cell: (item) => formatCompactNumber(item.trace_count),
+        cell: (item) => <CountValue value={item.trace_count} />,
         sortValue: (item) => item.trace_count,
         csv: (item) => item.trace_count,
         align: "right",
@@ -404,7 +404,7 @@ export function BreakdownCard({
         key: "tokens",
         hideable: true,
         header: HEADERS.tokens,
-        cell: (item) => formatCompactNumber(item.total_tokens),
+        cell: (item) => <CountValue value={item.total_tokens} />,
         sortValue: (item) => item.total_tokens,
         csv: (item) => item.total_tokens,
         align: "right",
@@ -466,7 +466,7 @@ export function BreakdownCard({
         key: "traces",
         hideable: true,
         header: HEADERS.traces,
-        cell: (item) => formatCompactNumber(item.trace_count),
+        cell: (item) => <CountValue value={item.trace_count} />,
         sortValue: (item) => item.trace_count,
         csv: (item) => item.trace_count,
         align: "right",
@@ -475,7 +475,7 @@ export function BreakdownCard({
         key: "input_tokens",
         hideable: true,
         header: HEADERS.inputTokens,
-        cell: (item) => formatCompactNumber(item.input_tokens),
+        cell: (item) => <CountValue value={item.input_tokens} />,
         sortValue: (item) => item.input_tokens,
         csv: (item) => item.input_tokens,
         align: "right",
@@ -484,7 +484,7 @@ export function BreakdownCard({
         key: "output_tokens",
         hideable: true,
         header: HEADERS.outputTokens,
-        cell: (item) => formatCompactNumber(item.output_tokens),
+        cell: (item) => <CountValue value={item.output_tokens} />,
         sortValue: (item) => item.output_tokens,
         csv: (item) => item.output_tokens,
         align: "right",
@@ -537,7 +537,7 @@ export function BreakdownCard({
         hideable: true,
         header: HEADERS.p50,
         csvHeader: HEADERS.p50Csv,
-        cell: (item) => formatLatency(item.p50),
+        cell: (item) => <LatencyValue value={item.p50} />,
         sortValue: (item) => item.p50,
         csv: (item) => (item.p50 === null ? null : Math.round(item.p50)),
         align: "right",
@@ -548,7 +548,7 @@ export function BreakdownCard({
         hideable: true,
         header: HEADERS.p95,
         csvHeader: HEADERS.p95Csv,
-        cell: (item) => formatLatency(item.p95),
+        cell: (item) => <LatencyValue value={item.p95} />,
         sortValue: (item) => item.p95,
         csv: (item) => (item.p95 === null ? null : Math.round(item.p95)),
         align: "right",
@@ -578,8 +578,8 @@ export function BreakdownCard({
   const userRemainder = (key: string, label: string, hint: string, usage: TraceAnalyticsUsageTotals) => (
     <tr key={key} className="border-t border-elevation-subtle-soft text-default-secondary">
       {remainderLabel(label, hint, 3)}
-      <td className="px-3 py-2 text-right tabular-nums">{formatCompactNumber(usage.trace_count)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{formatCompactNumber(usage.total_tokens)}</td>
+      <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.trace_count} /></td>
+      <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.total_tokens} /></td>
       <td className="px-3 py-2 text-right tabular-nums">
         <CostValue value={usage.avg_cost_per_trace} available={costDataAvailable} />
       </td>
@@ -597,8 +597,8 @@ export function BreakdownCard({
     <tr key={key} className="border-t border-elevation-subtle-soft text-default-secondary">
       {remainderLabel(label, hint)}
       <td className="px-3 py-2 text-right tabular-nums">{perUser ? perUser.active : "-"}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{formatCompactNumber(usage.trace_count)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{formatCompactNumber(usage.total_tokens)}</td>
+      <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.trace_count} /></td>
+      <td className="px-3 py-2 text-right tabular-nums"><CountValue value={usage.total_tokens} /></td>
       <td className="px-3 py-2 text-right tabular-nums">
         {perUser ? <CostValue value={perUser.avg} available={costDataAvailable} /> : "-"}
       </td>

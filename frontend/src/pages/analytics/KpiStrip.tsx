@@ -8,9 +8,10 @@ import { DiffBadge } from "@/components/ui/diff-badge";
 import { MaskedCost } from "@/components/ui/masked-cost";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sparkline } from "@/components/ui/sparkline";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { formatCount, formatLatency, formatPercent, formatScore, formatUsd } from "@/pages/analytics/format";
+import { exactCount, exactLatency, exactUsd, formatCount, formatLatency, formatPercent, formatScore, formatUsd } from "@/pages/analytics/format";
 import type { TraceAnalyticsSummary } from "@/types";
 
 interface KpiProps {
@@ -19,6 +20,8 @@ interface KpiProps {
   current: number | null;
   previous: number | null;
   formatter: (value: number) => string;
+  /** The unrounded text of a value, for a `formatter` that rounds: the hover of the figure and of its trend. */
+  exact?: (value: number) => string;
   previousLabel: string;
   invertColor?: boolean;
   isPercent?: boolean;
@@ -36,6 +39,7 @@ function Kpi({
   current,
   previous,
   formatter,
+  exact,
   previousLabel,
   invertColor = false,
   isPercent = false,
@@ -46,6 +50,7 @@ function Kpi({
   sparkClassName = "text-accent",
 }: KpiProps) {
   const { t_i18n } = useFormatter();
+  const exactText = exact && current !== null && exact(current) !== formatter(current) ? exact(current) : undefined;
   return (
     <Card className="flex flex-col gap-1 p-4">
       <div className="flex items-center justify-between gap-2">
@@ -53,7 +58,14 @@ function Kpi({
         <Icon className="h-4 w-4 shrink-0 text-default-disabled" aria-hidden />
       </div>
       <p className="text-2xl font-bold tabular-nums">
-        {valueOverride ?? (current === null ? "-" : <AnimatedNumber value={current} formatter={formatter} />)}
+        {valueOverride ??
+          (current === null ? (
+            "-"
+          ) : (
+            <span title={exactText}>
+              <AnimatedNumber value={current} formatter={formatter} />
+            </span>
+          ))}
       </p>
       <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1">
         {!hideDelta && current !== null && previous !== null && (
@@ -64,9 +76,10 @@ function Kpi({
             isPercent={isPercent}
             invertColor={invertColor}
             formatter={formatter}
+            exact={exact}
           />
         )}
-        {detail && <span className="content-caption text-default-secondary">{detail}</span>}
+        {detail && <span className="min-w-0 content-caption text-default-secondary">{detail}</span>}
       </div>
       {spark && spark.length > 1 && <Sparkline values={spark} className={cn("mt-1", sparkClassName)} />}
     </Card>
@@ -102,14 +115,18 @@ export function KpiStrip({ summary, costDataAvailable, previousLabel, costSpark,
         current={summary.total_cost}
         previous={summary.previous.total_cost}
         formatter={formatUsd}
+        exact={exactUsd}
         previousLabel={previousLabel}
         invertColor
         valueOverride={costDataAvailable ? undefined : <MaskedCost className="inline-flex" />}
         hideDelta={!costDataAvailable}
         detail={
-          costDataAvailable && perTrace !== null
-            ? t_i18n("{cost} per trace", { cost: formatUsd(perTrace) })
-            : undefined
+          costDataAvailable && perTrace !== null ? (
+            <TruncatedText
+              text={t_i18n("{cost} per trace", { cost: formatUsd(perTrace) })}
+              full={t_i18n("{cost} per trace", { cost: exactUsd(perTrace) })}
+            />
+          ) : undefined
         }
         spark={costDataAvailable ? costSpark : undefined}
       />
@@ -119,6 +136,7 @@ export function KpiStrip({ summary, costDataAvailable, previousLabel, costSpark,
         current={summary.trace_count}
         previous={summary.previous.trace_count}
         formatter={formatCount}
+        exact={exactCount}
         previousLabel={previousLabel}
         spark={traceSpark}
         sparkClassName="text-filigran-ia-primary"
@@ -129,6 +147,7 @@ export function KpiStrip({ summary, costDataAvailable, previousLabel, costSpark,
         current={summary.total_tokens}
         previous={summary.previous.total_tokens}
         formatter={formatCount}
+        exact={exactCount}
         previousLabel={previousLabel}
       />
       <Kpi
@@ -137,6 +156,7 @@ export function KpiStrip({ summary, costDataAvailable, previousLabel, costSpark,
         current={summary.avg_duration_ms}
         previous={summary.previous.avg_duration_ms}
         formatter={formatLatency}
+        exact={exactLatency}
         previousLabel={previousLabel}
         invertColor
       />

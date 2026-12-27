@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAgents } from "@/hooks/api/useAgentApi";
 import { useGroups } from "@/hooks/api/useGroupApi";
 import {
@@ -30,7 +31,7 @@ import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useFormatter } from "@/i18n";
 import { ANALYTICS_ERRORS_LIMIT, PLATFORM_DEFAULT_MODEL_FILTER_VALUE } from "@/lib/constants";
-import { formatCompactNumber, formatModelLabel, formatShortDate } from "@/lib/utils";
+import { formatModelLabel, formatShortDate } from "@/lib/utils";
 import { AnalyticsFilters, type CsvFilterKey } from "@/pages/analytics/AnalyticsFilters";
 import { BreakdownCard } from "@/pages/analytics/BreakdownCard";
 import { getStackKeys, pivotCostSeries, pivotVolumeSeries, windowDays } from "@/pages/analytics/chart-data";
@@ -391,7 +392,10 @@ export default function Analytics() {
           {summary && summary.unknown_cost_trace_count > 0 ? (
             <p className="inline-flex items-center gap-1.5 content-compact text-feedback-warning-primary">
               <AlertTriangle className="h-3.5 w-3.5" />
-              {t_i18n("{count} traces with unknown cost", { count: formatCompactNumber(summary.unknown_cost_trace_count) })}
+              <TruncatedText
+                text={t_i18n("{count} traces with unknown cost", { count: formatCount(summary.unknown_cost_trace_count) })}
+                full={t_i18n("{count} traces with unknown cost", { count: exactCount(summary.unknown_cost_trace_count) })}
+              />
             </p>
           ) : null}
 

@@ -2,12 +2,13 @@
 
 import { useMemo } from "react";
 import { AlertTriangle } from "lucide-react";
+import { CountValue } from "@/components/ui/charts/breakdown-shared";
 import { ChartCard } from "@/components/ui/charts/chart-card";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { Tip } from "@/components/ui/tooltip";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { useFormatter } from "@/i18n";
-import { formatCompactNumber, formatModelLabel } from "@/lib/utils";
+import { formatModelLabel } from "@/lib/utils";
 import type { TraceAnalyticsErrorItem } from "@/types";
 
 /** Column headers, translated by the table and its CSV. @i18n-keys */
@@ -70,7 +71,7 @@ export function ErrorsCard({
         key: "count",
         hideable: true,
         header: HEADERS.count,
-        cell: (item) => formatCompactNumber(item.count),
+        cell: (item) => <CountValue value={item.count} />,
         sortValue: (item) => item.count,
         csv: (item) => item.count,
         align: "right",

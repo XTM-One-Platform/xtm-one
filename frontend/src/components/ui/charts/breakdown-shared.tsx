@@ -1,11 +1,24 @@
 import type { ReactNode } from "react";
+import { CompactFigure } from "@/components/ui/compact-figure";
 import { MaskedCost } from "@/components/ui/masked-cost";
 import { Tip } from "@/components/ui/tooltip";
-import { cn, formatCompactCost } from "@/lib/utils";
+import { formatShare } from "@/lib/number-format";
+import { cn, uiLocale } from "@/lib/utils";
+import { exactCount, exactLatency, exactUsd, formatCount, formatLatency, formatUsd } from "@/pages/analytics/format";
 
-/** A cost cell, on the compact scale of the LLM Analytics figures; the CSV keeps the raw amount. */
+/** A count cell (traces, tokens, errors): compact, the whole count on hover. */
+export function CountValue({ value }: { value: number }) {
+  return <CompactFigure exact={exactCount(value)}>{formatCount(value)}</CompactFigure>;
+}
+
+/** A duration cell: seconds or minutes, the milliseconds on hover. */
+export function LatencyValue({ value }: { value: number | null }) {
+  return value === null ? <>{formatLatency(value)}</> : <CompactFigure exact={exactLatency(value)}>{formatLatency(value)}</CompactFigure>;
+}
+
+/** A cost cell, on the compact scale of the LLM Analytics figures, the exact amount on hover; the CSV keeps the raw amount. */
 export function CostValue({ value, available }: { value: number; available: boolean }) {
-  return available ? <>{formatCompactCost(value)}</> : <MaskedCost className="inline-flex" />;
+  return available ? <CompactFigure exact={exactUsd(value)}>{formatUsd(value)}</CompactFigure> : <MaskedCost className="inline-flex" />;
 }
 
 /** Text whose explanation lives in a tooltip, reachable from the keyboard as well as on hover. */
@@ -31,9 +44,7 @@ export function CostShare({ cost, totalCost, available }: { cost: number; totalC
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-elevation-hover" aria-hidden="true">
         <div className="h-full rounded-full bg-elevation-highlight" style={{ width: `${percent}%` }} />
       </div>
-      <span className="w-11 text-right tabular-nums">
-        {percent > 0 && percent < 0.1 ? "<0.1%" : `${percent.toFixed(1)}%`}
-      </span>
+      <span className="min-w-11 whitespace-nowrap text-right tabular-nums">{formatShare(uiLocale(), percent / 100)}</span>
     </div>
   );
 }

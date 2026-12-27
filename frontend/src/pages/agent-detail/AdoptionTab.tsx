@@ -25,6 +25,7 @@ import { DiffBadge } from "@/components/ui/diff-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MaskedCost } from "@/components/ui/masked-cost";
 import { RankedBars } from "@/components/ui/charts/ranked-bars";
+import { PINNED_AXIS_WIDTH } from "@/components/ui/charts/chart-scroller";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -187,7 +188,7 @@ function DailyActivityChart({ daily }: { daily: AgentAdoption["daily"] }) {
               <AreaChart data={daily} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border-elevation-subtle)" opacity={0.4} />
                 <XAxis dataKey="date" tickFormatter={(value) => formatShortDate(value)} tick={TICK} stroke="var(--border-elevation-subtle)" minTickGap={16} />
-                <YAxis allowDecimals={false} tickFormatter={(value) => nf.count(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={40} />
+                <YAxis allowDecimals={false} tickFormatter={(value) => nf.count(Number(value))} tick={TICK} stroke="var(--border-elevation-subtle)" width={PINNED_AXIS_WIDTH} />
                 <Tooltip {...CHART_TOOLTIP_PROPS} labelFormatter={(label) => formatShortDate(String(label))} formatter={(value) => nf.exactCount(Number(value))} />
                 <Area type="monotone" dataKey="messages" name={messagesLabel} stroke={EVALUATION_CHART_COLORS[0]} fill={EVALUATION_CHART_COLORS[0]} fillOpacity={0.2} />
                 <Area type="monotone" dataKey="active_users" name={usersLabel} stroke={EVALUATION_CHART_COLORS[1]} fill={EVALUATION_CHART_COLORS[1]} fillOpacity={0.3} />

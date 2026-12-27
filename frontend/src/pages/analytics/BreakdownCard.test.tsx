@@ -54,7 +54,7 @@ const ROWS = [
   row({ agent_id: "owned", agent_name: "Owned Bot", owner_id: "u1", owner_name: "Ann Example", owner_email: "ann@example.com", total_cost: 1 }),
 ];
 
-function renderTable(linkEntities: boolean, url = "/observability") {
+function renderTable(linkEntities: boolean, url = "/observability", items = ROWS) {
   const empty = { isLoading: false, isError: false };
   return renderWithProviders(
     <MemoryRouter initialEntries={[url]}>
@@ -64,7 +64,7 @@ function renderTable(linkEntities: boolean, url = "/observability") {
         totalCost={11}
         costDataAvailable
         linkEntities={linkEntities}
-        agents={{ items: ROWS, ...empty }}
+        agents={{ items, ...empty }}
         users={empty}
         groups={empty}
         models={{ items: [], latency: [], ...empty }}
@@ -110,6 +110,19 @@ describe("Cost breakdown by agent", () => {
     expect(chips.sort()).toEqual(["Deleted (status)", "Deleted (status)", "Disabled"]);
     const oldBotCell = screen.getByText("Old Bot").parentElement as HTMLElement;
     expect(within(oldBotCell).getByTestId("top-agent-status").textContent).toBe("Deleted (status)");
+  });
+
+  it("names the exact count, cost and duration behind each rounded figure (#6876)", () => {
+    renderTable(true, "/observability", [
+      row({ agent_id: "big", trace_count: 11_061, total_cost: 61_876.4, avg_cost_per_trace: 1234.5, avg_duration_ms: 2345 }),
+      row({ agent_id: "small", agent_name: "Small Bot", trace_count: 921, total_cost: 6.19 }),
+    ]);
+    expect(screen.getByTitle("11,061").textContent).toBe("11.1K");
+    expect(screen.getByTitle("$61,876.40").textContent).toBe("$61.9K");
+    expect(screen.getByTitle("$1,234.50").textContent).toBe("$1.2K");
+    expect(screen.getByTitle("2,345ms").textContent).toBe("2.3s");
+    expect(screen.queryByTitle("921")).toBeNull();
+    expect(screen.queryByTitle("$6.19")).toBeNull();
   });
 
   it("keeps every figure column sortable where the narrow card hides the secondary ones", () => {

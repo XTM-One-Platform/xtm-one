@@ -102,6 +102,20 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(screen.getByTestId("ctem-number-tile-overview-signals-context").dataset.wraps).toBeUndefined();
   });
 
+  it("names the whole figure behind a rounded tile, on the value and on its context line (#6876)", async () => {
+    findingRows = (day) => [{ day, kind: "vulnerability", provider: "github", count: 2345, closed: 3 }];
+    serve([source("github", "gh-1", { findings_30d: 1086 })], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const value = await screen.findByTestId("ctem-number-tile-overview-findings-value");
+    expect(value.textContent).toBe("1.1K");
+    expect(value.getAttribute("title")).toBe("1,086");
+    const context = screen.getByTestId("ctem-number-tile-overview-findings-context");
+    await waitFor(() => expect(context.textContent).toContain("2.3K first seen"));
+    expect(context.getAttribute("title")).toContain("2,345 first seen");
+    // A figure drawn whole names nothing more.
+    expect(screen.getByTestId("ctem-number-tile-overview-signals-value").getAttribute("title")).toBeNull();
+  });
+
   it("keeps the first-run state with no source added", async () => {
     serve([], [fedPath("new_vulnerability", 0)]);
     renderTab();

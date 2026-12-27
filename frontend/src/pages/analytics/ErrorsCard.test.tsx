@@ -31,6 +31,21 @@ describe("ErrorsCard", () => {
     expect(message.closest("td")).not.toBeNull();
   });
 
+  it("names the exact count behind a rounded one (#6876)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <ErrorsCard
+          items={[{ error_message: "boom", count: 1086, last_seen: null, agent_name: "Lab agent", model: null }]}
+          isLoading={false}
+          isError={false}
+          isFetching={false}
+          errorRate={0.1}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTitle("1,086").textContent).toBe("1.1K");
+  });
+
   // "Last seen" reads in the app language, not the browser's: no English month or AM/PM in ja or fr.
   it.each([
     ["ja", "11月"],
