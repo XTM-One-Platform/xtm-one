@@ -91,9 +91,7 @@ _FLEET_ASSIGNMENTS = {
     *(
         ("opencrq-risk-desk-orchestrator", name)
         for name in (
-            "Scenario re-priced",
-            "Finding re-scored",
-            "Control validation ingested",
+            "Register refresh",
             "Weekly investment review",
             "Monthly Board pack",
             "Gate reminder",

@@ -1079,6 +1079,7 @@ kinds and `event_poller` polls them every 60 s.
 | `risk_scenario_recomputed` | `crq-simulation`, `crq-price-recompute` |
 | `finding_score_changed` | `finding-score-recompute` |
 | `control_validation_ingested` | `openaev-findings-sync`, `proven-posture-record` |
+| `risk_register_changed` | all of the above (#6825) |
 
 - The poll reads with the compound credential the OpenCRQ tools run on
   (`_get_token` for the assignment's acting user: an API key, or a token
@@ -1118,9 +1119,15 @@ kinds and `event_poller` polls them every 60 s.
   the same key into the run of the same assignment that has not started,
   queued or `pending` in a free slot (#2117; the executor re-reads the
   payload under the row lock before it marks the run running)
-  (`services/event_coalescing.py`, status `coalesced`). The risk desk's three
-  event assignments run with `max_concurrent_runs: 1`: a burst of 30 jobs
+  (`services/event_coalescing.py`, status `coalesced`). The risk desk's
+  `Register refresh` runs with `max_concurrent_runs: 1`: a burst of 30 jobs
   starts one run and queues at most one more.
+- One update, one run (#6825): an OpenCRQ update usually ends several kinds
+  of job, and the key and the fold are per event and per assignment, so an
+  assignment per kind paid for the same register analysis once per kind.
+  `risk_register_changed` covers every kind under one key: an assignment
+  that re-reads the whole register listens to it. The three narrower events
+  stay for an assignment that needs one kind.
 - Debounce (#2544): a fold only reaches a run that has not started, and a
   desk run ends within one 60 s poll tick, so a burst spread over several
   ticks used to start one run per tick. The event also declares
@@ -2606,9 +2613,10 @@ the source; OpenCTI is never required.
 | `ctem-risk-quantifier` (connected) | Drafts a scenario for a new exposure | its own |
 | `opencrq-assistant` (connected) | Chat | exempt |
 
-Automations (all opt-in, off): `Scenario re-priced`, `Finding re-scored`
-and `Control validation ingested` (the OpenCRQ job-run events of
-`services/opencrq_job_events.py`, polled every 60 s, no provisioning),
+Automations (all opt-in, off): `Register refresh` (`risk_register_changed`,
+the OpenCRQ job-run event of `services/opencrq_job_events.py`, polled every
+60 s, no provisioning; it replaces `Scenario re-priced`, `Finding re-scored`
+and `Control validation ingested`, #6825),
 `Weekly investment review` (Mondays 07:30), `Monthly Board pack` (the 1st
 at 10:00; staggered off the PIR answer and after the briefing, #1832). One gate: `opencrq.register.write` (create or update a scenario,
 its loss estimates, the risk tolerance), impact high, so it runs logged at
@@ -2623,7 +2631,16 @@ tools, CTEM-18, `ctem-cases.md` 9quater), so the fleet recommends (work items ke
 `opencrq:risk-budget-desk:recommendation:`) and a person approves the plan write. The `investment_case_written` minutes are a desk assumption
 (`LABEL_ASSUMPTION`) until a sourced figure replaces them.
 
-Tests: `tests/test_opencrq_risk_budget_desk_fleet.py`.
+Upgrade of a replaced or renamed seeded assignment (`renamed_from` on the
+seed entry, `app/agents/seed_renames.py`, #6825): one old row is renamed in
+place, so its id, switch, run-as, history and poll cursor stay. The row held
+by an emergency stop wins, then one that is on. The runs of the other rows
+move to it before they are deleted, and it polls from their oldest cursor
+with the events they already ran marked seen. A row with a run in progress
+stays without a trigger until a later boot.
+
+Tests: `tests/test_opencrq_risk_budget_desk_fleet.py`,
+`tests/test_seed_renames_postgres.py`.
 
 ## 14. Four defined fleets: one generic CTEM loop and three use cases (CTEM-31, #1048)
 

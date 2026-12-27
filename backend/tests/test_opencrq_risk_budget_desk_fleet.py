@@ -77,22 +77,28 @@ def test_the_reader_roles_bind_opencrq_read_only():
 def test_every_assignment_is_admin_opt_in_and_off():
     seeded = _assignments()
     assert [a["name"] for a in seeded] == [a["name"] for a in m3.RISK_BUDGET_DESK_ASSIGNMENTS]
-    # Five triggers of the desk, the "Gate reminder" inbox (#5969) and the "Gate answered" listener (#1388).
-    assert len(seeded) == 7
+    # Three triggers of the desk, the "Gate reminder" inbox (#5969) and the "Gate answered" listener (#1388).
+    assert len(seeded) == 5
     for a in seeded:
         assert a["enabled"] is False and a["admin_opt_in"] is True, a["name"]
         assert (m3.ORCHESTRATOR, a["name"]) in ADMIN_OPT_IN_BUILTIN_ASSIGNMENTS
         assert (m3.ORCHESTRATOR, a["name"]) not in ENABLED_BY_DEFAULT_ALLOWLIST
 
 
-def test_the_register_events_are_the_existing_opencrq_job_events():
-    events = [a for a in m3.RISK_BUDGET_DESK_ASSIGNMENTS if a["trigger_type"] == "integration_event"]
-    assert {a["trigger_config"]["event"] for a in events} == set(opencrq_job_events.EVENTS)
-    for a in events:
-        assert a["trigger_config"]["provider"] == opencrq_job_events.PROVIDER
-        assert a["trigger_config"]["event"] == m3.REGISTER_EVENTS[a["name"]]
-        # Polled by event_poller: no provisioning on the OpenCRQ side.
-        assert "provision" not in a["trigger_config"]
+def test_one_assignment_hears_every_job_kind_that_changes_the_register() -> None:
+    """One per event ran the same analysis once per job kind of an update (#6825)."""
+    (refresh,) = [a for a in m3.RISK_BUDGET_DESK_ASSIGNMENTS if a["trigger_type"] == "integration_event"]
+    config = refresh["trigger_config"]
+    assert refresh["name"] == m3.REGISTER_REFRESH
+    assert config["provider"] == opencrq_job_events.PROVIDER
+    assert config["event"] == opencrq_job_events.RISK_REGISTER_CHANGED
+    assert config["max_concurrent_runs"] == 1
+    every_kind = {kind for kinds in opencrq_job_events.EVENT_KINDS.values() for kind in kinds}
+    assert set(config["filter"]["entity.kind"]) == every_kind
+    # Polled by event_poller: no provisioning on the OpenCRQ side.
+    assert "provision" not in config
+    # A run reads the snapshot when it starts, so one that waited behind another sees its result.
+    assert f"compare it with the last snapshot in shared state {m3.STATE_KEY}" in refresh["prompt"]
 
 
 def test_each_register_event_keeps_only_a_succeeded_run_of_its_own_job_kinds():

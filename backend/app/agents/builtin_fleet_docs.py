@@ -101,9 +101,9 @@ CTEM_LOOP_DOC: dict[str, str] = {
         "the **Stale indicator clean-up** and the **Follow-up due** that resumes an unfinished hunt package.\n"
         "- **Simulation finished**: the Validation desk sorts every result of an OpenAEV simulation; "
         "with the **Weekly validation plan**, the **Weekly coverage report** and its own re-tests.\n"
-        "- **Scenario re-priced**, **Finding re-scored** and **Control validation ingested**: the Risk "
-        "desk explains what moved in OpenCRQ; with the **Weekly investment review** and the "
-        "**Monthly Board pack**.\n"
+        "- **Register refresh**: OpenCRQ re-priced scenarios, re-scored findings or ingested control "
+        "validations; the Risk desk explains what moved, once per update; with the **Weekly investment "
+        "review** and the **Monthly Board pack**.\n"
         "- **Gate reminder**: a reminder work item the loop files on a decision "
         "the Intelligence, Validation or Risk desk owns; the desk reminds the person the gate "
         "waits on once, on its own decision item."
@@ -418,9 +418,9 @@ OPENCRQ_RISK_BUDGET_DESK_DOC: dict[str, str] = {
         "progress of the treatment plans and budget reviews."
     ),
     "triggers": (
-        "- **Scenario re-priced**: an OpenCRQ simulation or price recompute job succeeded.\n"
-        "- **Finding re-scored**: an OpenCRQ finding score recompute job succeeded.\n"
-        "- **Control validation ingested**: OpenCRQ ingested OpenAEV findings or recorded a proven posture.\n"
+        "- **Register refresh**: OpenCRQ jobs that change the register succeeded (a simulation or price "
+        "recompute, a finding score recompute, OpenAEV findings ingested, a proven posture recorded); the "
+        "jobs of one update are one run.\n"
         "- **Weekly investment review**: Mondays 07:00.\n"
         "- **Monthly Board pack**: the 1st of the month at 08:00.\n"
         "- **Gate reminder**: a reminder work item the CTEM loop files on a decision "
@@ -1121,12 +1121,10 @@ OPENCRQ_RISK_BUDGET_DESK_STRUCTURED: dict[str, Any] = {
     "purpose_line": "A risk register priced in money, kept current, from OpenCRQ alone.",
     "outcome_line": "What moved and why, the controls to fund by loss removed per dollar, a monthly Board pack.",
     "triggers": [
-        {"module": "opencrq", "name": "Scenario re-priced", "filter": "A simulation or price recompute succeeded"},
-        {"module": "opencrq", "name": "Finding re-scored", "filter": "A finding score recompute succeeded"},
         {
             "module": "opencrq",
-            "name": "Control validation ingested",
-            "filter": "OpenAEV findings ingested or a proven posture recorded",
+            "name": "Register refresh",
+            "filter": "Scenarios re-priced, findings re-scored or control validations ingested",
         },
         {"module": "schedule", "name": "Weekly investment review", "filter": "Mondays at 07:00"},
         {"module": "schedule", "name": "Monthly Board pack", "filter": "The 1st of the month at 08:00"},
@@ -1161,22 +1159,10 @@ OPENCRQ_RISK_BUDGET_DESK_STRUCTURED: dict[str, Any] = {
     ],
     "quota": [
         {
-            "trigger": "Scenario re-priced",
-            "basis": "One run per poll batch of successful OpenCRQ jobs, one at a time, under its daily cap",
+            "trigger": "Register refresh",
+            "basis": "One run per OpenCRQ update, whatever its job kinds, one at a time, under its daily cap",
             "runs_min": 4,
             "runs_max": 60,
-        },
-        {
-            "trigger": "Finding re-scored",
-            "basis": "One run per poll batch of successful jobs, one at a time",
-            "runs_min": 0,
-            "runs_max": 30,
-        },
-        {
-            "trigger": "Control validation ingested",
-            "basis": "One run per poll batch of successful ingestions, one at a time",
-            "runs_min": 0,
-            "runs_max": 30,
         },
         {"trigger": "Weekly investment review", "basis": "One run a week", "runs_min": 4, "runs_max": 5},
         {"trigger": "Monthly Board pack", "basis": "One run a month", "runs_min": 1, "runs_max": 1},
@@ -1356,11 +1342,7 @@ CTEM_LOOP_STRUCTURED: dict[str, Any] = {
             if q["trigger"] in ("PIR match created", "Report containing a PIR entity", "Follow-up due")
         ),
         *(q for q in OPENAEV_DETECTION_DESK_STRUCTURED["quota"] if q["trigger"] == "Simulation finished"),
-        *(
-            q
-            for q in OPENCRQ_RISK_BUDGET_DESK_STRUCTURED["quota"]
-            if q["trigger"] in {"Scenario re-priced", "Finding re-scored", "Control validation ingested"}
-        ),
+        *(q for q in OPENCRQ_RISK_BUDGET_DESK_STRUCTURED["quota"] if q["trigger"] == "Register refresh"),
         # The desks folded into the loop relay its reminders on their decisions (#5969).
         {"trigger": "Gate reminder", "basis": "One run per reminder on a desk decision", "runs_min": 0, "runs_max": 20},
         {
