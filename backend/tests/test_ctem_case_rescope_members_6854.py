@@ -13,6 +13,7 @@ import pytest
 
 from app.services import ctem_case_loop
 from app.services import ctem_case_rescope as rescope
+from app.services.ctem_accepted_risk_fixed import is_proof
 from app.services.ctem_case_signal_devices import device_id_of, record_ref
 from tests.test_ctem_case_rescope_4181 import NOW, ORG, _Db, _inventory_signal, _record, world
 from tests.test_ctem_case_rescope_blind_spot_4216 import (
@@ -55,7 +56,7 @@ async def test_the_ended_member_closes_with_its_evidence_and_the_case_stays_open
     assert _open(two) == {str(two.silent.id)} and two.released == [two.back.id]
     (event,) = db.added
     assert (event.kind, event.issue) == ("issue_closed", f"signal:{two.back.id}")
-    assert event.reason == f"no longer holds: {rescope.SENSOR_REPORTING}" and BACK in event.evidence
+    assert event.reason == f"no longer holds: {rescope.SEEN_AGAIN}" and BACK in event.evidence
     assert two.case.state == "waiting_decision" and not two.cancelled
     assert out["members_closed"] == 1 and out["case_ids_members_closed"] == [str(two.case.id)]
     assert out["closed"] == 0 and out["kept_open_by_reason"] == {rescope.OTHER_MEMBER_HOLDS: 1}
@@ -97,12 +98,12 @@ async def test_an_offline_device_is_never_said_to_be_covered(
     await _run(two, db, dry_run=False)
     (event,) = db.added
     assert event.reason == "no longer holds: silent_everywhere"
+    # #6841: nor is it a proof of a fix, should the risk of the case be accepted later.
+    assert not is_proof(event)
     assert "recovered" not in f"{event.reason} {event.evidence}"
 
 
-@pytest.mark.parametrize(
-    "reason", [rescope.EXPOSURE_GONE, rescope.EXPOSURE_NOT_CURRENT, rescope.NOT_SURFACE_DRIFT]
-)
+@pytest.mark.parametrize("reason", [rescope.EXPOSURE_GONE, rescope.EXPOSURE_NOT_CURRENT, rescope.NOT_SURFACE])
 def test_a_judgement_closes_no_member(reason: str) -> None:
     signals: list[Any] = [_sensor_signal("sensor_silent", BACK), _sensor_signal("sensor_silent", SILENT)]
     verdicts = [rescope.Verdict(False, reason, "judged"), rescope.Verdict(True, rescope.STILL_DRIFTING)]
@@ -212,7 +213,7 @@ def _pair() -> Any:
 
 def test_a_pair_an_administrator_split_ends_and_any_other_one_holds() -> None:
     def decide(**context: Any) -> rescope.Verdict:
-        coverage = rescope.CoverageContext(sensor_seen={"asset:own": None}, agents={}, **context)
+        coverage = rescope.CoverageContext(sensor_seen={}, agents={}, **context)
         return rescope.decide_member(
             _pair(), records={}, sync_ids=set(), hosts={}, now=NOW, stale_days=14, coverage=coverage
         )
