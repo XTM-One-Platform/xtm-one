@@ -6626,6 +6626,7 @@
   "via {name}": "mediante {name}",
   "vs last month": "vs mes anterior",
   "vs prev": "vs ant.",
+  "Was {value} {label}": "Antes: {value} ({label})",
   "vs previous period": "vs periodo anterior",
   "vs start of period": "vs inicio del período",
   "v{from} vs v{to}": "v{from} vs v{to}",
