@@ -83,6 +83,6 @@ ADAPTER = ConnectionAdapter(
     # OAuth v2: ``scope`` installs a bot, ``user_scope`` signs a person in, and
     # the answer nests their token under ``authed_user``.
     scope_param="user_scope",
-    signed_in_user_key="authed_user",
+    user_token_key="authed_user",  # noqa: S106 - a field name of the answer, not a secret
     element_listers={"slack_channel": _list_channels},
 )

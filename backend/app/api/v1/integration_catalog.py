@@ -1425,8 +1425,9 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Microsoft Teams channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["team_id", "channel_id"],
-                #: Its tools hold a selection as a boundary; how the refusals name it.
+                #: Its tools hold a selection as a boundary; how the refusals name it, and in which order.
                 "enforceable_as": "Microsoft Teams channels",
+                "enforceable_rank": 3,
                 "multiple": True,
             },
         ],
@@ -1921,6 +1922,7 @@ PROVIDER_CATALOG = {
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["full_name"],
                 "enforceable_as": "GitHub repositories",
+                "enforceable_rank": 1,
                 "multiple": True,
                 "allow_manual_input": True,
             },
@@ -2116,6 +2118,7 @@ PROVIDER_CATALOG = {
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["channel_id"],
                 "enforceable_as": "Slack channels",
+                "enforceable_rank": 2,
                 "multiple": True,
             },
         ],
@@ -2454,6 +2457,7 @@ PROVIDER_CATALOG = {
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["object_type"],
                 "enforceable_as": "HubSpot CRM object types",
+                "enforceable_rank": 4,
                 "multiple": True,
             },
         ],
@@ -10988,6 +10992,8 @@ PROVIDER_CATALOG = {
         # Personal accounts: Sign In + Share on LinkedIn products.
         # Page (organization) accounts: Community Management API + full org scopes.
         "scopes": "r_verify openid profile w_member_social email r_profile_basicinfo",
+        # ``scopes_<value>`` for the value of this extra field, ``scopes`` without one.
+        "scopes_by_extra_field": "account_type",
         "scopes_personal": "r_verify openid profile w_member_social email r_profile_basicinfo",
         "scopes_page": "r_member_postAnalytics r_organization_followers r_organization_social rw_organization_admin r_organization_social_feed w_member_social r_member_profileAnalytics w_organization_social r_basicprofile w_organization_social_feed w_member_social_feed r_1st_connections_size",
         "authorize_url": "https://www.linkedin.com/oauth/v2/authorization",

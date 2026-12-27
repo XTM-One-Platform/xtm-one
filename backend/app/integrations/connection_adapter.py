@@ -45,7 +45,7 @@ class ConnectionAdapter:
     #: The HTTP client options its token requests take, from the integration.
     token_client_options: Callable[[Integration], dict[str, Any]] | None = None
     #: The key its token answer nests the user's own token under.
-    signed_in_user_key: str | None = None
+    user_token_key: str | None = None
     #: ``(token holder, access token)``: what the sign-in learns about the account. Never raises.
     after_authorize: Callable[[Any, str], Awaitable[None]] | None = None
     #: ``(db, integration, access token)``: what a connect asks the provider before anything is stored.
