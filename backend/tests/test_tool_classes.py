@@ -57,6 +57,18 @@ def test_every_tool_keeps_its_class() -> None:
     assert not changed, "The class of these tools changed:\n" + "\n".join(changed)
 
 
+def test_a_tool_known_by_its_name_alone_keeps_its_class() -> None:
+    """An activation check, a read-only binding or a whitelist addition holds a name, not a definition."""
+    column = census.COLUMNS.index("approval")
+    changed = {
+        name: f"{row[column]} -> {now}"
+        for name, row in census.read_snapshot().items()
+        if (now := known_tool_type(name)) != row[column]
+    }
+    # Stricter: a built-in tool declares its read on its definition, and "render" is a write in a name.
+    assert changed == {"render_chart": "read -> write"}
+
+
 def test_every_definition_of_one_name_keeps_the_class_of_the_name() -> None:
     """The snapshot has one row per name: a second definition of a name must not be the looser one."""
     before = census.read_snapshot()
