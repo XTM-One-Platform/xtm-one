@@ -183,7 +183,7 @@ async def test_a_non_administrator_reconciles_nothing(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_the_opencrq_reconcile_runs_the_service_dry_first(monkeypatch) -> None:
     from app.services.inventory import opencrq_primary_assets as opencrq
-    from app.services.organization.agent_tools import OPENCRQ_RECONCILE_TOOL
+    from app.services.organization.opencrq_agent_tool import RECONCILE_TOOL
 
     seen: list = []
 
@@ -199,7 +199,7 @@ async def test_the_opencrq_reconcile_runs_the_service_dry_first(monkeypatch) -> 
     monkeypatch.setattr(opencrq, "run_sync", _run_sync)
     monkeypatch.setattr(org_context, "current_version", _current)
     executor = _tools(monkeypatch, _Session())
-    reconcile = executor.handler(OPENCRQ_RECONCILE_TOOL)
+    reconcile = executor.handler(RECONCILE_TOOL)
     dry = json.loads(await reconcile())
     assert dry == {"applied": False, "plan": {"linked": []}, "errors": [], "version": 4}
     assert seen[-1]["apply"] is False and seen[-1]["user_id"] == uuid.UUID(_ADMIN_ID)

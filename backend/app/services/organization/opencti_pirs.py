@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The PIRs of the connected OpenCTI, for the PIR picker and the names a saved profile keeps (#11589).
+"""The PIRs of the connected OpenCTI, for the PIR picker, the names a saved profile keeps (#11589)
+and the Intelligence policy (#2435: :func:`policy_integrations`, :func:`read_policy_pirs`).
 
 Read with a token minted for the person asking. OpenCTI's PIRs are an
 Enterprise Edition feature: an OpenCTI without them, or one that cannot be
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +35,73 @@ query XtmOrganizationPirs($first: Int, $after: ID) {
 """
 #: Pages of :data:`PAGE_SIZE` PIRs read at most (#11589): 5,000 PIRs, far past any real OpenCTI.
 MAX_PIR_PAGES = 50
+
+#: What the Intelligence policy (``organization/pirs.py``) stores of a PIR.
+_POLICY_PIRS = """
+query XtmIntelligencePolicyPirs($first: Int, $after: ID) {
+  pirs(first: $first, after: $after) {
+    edges { node { id name description pir_type pir_criteria { weight } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+
+def pir_nodes(data: object) -> list[dict[str, Any]]:
+    """The PIR nodes of one ``pirs`` page, each once, with an id. Pure."""
+    edges = ((data or {}).get("pirs") or {}).get("edges") if isinstance(data, Mapping) else None
+    nodes: list[dict[str, Any]] = []
+    for edge in edges if isinstance(edges, list) else []:
+        node = edge.get("node") if isinstance(edge, Mapping) else None
+        if isinstance(node, Mapping) and str(node.get("id") or "").strip():
+            nodes.append(dict(node))
+    return nodes
+
+
+async def policy_integrations(db: AsyncSession) -> list[Any]:
+    """The OpenCTI integrations whose PIRs make the Intelligence policy."""
+    from sqlalchemy import select
+
+    from app.models.integration import Integration
+
+    return list(
+        (
+            await db.execute(
+                select(Integration)
+                .where(
+                    Integration.provider == "opencti",
+                    # access_restricted: bypass - scheduled system refresh of the platform-wide PIR policy, no acting user.
+                    Integration.is_company_managed.is_(True),
+                )
+                .order_by(Integration.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def read_policy_pirs(db: AsyncSession, integration: Any, user_id: Any) -> list[dict[str, Any]] | str:
+    """Every PIR one OpenCTI integration answers to *user_id*, or why it could not be read."""
+    from app.services.opencti_trigger_provisioning import integration_gql
+
+    connection = await integration_gql(db, integration, user_id, timeout=30)
+    if isinstance(connection, str):
+        return connection
+    gql = connection[0]
+    nodes: list[dict[str, Any]] = []
+    after: str | None = None
+    for _ in range(MAX_PIR_PAGES):
+        data, err = await gql(_POLICY_PIRS, {"first": PAGE_SIZE, "after": after})
+        if err:
+            # PIRs are Enterprise Edition: an OpenCTI without them answers an error here.
+            return f"PIRs unreadable: {str(err)[:200]}"
+        nodes += pir_nodes(data)
+        info = ((data or {}).get("pirs") or {}).get("pageInfo") or {}
+        after = info.get("endCursor")
+        if not info.get("hasNextPage") or not after:
+            break
+    return nodes
 
 
 async def read_all_pirs(client: Any, base_url: str, headers: dict[str, str]) -> tuple[dict[str, Any], str | None]:

@@ -16,7 +16,7 @@ import pytest
 
 from app.integrations.http import format_http_error
 from app.integrations.providers.openaev import autonomous as auto_tools
-from app.services.builtin_tools import strip_openaev_run_scoped_tools
+from app.services.builtin_tools import strip_run_scoped_tools
 from app.services.persistent_memory import (
     in_autonomous_run_context,
     reset_autonomous_run_context,
@@ -52,7 +52,7 @@ def _openaev_surface() -> list[ToolDefinition]:
 def _offered(tools: list[ToolDefinition]) -> set[str]:
     """The narrowing run_agent_chat applies by execution context."""
     if not in_autonomous_run_context():
-        tools = strip_openaev_run_scoped_tools(tools)
+        tools = strip_run_scoped_tools(tools)
     return {t.name for t in tools}
 
 
@@ -77,14 +77,14 @@ def test_a_suffixed_multi_instance_variant_is_withheld_too() -> None:
         ToolDefinition(name=f"{name}__acme", description="x", input_schema={"type": "object", "properties": {}})
         for name in sorted(_RUN_SCOPED)
     ]
-    assert strip_openaev_run_scoped_tools(tools) == []
+    assert strip_run_scoped_tools(tools) == []
 
 
 def test_run_agent_chat_narrows_by_execution_context() -> None:
     from app.services import agent_chat
 
     src = inspect.getsource(agent_chat)
-    assert "strip_openaev_run_scoped_tools(narrowed)" in src
+    assert "strip_run_scoped_tools(narrowed)" in src
     assert "_in_autonomous_cycle = _autonomous_marker()" in src
 
 

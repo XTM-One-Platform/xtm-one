@@ -120,6 +120,7 @@ backend/
 │   │       ├── settings.py  ← LLM provider CRUD, general assistant config, user prefs, SSO
 │   │       ├── api_keys.py  ← User API key CRUD (for the LLM proxy)
 │   │       ├── llm_proxy.py ← OpenAI-compatible LLM proxy endpoint
+│   │       ├── llm_proxy_messages.py ← The proxy's Anthropic Messages API (Claude Code)
 │   │       ├── users.py     ← User management (admin)
 │   │       ├── groups.py    ← Group CRUD + membership (admin)
 │   │       ├── audit_logs.py ← Audit trail (admin, searchable)

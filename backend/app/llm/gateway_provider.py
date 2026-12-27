@@ -60,7 +60,7 @@ from app.llm.elevenlabs_provider import (
 )
 from app.llm.file_resolver import native_file_key
 from app.llm.identity import LLMCallerIdentity, resolve_llm_caller
-from app.llm.model_capabilities import is_claude_model, is_gemini_model
+from app.llm.model_capabilities import is_claude_model
 from app.llm.music import (
     MusicGenerationError,
     MusicProviderBusyError,
@@ -78,6 +78,7 @@ from app.llm.openai_compat import (
     marked_not_retryable,
     stream_document_tool_inputs,
 )
+from app.llm.provider_forms import provider_of_family, relay_form
 from app.llm.speech import (
     PronunciationSupport,
     SpeechRequest,
@@ -105,9 +106,6 @@ _DEFAULTS_TTL_SECONDS = 300.0
 # (XTM-One-Platform/ai-gateway#413, #458).
 _DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback", "image_fallback", "speech_fallback")
 _SLOT_TYPES = {"fallback": "chat", "image_fallback": "image", "speech_fallback": "speech"}
-# Upstreams the gateway sends a PDF ``file`` part to natively; each is also a
-# ``file_resolver`` key. Bedrock is left out: its key admits Office files too.
-_NATIVE_PDF_UPSTREAMS = frozenset({"anthropic", "gemini", "openai"})
 
 # One composition is one request. The read outlasts the gateway's own 10 minute
 # upstream wait, so its answer (a refusal included) arrives before the client
@@ -389,7 +387,7 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         return super()._reasoning_effort(model, kwargs)
 
     async def _shape_request(self, params: dict, kwargs: dict) -> None:
-        if await self._upstream_of(params["model"]) == "anthropic":
+        if relay_form(await self._upstream_of(params["model"])).request_marks:
             if tools := params.get("tools"):
                 wire_tools = stream_document_tool_inputs(tools, params["model"]) or tools
                 params["tools"] = tool_references.defer_referenced_tools(wire_tools, params["messages"])
@@ -419,12 +417,8 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         return model in self._tool_reference_models
 
     async def _upstream_of(self, model: str) -> str | None:
-        """Anthropic or Gemini by model name, else the pinned target, else the gateway's listed owner (an alias such as ``default``)."""
-        if is_claude_model(model):
-            return "anthropic"
-        if is_gemini_model(model):
-            return "gemini"
-        return await self._listed_upstream(model)
+        """The provider the model's family names, else the pinned target, else the gateway's listed owner (an alias such as ``default``)."""
+        return provider_of_family(model) or await self._listed_upstream(model)
 
     async def _listed_upstream(self, model: str) -> str | None:
         """The pinned target, else the gateway's listed owner: where it routes *model*."""
@@ -443,15 +437,15 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         # document form; the key also brings that upstream's caps. By routing, not
         # by name: a Claude model may be served from Bedrock.
         upstream = await self._listed_upstream(model)
-        if upstream in _NATIVE_PDF_UPSTREAMS:
+        if upstream and relay_form(upstream).native_pdf:
             return native_file_key(upstream, model)
         return await super()._file_provider_key(model)
 
     async def _build_messages(self, messages: list[ChatMessage], model: str) -> tuple[list[dict], int]:
         oai_messages, pdf_tokens = await super()._build_messages(messages, model)
-        if await self._upstream_of(model) != "gemini":
+        if not relay_form(await self._upstream_of(model)).names_tool_results:
             return oai_messages, pdf_tokens
-        # Gemini answers a call by tool name. Without it the gateway uses the call
+        # The upstream answers a call by tool name. Without it the gateway uses the call
         # id, which restarts at ``call_0`` every response: read the turn's own calls.
         names: dict = {}
         out: list[dict] = []
@@ -683,10 +677,10 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         ``GET /v1/audio/voices``, own first, reused per model for :data:`VOICES_TTL_SECONDS` as direct.
         """
         upstream = await self._upstream_of(model) if model and not _speaks_openai_voices(model) else None
-        if upstream == "gemini":
-            from app.llm.gemini_provider import GeminiProvider
+        if upstream and relay_form(upstream).prebuilt_voices:
+            from app.llm.router import PROVIDER_MAP
 
-            return GeminiProvider.prebuilt_voices()
+            return PROVIDER_MAP[upstream].prebuilt_voices()
         if not model or not self._elevenlabs_speaks(model):
             return await super().list_voices(model)
         now = time.monotonic()
@@ -907,9 +901,9 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         if (listed := self._image_edit_masks.get(m, False)) is not None:
             return listed
         # A gateway before 1.261120.0 lists no ``image_mask`` (drop this once none is supported):
-        # Gemini takes none, so an alias is Gemini by its pinned target or listed owner, as in _upstream_of.
+        # neither the model's own provider nor the pinned target or listed owner of an alias may refuse one.
         upstream = (self._target or self._owner_cache.get(m) or "").lower()
-        return not is_gemini_model(m) and upstream != "gemini"
+        return relay_form(provider_of_family(m)).image_mask and relay_form(upstream).image_mask
 
     async def edit_image(
         self,

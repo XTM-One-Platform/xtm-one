@@ -13,12 +13,12 @@ entity the orchestrator model forbids.
 
 These tests pin the code-level enforcement:
 
-* ``strip_openaev_write_tools`` removes every OpenAEV mutation tool
+* ``strip_product_write_tools`` removes every OpenAEV mutation tool
   (``manage_openaev_*`` + the run-scoped authoring/writing tools) while keeping
   read-only OpenAEV tools and the specialist's own non-OpenAEV tools - with the
   single exception of ``manage_openaev_threat_arsenal`` (the global, reusable
   arsenal library has no run-scope implications, so a consulted Payload Creator
-  keeps it and authors the payload directly). ``is_openaev_write_tool`` still
+  keeps it and authors the payload directly). ``is_product_write_tool`` still
   classifies the arsenal tool as a write; the exception lives in the strip.
 * Source-level pins: ``run_agent_chat`` strips writes when
   ``restrict_openaev_writes`` is set, the consult path propagates
@@ -34,13 +34,13 @@ import app.services.agent_chat as agent_chat_mod
 import app.services.autonomous_pentest as autonomous_pentest_mod
 from app.services.builtin_tools import (
     is_advisory_forbidden_arsenal_action,
-    is_openaev_arsenal_advisory_agent,
-    is_openaev_write_tool,
+    is_arsenal_author_agent,
+    is_product_write_tool,
     reset_advisory_arsenal_read_only,
-    reset_advisory_openaev_writes,
+    reset_advisory_writes,
     set_advisory_arsenal_read_only,
-    set_advisory_openaev_writes,
-    strip_openaev_write_tools,
+    set_advisory_writes,
+    strip_product_write_tools,
 )
 from app.tools.base import ToolDefinition
 
@@ -56,7 +56,7 @@ def _make_tool(name: str, *, read_only: bool = False) -> ToolDefinition:
 
 
 # ---------------------------------------------------------------------------
-# is_openaev_write_tool
+# is_product_write_tool
 # ---------------------------------------------------------------------------
 
 
@@ -67,7 +67,7 @@ def test_manage_openaev_tools_are_writes():
         "manage_openaev_inject",
         "manage_openaev_team",
     ):
-        assert is_openaev_write_tool(name), name
+        assert is_product_write_tool(name), name
 
 
 def test_run_scoped_authoring_tools_are_writes():
@@ -85,7 +85,7 @@ def test_run_scoped_authoring_tools_are_writes():
         "update_openaev_run_status",
         "consume_openaev_directives",
     ):
-        assert is_openaev_write_tool(name), name
+        assert is_product_write_tool(name), name
 
 
 def test_read_only_openaev_tools_are_not_writes():
@@ -95,16 +95,16 @@ def test_read_only_openaev_tools_are_not_writes():
         "read_openaev_attack_path_state",
         "get_openaev_run_scope",
     ):
-        assert not is_openaev_write_tool(name), name
+        assert not is_product_write_tool(name), name
 
 
 def test_a_manage_tool_its_provider_declares_read_only_is_not_a_write() -> None:
     """The definition's read_only declaration exempts a manage tool, not its name."""
     tool = _make_tool("manage_openaev_finding", read_only=True)
-    assert not is_openaev_write_tool(tool)
-    assert strip_openaev_write_tools([tool]) == [tool]
+    assert not is_product_write_tool(tool)
+    assert strip_product_write_tools([tool]) == [tool]
     # The name alone stays a write: only the provider's declaration exempts it.
-    assert is_openaev_write_tool("manage_openaev_finding")
+    assert is_product_write_tool("manage_openaev_finding")
 
 
 def test_the_finding_tool_is_a_write_since_its_deletes() -> None:
@@ -116,8 +116,8 @@ def test_the_finding_tool_is_a_write_since_its_deletes() -> None:
         td for td in register("https://openaev.test", {}, CallableToolExecutor()) if td.name == "manage_openaev_finding"
     )
     assert not finding.read_only
-    assert is_openaev_write_tool(finding)
-    assert strip_openaev_write_tools([finding]) == []
+    assert is_product_write_tool(finding)
+    assert strip_product_write_tools([finding]) == []
     assert call_is_read_only(finding, {"action": "get", "finding_id": "f1"})
     assert not call_is_read_only(finding, {"action": "delete", "finding_id": "f1"})
     assert not call_is_read_only(finding, {"action": "bulk_delete", "finding_ids": ["f1"]})
@@ -125,11 +125,11 @@ def test_the_finding_tool_is_a_write_since_its_deletes() -> None:
 
 def test_non_openaev_tools_are_not_writes():
     for name in ("web_fetch", "manage_github_issue", "search_knowledge"):
-        assert not is_openaev_write_tool(name), name
+        assert not is_product_write_tool(name), name
 
 
 # ---------------------------------------------------------------------------
-# strip_openaev_write_tools
+# strip_product_write_tools
 # ---------------------------------------------------------------------------
 
 
@@ -146,7 +146,7 @@ def test_strip_removes_only_openaev_writes():
         _make_tool("manage_github_issue"),
     ]
 
-    kept = {t.name for t in strip_openaev_write_tools(tools)}
+    kept = {t.name for t in strip_product_write_tools(tools)}
 
     # Reads + the specialist's own non-OpenAEV tools survive.
     assert kept == {
@@ -175,7 +175,7 @@ def test_strip_keeps_the_arsenal_but_strips_every_other_write():
         _make_tool("search_openaev_injector_contracts"),
     ]
 
-    kept = {t.name for t in strip_openaev_write_tools(tools)}
+    kept = {t.name for t in strip_product_write_tools(tools)}
 
     assert kept == {
         "manage_openaev_threat_arsenal",
@@ -216,7 +216,7 @@ def test_strip_drops_fork_duplicate_and_deletes_from_the_advisory_arsenal_schema
         )
     ]
 
-    kept = strip_openaev_write_tools(tools)
+    kept = strip_product_write_tools(tools)
     assert len(kept) == 1
     enum = kept[0].input_schema["properties"]["action"]["enum"]
     assert "create" in enum
@@ -234,7 +234,7 @@ def test_strip_drops_fork_duplicate_and_deletes_from_the_advisory_arsenal_schema
 
 def test_advisory_guard_rejects_forbidden_actions_only_during_a_consult():
     assert not is_advisory_forbidden_arsenal_action("delete")
-    token = set_advisory_openaev_writes(True)
+    token = set_advisory_writes(True)
     try:
         assert is_advisory_forbidden_arsenal_action("delete")
         assert is_advisory_forbidden_arsenal_action("bulk_delete")
@@ -244,7 +244,7 @@ def test_advisory_guard_rejects_forbidden_actions_only_during_a_consult():
         assert not is_advisory_forbidden_arsenal_action("create")
         assert not is_advisory_forbidden_arsenal_action("update")
     finally:
-        reset_advisory_openaev_writes(token)
+        reset_advisory_writes(token)
     assert not is_advisory_forbidden_arsenal_action("delete")
 
 
@@ -283,7 +283,7 @@ def test_strip_read_only_arsenal_drops_every_write_action():
         )
     ]
 
-    kept = strip_openaev_write_tools(tools, allow_arsenal=False)
+    kept = strip_product_write_tools(tools, allow_arsenal=False)
     assert len(kept) == 1
     enum = kept[0].input_schema["properties"]["action"]["enum"]
     # Reads survive; EVERY write is gone (create/update included).
@@ -298,7 +298,7 @@ def test_strip_read_only_arsenal_drops_every_write_action():
 def test_advisory_guard_read_only_rejects_create_and_update_too():
     # Under the read-only consult flag, create/update are refused as well - not
     # just the destructive/fork actions.
-    token = set_advisory_openaev_writes(True)
+    token = set_advisory_writes(True)
     ro_token = set_advisory_arsenal_read_only(True)
     try:
         assert is_advisory_forbidden_arsenal_action("create")
@@ -311,7 +311,7 @@ def test_advisory_guard_read_only_rejects_create_and_update_too():
         assert not is_advisory_forbidden_arsenal_action("get")
     finally:
         reset_advisory_arsenal_read_only(ro_token)
-        reset_advisory_openaev_writes(token)
+        reset_advisory_writes(token)
     # Cleared after reset.
     assert not is_advisory_forbidden_arsenal_action("create")
 
@@ -329,7 +329,7 @@ def test_read_only_flag_is_inert_without_the_advisory_flag():
 
 def test_strip_is_a_noop_without_openaev_writes():
     tools = [_make_tool("web_fetch"), _make_tool("search_openaev_assets")]
-    assert [t.name for t in strip_openaev_write_tools(tools)] == [
+    assert [t.name for t in strip_product_write_tools(tools)] == [
         "web_fetch",
         "search_openaev_assets",
     ]
@@ -340,12 +340,12 @@ def test_payload_creator_is_always_arsenal_advisory():
     # a consult sets restrict_openaev_writes, but the Scenario Creator delegates
     # it via a background task that does NOT, so the restriction has to key off
     # the agent identity to keep delete / bulk_delete off the global library.
-    assert is_openaev_arsenal_advisory_agent("openaev-payload-creator", is_builtin=True)
+    assert is_arsenal_author_agent("openaev-payload-creator", is_builtin=True)
     # A non-built-in look-alike (e.g. a user clone) is NOT auto-restricted, and
     # unrelated built-ins are unaffected.
-    assert not is_openaev_arsenal_advisory_agent("openaev-payload-creator", is_builtin=False)
-    assert not is_openaev_arsenal_advisory_agent("openaev-scenario-creator", is_builtin=True)
-    assert not is_openaev_arsenal_advisory_agent(None, is_builtin=True)
+    assert not is_arsenal_author_agent("openaev-payload-creator", is_builtin=False)
+    assert not is_arsenal_author_agent("openaev-scenario-creator", is_builtin=True)
+    assert not is_arsenal_author_agent(None, is_builtin=True)
 
 
 # ---------------------------------------------------------------------------
@@ -358,19 +358,19 @@ class TestAdvisoryConsultWiring:
     ADAPTER_SOURCE = inspect.getsource(autonomous_pentest_mod)
 
     def test_run_agent_chat_strips_writes_when_restricted(self):
-        # The finalized tool surface is passed through strip_openaev_write_tools
+        # The finalized tool surface is passed through strip_product_write_tools
         # under the restrict flag, and the arsenal handler is marked advisory
         # for the duration of the agentic loop so delete / bulk_delete are refused.
         assert "restrict_openaev_writes" in self.RUN_AGENT_CHAT_SOURCE
-        assert "strip_openaev_write_tools" in self.RUN_AGENT_CHAT_SOURCE
-        assert "set_advisory_openaev_writes" in self.RUN_AGENT_CHAT_SOURCE
-        assert "reset_advisory_openaev_writes" in self.RUN_AGENT_CHAT_SOURCE
+        assert "strip_product_write_tools" in self.RUN_AGENT_CHAT_SOURCE
+        assert "set_advisory_writes" in self.RUN_AGENT_CHAT_SOURCE
+        assert "reset_advisory_writes" in self.RUN_AGENT_CHAT_SOURCE
 
     def test_run_agent_chat_forces_advisory_for_arsenal_specialist(self):
         # A built-in arsenal-advisory specialist (Payload Creator) gets the
         # restrict flag forced on from its identity, so the background-task path
         # (which never passes restrict_openaev_writes) is still create/update-only.
-        assert "is_openaev_arsenal_advisory_agent" in self.RUN_AGENT_CHAT_SOURCE
+        assert "is_arsenal_author_agent" in self.RUN_AGENT_CHAT_SOURCE
 
     def test_consult_propagates_advisory_flag_to_target(self):
         # The advisory flag, or a restriction the consulting turn was itself

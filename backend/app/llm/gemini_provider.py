@@ -43,6 +43,7 @@ from app.llm.file_resolver import (
 )
 from app.llm.images import nearest_aspect_ratio
 from app.llm.model_limits import reported_context_window
+from app.llm.provider_forms import IMAGES, PDF, NativeFiles, RelayForm
 from app.tools.base import ToolCall, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -308,6 +309,18 @@ class GeminiProvider(BaseLLMProvider):
     """Wraps the Google Gemini SDK for chat completions with tool calling."""
 
     provider_name = "gemini"
+    display_name = "Gemini"
+    # Inline data caps the whole base64 request at 20 MB: 4/3 of these bytes,
+    # with room left for images and text.
+    native_files = NativeFiles(kinds=frozenset({IMAGES, PDF}), pdf_pages=1000, pdf_bytes=12 * 1024 * 1024)
+    relay_form = RelayForm(
+        model_family="gemini-",
+        wire_tools=lambda tools: gemini_wire_tools(tools),
+        names_tool_results=True,
+        native_pdf=True,
+        image_mask=False,
+        prebuilt_voices=True,
+    )
     # Default chat model used by chat / chat_stream / chat_stream_with_tools
     # when no explicit model is provided.  Exposed as a class attribute so
     # the FailoverLLMProvider can resolve per-model max_output_tokens

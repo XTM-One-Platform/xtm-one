@@ -197,8 +197,10 @@ async def check_sample_groups(db: AsyncSession, organization_id: uuid.UUID, entr
     """Refuse a ``validation_sample_groups`` change naming a group the inventory has not synced (#3056).
 
     Each ``asset_group_id`` must be the external id of an ``asset_groups`` row of *organization_id*
-    from source openaev, the rule of the settings card; the refusal names the import that syncs it.
+    the exposure validation product holds, the rule of the settings card; the refusal names the
+    import that syncs it.
     """
+    from app.core.suite_products import Role, product_for
     from app.models.organization_asset_record import OrganizationAssetGroup
 
     wanted = sorted(
@@ -218,7 +220,7 @@ async def check_sample_groups(db: AsyncSession, organization_id: uuid.UUID, entr
             await db.execute(
                 select(OrganizationAssetGroup.external_id).where(
                     OrganizationAssetGroup.organization_id == organization_id,
-                    OrganizationAssetGroup.source == "openaev",
+                    OrganizationAssetGroup.source == product_for(Role.EXPOSURE_VALIDATION).id,
                     OrganizationAssetGroup.external_id.in_(wanted),
                 )
             )

@@ -24,10 +24,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-#: The modules whose access is per user, in a stable order.
-MODULES: tuple[str, ...] = ("opencti", "openaev", "opencrq")
+from app.core.suite_products import PRODUCT_IDS, Role, product_for, product_name
 
-_LABELS = {"opencti": "OpenCTI", "openaev": "OpenAEV", "opencrq": "OpenCRQ"}
+#: The modules whose access is per user, in a stable order.
+MODULES: tuple[str, ...] = PRODUCT_IDS
 
 #: Why a candidate cannot be picked (``reason`` of :class:`Candidate`).
 NO_INTEGRATION = "no_integration"
@@ -54,7 +54,7 @@ class Candidate:
 
 
 def module_label(provider: str) -> str:
-    return _LABELS.get(provider, provider)
+    return product_name(provider)
 
 
 def is_module(provider: Any) -> bool:
@@ -133,7 +133,9 @@ async def integration_refusal(db: AsyncSession, raw: Any, integration_id: Any) -
     ).scalar_one_or_none()
     if row is None:
         integration = await db.get(Integration, integration_uuid)
-        return missing_refusal([str(getattr(integration, "provider", "") or "opencrq")])
+        # The passes held to one integration read the risk product: it is the one missing when the row is gone.
+        gone = product_for(Role.RISK_QUANTIFICATION).id
+        return missing_refusal([str(getattr(integration, "provider", "") or gone)])
     return None
 
 

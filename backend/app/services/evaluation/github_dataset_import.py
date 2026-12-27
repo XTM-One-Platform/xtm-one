@@ -73,6 +73,15 @@ CONVERSION_TIMEOUT = 300
 #: The entries one conversion may produce (the Hugging Face import's ceiling).
 MAX_ENTRIES = 500_000
 
+#: The tools an agent imports a dataset with, in wiring order: the built-in wiring table
+#: (``services/builtin_tool_wiring.py``) and the builder (``github_dataset_tools.py``) read them here.
+DATASET_IMPORT_TOOLS: tuple[str, ...] = (
+    "inspect_github_repository",
+    "read_github_file",
+    "preview_github_dataset_conversion",
+    "import_github_dataset",
+)
+
 SOURCE_ARCHIVE = "source.zip"
 DATASET_FILE = "dataset.json"
 #: The fields of the script's ``dataset`` and of each entry that reach the package.

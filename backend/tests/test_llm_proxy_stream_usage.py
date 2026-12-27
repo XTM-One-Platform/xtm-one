@@ -56,7 +56,7 @@ from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from openai.types.chat.chat_completion_chunk import Choice, ChoiceDelta
 from openai.types.completion_usage import CompletionUsage
 
-from app.api.v1 import llm_proxy
+from app.api.v1 import llm_proxy, llm_proxy_messages
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.bedrock_provider import BedrockProvider, _usage_from_bedrock
 from app.llm.gemini_provider import GeminiProvider, _usage_from_gemini_metadata
@@ -371,6 +371,7 @@ def traces():
 def metered(monkeypatch):
     mock = AsyncMock()
     monkeypatch.setattr(llm_proxy, "_track_model_usage", mock)
+    monkeypatch.setattr(llm_proxy_messages, "_track_model_usage", mock)
     return mock
 
 
@@ -782,20 +783,20 @@ async def _messages_response(upstream: list, root: dict, metered: AsyncMock):
     request = SimpleNamespace(headers={}, body=AsyncMock(return_value=json.dumps(payload).encode()))
     anthropic_config = SimpleNamespace(id=uuid.uuid4(), display_name=None, api_key_enc="enc")
     with (
-        patch.object(llm_proxy, "_authenticate_api_key", AsyncMock(return_value=user)),
-        patch.object(llm_proxy, "_refuse_unless_chat_enabled", AsyncMock()),
-        patch.object(llm_proxy, "_get_anthropic_config", AsyncMock(return_value=anthropic_config)),
+        patch.object(llm_proxy_messages, "_authenticate_api_key", AsyncMock(return_value=user)),
+        patch.object(llm_proxy_messages, "_refuse_unless_chat_enabled", AsyncMock()),
+        patch.object(llm_proxy_messages, "_get_anthropic_config", AsyncMock(return_value=anthropic_config)),
         patch("app.core.security.decrypt_stored_value", lambda _enc: "sk-ant-test"),
         patch("app.services.quota.check_llm_proxy_quota", AsyncMock()),
-        patch.object(llm_proxy, "trace_llm_call", AsyncMock(return_value=root)),
-        patch.object(llm_proxy, "release_db_connection_before_loop", AsyncMock()),
+        patch.object(llm_proxy_messages, "trace_llm_call", AsyncMock(return_value=root)),
+        patch.object(llm_proxy_messages, "release_db_connection_before_loop", AsyncMock()),
         patch.object(
-            llm_proxy.httpx,
+            llm_proxy_messages.httpx,
             "AsyncClient",
             lambda **kwargs: real_client(transport=httpx.MockTransport(_handler), **kwargs),
         ),
     ):
-        response = await llm_proxy.proxy_anthropic_messages(request, SimpleNamespace())
+        response = await llm_proxy_messages.proxy_anthropic_messages(request, SimpleNamespace())
     # ``/v1/messages`` meters every request before it forwards it.
     metered.assert_awaited_once_with(ANTHROPIC_MODEL, user_id=_USER_ID)
     yield response

@@ -315,6 +315,14 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "a declared data-context provider's opener (#6760; Purview's today) only reads the integration's configuration; "
         "its only route caller, POST /ctem-cases/{case_id}/data-context/suggest, commits after it before answering"
     ),
+    r"passes the session to count_legacy\(\) in app\.api\.v1\.ctem_signals\.list_ctem_signal_sources": (
+        "legacy_pending of a provisioning module (#6761; OpenCTI's today): SELECTs of the enabled signal sources and of "
+        "the legacy holders' assignments, nothing written"
+    ),
+    r"passes the session to page_of\(\) in app\.api\.v1\.exposure_findings\.get_exposure_finding": (
+        "the finding's page in each product (#6761, FINDING_PAGES: opencrq_finding_url, openaev_finding_url): one SELECT "
+        "of the outbound sync, the read of a connection's credentials, then a remote lookup, nothing written"
+    ),
 }
 
 

@@ -29,10 +29,11 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from app.core.suite_products import Can, products_with
 from app.core.utils import safe_uuid
 
 #: The providers whose bindings carry a Live writes override.
-LIVE_WRITES_PROVIDERS: frozenset[str] = frozenset({"opencti"})
+LIVE_WRITES_PROVIDERS: frozenset[str] = frozenset(products_with(Can.WRITE_LIVE))
 #: What a binding says about the integration's own setting.
 LIVE_WRITES_MODES = ("inherit", "on", "off")
 #: Context key ``build_integration_tools`` reads an agent's overrides from.

@@ -34,6 +34,7 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
     """Azure OpenAI Service — enterprise OpenAI models on Azure."""
 
     provider_name = "azure_openai"
+    display_name = "Azure OpenAI"
     default_model = "gpt-4o"
     default_embedding_model = "text-embedding-3-large"
     base_url = None  # Handled by AzureOpenAI client

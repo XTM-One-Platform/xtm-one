@@ -49,13 +49,13 @@ from app.agents.builtin_agents import (
     log_builtin_integration_status,
 )
 from app.agents.builtin_roi_units import with_builtin_roi_unit
-from app.agents.fleet_opt_in import PROVISIONING_STATE_KEYS
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY
 from app.agents.seed_renames import RENAMED_FROM_KEY, carry_over_renamed
 from app.agents.templates import BUILTIN_TEMPLATES
 from app.core.config import settings
 from app.core.feature_flags import is_feature_enabled
 from app.core.utils import format_exception_message
+from app.llm.provider_forms import provider_of_family
 from app.models.agent import Agent
 from app.models.agent_skill import AgentSkill
 from app.models.agent_template import AgentTemplate
@@ -80,6 +80,7 @@ from app.services.builtin_allowed_tools import validate_builtin_tool_ids, with_i
 from app.services.builtin_customer_layer import seed_keeps_field, seed_keeps_model
 from app.services.kb_helpers import bump_kb_revision, reset_changed_document
 from app.services.skill_versioning import version_skill_if_changed
+from app.services.trigger_provisioning import provisioning_state_keys
 
 logger = logging.getLogger(__name__)
 
@@ -275,21 +276,22 @@ async def seed_builtin_templates(db: AsyncSession, *, platform_mode: str = "copi
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-async def _is_anthropic_enabled(db: AsyncSession) -> bool:
-    """Return True if at least one Anthropic LLM provider is configured."""
-    result = await db.execute(select(LLMProviderConfig.id).where(LLMProviderConfig.provider == "anthropic").limit(1))
-    return result.scalar_one_or_none() is not None
+async def _configured_model_providers(db: AsyncSession) -> frozenset[str]:
+    """The provider types at least one LLM provider is configured for."""
+    result = await db.execute(select(LLMProviderConfig.provider).distinct())
+    return frozenset(result.scalars().all())
 
 
-def _resolve_llm_model(data: dict, *, anthropic_enabled: bool) -> str | None:
+def _resolve_llm_model(data: dict[str, Any], *, model_providers: frozenset[str]) -> str | None:
     """Return the desired llm_model only if its provider is available."""
     model = data.get("llm_model")
-    if model and model.startswith("claude") and not anthropic_enabled:
+    provider = provider_of_family(model)
+    if provider and provider not in model_providers:
         return None
     return model
 
 
-def _sync_agent_fields(agent: Agent, data: dict, *, anthropic_enabled: bool = False) -> None:
+def _sync_agent_fields(agent: Agent, data: dict[str, Any], *, model_providers: frozenset[str] = frozenset()) -> None:
     """Overwrite mutable fields on an existing built-in agent."""
     from sqlalchemy.orm.attributes import flag_modified
 
@@ -313,7 +315,7 @@ def _sync_agent_fields(agent: Agent, data: dict, *, anthropic_enabled: bool = Fa
     # Every other customer-layer field (bindings, MCP servers, knowledge
     # bases, skills, custom tools, organization notes) is never written here.
     if not seed_keeps_model(agent):
-        agent.llm_model = _resolve_llm_model(data, anthropic_enabled=anthropic_enabled)
+        agent.llm_model = _resolve_llm_model(data, model_providers=model_providers)
         # A built-in that takes a narrow decision runs on the platform routing
         # model: the deployment's own lightweight model, which no seed can name.
         agent.llm_model_source = data.get("llm_model_source")
@@ -376,7 +378,7 @@ def _sync_agent_fields(agent: Agent, data: dict, *, anthropic_enabled: bool = Fa
         flag_modified(agent, attr)
 
 
-def _new_builtin_agent(data: dict, owner_id: object, *, anthropic_enabled: bool) -> Agent:
+def _new_builtin_agent(data: dict[str, Any], owner_id: object, *, model_providers: frozenset[str]) -> Agent:
     """A built-in agent row as the seed creates it: its identity, then every mutable
     field written by :func:`_sync_agent_fields`, the one rule for both creation and
     update. A field the update path writes (``config``, ``tool_deny_list``) used to be
@@ -388,7 +390,7 @@ def _new_builtin_agent(data: dict, owner_id: object, *, anthropic_enabled: bool)
         slug=data["slug"],
         name=data["name"],
     )
-    _sync_agent_fields(agent, data, anthropic_enabled=anthropic_enabled)
+    _sync_agent_fields(agent, data, model_providers=model_providers)
     return agent
 
 
@@ -558,7 +560,7 @@ async def seed_builtin_agents(db: AsyncSession, *, platform_mode: str = "copilot
     """
     agents = [a for a in _seeded_builtin_agents() if seed_matches_platform(a, platform_mode)]
     current_slugs = {a["slug"] for a in agents}
-    anthropic_enabled = await _is_anthropic_enabled(db) if agents else False
+    model_providers = await _configured_model_providers(db) if agents else frozenset()
     owner_id = await _resolve_seed_owner_id(db) if agents else None
 
     # Phase 1: Delete stale built-in agents (and their assignments via CASCADE).
@@ -636,7 +638,7 @@ async def seed_builtin_agents(db: AsyncSession, *, platform_mode: str = "copilot
             if existing.user_id is None and owner_id is not None:
                 existing.user_id = owner_id
             before = versioned_agent_values(existing)
-            _sync_agent_fields(existing, agent_data, anthropic_enabled=anthropic_enabled)
+            _sync_agent_fields(existing, agent_data, model_providers=model_providers)
             # Each persona or tracked field the release changed gets a version
             # (no author: the platform wrote it); an unchanged one writes
             # nothing, so a boot with no content change records no version.
@@ -649,7 +651,7 @@ async def seed_builtin_agents(db: AsyncSession, *, platform_mode: str = "copilot
             )
             continue
 
-        agent = _new_builtin_agent(agent_data, owner_id, anthropic_enabled=anthropic_enabled)
+        agent = _new_builtin_agent(agent_data, owner_id, model_providers=model_providers)
         db.add(agent)
         # The id the versions reference exists once the row is flushed.
         await db.flush()
@@ -838,7 +840,7 @@ async def seed_builtin_assignments(db: AsyncSession, *, platform_mode: str = "co
             kept = existing.trigger_config if isinstance(existing.trigger_config, dict) else {}
             existing.trigger_config = {
                 **seeded_trigger_config(data["trigger_type"], data.get("trigger_config")),
-                **{k: kept[k] for k in PROVISIONING_STATE_KEYS if k in kept},
+                **{k: kept[k] for k in provisioning_state_keys() if k in kept},
             }
             existing.prompt = data["prompt"]
             was_enabled = existing.enabled
@@ -1829,47 +1831,6 @@ async def seed_builtin_integrations(db: AsyncSession, *, platform_mode: str = "c
 # ═══════════════════════════════════════════════════════════════════════════════
 # Pre-packaged intent bindings (XTM One mode only)
 # ═══════════════════════════════════════════════════════════════════════════════
-
-# Editing-style intents bound identically to every vertical assistant —
-# declared once and expanded across the (agent, vertical) pairs in
-# ``_EDITING_INTENT_AGENTS`` below so a future tweak to a description or
-# priority only has to land in one place. A new vertical assistant must be
-# registered there as well as in its own ``supported_intents``; the invariant
-# test in ``tests/test_builtin_intent_bindings_invariants.py`` fails otherwise.
-_EDITING_INTENTS: list[tuple[str, str]] = [
-    ("global.make_it_shorter", "Shorten / summarize content"),
-    ("global.make_it_longer", "Expand / elaborate content"),
-    ("global.fix_spelling", "Fix spelling and grammar"),
-    ("global.change_tone", "Change the tone of content"),
-    ("global.summarize", "Summarize content"),
-    ("global.explain", "Explain content in simple terms"),
-]
-
-_EDITING_INTENT_AGENTS: list[tuple[str, str]] = [
-    ("opencti-assistant", "cti"),
-    ("openaev-assistant", "aev"),
-    ("fimi-analyst", "fimi"),
-]
-
-
-def _expand_editing_intent_bindings() -> list[dict]:
-    """Cross-product the editing-intent table with the vertical agents.
-
-    Each editing intent gets one row per ``(agent_slug, vertical)``
-    pair so a CTI or AEV chat surfaces the same six editing actions
-    against its vertical-scoped assistant.
-    """
-    return [
-        {
-            "intent_name": name,
-            "intent_description": description,
-            "agent_slug": agent_slug,
-            "vertical": vertical,
-            "priority": 0,
-        }
-        for name, description in _EDITING_INTENTS
-        for agent_slug, vertical in _EDITING_INTENT_AGENTS
-    ]
 
 
 # Declarative list: each entry creates an intent (if missing), a vertical (if

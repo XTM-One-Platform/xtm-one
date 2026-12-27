@@ -34,8 +34,12 @@ from __future__ import annotations
 
 from app.integrations.providers.openaev._common import FILTER_OPERATORS
 
-from . import NativeCheck, NativeError
+from . import NativeCheck, NativeDashboard, NativeError
 from ._filters import check_filter_group, check_key
+
+NATIVE_FORM = "an OpenAEV custom dashboard widget {widget_type, widget_config}"
+#: A filter names a parameter of the dashboard by its bare id.
+DASHBOARD = NativeDashboard(row_pitch=70, widget_keys=("widget_type", "widget_config"), variable_reference="{id}")
 
 OPERATORS: frozenset[str] = frozenset(FILTER_OPERATORS)
 
@@ -124,7 +128,7 @@ def _series(value: object, where: str, max_series: int) -> list[dict]:
             {
                 "name": _text(item.get("name", ""), f"{at}.name"),
                 "filter": check_filter_group(
-                    item.get("filter"), style="openaev", operators=OPERATORS, where=f"{at}.filter"
+                    item.get("filter"), style="flat", operators=OPERATORS, where=f"{at}.filter"
                 ),
             }
         )
@@ -175,7 +179,7 @@ def check_native(native: object) -> NativeCheck:
             "name": _text(perspective.get("name", ""), "widget_config.perspective.name"),
             "filter": check_filter_group(
                 perspective.get("filter"),
-                style="openaev",
+                style="flat",
                 operators=OPERATORS,
                 where="widget_config.perspective.filter",
             ),

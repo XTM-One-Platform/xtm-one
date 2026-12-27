@@ -38,19 +38,13 @@ Once a fleet is on, nothing changes for what existed before it (#9188):
 * a fleet automation runs and provisions its triggers as the administrator
   who switched it on (``app.services.fleet_run_as``), never as the seed owner;
 * the agents of 1.261102.0 folded into a fleet as members
-  (:data:`PRE_EXISTING_FLEET_MEMBERS`) get the organization block and the fleet
-  run defaults only on a run the fleet started (its orchestrator caused it),
+  (``builtin_fleets.PRE_EXISTING_FLEET_MEMBERS``) get the organization block and the
+  fleet run defaults only on a run the fleet started (its orchestrator caused it),
   and never on a run of the allowlisted automations
   (``fleet_runs.assignment_fleet_context``).
 """
 
 from __future__ import annotations
-
-#: ``trigger_config`` keys the trigger provisioning writes (the ids of the
-#: OpenCTI / OpenAEV triggers and notifiers it created). The seed keeps them
-#: when it rewrites a built-in's trigger_config, or a disabled assignment
-#: would lose the ids the next provisioning tick needs to remove them.
-PROVISIONING_STATE_KEYS: tuple[str, ...] = ("opencti_provisioning", "openaev_provisioning", "jira_webhook")
 
 #: Spread into every seeded fleet assignment.
 SEEDED_FLEET_OPT_IN: dict = {"enabled": False, "admin_opt_in": True}
@@ -76,17 +70,5 @@ ENABLED_BY_DEFAULT_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
         ("exposure-briefing-analyst", "Generate my exposure briefing"),
         ("indicator-decay-guardian", "Re-check indicators about to decay"),
         ("indicator-decay-guardian", "Hourly indicator decay re-check"),
-    }
-)
-
-#: Built-in agents of 1.261102.0 that a seeded fleet folds in as members. A
-#: run of theirs nobody in the fleet started resolves as in 1.261102.0.
-PRE_EXISTING_FLEET_MEMBERS: frozenset[str] = frozenset(
-    {
-        "openaev-scenario-creator",
-        "opencti-threat-hunt-creator",
-        "opencti-detection-rule-converter",
-        *(slug for slug, _key in _STAGES),
-        "exposure-briefing-analyst",
     }
 )
