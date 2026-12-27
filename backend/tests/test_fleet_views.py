@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import Column, MetaData, Table
 from sqlalchemy.dialects import postgresql
@@ -232,8 +233,8 @@ def test_inbound_edges_carry_governance_and_exposure() -> None:
 _NOW = datetime(2026, 10, 31, tzinfo=UTC)
 
 
-def _health(runs: tuple[tuple[str, str | None], ...] = (("completed", None),), **kw):
-    facts = [RunFact(created_at=_NOW, status=s, error=e) for s, e in runs]
+def _health(runs: tuple[tuple[str, bool], ...] = (("completed", False),), **kw: Any) -> Any:
+    facts = [RunFact(created_at=_NOW, status=s, interrupted=cut) for s, cut in runs]
     base = dict(
         agent_id=uuid.uuid4(),
         enabled=True,
@@ -247,7 +248,7 @@ def _health(runs: tuple[tuple[str, str | None], ...] = (("completed", None),), *
 
 def test_a_member_status_is_the_worst_that_applies() -> None:
     assert _health().status == "ok"
-    assert _health((("failed", "boom"),), enabled=False).status == "failing"
+    assert _health((("failed", False),), enabled=False).status == "failing"
     assert _health(enabled=False, stale_work_items=2).status == "disabled"
     assert _health(stale_work_items=1).status == "stale"
     assert _health(()).status == "idle"
@@ -255,8 +256,7 @@ def test_a_member_status_is_the_worst_that_applies() -> None:
 
 
 def test_a_member_interrupted_by_the_platform_is_not_failing() -> None:
-    cut = "the consulted turn (child run x) was cut by a rollout: its server process is stopping (stop, SIGTERM)"
-    health = _health((("failed", cut), ("completed", None)))
+    health = _health((("failed", True), ("completed", False)))
     assert health.status == "ok"
     assert (health.last_run_status, health.last_run_outcome) == ("failed", "interrupted")
     assert (health.failures_24h, health.recent_runs, health.recent_interruptions) == (0, 1, 1)

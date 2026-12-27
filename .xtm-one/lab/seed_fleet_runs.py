@@ -14,8 +14,8 @@ Fourteen runs on "Lab sample fleet", spread over the last hour (``RUNS``):
   ``provider`` and ``event``;
 * ``webhook``, ``work_item``, ``chat_handover``, ``chain``, ``schedule`` and ``manual``;
 * one ``failed`` run (an error of the agent's own work), one interrupted run (failed
-  with an error carrying an ``INTERRUPTION_MARKERS`` entry of
-  ``app/services/run_outcome.py``), one ``cancelled`` run (outcome ``other``) and one
+  with an error of kind ``INTERRUPTED``,
+  ``app/core/failures.py``), one ``cancelled`` run (outcome ``other``) and one
   ``running`` run (outcome ``active``); every other run is ``completed`` (``ok``).
 
 So ``GET /api/v1/fleets/{id}/activity`` answers every trigger and every outcome, and
@@ -32,6 +32,8 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from app.core.failures import FailureKind, failure
 
 SEEDED_BY = {"seeded_by": "lab"}
 
@@ -54,7 +56,10 @@ RUNS: tuple[tuple[str, int, str, dict, str | None], ...] = (
     ("Researcher", 18, "failed", {"type": "schedule"},
      "Seeded by the lab: the agent's own work failed (the report could not be parsed)."),
     ("Analyst", 14, "failed", {"type": "work_item"},
-     "Run marked as failed by stale-assignment-run cleanup. Seeded by the lab: an interruption."),
+     failure(
+         "Run marked as failed by stale-assignment-run cleanup. Seeded by the lab: an interruption.",
+         FailureKind.INTERRUPTED,
+     )),
     ("Writer", 10, "cancelled", {"type": "manual"}, None),
     ("Orchestrator", 2, "running",
      {"type": "integration_event", "provider": "opencti", "event": "indicator.created"}, None),
