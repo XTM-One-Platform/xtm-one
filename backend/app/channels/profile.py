@@ -29,11 +29,8 @@ from app.channels.types import ChannelType
 from app.core.adapter_package import AdapterPackage
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from app.channels.base import InboundMessage, OutboundMessage
-    from app.models.agent import Agent
-    from app.models.assignment import Assignment, AssignmentRun
+    from app.models.channel_bot import ChannelBot
 
 
 def _never(_value: Any) -> bool:
@@ -65,12 +62,7 @@ class DirectContinuation:
     chat_unknown_reason: str = ""
 
 
-#: ``(db, agent, message, run, assignment)``: sends a run's result to the person it is for,
-#: and tells them on the web instead when the channel cannot.
-RunNotifier = Callable[["AsyncSession", "Agent", str, "AssignmentRun", "Assignment"], Awaitable[None]]
-
-
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True)
 class ChannelProfile:
     """The facts and behaviours of one messaging channel."""
 
@@ -78,16 +70,6 @@ class ChannelProfile:
     label: str
     #: The ``ChannelBot.provider`` of the bot that serves it.
     bot_provider: str
-    #: The surface an answer given on its decision card is recorded under, when it has such a card.
-    decision_card_surface: str | None = None
-    #: The surfaces of the links that answer a decision, when messages sent to it carry them.
-    decision_link_surfaces: tuple[str, ...] = ()
-    #: Its place among the channels a flow's Send message step offers.
-    flow_position: int = 0
-    #: Whether that step posts to it, given a thread id alone.
-    flow_delivery: bool = False
-    #: Sends an assignment's result; ``None``: a run is announced on the web only.
-    notify_run: RunNotifier | None = None
     #: The longest message its platform takes, in characters.
     max_chars: int
     #: The markup rules an agent answering on the channel is told; empty: it
@@ -117,6 +99,14 @@ class ChannelProfile:
     #: Repairs what the channel keeps open at its platform, every hour and after
     #: a restart. Answers how many actions it took.
     upkeep: Callable[[], Awaitable[int]] | None = None
+    #: What an administrator reads and fills in to connect the bot: an entry of
+    #: ``channel_bots.CHANNEL_BOT_CATALOG``.
+    bot_form: Mapping[str, Any] = field(default_factory=dict)
+    #: Where the bot stands in the list an administrator picks from.
+    bot_form_rank: int = 0
+    #: The channels the bot can see (``{id, name, group}``). Unset: the
+    #: platform lists none, and the whitelist picker takes ids by hand.
+    list_channels: Callable[[ChannelBot], Awaitable[list[dict[str, str]]]] | None = None
 
 
 _PROFILES = AdapterPackage("app.channels.profiles", ChannelProfile)

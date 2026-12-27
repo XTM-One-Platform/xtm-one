@@ -15,12 +15,52 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.channels.profile import ChannelProfile
+
+#: What an administrator reads and fills in to connect the bot.
+_BOT_FORM: dict[str, Any] = {
+    "name": "Discord",
+    "fields": ["api_key"],
+    "extra_fields": {
+        "public_key": ("Application public key (enables Ed25519 verification on the interactions endpoint)"),
+    },
+    "description": "Receive and reply to messages in Discord servers and DMs.",
+    "webhook_path": "/api/channels/discord/interactions",
+    "setup_guide": {
+        "title": "Discord Bot Setup",
+        "url": "https://discord.com/developers/applications",
+        "steps": [
+            "Go to discord.com/developers/applications and create a New Application.",
+            "Go to 'Bot' and click 'Reset Token' to generate a new bot token. Copy it.",
+            "Under 'Privileged Gateway Intents', enable 'Message Content Intent'.",
+            "Go to 'OAuth2' → 'URL Generator'. Select the 'bot' scope.",
+            "Select permissions: Send Messages, Read Message History, Add Reactions.",
+            "Copy the generated URL and open it to invite the bot to your server.",
+            "Paste the bot token below.",
+        ],
+        "permissions": [
+            {
+                "scope": "Send Messages",
+                "description": "Send messages in text channels",
+            },
+            {
+                "scope": "Read Message History",
+                "description": "Read messages in channels",
+            },
+            {"scope": "Add Reactions", "description": "React to messages"},
+            {
+                "scope": "Message Content Intent",
+                "description": "Read message content (privileged intent)",
+            },
+        ],
+    },
+}
 
 ADAPTER = ChannelProfile(
     label="Discord",
     bot_provider="discord_bot",
-    flow_position=3,
     max_chars=2000,
     reply_rules="You are responding in Discord. Use Discord Markdown:\n"
     "- Bold: **bold**, Italic: *italic*, Underline: __text__\n"
@@ -38,4 +78,6 @@ ADAPTER = ChannelProfile(
             "ja": "リクエストを処理しています...",
         },
     },
+    bot_form=_BOT_FORM,
+    bot_form_rank=6,
 )

@@ -22,6 +22,7 @@ from app.channels.profile import ChannelProfile, DirectContinuation
 
 if TYPE_CHECKING:
     from app.channels.base import InboundMessage, OutboundMessage
+    from app.models.channel_bot import ChannelBot
 
 
 #: The bot cannot write to a person who never wrote to it.
@@ -62,6 +63,12 @@ async def _prior_context(inbound: InboundMessage) -> str | None:
     return await load_prior_context(inbound)
 
 
+async def _list_channels(bot: ChannelBot) -> list[dict[str, str]]:
+    from app.channels.teams import list_bot_channels
+
+    return await list_bot_channels(bot)
+
+
 async def _send_proactive(outbound: OutboundMessage) -> None:
     from app.channels.teams import send_proactive
 
@@ -74,20 +81,89 @@ async def _upkeep() -> int:
     return await renew_private_channel_subscriptions()
 
 
-async def _notify_run(*args: Any) -> None:
-    from app.channels.teams_run_notice import notify_run
-
-    await notify_run(*args)
-
+#: What an administrator reads and fills in to connect the bot.
+_BOT_FORM: dict[str, Any] = {
+    "name": "Microsoft Teams",
+    "fields": ["client_id", "client_secret"],
+    "extra_fields": {"tenant_id": "Entra ID (Azure AD) Tenant ID"},
+    "description": "Chat with agents inside Microsoft Teams.",
+    "webhook_path": "/api/channels/teams/messages",
+    "setup_guide": {
+        "title": "Microsoft Teams Bot Setup",
+        "url": "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+        "steps": [
+            "In the Azure portal, go to Entra ID > App registrations > New registration. Note the Application (client) ID and Directory (tenant) ID.",
+            "Under Certificates & secrets, create a new Client secret and copy the value.",
+            "Under API permissions, add the Microsoft Graph **application** permissions listed below. Then click 'Grant admin consent'.",
+            "Create an Azure Bot resource from https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.BotService%2FbotServices. Use 'Single Tenant' and 'Use existing app registration' with the Application ID from step 1.",
+            "In the Azure Bot resource > Settings > Configuration, set the Messaging endpoint to: {base_url}/api/channels/teams/messages",
+            "In the Azure Bot resource > Channels, add the Microsoft Teams channel.",
+            "Create the Teams app package in the Teams Developer Portal: https://dev.teams.microsoft.com/apps. Start from the example app manifest below: replace `<YOUR_APP_ID>` with the Application ID from step 1, `your-domain.com` with your platform's domain and the `developer` block (`Your Company`, the `example.com` URLs) with your organization's name, website, privacy and terms pages, and keep the RSC permissions listed below (`ChannelMessage.Read.Group`, `ChatMessage.Read.Chat`, `ChannelMember.Read.Group`) under `authorization.permissions.resourceSpecific`.",
+            "Package the manifest with two icons, `color.png` (192×192) and `outline.png` (32×32, a white outline on a transparent background), all three at the root of a .zip file (no folder inside it), and install the bot in your Teams tenant via the Teams admin center or by sideloading the app package.",
+        ],
+        "permissions": [
+            {
+                "scope": "Tenant ID",
+                "description": "The Directory (tenant) ID from Entra ID > App registrations > Overview",
+            },
+            {
+                "scope": "Client ID",
+                "description": "The Application (client) ID from Entra ID > App registrations > Overview",
+            },
+            {
+                "scope": "Client Secret",
+                "description": "The secret value from Entra ID > App registrations > Certificates & secrets",
+            },
+            {
+                "scope": "Channel.ReadBasic.All",
+                "description": "Read the names and descriptions of all channels (application permission, requires admin consent)",
+            },
+            {
+                "scope": "Chat.Create",
+                "description": "Create chats (application permission, requires admin consent)",
+            },
+            {
+                "scope": "Chat.Read.WhereInstalled",
+                "description": "Read all chat messages for chats where the Teams app is installed (application permission, requires admin consent)",
+            },
+            {
+                "scope": "Chat.ReadWrite.WhereInstalled",
+                "description": "Read and write all chat messages for chats where the Teams app is installed (application permission, requires admin consent)",
+            },
+            {
+                "scope": "ChatMember.Read.WhereInstalled",
+                "description": "Read the members of all chats where the Teams app is installed (application permission, requires admin consent)",
+            },
+            {
+                "scope": "Team.ReadBasic.All",
+                "description": "Get a list of all teams (application permission, requires admin consent)",
+            },
+            {
+                "scope": "ChannelMessage.Read.Group (RSC)",
+                "description": "Read channel messages in teams where the app is installed (resource-specific consent, declared in Teams app manifest)",
+            },
+            {
+                "scope": "ChatMessage.Read.Chat (RSC)",
+                "description": "Read chat messages in chats where the app is installed (resource-specific consent, declared in Teams app manifest)",
+            },
+            {
+                "scope": "ChannelMember.Read.Group (RSC)",
+                "description": "Receive membership events of shared and private channels the app is added to (resource-specific consent, declared in Teams app manifest)",
+            },
+        ],
+        # ``{APP_NAME}`` placeholders are substituted in
+        # ``list_channel_bot_catalog`` against the active
+        # ``PlatformSettings.platform_name``, so the rendered manifest
+        # example matches the current deployment branding (e.g.
+        # "XTM One", "Filigran XTM One", or an admin-customised name)
+        # instead of permanently advertising a single product.
+        "manifest_example": '{\n  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",\n  "manifestVersion": "1.29",\n  "version": "1.0.0",\n  "id": "<YOUR_APP_ID>",\n  "developer": {\n    "name": "Your Company",\n    "websiteUrl": "https://example.com",\n    "privacyUrl": "https://example.com/privacy",\n    "termsOfUseUrl": "https://example.com/terms"\n  },\n  "name": {\n    "short": "My {APP_NAME} Bot",\n    "full": "My {APP_NAME} Bot for Teams"\n  },\n  "description": {\n    "short": "AI assistant bot",\n    "full": "AI assistant bot powered by {APP_NAME}"\n  },\n  "icons": {\n    "outline": "outline.png",\n    "color": "color.png"\n  },\n  "accentColor": "#FFFFFF",\n  "supportsChannelFeatures": "tier1",\n  "bots": [\n    {\n      "botId": "<YOUR_APP_ID>",\n      "scopes": ["personal", "team", "groupChat"],\n      "supportsFiles": true,\n      "isNotificationOnly": false\n    }\n  ],\n  "composeExtensions": [\n    {\n      "botId": "<YOUR_APP_ID>",\n      "messageHandlers": [\n        {\n          "type": "link",\n          "value": {\n            "domains": ["your-domain.com"]\n          }\n        }\n      ]\n    }\n  ],\n  "permissions": ["identity", "messageTeamMembers"],\n  "validDomains": ["your-domain.com"],\n  "webApplicationInfo": {\n    "id": "<YOUR_APP_ID>",\n    "resource": "api://botid-<YOUR_APP_ID>"\n  },\n  "authorization": {\n    "permissions": {\n      "resourceSpecific": [\n        {\n          "name": "ChannelMessage.Read.Group",\n          "type": "Application"\n        },\n        {\n          "name": "ChatMessage.Read.Chat",\n          "type": "Application"\n        },\n        {\n          "name": "ChannelMember.Read.Group",\n          "type": "Application"\n        }\n      ]\n    }\n  }\n}',
+    },
+}
 
 ADAPTER = ChannelProfile(
     label="Microsoft Teams",
     bot_provider="teams_bot",
-    decision_card_surface="teams_card",
-    decision_link_surfaces=("teams_chat", "teams_channel"),
-    flow_position=2,
-    flow_delivery=True,
-    notify_run=_notify_run,
     # The Bot Framework cap is ~28 KB of serialized payload BYTES, not
     # characters: non-ASCII text (accents, emoji, CJK) encodes to multiple
     # bytes each, so the character budget stays well below 28 000 to leave
@@ -135,4 +211,7 @@ ADAPTER = ChannelProfile(
     # ``/shares/{token}/driveItem/content`` answers 302 to a pre-authenticated location.
     redirecting_endpoints=("https://graph.microsoft.com/",),
     upkeep=_upkeep,
+    bot_form=_BOT_FORM,
+    bot_form_rank=2,
+    list_channels=_list_channels,
 )

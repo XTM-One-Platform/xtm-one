@@ -46,13 +46,14 @@ from app.channels.base import (
 from app.channels.router import handle_message
 from app.core.security import verify_slack_signature
 from app.core.utils import format_exception_message, is_graceful_shutdown_cancellation, markdown_to_slack
+from app.services.agent_posts import record_slack_post
 from app.services.channel_notices import notice, notice_language
-from app.services.slack_posts import record_slack_post
 from app.services.vault import reveal_field, reveal_json_field
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from app.models.channel_bot import ChannelBot
     from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -474,6 +475,67 @@ async def send_proactive(outbound: OutboundMessage) -> None:
     adapter = SlackChannel(slack_token)
     await adapter.send_message(outbound)
     logger.info("Sent proactive Slack message for background task")
+
+
+async def list_bot_channels(bot: ChannelBot) -> list[dict[str, str]]:
+    """List all Slack channels the bot can see."""
+    token = (await reveal_field(bot, "api_key_enc")) or None
+    if not token:
+        return []
+
+    headers = {"Authorization": f"Bearer {token}"}
+    elements: list[dict[str, str]] = []
+    cursor: str | None = None
+    channel_types = "public_channel,private_channel"
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        while True:
+            params: dict[str, str] = {
+                "types": channel_types,
+                "exclude_archived": "true",
+                "limit": "200",
+            }
+            if cursor:
+                params["cursor"] = cursor
+            resp = await client.get(
+                f"{SLACK_API_BASE}/conversations.list",
+                headers=headers,
+                params=params,
+            )
+            if resp.status_code >= 400:
+                logger.warning(
+                    "Slack conversations.list returned HTTP %s: %s",
+                    resp.status_code,
+                    resp.text[:300],
+                )
+                return elements
+            data = resp.json()
+            if not data.get("ok"):
+                # Fallback: if groups:read scope is missing, retry public only
+                if data.get("error") == "missing_scope" and "private_channel" in channel_types:
+                    logger.info("Slack missing groups:read, falling back to public channels only")
+                    channel_types = "public_channel"
+                    cursor = None
+                    elements.clear()
+                    continue
+                logger.warning(
+                    "Slack conversations.list ok=false: error=%s",
+                    data.get("error", "unknown"),
+                )
+                return elements
+            for ch in data.get("channels", []):
+                elements.append(
+                    {
+                        "id": ch.get("id", ""),
+                        "name": ch.get("name", ""),
+                        "group": "private" if ch.get("is_private") else "public",
+                    }
+                )
+            next_cursor = data.get("response_metadata", {}).get("next_cursor", "")
+            if not next_cursor:
+                break
+            cursor = next_cursor
+    return elements
 
 
 async def open_slack_dm_thread(user_email: str, text: str) -> str:

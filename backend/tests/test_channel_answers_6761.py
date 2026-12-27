@@ -25,8 +25,7 @@ CHANNELS = ("slack", "teams", "whatsapp", "telegram", "discord", "google_chat")
 
 
 def _digest(value: object) -> str:
-    """The first 64 bits of the SHA-256: enough to see a change, too short to read as a credential."""
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode()).hexdigest()
 
 
 def test_the_bot_catalog_is_served_as_it_was_in_the_same_order() -> None:
@@ -160,21 +159,34 @@ async def test_a_bot_whose_platform_lists_no_channel_answers_an_empty_list(provi
     assert await channel_bots._list_platform_channels(SimpleNamespace(provider=provider)) == []  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("provider", ["slack_bot", "teams_bot", "whatsapp_bot", "telegram_bot", "googlechat_bot", "discord_bot"])
+async def test_a_bot_lists_the_tools_its_catalog_entry_shows(provider: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _bot(*_args: object, **_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id="b", provider=provider)
+
+    monkeypatch.setattr(channel_bots, "get_user_channel_bot", _bot)
+    user = SimpleNamespace(id="u", is_admin=True)
+    listed = await channel_bots.list_channel_bot_tools("b", user=user, db=None)  # type: ignore[arg-type]
+    shown = channel_bots._build_catalog_tools().get(provider, [])
+    assert [tool["name"] for tool in listed["tools"]] == [tool.name for tool in shown]
+    assert shown
+
+
 #: The digest of each entry, in the order an administrator is offered them.
 CATALOG: dict[str, str] = {
-    "slack_bot": "a883af38bca40b89",
-    "teams_bot": "546a46de6cb69304",
-    "whatsapp_bot": "392239e58f8a7358",
-    "telegram_bot": "b391d880d46a9607",
-    "googlechat_bot": "33bf749ad68e3b8b",
-    "discord_bot": "1b9b208236acb08f",
+    "slack_bot": "a883af38bca40b892fe059f3a105426ea66ffd658b1722c8dcebd768369d03f7",
+    "teams_bot": "546a46de6cb693049207567ca85dd09a7e65b194f6ad60a80eed8f9c71de4094",
+    "whatsapp_bot": "392239e58f8a7358649717d1dce341aaa70c989166d9b8458a5d72a35f6d0f6b",
+    "telegram_bot": "b391d880d46a9607ed89130c1da04bca29a4cf95a747bb57c57e9bc6c6e7bb81",
+    "googlechat_bot": "33bf749ad68e3b8b1dfa84bf03b9225ebccd7104e04550d3eb64d097d39a84d1",
+    "discord_bot": "1b9b208236acb08f022b359325fa2287d7d6449016edc561da89763589e8f93d",
 }
 #: The digest of what an agent answering on the channel is told.
 FORMATS: dict[str, str] = {
-    "slack": "371a6accbd9dd9e3",
-    "teams": "734ba5cee16e9b48",
-    "whatsapp": "b2c4ff0a79646e65",
-    "telegram": "6de3654d3dc66fda",
-    "discord": "dd2af2a15f65ed03",
-    "google_chat": "530436e10f09cc14",
+    "slack": "371a6accbd9dd9e327be70de1d16b142ece2da67136a5e8867c2e1d82c2bc11c",
+    "teams": "734ba5cee16e9b48a75f8739062693b47b0ce9131052b6309c300445b1aa9ef3",
+    "whatsapp": "b2c4ff0a79646e65ac09651bf285cab6a11ce5c710b03660c26b784710979a0a",
+    "telegram": "6de3654d3dc66fda7cb39307c8ed58176ce3ab9a9e15fdf8a45e07c313da61a8",
+    "discord": "dd2af2a15f65ed03b46d25799779573711a5c5069d73555505eebdfb0d710835",
+    "google_chat": "530436e10f09cc146cb7854a8994ec954e8cf98e78c023011c9cf5b5b6724df3",
 }
