@@ -12,7 +12,7 @@ at a time in an ``autocommit_block``, each batch committed on its own under the 
 Lock profile: one metadata-only ``ADD COLUMN ... DEFAULT false`` per table (no rewrite).
 
 Revision ID: r6761intr01
-Revises: m6723missing1
+Revises: f6859issues1
 Create Date: 2026-12-27 12:50:00.000000
 """
 
@@ -28,7 +28,7 @@ from app.core.migration_ddl import DEFAULT_LOCK_TIMEOUT, set_lock_timeout, termi
 revision: str = "r6761intr01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "m6723missing1"
+down_revision: str | Sequence[str] | None = "f6859issues1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
