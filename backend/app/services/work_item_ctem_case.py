@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.agents.builtin_agents import CTEM_F1_GATE_PREFIXES, CTEM_F2_GATE_PREFIXES
-from app.services import opencti_pir_desk_cards as desk_cards
+from app.services import work_item_pir_desk_cards as desk_cards
 
 logger = logging.getLogger(__name__)
 

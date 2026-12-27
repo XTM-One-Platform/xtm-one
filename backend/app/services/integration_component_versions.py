@@ -117,7 +117,9 @@ async def _take_slot(platform_identifier: str) -> bool:
     return bool(await client.set(_SLOT_KEY.format(platform=platform_identifier), "1", nx=True, ex=INTERVAL_SECONDS))
 
 
-async def _read_components(db: Any, provider: str, integration: Any, user_ids: list[Any]) -> list[dict[str, str]] | None:
+async def _read_components(
+    db: Any, provider: str, integration: Any, user_ids: list[Any]
+) -> list[dict[str, str]] | None:
     """The components of the platform behind *integration*, read as the first of *user_ids* that can."""
     from app.services.platform_access import PlatformAccessError, resolve_platform_client
 

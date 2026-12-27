@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_gate_order, opencti_pir_desk_cards
+from app.services import ctem_gate_order, work_item_pir_desk_cards
 from app.services import work_item_ctem_case as ctem_case
 
 DRAFT = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
@@ -78,10 +78,10 @@ def test_the_draft_the_item_the_pir_and_the_signal_are_no_threat() -> None:
 
 
 def test_a_threat_case_key_names_its_threat() -> None:
-    assert opencti_pir_desk_cards.threat_of_key(f"manual:threat/opencti:{T1.upper()}") == T1
-    assert opencti_pir_desk_cards.threat_of_key("cve:CVE-2024-1") is None
-    assert opencti_pir_desk_cards.threat_key_tail(T1) == f"threat/opencti:{T1}"
-    assert opencti_pir_desk_cards.threat_of_key(f"manual:{opencti_pir_desk_cards.threat_key_tail(T1)}") == T1
+    assert work_item_pir_desk_cards.threat_of_key(f"manual:threat/opencti:{T1.upper()}") == T1
+    assert work_item_pir_desk_cards.threat_of_key("cve:CVE-2024-1") is None
+    assert work_item_pir_desk_cards.threat_key_tail(T1) == f"threat/opencti:{T1}"
+    assert work_item_pir_desk_cards.threat_of_key(f"manual:{work_item_pir_desk_cards.threat_key_tail(T1)}") == T1
 
 
 # -- 5 and 7. what a card serves --------------------------------------------------------------------

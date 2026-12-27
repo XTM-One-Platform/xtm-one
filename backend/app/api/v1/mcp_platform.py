@@ -58,7 +58,7 @@ import uuid as _uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -784,8 +784,9 @@ of the native {name} integration ({surface})."""
 def _add_platform_endpoint(provider: str, name: str) -> None:
     """Serve the MCP server of one platform at ``/mcp/<provider>``."""
 
-    async def endpoint(request: Request, db: AsyncSession = Depends(get_db)):
-        return await _platform_mcp_endpoint(provider, request, db)
+    async def endpoint(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+        response: Response = await _platform_mcp_endpoint(provider, request, db)
+        return response
 
     router.add_api_route(
         f"/{provider}",
