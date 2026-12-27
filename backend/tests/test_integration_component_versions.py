@@ -7,18 +7,29 @@ with a component object; a first sight or a blank version raises nothing.
 
 from __future__ import annotations
 
+import contextlib
+import importlib
 import inspect
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from app.core.suite_products import Can, products_with
+from app.integrations.providers.opencti import component_versions as opencti_versions
 from app.services import integration_component_versions as icv
 from app.services.integration_versions import INTEGRATION_VERSION_CHANGED_EVENT
 
 
 def _component(cid: str, version: str, name: str = "Connector") -> dict[str, str]:
-    return {"kind": icv.COMPONENT_CONNECTOR, "id": cid, "name": name, "slug": name.lower(), "version": version}
+    return {
+        "kind": opencti_versions.COMPONENT_CONNECTOR,
+        "id": cid,
+        "name": name,
+        "slug": name.lower(),
+        "version": version,
+    }
 
 
 def test_a_first_sight_is_recorded_and_raises_nothing():
@@ -43,10 +54,18 @@ def test_an_unchanged_or_blank_version_is_neither_recorded_nor_raised():
 
 def test_the_opencti_answer_maps_connectors_to_components():
     data = {"connectors": [{"id": "x", "name": "MISP", "slug": "misp", "version": "rolling"}, {"name": "no id"}, "bad"]}
-    assert icv.opencti_components(data) == [
+    assert opencti_versions.components_of(data) == [
         {"kind": "connector", "id": "x", "name": "MISP", "slug": "misp", "version": "rolling"}
     ]
-    assert icv.opencti_components({}) == []
+    assert opencti_versions.components_of({}) == []
+
+
+def test_every_product_that_reports_component_versions_has_its_reader() -> None:
+    """The step imports ``component_versions`` of the product's provider by name: a product with the ability has one."""
+    assert icv.COMPONENT_PROVIDERS == products_with(Can.REPORT_COMPONENT_VERSIONS) == ("opencti",)
+    for provider in icv.COMPONENT_PROVIDERS:
+        reader = importlib.import_module(f"app.integrations.providers.{provider}.component_versions")
+        assert inspect.iscoroutinefunction(reader.read_components)
 
 
 def test_the_payload_carries_the_component_and_the_event_id_is_stable():
@@ -124,12 +143,13 @@ async def test_a_platform_tick_records_and_publishes_one_event_per_upgrade(monke
         published.append((name, dict(data), event_id))
         return event_id
 
-    async def read(db, integration, user_ids):
+    async def read(db: Any, provider: str, integration: Any, user_ids: list[Any]) -> list[dict[str, str]]:
+        assert provider == "opencti"
         return [_component("c-1", "rolling-new"), _component("c-2", "6.8.2")]
 
     monkeypatch.setattr(redis_module, "redis_client", client)
     monkeypatch.setattr(platform_events, "publish", publish)
-    monkeypatch.setattr(icv, "_read_opencti", read)
+    monkeypatch.setattr(icv, "_read_components", read)
     reg = SimpleNamespace(platform_identifier="opencti")
     integration = SimpleNamespace(id=uuid.uuid4())
 
@@ -152,7 +172,7 @@ async def test_a_slot_held_by_another_replica_reads_nothing(monkeypatch):
         raise AssertionError("read without the slot")
 
     monkeypatch.setattr(redis_module, "redis_client", client)
-    monkeypatch.setattr(icv, "_read_opencti", read)
+    monkeypatch.setattr(icv, "_read_components", read)
     reg = SimpleNamespace(platform_identifier="opencti")
     assert await icv._platform_tick(None, reg, SimpleNamespace(id=uuid.uuid4()), [uuid.uuid4()]) == 0
 
@@ -188,9 +208,40 @@ async def test_the_read_goes_through_the_person_scoped_resolver(monkeypatch):
     monkeypatch.setattr(_common, "_client", lambda headers, timeout=30: _Client())
     monkeypatch.setattr(_common, "_graphql", graphql)
     integration = SimpleNamespace(id=uuid.uuid4(), auth_type="api_key")
-    components = await icv._read_opencti(None, integration, [refused, allowed])
+    components = await icv._read_components(None, "opencti", integration, [refused, allowed])
     assert asked == [refused, allowed]
     assert [c["id"] for c in components or []] == ["c-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("auth_type", "probed"), [("platform_managed", True), ("api_key", False)])
+async def test_only_a_registered_platform_is_read_behind_the_capability_probe(
+    monkeypatch: pytest.MonkeyPatch, auth_type: str, probed: bool
+) -> None:
+    """A refused read as one person is tried as the next; the probe rides on a minted token only."""
+    from app.integrations.providers.opencti import _common, capabilities
+    from app.services import platform_access
+
+    probes: list[str] = []
+
+    async def resolve(db: Any, user_id: Any, integration_id: Any, provider: str) -> Any:
+        return SimpleNamespace(base_url="https://cti.example", headers={"Authorization": "Bearer t"})
+
+    async def graphql(client: Any, base: str, headers: Any, query: str) -> tuple[None, str]:
+        assert headers["Content-Type"] == "application/json"
+        return None, "no MODULES capability"
+
+    def attach_probe(headers: Any, base: str) -> Any:
+        probes.append(base)
+        return headers
+
+    monkeypatch.setattr(platform_access, "resolve_platform_client", resolve)
+    monkeypatch.setattr(_common, "_client", lambda headers, timeout=30: contextlib.nullcontext())
+    monkeypatch.setattr(_common, "_graphql", graphql)
+    monkeypatch.setattr(capabilities, "attach_probe", attach_probe)
+    integration = SimpleNamespace(id=uuid.uuid4(), auth_type=auth_type)
+    assert await icv._read_components(None, "opencti", integration, [uuid.uuid4(), uuid.uuid4()]) is None
+    assert probes == (["https://cti.example"] * 2 if probed else [])
 
 
 def test_the_autonomous_tick_runs_the_step():

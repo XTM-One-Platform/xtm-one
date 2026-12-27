@@ -37,11 +37,13 @@ KEY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,99}$")
 MAX_VALUES = 100
 MAX_VALUE_CHARS = 500
 
-Style = Literal["opencti", "openaev"]
+#: ``nested``: keys are lists, groups nest under ``filterGroups`` and a value may be a small object;
+#: ``flat``: keys are strings, groups do not nest and a value is a scalar.
+Style = Literal["nested", "flat"]
 
 
 def empty_group(style: Style) -> dict:
-    return {"mode": "and", "filters": [], "filterGroups": []} if style == "opencti" else {"mode": "and", "filters": []}
+    return {"mode": "and", "filters": [], "filterGroups": []} if style == "nested" else {"mode": "and", "filters": []}
 
 
 class _Budget:
@@ -68,7 +70,7 @@ def _check_scalar(value: object, where: str) -> object:
 
 
 def _check_value(value: object, where: str, *, style: Style, operators: frozenset[str], depth: int, budget: _Budget):
-    if style == "opencti" and isinstance(value, dict):
+    if style == "nested" and isinstance(value, dict):
         # A nested FilterGroup (``dynamic``) or a ``{key, values}`` pair
         # (``regardingOf``, ``dynamicRegardingOf``).
         if "filters" in value or "filterGroups" in value:
@@ -109,8 +111,7 @@ def check_filter_group(
     """The FilterGroup *group* in canonical form, or :class:`NativeError`.
 
     ``None`` and ``{}`` are the empty group. ``style`` picks the platform's
-    form: OpenCTI keys are lists and groups nest under ``filterGroups``;
-    OpenAEV keys are strings and groups do not nest.
+    form: OpenCTI's is ``nested``, OpenAEV's ``flat``.
     """
     budget = _budget or _Budget()
     if group is None or group == {}:
@@ -119,7 +120,7 @@ def check_filter_group(
         raise NativeError(f"{where} must be a FilterGroup object with 'mode' and 'filters'.")
     if _depth > MAX_FILTER_DEPTH:
         raise NativeError(f"{where} nests filter groups more than {MAX_FILTER_DEPTH} levels deep.")
-    allowed = {"mode", "filters", "filterGroups"} if style == "opencti" else {"mode", "filters"}
+    allowed = {"mode", "filters", "filterGroups"} if style == "nested" else {"mode", "filters"}
     unknown = set(group) - allowed
     if unknown:
         raise NativeError(f"{where} has unknown keys: {', '.join(sorted(unknown))}.")
@@ -143,7 +144,7 @@ def check_filter_group(
         if extra:
             raise NativeError(f"{at} has unknown keys: {', '.join(sorted(extra))}.")
         raw_key = item.get("key")
-        if style == "opencti":
+        if style == "nested":
             keys = raw_key if isinstance(raw_key, list) else [raw_key]
             if not keys or len(keys) > 10:
                 raise NativeError(f"{at}.key must name 1 to 10 attributes.")
@@ -174,7 +175,7 @@ def check_filter_group(
             checked["id"] = _check_scalar(item["id"], f"{at}.id")
         out_filters.append(checked)
     out: dict = {"mode": mode, "filters": out_filters}
-    if style == "opencti":
+    if style == "nested":
         groups = group.get("filterGroups", [])
         if not isinstance(groups, list):
             raise NativeError(f"{where}.filterGroups must be a list.")

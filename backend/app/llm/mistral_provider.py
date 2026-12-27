@@ -23,6 +23,7 @@ class MistralProvider(OpenAICompatibleProvider):
     """Mistral AI — high-performance European AI models."""
 
     provider_name = "mistral"
+    display_name = "Mistral"
     error_packages = ("mistralai",)
     # Floors for a model the model_limits family table does not list: the
     # smallest current window, and an output that fits beside a prompt

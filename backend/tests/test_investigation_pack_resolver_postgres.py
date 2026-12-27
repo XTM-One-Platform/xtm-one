@@ -429,7 +429,7 @@ async def test_a_company_virustotal_serves_everyone() -> None:
 async def test_the_key_is_re_checked_when_the_source_is_queried(monkeypatch) -> None:
     """A stored ref outlives the picker: what decides is visibility NOW."""
     from app.core import database
-    from app.services.investigation_queriers import load_virustotal_api_key
+    from app.services.investigation_passive_dns import load_virustotal_api_key
 
     async with _temp_database("inv_resolver") as sessions:
         async with sessions() as db:
@@ -547,8 +547,8 @@ async def test_only_the_registered_opencti_is_read_and_as_the_caller(monkeypatch
     """An ``api_key`` OpenCTI would read as its key's owner: never a source."""
     from app.core import database
     from app.services import integration_tools
-    from app.services.investigation_pack_resolver import visible_opencti_integration
-    from app.services.investigation_queriers import load_opencti_access
+    from app.services.investigation_opencti_querier import load_opencti_access
+    from app.services.investigation_pack_resolver import visible_registered_integration
 
     async with _temp_database("inv_resolver") as sessions:
         async with sessions() as db:
@@ -563,13 +563,13 @@ async def test_only_the_registered_opencti_is_read_and_as_the_caller(monkeypatch
                 ]
             )
             await db.commit()
-            assert await visible_opencti_integration(db, me) is None
+            assert await visible_registered_integration(db, me, "opencti") is None
             assert _opencti_sources((await resolve_packs(db, me))[DISINFO_INFRASTRUCTURE_SLUG]) == []
 
             registered = _opencti(None, "D registered")
             db.add(registered)
             await db.commit()
-            assert await visible_opencti_integration(db, me) == (str(registered.id), "D registered")
+            assert await visible_registered_integration(db, me, "opencti") == (str(registered.id), "D registered")
             assert _opencti_sources((await resolve_packs(db, me))[DISINFO_INFRASTRUCTURE_SLUG]) != []
 
         minted: list[tuple[str, str | None]] = []
@@ -594,7 +594,7 @@ async def test_only_the_registered_opencti_is_read_and_as_the_caller(monkeypatch
 
 @pytest.mark.asyncio
 async def test_a_restricted_opencti_serves_its_grantees_only() -> None:
-    from app.services.investigation_pack_resolver import visible_opencti_integration
+    from app.services.investigation_pack_resolver import visible_registered_integration
 
     async with _temp_database("inv_resolver") as sessions, sessions() as db:
         me, granted = _user("me@x.io"), _user("granted@x.io")
@@ -610,5 +610,5 @@ async def test_a_restricted_opencti_serves_its_grantees_only() -> None:
         db.add(restricted)
         await db.commit()
 
-        assert await visible_opencti_integration(db, me) is None
-        assert await visible_opencti_integration(db, granted) == (str(restricted.id), "Restricted")
+        assert await visible_registered_integration(db, me, "opencti") is None
+        assert await visible_registered_integration(db, granted, "opencti") == (str(restricted.id), "Restricted")

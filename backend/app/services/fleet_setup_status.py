@@ -36,6 +36,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.suite_products import PRODUCT_IDS, Role, product_for
+
 #: The setup version this build carries: the recorded step progress of an older version reads empty.
 SETUP_VERSION = "ctem-loop-1"
 
@@ -44,13 +46,25 @@ STEPS: tuple[str, ...] = ("organization", "modules", "ecosystem", "gates", "prev
 STEP_STATES: tuple[str, ...] = ("done", "skipped")
 
 #: The CTEM modules the loop works with, in the order the Modules step lists them.
-LOOP_MODULES: tuple[str, ...] = ("opencti", "openaev", "opencrq")
+LOOP_MODULES: tuple[str, ...] = PRODUCT_IDS
 
 #: What the loop cannot do while a module is missing (the Modules step's degraded mode).
 DEGRADED_WITHOUT: dict[str, str] = {
-    "opencti": "no threat or vulnerability signals from intelligence; cases start only from other sources",
-    "openaev": "no validation or re-test; cases close on ticket evidence instead of a passing test",
-    "opencrq": "no risk figures; the scope gate reads primary assets only and decisions carry no expected loss",
+    product_for(role).id: missing
+    for role, missing in (
+        (
+            Role.THREAT_INTELLIGENCE,
+            "no threat or vulnerability signals from intelligence; cases start only from other sources",
+        ),
+        (
+            Role.EXPOSURE_VALIDATION,
+            "no validation or re-test; cases close on ticket evidence instead of a passing test",
+        ),
+        (
+            Role.RISK_QUANTIFICATION,
+            "no risk figures; the scope gate reads primary assets only and decisions carry no expected loss",
+        ),
+    )
 }
 
 STEP_DONE = "done"

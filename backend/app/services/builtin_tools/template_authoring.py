@@ -1381,7 +1381,7 @@ def build_template_authoring_tools(
                     "description": {
                         "type": "string",
                         "description": (
-                            "One line saying what the asset DEPICTS ('OpenAEV "
+                            "One line saying what the asset DEPICTS ('Product "
                             "architecture: agents, injectors and collectors around "
                             "the platform'). It is how a future deck picks this "
                             "asset over the others, so write it whenever you know."

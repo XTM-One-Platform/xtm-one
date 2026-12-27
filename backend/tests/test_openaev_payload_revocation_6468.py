@@ -20,6 +20,7 @@ from app.integrations.providers.openaev import (
     threat_arsenal,
 )
 from app.integrations.providers.openaev._common import PlatformCapabilities
+from app.integrations.providers.openaev.run_policy import RUN_POLICY
 from app.services.builtin_tools import filtering
 from app.tools.base import CallableToolExecutor, ToolCall, call_is_read_only
 
@@ -275,20 +276,20 @@ def test_revoke_and_lift_are_writes() -> None:
     for action in ("revoke", "lift_revocation"):
         assert action in enum
         assert not call_is_read_only(arsenal, {"action": action})
-        assert action in filtering._OPENAEV_ARSENAL_WRITE_ACTIONS
-    assert filtering.is_openaev_write_tool(arsenal)
+        assert action in RUN_POLICY.library.write_actions
+    assert filtering.is_product_write_tool(arsenal)
 
 
 @pytest.mark.parametrize("read_only", [True, False])
 async def test_a_consulted_specialist_cannot_revoke(monkeypatch: pytest.MonkeyPatch, read_only: bool) -> None:
     api = _OpenAEV()
-    advisory = filtering.set_advisory_openaev_writes(True)
+    advisory = filtering.set_advisory_writes(True)
     consult = filtering.set_advisory_arsenal_read_only(read_only)
     try:
         content = await _arsenal(monkeypatch, api, action="revoke", action_id="a1", reason="Wrong")
     finally:
         filtering.reset_advisory_arsenal_read_only(consult)
-        filtering.reset_advisory_openaev_writes(advisory)
+        filtering.reset_advisory_writes(advisory)
     assert "not allowed for a consulted specialist" in content
     assert api.calls == []
 

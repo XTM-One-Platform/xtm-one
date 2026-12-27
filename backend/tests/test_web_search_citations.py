@@ -15,10 +15,10 @@ from app.services.web_search import (
     MAX_QUOTE_CHARS,
     SearchAnswer,
     SearchCitation,
-    parse,
-    parse_anthropic,
-    parse_openai,
 )
+from app.services.web_search_providers import SEARCH_APIS
+from app.services.web_search_providers.anthropic import parse_anthropic
+from app.services.web_search_providers.openai import parse_openai
 
 # ── Anthropic ───────────────────────────────────────────────────────────────
 
@@ -227,15 +227,15 @@ def test_an_answer_with_no_citations_is_not_an_error() -> None:
 def test_an_empty_payload_yields_an_empty_answer() -> None:
     for payload in ({}, {"content": []}, {"content": None}, {"output": []}):
         for provider in ("anthropic", "openai"):
-            answer = parse(provider, payload)
+            answer = SEARCH_APIS[provider].parse(payload)
             assert answer.text == ""
             assert answer.citations == ()
 
 
-def test_an_unknown_provider_raises_rather_than_returning_nothing() -> None:
+async def test_an_unknown_provider_raises_rather_than_returning_nothing() -> None:
     """Silently returning an empty answer would read as "the web had nothing"."""
-    with pytest.raises(ValueError, match="no web-search parser"):
-        parse("perplexity", {})
+    with pytest.raises(SearchError, match="no web search this code can read"):
+        await search("perplexity", "k", "who")
 
 
 def test_a_citation_serialises_only_what_it_has() -> None:
@@ -344,8 +344,6 @@ def test_a_citation_url_that_is_not_a_link_never_reaches_the_record(bad) -> None
     which put it straight into `<a href>`, where React does not sanitise.
     Refused at the parser, so neither renderer has to be trusted and the bad
     value never reaches the database."""
-    from app.services.web_search import parse_anthropic, parse_openai
-
     anthropic = parse_anthropic(
         {
             "content": [

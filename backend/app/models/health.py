@@ -46,7 +46,7 @@ class HealthCycle(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    # ``identity.HealthRole`` of the specialist the cycle is for.
+    # ``identity.HEALTH_ROLES`` of the specialist the cycle is for.
     specialist: Mapped[str] = mapped_column(String(32), nullable=False)
     # ``schedule`` | ``signal`` | ``on_demand``.
     trigger: Mapped[str] = mapped_column(String(16), nullable=False)

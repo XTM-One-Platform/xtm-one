@@ -48,6 +48,8 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from app.core.suite_products import PRODUCT_NAMES
+
 #: The most items each list shows before "+N more".
 CAPS: dict[str, int] = {
     "triggers": 7,
@@ -71,9 +73,7 @@ MISSING = "Not stated in the documentation"
 
 #: The module labels the datasheet prints (the About page's marks, in words).
 MODULE_LABELS: dict[str, str] = {
-    "opencti": "OpenCTI",
-    "openaev": "OpenAEV",
-    "opencrq": "OpenCRQ",
+    **PRODUCT_NAMES,
     "schedule": "Schedule",
     "work_item": "Work item",
     "platform": "Platform",

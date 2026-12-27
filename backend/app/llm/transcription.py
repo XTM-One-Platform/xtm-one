@@ -97,18 +97,23 @@ async def openai_key(db: Any, user_id: object, capability: str) -> str:
 
 def provider_label(config: Any) -> str:
     """How a transcription names the provider it ran on: the vendor, and the name an administrator gave it."""
+    from app.llm.router import PROVIDER_MAP
+
+    vendor = PROVIDER_MAP[config.provider].display_name
     name = str(getattr(config, "display_name", None) or "").strip()
-    return f"OpenAI ({name})" if name else "OpenAI"
+    return f"{vendor} ({name})" if name else vendor
 
 
 async def _openai_credentials(db: Any, user_id: object, capability: str) -> tuple[Any, str]:
     """``(config, key)`` of the OpenAI provider *user_id* may use for *capability* (:func:`openai_key`)."""
     from app.llm.provider_access import usable_provider_configs
+    from app.llm.router import PROVIDER_MAP
     from app.services.vault import reveal_field
     from app.services.vault.errors import SecretUnavailableError
 
     unavailable: SecretUnavailableError | None = None
-    for config in await usable_provider_configs(db, user_id, ("openai",)):
+    transcribing = tuple(name for name, cls in PROVIDER_MAP.items() if cls.transcribes)
+    for config in await usable_provider_configs(db, user_id, transcribing):
         try:
             api_key = (await reveal_field(config, "api_key_enc") or "").strip()
         except SecretUnavailableError as exc:
@@ -184,7 +189,7 @@ class Transcriber:
 
     api_key: str = field(repr=False)
     model: str = TRANSCRIPTION_MODEL
-    provider: str = "OpenAI"
+    provider: str = ""
 
     async def transcribe(
         self, audio: bytes, *, filename: str = "audio.wav", language: str | None = None, words: bool = False

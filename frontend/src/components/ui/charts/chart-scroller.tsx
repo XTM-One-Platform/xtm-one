@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 
 /** The width of the pinned Y axis itself, in px (`<YAxis width={...}>` of the axis chart). */
 export const PINNED_AXIS_WIDTH = 56;
+/** The same for amounts: a Spanish tick such as "22,5 mil US$" needs 74 px (#6876). Pass it as `axisWidth` too. */
+export const PINNED_COST_AXIS_WIDTH = 76;
 /**
  * The X axis padding of a line or area chart in the scroller: with the Y axis
  * pinned outside, the plot has no left margin, so the first and last points sit on the
@@ -40,13 +42,15 @@ interface ChartScrollerProps {
   heightClassName: string;
   /** The pinned Y axis: a chart of the same height, margins and domain that draws only its axis. */
   axis: ReactNode;
+  /** The width given to that axis's `<YAxis>`; `PINNED_AXIS_WIDTH` when omitted. */
+  axisWidth?: number;
   children: ReactNode;
   testId?: string;
   /** Called with the plot box's width in px whenever it changes. */
   onPlotWidth?: (width: number) => void;
 }
 
-export function ChartScroller({ label, resetKey, minWidth, heightClassName, axis, children, testId, onPlotWidth }: ChartScrollerProps) {
+export function ChartScroller({ label, resetKey, minWidth, heightClassName, axis, axisWidth = PINNED_AXIS_WIDTH, children, testId, onPlotWidth }: ChartScrollerProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const plot = useRef<HTMLDivElement>(null);
   const report = useRef(onPlotWidth);
@@ -90,7 +94,7 @@ export function ChartScroller({ label, resetKey, minWidth, heightClassName, axis
       </div>
       <div
         className={cn(heightClassName, "order-first shrink-0")}
-        style={{ width: PINNED_AXIS_WIDTH + AXIS_PLOT_WIDTH }}
+        style={{ width: axisWidth + AXIS_PLOT_WIDTH }}
         aria-hidden
         data-testid={testId ? `${testId}-axis` : undefined}
       >

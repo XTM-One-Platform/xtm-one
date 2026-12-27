@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import logging
 
+from app.core.suite_products import SUITE_PRODUCTS
 from app.enterprise.license_certificate import MAX_LICENSE_PEM_CHARS
 from app.enterprise.licensing import LicenseInfo, decode_license_pem
 
@@ -122,22 +123,28 @@ an9nFIQwtRvJR8xr1X3kDgkraKdh1ZIYvB4lrIPG+WthVgHZrr1fN9RX4Z7tz76P
 vrOkSxSKS2UyJWpfmorTMDsCAwEAAQ==
 -----END PUBLIC KEY-----"""
 
-# Mapping: platform_identifier → (trust anchor PEM, expected product OID value)
+# The trust anchor of each product: its CA certificate, or its bare signing
+# public key (see ``_load_trust_anchor_public_key`` in ``licensing.py`` - both
+# anchor the same keypair). A new product registers its anchor here; without
+# one its PEM cannot be validated and EE is only granted via the XTM license
+# sub-licensing path or the self-reported ``license_type``.
+TRUST_ANCHORS: dict[str, str] = {
+    "opencti": OPENCTI_CA_PEM,
+    "openaev": OPENAEV_CA_PEM,
+    "opencrq": OPENCRQ_PRODUCT_PUBLIC_KEY_PEM,
+}
+
+# Mapping: platform_identifier → (trust anchor PEM, accepted product OID values)
 #
-# The trust anchor is either the product CA certificate or the bare product
-# signing public key (see ``_load_trust_anchor_public_key`` in
-# ``licensing.py`` — both anchor the same keypair). Without an entry here, a
-# platform's PEM cannot be validated and EE is only granted via the XTM
-# license sub-licensing path or the self-reported ``license_type``.
+# Licence-format compatibility, not a registration alias (never remove in a
+# "no legacy" sweep): a licence issued before a product rename keeps its product
+# OID value until reissued, and the product itself still accepts it (OpenAEV's
+# EnterpriseEditionService reads "openbas"). The registration identifiers
+# ``openbas`` / ``opengrc`` stay refused (#5257). The current id comes first.
 PRODUCT_CA_CERTS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "opencti": (OPENCTI_CA_PEM, ("opencti",)),
-    # Licence-format compatibility, not a registration alias (never remove in
-    # a "no legacy" sweep): a licence issued before a product rename keeps its
-    # product OID value until reissued, and the product itself still accepts
-    # it (OpenAEV's EnterpriseEditionService reads "openbas"). The registration
-    # identifiers ``openbas`` / ``opengrc`` stay refused (#5257).
-    "openaev": (OPENAEV_CA_PEM, ("openaev", "openbas")),
-    "opencrq": (OPENCRQ_PRODUCT_PUBLIC_KEY_PEM, ("opencrq", "opengrc")),
+    product.id: (TRUST_ANCHORS[product.id], (product.id, *product.former_ids))
+    for product in SUITE_PRODUCTS
+    if product.id in TRUST_ANCHORS
 }
 
 

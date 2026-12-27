@@ -44,6 +44,7 @@ llm/
 ├── openrouter_provider.py     ← OpenRouter, one key for many vendors (System One decision endpoint)
 ├── ovhcloud_ai_endpoints_provider.py ← OVHcloud AI Endpoints, open models hosted in Europe; chat and embeddings, the kind read from the listing's shape
 ├── provider_access.py         ← Who may use a provider: grants, exclusions, `provider_routing()`, `apply_provider_access()`
+├── provider_forms.py          ← What a provider's class declares about the requests it takes: `NativeFiles` (`native_files`), `RelayForm` (`relay_form`, a request relayed in the OpenAI format)
 ├── provider_errors.py         ← What a media provider's failed call says: HTTP status, its own words, the wait it asked for (Google `RetryInfo` included)
 ├── router.py                  ← Provider + model resolution, `FailoverLLMProvider`, embedding / image / speech / video / music provider, shared constants
 ├── runway_provider.py         ← Runway (provider type `runway`): video only, its own job API

@@ -47,7 +47,7 @@ agents: no organization block (``organization_context.fleet_run_context``),
 no fleet run defaults, no fleet trace keys.
 
 The built-in agents of 1.261102.0 folded into a seeded fleet as members
-(``fleet_opt_in.PRE_EXISTING_FLEET_MEMBERS``) keep their behaviour once the
+(``builtin_fleets.PRE_EXISTING_FLEET_MEMBERS``) keep their behaviour once the
 fleet is on (#9188): never the fleet's budget or iteration defaults, and the
 organization block only on a run the fleet started (a run its own members
 caused, the orchestrator's handover among them), never on a run of the
@@ -225,7 +225,7 @@ async def home_fleet_defaults(db: AsyncSession, agent_id: object) -> FleetRunDef
 
 def is_pre_existing_fleet_member(agent: Any) -> bool:
     """Whether *agent* is a built-in agent of 1.261102.0 a seeded fleet folded in as a member."""
-    from app.agents.fleet_opt_in import PRE_EXISTING_FLEET_MEMBERS
+    from app.agents.builtin_fleets import PRE_EXISTING_FLEET_MEMBERS
 
     return bool(getattr(agent, "is_builtin", False)) and getattr(agent, "slug", None) in PRE_EXISTING_FLEET_MEMBERS
 

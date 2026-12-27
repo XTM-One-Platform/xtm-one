@@ -36,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import SUITE_PRODUCTS
 from app.core.utils import format_exception_message
 from app.models.platform_registration import PlatformRegistration
 
@@ -46,18 +47,14 @@ _DEV_COMMIT = re.compile(r"-dev\.([0-9a-f]{7,40})$", re.IGNORECASE)
 #: Longest version shown: the column holds 50 characters.
 _MAX_SHOWN = 80
 
-#: The oldest release of each module XTM One supports: the first release that
+#: The oldest release of each module XTM One supports (``core/suite_products.py``): the first release that
 #: registers with XTM One (``POST /api/v1/platform/register``). The range is XTM
 #: One's knowledge, not the module's: no module API exposes it, so the module
 #: checker's ``platform_version`` checks judge the version against this floor
 #: (xtm-one #2997). OpenCTI 7.260306.0 carries the registration of opencti
 #: 6329d8fa (#14798), OpenAEV 2.4.0 the XTM One JWT client of openaev 516dc681
 #: (#5205), OpenCRQ 0.261120.0 is its first release.
-SUPPORTED_MINIMUM: dict[str, str] = {
-    "opencti": "7.260306.0",
-    "openaev": "2.4.0",
-    "opencrq": "0.261120.0",
-}
+SUPPORTED_MINIMUM: dict[str, str] = {product.id: product.supported_since for product in SUITE_PRODUCTS}
 _VERSION_PARTS = re.compile(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?")
 
 

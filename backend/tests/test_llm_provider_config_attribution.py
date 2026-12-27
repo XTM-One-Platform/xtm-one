@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.api.v1 import llm_proxy
+from app.api.v1 import llm_proxy_messages
 from app.llm import router
 from app.llm.attribution import (
     TRACE_CONFIG_ID_KEY,
@@ -671,14 +671,14 @@ def test_anthropic_pass_through_picks_one_of_several_anthropic_configs():
     )
     db = _Db([env_row, ui_row])
 
-    assert asyncio.run(llm_proxy._get_anthropic_config(db, "claude-opus-4-8")) is env_row
-    assert asyncio.run(llm_proxy._get_anthropic_config(db, "claude-sonnet-5")) is ui_row
-    assert asyncio.run(llm_proxy._get_anthropic_config(db, None)) is ui_row
+    assert asyncio.run(llm_proxy_messages._get_anthropic_config(db, "claude-opus-4-8")) is env_row
+    assert asyncio.run(llm_proxy_messages._get_anthropic_config(db, "claude-sonnet-5")) is ui_row
+    assert asyncio.run(llm_proxy_messages._get_anthropic_config(db, None)) is ui_row
 
 
 def test_anthropic_pass_through_still_503s_without_an_anthropic_config():
     with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(llm_proxy._get_anthropic_config(_Db([]), "claude-sonnet-5"))
+        asyncio.run(llm_proxy_messages._get_anthropic_config(_Db([]), "claude-sonnet-5"))
     assert exc_info.value.status_code == 503
 
 
@@ -810,4 +810,5 @@ def test_every_trace_around_an_llm_call_names_the_provider_config():
         "app/services/general_chat.py",
         "app/services/evaluation_engine.py",
         "app/api/v1/llm_proxy.py",
+        "app/api/v1/llm_proxy_messages.py",
     }

@@ -55,6 +55,21 @@ MODULE = "opencrq"
 PLATFORM_IDENTIFIER = "opencrq"
 DOC_LINK = docs_url("xtm-one/administer/platform-health")
 SOURCE = "OpenCRQ health snapshot"
+#: The read tools this module's checker may call (``module_analyst.MODULE_CHECKER_TOOLS``).
+CHECKER_TOOLS: tuple[str, ...] = (
+    "get_opencrq_platform_version",
+    "list_opencrq_jobs",
+    "get_opencrq_job",
+    "list_opencrq_crq_run_history",
+    "get_opencrq_crq_run",
+    "get_opencrq_crq_settings",
+    "list_opencrq_risk_scenarios",
+    "get_opencrq_tef_input",
+    "get_opencrq_financial_profile",
+    # S15b-2d: module health reads of ``providers/opencrq/health_reads.py``.
+    "get_opencrq_data_health",
+    "get_opencrq_platform_health",
+)
 
 Read = Callable[[Any, dict[str, Any] | None, datetime], list[CheckResult]]
 

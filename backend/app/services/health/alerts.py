@@ -41,6 +41,7 @@ from html import escape as html_escape
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.suite_products import PRODUCT_NAMES
 from app.models.health_check import STATUS_OPEN, HealthCheckFinding
 from app.services.health.settings import HealthAlertEmailSettings, load_health_settings
 
@@ -58,9 +59,7 @@ _MODULE_LABELS = {
     "agents": "Agents",
     "fleets": "Fleets",
     "xtm_one": "XTM One",
-    "opencti": "OpenCTI",
-    "openaev": "OpenAEV",
-    "opencrq": "OpenCRQ",
+    **PRODUCT_NAMES,
 }
 
 

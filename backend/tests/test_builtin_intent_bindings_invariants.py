@@ -1,75 +1,35 @@
 """Regression tests for the :data:`BUILTIN_INTENT_BINDINGS` shape.
 
-The editing-style intents (``global.make_it_shorter``, ``global.make_it_longer``,
-``global.fix_spelling``, ``global.change_tone``, ``global.summarize``, ``explain``) were
-declared with twelve hand-written rows that differed only in
-``agent_slug``/``vertical``.  Any future tweak to the description or
-priority of an editing intent had to be replicated in two places,
-with nothing in the code preventing drift between the CTI and AEV
-variants.
-
-The fix expresses the editing intents as a single declaration plus
-a cross-product helper.  These tests pin the contract so a future
-contributor accidentally breaking the (CTI, AEV) pairing wiring is
-caught at CI time rather than as a silent missing entry in
-production.
+The bindings are read off each built-in agent's ``supported_intents``. The six
+editing intents must be served by the assistant of every vertical that shows
+them: a missing entry cuts one editing action from a chat surface in silence.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from app.agents.seed import (
-    _EDITING_INTENT_AGENTS,
-    _EDITING_INTENTS,
-    BUILTIN_INTENT_BINDINGS,
-    _expand_editing_intent_bindings,
+from app.agents.seed import _INTENT_DESCRIPTIONS, BUILTIN_INTENT_BINDINGS
+
+_EDITING_INTENTS = (
+    "global.make_it_shorter",
+    "global.make_it_longer",
+    "global.fix_spelling",
+    "global.change_tone",
+    "global.summarize",
+    "global.explain",
 )
+_EDITING_ASSISTANTS = {("opencti-assistant", "cti"), ("openaev-assistant", "aev"), ("fimi-analyst", "fimi")}
 
 
-class TestEditingIntentExpansion:
-    def test_each_editing_intent_emits_one_row_per_vertical(self):
-        """The expansion helper cross-products
-        ``_EDITING_INTENTS × _EDITING_INTENT_AGENTS``.  A regression that
-        accidentally drops one side would cut the CTI-or-AEV chat
-        surface from one of the editing actions.
-        """
-        rows = _expand_editing_intent_bindings()
-        assert len(rows) == len(_EDITING_INTENTS) * len(_EDITING_INTENT_AGENTS)
-
-    def test_editing_intents_pair_descriptions_stay_in_lockstep(self):
-        """For every editing intent, the description of the CTI row and
-        the AEV row must be identical — that's the maintainability
-        property the refactor was designed to enforce.  Drift in either
-        direction (CTI tweaked but AEV forgotten, or vice versa) is a
-        regression.
-        """
-        rows = _expand_editing_intent_bindings()
-        by_intent: dict[str, set[str]] = {}
-        for row in rows:
-            by_intent.setdefault(row["intent_name"], set()).add(row["intent_description"])
-        for intent_name, descriptions in by_intent.items():
-            assert len(descriptions) == 1, (
-                f"editing intent {intent_name!r} has divergent descriptions across verticals: {sorted(descriptions)}"
-            )
-
-    @pytest.mark.parametrize(
-        "intent_name",
-        [name for name, _ in _EDITING_INTENTS],
-    )
+class TestEditingIntentBindings:
+    @pytest.mark.parametrize("intent_name", _EDITING_INTENTS)
     def test_editing_intent_present_for_all_verticals(self, intent_name):
-        """Every editing intent must be wired against every vertical
-        assistant declared in ``_EDITING_INTENT_AGENTS`` exactly once
-        (CTI, AEV, FIMI today).
-        """
+        """Every editing intent is wired against every vertical assistant
+        exactly once (CTI, AEV, FIMI today), under one description."""
         rows = [row for row in BUILTIN_INTENT_BINDINGS if row["intent_name"] == intent_name]
-        slugs_verticals = {(row["agent_slug"], row["vertical"]) for row in rows}
-        expected = set(_EDITING_INTENT_AGENTS)
-        assert slugs_verticals == expected, (
-            f"editing intent {intent_name!r} must be wired against "
-            f"every vertical assistant {sorted(expected)}; observed "
-            f"{sorted(slugs_verticals)}"
-        )
+        assert {(row["agent_slug"], row["vertical"]) for row in rows} == _EDITING_ASSISTANTS
+        assert {row["intent_description"] for row in rows} == {_INTENT_DESCRIPTIONS[intent_name]}
 
     def test_no_duplicate_intent_bindings(self):
         """The full builtin list must have no duplicate

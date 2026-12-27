@@ -65,6 +65,7 @@ from app.llm.model_limits import (
     reported_context_window,
     resolve_provider_max_output_tokens,
 )
+from app.llm.provider_forms import IMAGES, PDF, NativeFiles, RelayForm
 from app.llm.system_prompt_split import split_system_prompt
 from app.llm.tool_markup_recovery import (
     LeakedToolMarkupStream,
@@ -324,6 +325,11 @@ def _wire_tools(
             wire["defer_loading"] = True
         seen[t.name] = wire
     return list(seen.values())
+
+
+def _relayed_tools(tools: list[ToolDefinition]) -> list[tuple[str, str, dict[str, Any] | None]]:
+    """The same definitions for a route that forwards OpenAI-format tools to Anthropic (``RelayForm.wire_tools``)."""
+    return [(w["name"], w["description"], w["input_schema"]) for w in _wire_tools(tools) or []]
 
 
 def _is_retryable_anthropic(exc: Exception) -> bool:
@@ -752,6 +758,12 @@ class AnthropicProvider(BaseLLMProvider):
     """Wraps the Anthropic SDK for chat completions with tool calling."""
 
     provider_name = "anthropic"
+    # "A maximum of 600 PDF pages may be provided"; the whole base64 request is
+    # capped at 32 MB: 4/3 of these bytes, with room left for images and text.
+    native_files = NativeFiles(kinds=frozenset({IMAGES, PDF}), pdf_pages=600, pdf_bytes=20 * 1024 * 1024)
+    relay_form = RelayForm(
+        model_family="claude-", known_by_name=True, wire_tools=_relayed_tools, request_marks=True, native_pdf=True
+    )
     # Default chat model used by chat / chat_stream / chat_stream_with_tools
     # when no explicit model is provided.  Exposed as a class attribute so
     # the FailoverLLMProvider can resolve per-model max_output_tokens
