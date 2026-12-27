@@ -128,19 +128,6 @@
         "app.integrations.providers.github"
       ]
     },
-    "api/v1/activity.py": {
-      "family": "integration_events",
-      "literals": {
-        "github": 1,
-        "google": 1,
-        "microsoft": 1,
-        "notion": 1,
-        "opencti": 1,
-        "slack": 1,
-        "teams": 1,
-        "whatsapp": 1
-      }
-    },
     "api/v1/assignments.py": {
       "family": "integration_events",
       "literals": {
@@ -842,13 +829,6 @@
         "teams": 2
       }
     },
-    "services/assignment_dispatch.py": {
-      "family": "integration_events",
-      "literals": {
-        "google": 1,
-        "microsoft": 1
-      }
-    },
     "services/assignment_helpers.py": {
       "family": "messaging_channels",
       "literals": {
@@ -1242,13 +1222,6 @@
         "_CHOICE_CUES"
       ]
     },
-    "services/event_coalescing.py": {
-      "family": "integration_events",
-      "literals": {
-        "openaev": 1,
-        "opencti": 2
-      }
-    },
     "services/event_poller.py": {
       "family": "integration_events",
       "literals": {
@@ -1289,12 +1262,6 @@
         "app.integrations.providers.odoo",
         "app.integrations.providers.quotapath"
       ]
-    },
-    "services/event_run_dedup.py": {
-      "family": "integration_events",
-      "literals": {
-        "microsoft": 2
-      }
     },
     "services/fleet_about.py": {
       "family": "free_text_words",
@@ -2364,13 +2331,6 @@
         "https://api.anthropic.com/v1": 1,
         "https://api.openai.com/v1": 1,
         "openai": 3
-      }
-    },
-    "services/webhook_refusals.py": {
-      "family": "integration_events",
-      "literals": {
-        "x-opencti-token": 1,
-        "x-slack-signature": 1
       }
     },
     "services/work_item.py": {

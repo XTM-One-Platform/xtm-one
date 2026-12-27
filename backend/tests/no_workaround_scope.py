@@ -87,6 +87,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
     ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
+        "integrations/webhook_adapters/*.py",
         "services/dealhub_events.py",
         "services/defender_stream.py",
         "services/docusign_connect.py",
