@@ -113,6 +113,8 @@ export function TruncatedText({
       }
       focused = true;
       openNextFrame();
+      // A second focus may come without a blur: its timer replaces the first, never adds one.
+      stopSettling();
       window.addEventListener("scroll", openNextFrame, { capture: true });
       settle = window.setTimeout(stopSettling, FOCUS_SETTLE_MS);
     };

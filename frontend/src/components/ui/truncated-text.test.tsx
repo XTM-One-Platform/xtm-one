@@ -164,4 +164,20 @@ describe("TruncatedText", () => {
     expect(tips[0].textContent).toContain("65,535 ports scanned");
     expect(tips[0].textContent).not.toContain("65.5K");
   });
+
+  it("two focuses without a blur leave no timer once the text is removed (#7001)", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      cutEverything();
+      const { unmount } = render(<TruncatedText text={LONG} />);
+      const span = screen.getByText(LONG);
+      act(() => span.focus());
+      fireEvent.focus(span);
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
