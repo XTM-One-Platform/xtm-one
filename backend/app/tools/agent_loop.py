@@ -3807,6 +3807,7 @@ class _LoopBreaker:
     __slots__ = (
         "_cosmetic",
         "_declared",
+        "_effects",
         "_identical",
         "_identical_refuse",
         "_identical_warn",

@@ -9,6 +9,7 @@ abliteration_list_projects	integration	read	read	-	workset	never	readOnly	Ablite
 accept_xtm_hub_pending_user	integration	write	write	-	workset	high	destructive	Accept XTM hub pending user
 accept_xtm_hub_pending_users	integration	write	write	-	workset	high	destructive	Accept XTM hub pending users
 acknowledge_drata_assigned_policy	integration	write	write	named	-	high	destructive	Acknowledge drata assigned policy
+act_on_page	run	write	write	-	workset	-	destructive	Act on page
 act_on_sublime_message	integration	write	write	-	workset	high	destructive	Act on sublime message
 activate_aikido_code_repo	integration	write	write	named	-	high	destructive	Activate aikido code repo
 activate_aikido_container	integration	write	write	named	-	high	destructive	Activate aikido container
@@ -143,6 +144,7 @@ analyze_sublime_link	integration	write	write	named	-	high	destructive	Analyze su
 annotate_feedly_article	integration	write	write	-	workset	high	destructive	Annotate feedly article
 annotate_file	builtin	write	write	-	workset	-	destructive	Annotate file
 anonymize_ashby_candidate	integration	write	write	-	workset	high	destructive	Anonymize ashby candidate
+answer_decision_as_delegate	run	write	write	-	workset	-	destructive	Answer decision as delegate
 answer_flow_request	integration	write	write	named	-	high	destructive	Answer flow request
 append_google_sheet_rows	integration	write	write	named	-	high	-	Append google sheet rows
 append_notion_blocks	integration	write	write	named	-	high	-	Append notion blocks
@@ -217,6 +219,7 @@ cancel_odoo_journal_entry	integration	write	write	named	-	high	destructive	Cance
 cancel_pennylane_gocardless_mandate	integration	write	write	named	-	high	destructive	Cancel pennylane gocardless mandate
 cancel_platform_event_watch	builtin	write	write	named	-	-	destructive	Cancel platform event watch
 cancel_runs	builtin	write	write	named	-	-	destructive	Cancel runs
+cancel_scheduled_work_item	run	write	write	named	-	-	destructive	Cancel scheduled work item
 cancel_spendesk_purchase_order	integration	write	write	named	-	high	destructive	Cancel spendesk purchase order
 cancel_timer	builtin	write	write	named	-	-	destructive	Cancel timer
 cancel_training_job	builtin	write	write	named	-	-	destructive	Cancel training job
@@ -628,6 +631,7 @@ create_youtrack_issue	integration	write	write	named	-	high	-	Create youtrack iss
 create_zendesk_organization	integration	write	write	named	-	high	-	Create zendesk organization
 create_zendesk_ticket	integration	write	write	named	-	high	-	Create zendesk ticket
 create_zendesk_user	integration	write	write	named	-	high	-	Create zendesk user
+ctem_relevance_score	run	write	write	-	workset	-	destructive	Ctem relevance score
 ctem_ticket_priorities	builtin	write	write	-	workset	-	destructive	Ctem ticket priorities
 dashboard_catalog	run	write	write	-	workset	-	destructive	Dashboard catalog
 deactivate_aikido_code_repo	integration	write	write	named	-	high	destructive	Deactivate aikido code repo
@@ -966,6 +970,7 @@ extract_stix_from_document	builtin	read	read	-	workset	-	readOnly	Extract STIX f
 extract_ttp	integration	read	read	-	workset	never	readOnly	Extract ttp
 fetch_image_asset	builtin	read	read	-	workset	-	readOnly	Fetch image asset
 fetch_rss_feeds	integration	read	read	-	workset	never	readOnly	Fetch rss feeds
+file_this_conversation	run	write	write	-	workset	-	destructive	File this conversation
 finalize_airwallex_invoice	integration	write	write	-	workset	high	destructive	Finalize airwallex invoice
 finalize_pennylane_customer_invoice	integration	write	write	-	workset	high	destructive	Finalize pennylane customer invoice
 find_assets_running	builtin	read	read	-	workset	-	readOnly	Find assets running
@@ -1638,6 +1643,7 @@ get_opencti_platform_version	integration	read	read	-	workset	never	readOnly	Get 
 get_opencti_relationship	integration	read	read	-	workset	never	readOnly	Get OpenCTI relationship
 get_opencti_schema_attributes	integration	read	read	-	workset	never	readOnly	Get OpenCTI schema attributes
 get_opencti_top_related	integration	read	read	-	workset	never	readOnly	Get OpenCTI top related
+get_organization	run	read	read	-	workset	-	readOnly	Get organization
 get_ovhcloud_api_resource	integration	read	read	-	workset	never	readOnly	Get ovhcloud API resource
 get_ovhcloud_cloud_instance	integration	read	read	-	workset	never	readOnly	Get ovhcloud cloud instance
 get_ovhcloud_cloud_quota	integration	read	read	-	workset	never	readOnly	Get ovhcloud cloud quota
@@ -2173,6 +2179,7 @@ link_jira_issues	integration	write	write	named	-	high	-	Link jira issues
 link_pennylane_credit_note	integration	write	write	named	-	high	-	Link pennylane credit note
 link_pennylane_purchase_request	integration	write	write	named	-	high	-	Link pennylane purchase request
 link_threatq_objects	integration	write	write	named	-	high	-	Link threatq objects
+link_tracked_organization_to_opencti	run	write	write	named	-	-	-	Link tracked organization to OpenCTI
 list_abusech_recent_iocs	integration	read	read	-	workset	never	readOnly	List abusech recent iocs
 list_abusech_recent_malware	integration	read	read	-	workset	never	readOnly	List abusech recent malware
 list_abusech_recent_payloads	integration	read	read	-	workset	never	readOnly	List abusech recent payloads
@@ -3106,6 +3113,7 @@ list_rydoo_reimbursements	integration	read	read	-	workset	never	readOnly	List ry
 list_rydoo_transactions	integration	read	read	-	workset	never	readOnly	List rydoo transactions
 list_rydoo_trips	integration	read	read	-	workset	never	readOnly	List rydoo trips
 list_rydoo_user_linked_accounts	integration	read	read	-	workset	never	readOnly	List rydoo user linked accounts
+list_scheduled_work_items	run	read	read	-	workset	-	readOnly	List scheduled work items
 list_secops_alerts	integration	read	read	-	workset	never	readOnly	List secops alerts
 list_secops_case_alerts	integration	read	read	-	workset	never	readOnly	List secops case alerts
 list_secops_case_comments	integration	read	read	-	workset	never	readOnly	List secops case comments
@@ -3429,6 +3437,7 @@ list_zscaler_segment_groups	integration	read	read	-	workset	never	readOnly	List 
 list_zscaler_url_categories	integration	read	read	-	workset	never	readOnly	List zscaler URL categories
 list_zscaler_url_filtering_rules	integration	read	read	-	workset	never	readOnly	List zscaler URL filtering rules
 load_skill	run	write	write	-	workset	-	readOnly	Load skill
+load_tools	run	write	write	-	workset	-	destructive	Load tools
 log_flow_time	integration	write	write	-	workset	high	destructive	Log flow time
 lookup_abusech_host	integration	read	read	-	workset	never	readOnly	Lookup abusech host
 lookup_abusech_malware_hash	integration	read	read	-	workset	never	readOnly	Lookup abusech malware hash
@@ -3775,6 +3784,8 @@ react_whatsapp_bot_message	channel	write	write	named	-	-	destructive	React whats
 react_whatsapp_message	integration	write	write	named	-	low	destructive	React whatsapp message
 reactivate_platform_user	builtin	write	write	-	workset	-	destructive	Reactivate platform user
 read_collected	run	read	read	-	workset	-	readOnly	Read collected
+read_conversation	run	read	read	-	workset	-	readOnly	Read conversation
+read_conversation_history	run	read	read	-	workset	-	readOnly	Read conversation history
 read_databricks_file	integration	read	read	-	workset	never	readOnly	Read databricks file
 read_discord_bot_messages	channel	read	read	-	workset	-	readOnly	Read discord bot messages
 read_file_content	builtin	read	read	-	workset	-	readOnly	Read file content
@@ -3787,6 +3798,7 @@ read_grafana_dashboard	integration	read	read	-	workset	never	readOnly	Read grafa
 read_grafana_data_source	integration	read	read	-	workset	never	readOnly	Read grafana data source
 read_investigation_report	builtin	read	read	-	workset	-	readOnly	Read investigation report
 read_linkedin_messages	integration	read	read	-	workset	never	readOnly	Read linkedin messages
+read_mcp_resource	run	read	read	-	workset	-	readOnly	Read MCP resource
 read_metabase_collection_items	integration	read	read	-	workset	never	readOnly	Read metabase collection items
 read_metabase_dashboard	integration	read	read	-	workset	never	readOnly	Read metabase dashboard
 read_metabase_metric	integration	read	read	-	workset	never	readOnly	Read metabase metric
@@ -3815,6 +3827,7 @@ reboot_ovhcloud_cloud_instance	integration	write	write	named	-	destructive	destr
 reboot_ovhcloud_dedicated_server	integration	write	write	named	-	destructive	destructive	Reboot ovhcloud dedicated server
 reboot_ovhcloud_vps	integration	write	write	named	-	destructive	destructive	Reboot ovhcloud vps
 reconcile_odoo_journal_items	integration	write	write	-	workset	high	destructive	Reconcile odoo journal items
+reconcile_organization_with_opencrq	run	write	write	-	workset	-	destructive	Reconcile organization with OpenCRQ
 reconnect_sentinelone_agent	integration	write	write	named	-	high	destructive	Reconnect sentinelone agent
 record_browser_demo	builtin	write	write	-	workset	-	destructive	Record browser demo
 record_ctem_accepted_risk	builtin	write	write	-	workset	-	destructive	Record ctem accepted risk
@@ -3823,10 +3836,12 @@ record_ctem_case_ticket	builtin	write	write	-	workset	-	destructive	Record ctem 
 record_ctem_case_validation	builtin	write	write	-	workset	-	destructive	Record ctem case validation
 record_ctem_signal	builtin	write	write	-	workset	-	destructive	Record ctem signal
 record_ctem_signals	builtin	write	write	-	workset	-	destructive	Record ctem signals
+record_decision_answer	run	write	write	-	workset	-	destructive	Record decision answer
 record_finding	builtin	write	write	-	workset	-	destructive	Record finding
 record_finding_recommendation	builtin	write	write	-	workset	-	destructive	Record finding recommendation
 record_flow_finding	builtin	write	write	-	workset	-	destructive	Record flow finding
 record_friction	builtin	write	write	-	workset	-	destructive	Record friction
+record_learned_lesson	run	write	write	-	workset	-	destructive	Record learned lesson
 record_module_check_report	builtin	read	read	-	workset	-	readOnly	Record module check report
 record_openaev_event	integration	write	write	-	workset	high	destructive	Record OpenAEV event
 regenerate_fleet_documentation	builtin	write	write	-	workset	-	destructive	Regenerate fleet documentation
@@ -3933,6 +3948,7 @@ request_shodan_scan	integration	write	write	named	-	high	-	Request shodan scan
 rerun_lost_run	builtin	write	write	named	-	-	-	Rerun lost run
 rerun_training_job	builtin	write	write	-	workset	-	-	Rerun training job
 rescan_vt_object	integration	write	write	-	workset	high	destructive	Rescan vt object
+reschedule_scheduled_work_item	run	write	write	named	-	-	destructive	Reschedule scheduled work item
 rescope_ctem_cases	builtin	write	write	-	workset	-	destructive	Rescope ctem cases
 resend_docusign_envelope	integration	write	write	-	workset	high	destructive	Resend docusign envelope
 reset_drata_control_requirement_mappings	integration	write	write	named	-	high	destructive	Reset drata control requirement mappings
@@ -4069,6 +4085,7 @@ scan_vt_file	integration	write	write	named	-	high	destructive	Scan vt file
 scan_vt_url	integration	write	write	named	-	high	destructive	Scan vt URL
 scan_xdr_endpoints	integration	write	write	named	-	high	destructive	Scan xdr endpoints
 schedule_ashby_interview	integration	write	write	named	-	high	-	Schedule ashby interview
+schedule_work_item	run	write	write	named	-	-	-	Schedule work item
 search_abusech_iocs	integration	read	read	-	workset	never	readOnly	Search abusech iocs
 search_abusech_malware	integration	read	read	-	workset	never	readOnly	Search abusech malware
 search_abusech_urls	integration	read	read	-	workset	never	readOnly	Search abusech urls
@@ -4251,6 +4268,7 @@ search_vulnintel_cves	integration	read	read	-	workset	never	readOnly	Search vuln
 search_vulnintel_kev	integration	read	read	-	workset	never	readOnly	Search vulnintel kev
 search_wiz_cloud_resources	integration	read	read	-	workset	never	readOnly	Search wiz cloud resources
 search_wordsmith_knowledge	integration	read	read	-	workset	never	readOnly	Search wordsmith knowledge
+search_workspace_conversations	run	read	read	-	workset	-	readOnly	Search workspace conversations
 search_x_tweets	integration	read	read	-	workset	never	readOnly	Search x tweets
 search_xtm_hub_library	integration	read	read	-	workset	never	readOnly	Search XTM hub library
 search_xtm_hub_resources	integration	read	read	-	workset	never	readOnly	Search XTM hub resources
@@ -4421,6 +4439,7 @@ tag_defender_machine	integration	write	write	named	-	low	-	Tag defender machine
 tag_elastic_alert	integration	write	write	named	-	low	-	Tag elastic alert
 terminate_hibob_employee	integration	write	write	named	-	destructive	destructive	Terminate hibob employee
 test_browser_profile_sign_in	builtin	write	write	-	workset	-	-	Test browser profile sign in
+test_integration	run	write	write	-	workset	-	-	Test integration
 toggle_drata_version_control_identity	integration	write	write	named	-	high	destructive	Toggle drata version control identity
 toggle_elastic_rule	integration	write	write	named	-	high	destructive	Toggle elastic rule
 toggle_secops_rule	integration	write	write	named	-	high	destructive	Toggle secops rule
@@ -4637,6 +4656,7 @@ update_opencrq_threat_relevance_settings	integration	write	write	named	-	high	de
 update_opencrq_treatment_plan	integration	write	write	named	-	high	destructive	Update OpenCRQ treatment plan
 update_opencti_field	integration	write	write	named	-	high	destructive	Update OpenCTI field
 update_opencti_relationship_field	integration	write	write	named	-	high	destructive	Update OpenCTI relationship field
+update_organization	run	write	write	named	-	-	destructive	Update organization
 update_pagerduty_incident	integration	write	write	named	-	high	destructive	Update pagerduty incident
 update_pennylane_billing_subscription	integration	write	write	named	-	high	destructive	Update pennylane billing subscription
 update_pennylane_category	integration	write	write	named	-	high	destructive	Update pennylane category
@@ -4831,6 +4851,7 @@ video_studio_capabilities	builtin	write	write	-	workset	-	destructive	Video stud
 void_airwallex_invoice	integration	write	write	-	workset	high	destructive	Void airwallex invoice
 void_docusign_envelope	integration	write	write	-	workset	high	destructive	Void docusign envelope
 vote_xtm_hub_feature	integration	write	write	-	workset	high	destructive	Vote XTM hub feature
+wait	run	write	write	-	workset	-	destructive	Wait
 wait_wordsmith_operation	integration	write	read	-	workset	high	destructive	Wait wordsmith operation
 watch_platform_event	builtin	write	write	-	workset	-	-	Watch platform event
 web_fetch	builtin	read	read	-	workset	-	readOnly	Web fetch

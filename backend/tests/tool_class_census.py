@@ -9,13 +9,16 @@ every tool with that file, one by one.
 
 Three sources, none left out: the tools of the integrations and of the channel
 bots (their builders, called with a dummy credential), the built-in groups, and
-every other ``ToolDefinition(name="...")`` written under ``app/`` (the sandbox
-workspace, the memory, the delegation tools: built inside a run only).
+every other ``ToolDefinition`` written under ``app/`` whose name is a literal or a
+constant (the sandbox workspace, the memory, the delegation tools: built inside a
+run only). :func:`undeclared_definitions` reads the definitions themselves, so a
+tool none of the three finds still fails the test.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,24 +72,50 @@ def builtin_tools() -> Iterator[KnownTool]:
         yield KnownTool("builtin", built.get(name) or written.get(name) or ToolDefinition(name=name, description=""))
 
 
-def written_tools() -> dict[str, ToolDefinition]:
-    """The ``ToolDefinition(...)`` calls of ``app/`` with a literal name, each with the effects written beside it."""
-    tools: dict[str, ToolDefinition] = {}
+def _definition_calls() -> Iterator[tuple[Path, ast.Call]]:
+    """Every ``ToolDefinition(...)`` call written under ``app/``."""
     for path in app_sources.python_files():
         if "ToolDefinition(" not in app_sources.source(path):
             continue
         for node in ast.walk(app_sources.tree(path)):
-            if not isinstance(node, ast.Call) or not ast.unparse(node.func).endswith("ToolDefinition"):
-                continue
-            written = [keyword.value for keyword in node.keywords if keyword.arg == "name"] or node.args[:1]
-            if written and isinstance(written[0], ast.Constant) and isinstance(written[0].value, str):
-                name = written[0].value
-                effects = next((ast.unparse(k.value) for k in node.keywords if k.arg == "effects"), "")
-                declared = (
-                    getattr(Effects, effects.removeprefix("Effects.")) if effects.startswith("Effects.") else None
-                )
-                tools.setdefault(name, ToolDefinition(name=name, description="", effects=declared))
+            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "ToolDefinition":
+                yield path, node
+
+
+def _name_of(path: Path, call: ast.Call) -> str | None:
+    """The name *call* gives its tool, when it is a literal or a constant its module holds or imports."""
+    written = [keyword.value for keyword in call.keywords if keyword.arg == "name"] or call.args[:1]
+    if not written:
+        return None
+    if isinstance(written[0], ast.Constant):
+        return str(written[0].value)
+    if not isinstance(written[0], ast.Name) or not written[0].id.isupper():
+        return None
+    module = ".".join(("app", *path.relative_to(app_sources.APP_DIR).with_suffix("").parts))
+    return str(getattr(importlib.import_module(module), written[0].id))
+
+
+def written_tools() -> dict[str, ToolDefinition]:
+    """The tools of :func:`_definition_calls` by name, each with the effects written beside it."""
+    tools: dict[str, ToolDefinition] = {}
+    for path, call in _definition_calls():
+        name = _name_of(path, call)
+        if name is None:
+            continue
+        effects = next((ast.unparse(k.value) for k in call.keywords if k.arg == "effects"), "")
+        declared = getattr(Effects, effects.removeprefix("Effects.")) if effects.startswith("Effects.") else None
+        tools.setdefault(name, ToolDefinition(name=name, description="", effects=declared))
     return tools
+
+
+def undeclared_definitions() -> list[str]:
+    """The ``ToolDefinition(...)`` calls that state no ``effects``, as ``module: name``."""
+    return sorted(
+        f"{path.relative_to(app_sources.APP_DIR).as_posix()}: "
+        + ast.unparse(next((k.value for k in call.keywords if k.arg == "name"), call.func))
+        for path, call in _definition_calls()
+        if not any(keyword.arg == "effects" for keyword in call.keywords)
+    )
 
 
 def known_tools() -> dict[str, KnownTool]:

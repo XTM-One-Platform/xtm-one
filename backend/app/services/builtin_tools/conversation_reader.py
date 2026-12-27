@@ -44,6 +44,7 @@ from sqlalchemy import func, select
 
 from app.core.utils import safe_uuid
 from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.effects import Effects
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -221,6 +222,7 @@ async def build_conversation_reader_tool(
     executor.register(READ_CONVERSATION_TOOL, _read_conversation)
     definition = ToolDefinition(
         name=READ_CONVERSATION_TOOL,
+        effects=Effects.READ,
         description=(
             "Read a conversation the user referenced in this conversation by tagging it "
             "with @. Returns its user and assistant messages in order, `limit` at a time "

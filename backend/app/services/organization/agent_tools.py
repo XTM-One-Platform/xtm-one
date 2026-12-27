@@ -29,6 +29,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.tools.base import ToolDefinition
+from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,7 @@ def declared_organization_tools(
 
     link_definition = ToolDefinition(
         name=OPENCTI_LINK_TOOL,
+        effects=Effects.ADDS,
         description="Link a tracked organization to an OpenCTI Organization: id or create.",
         input_schema={
             "type": "object",
@@ -143,6 +145,7 @@ def declared_organization_tools(
 
     definition = ToolDefinition(
         name=OPENCRQ_RECONCILE_TOOL,
+        effects=Effects.ASKS,
         description=(
             "Reconcile the primary assets with OpenCRQ's primary assets: apply false answers the "
             "plan, true saves a version of the profile (nothing is written to OpenCRQ)." + shared_context_clause

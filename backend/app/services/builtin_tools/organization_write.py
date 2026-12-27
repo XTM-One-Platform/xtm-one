@@ -940,6 +940,7 @@ def build_organization_context_write_tools(
     definitions = [
         ToolDefinition(
             name=ORGANIZATION_UPDATE_TOOL,
+            effects=Effects.CHANGES,
             description=(
                 "Change the profile of your own or a tracked organization now, for the admin you act for (audited). "
                 "Read get_organization first; send each field's whole new value (a list replaces "
