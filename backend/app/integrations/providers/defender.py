@@ -82,7 +82,7 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
-from app.integrations.providers.social_media import fetch_public_media
+from app.integrations.public_media import fetch_public_media
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout

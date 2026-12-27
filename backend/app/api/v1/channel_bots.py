@@ -16,12 +16,13 @@
 import json
 import logging
 import time
+from collections.abc import Mapping
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_agentic_ai, require_ai_enabled
-from app.api.v1.graph_pagination import paginate_graph_collection
 from app.api.v1.helpers import (
     ENTITY_LIST_SCOPE_DESCRIPTION,
     EntityListScope,
@@ -43,15 +44,16 @@ from app.api.v1.schemas.integration import (
     SetupGuidePermission,
 )
 from app.api.v1.schemas.vault_references import attach_vault_failures, vault_status
+from app.channels.profile import channel_profiles
 from app.core.config import settings
-from app.core.security import decrypt_json, decrypt_value, encrypt_value
+from app.core.security import decrypt_json, encrypt_value
 from app.core.utils import format_exception_message
 from app.models.channel_bot import ChannelBot
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.branding import get_cached_branding
 from app.services.tool_classification import effects_of
-from app.services.vault import VaultPrincipal, reveal_field, reveal_json_field
+from app.services.vault import VaultPrincipal
 from app.services.vault.store import principal_from
 
 logger = logging.getLogger(__name__)
@@ -63,285 +65,15 @@ router = APIRouter()
 # Catalog
 # ---------------------------------------------------------------------------
 
-CHANNEL_BOT_CATALOG: dict[str, dict] = {
-    "slack_bot": {
-        "name": "Slack",
-        "fields": ["api_key"],
-        "extra_fields": {"signing_secret": "Slack signing secret for request verification"},
-        "description": "Receive and reply to messages in Slack channels and DMs.",
-        "webhook_path": "/api/channels/slack/events",
-        "setup_guide": {
-            "title": "Slack Bot Setup",
-            "url": "https://api.slack.com/apps",
-            "steps": [
-                "Go to api.slack.com/apps > Create New App > From scratch.",
-                "Go to 'OAuth & Permissions' and add all Bot Token Scopes listed below.",
-                "Go to 'Agents & Assistants' and turn on the 'App Agent' toggle to allow the bot to act as an assistant (enables typing indicators).",
-                "Install the app to your workspace. Copy the 'Bot User OAuth Token' (xoxb-...).",
-                "Go to 'Basic Information' and copy the 'Signing Secret'.",
-                "Go to 'Event Subscriptions', enable events, and set the Request URL to: {base_url}/api/channels/slack/events",
-                "Subscribe to bot events: message.im and app_mention. Optionally add message.channels if the bot should respond to ALL messages in channels (not just @mentions) — but do NOT subscribe to both message.channels and app_mention together, as @mentions would trigger duplicate responses.",
-                "Invite the bot to the Slack channels where it should respond (type /invite @YourBotName).",
-                "Go to 'Interactivity & Shortcuts', turn Interactivity on and set the Request URL to: {base_url}/api/channels/slack/interactions (decision cards are answered from their buttons).",
-            ],
-            "permissions": [
-                {
-                    "scope": "app_mentions:read",
-                    "description": "View messages that directly mention the bot in conversations it is in",
-                },
-                {
-                    "scope": "assistant:write",
-                    "description": "Show typing/thinking indicators in conversations (requires App Agent enabled)",
-                },
-                {
-                    "scope": "channels:history",
-                    "description": "View messages and other content in public channels the bot has been added to",
-                },
-                {
-                    "scope": "channels:join",
-                    "description": "Join public channels in a workspace",
-                },
-                {
-                    "scope": "channels:read",
-                    "description": "View basic information about public channels in a workspace",
-                },
-                {"scope": "chat:write", "description": "Send messages as the bot"},
-                {
-                    "scope": "groups:history",
-                    "description": "View messages and other content in private channels the bot has been added to",
-                },
-                {
-                    "scope": "groups:read",
-                    "description": "View basic information about private channels the bot has been added to",
-                },
-                {
-                    "scope": "im:history",
-                    "description": "View messages and other content in direct messages the bot has been added to",
-                },
-                {
-                    "scope": "im:read",
-                    "description": "View basic information about direct messages the bot has been added to",
-                },
-                {
-                    "scope": "im:write",
-                    "description": "Start direct messages with people",
-                },
-                {"scope": "users:read", "description": "View people in a workspace"},
-                {
-                    "scope": "users:read.email",
-                    "description": "View email addresses of people in a workspace",
-                },
-            ],
-        },
-    },
-    "teams_bot": {
-        "name": "Microsoft Teams",
-        "fields": ["client_id", "client_secret"],
-        "extra_fields": {"tenant_id": "Entra ID (Azure AD) Tenant ID"},
-        "description": "Chat with agents inside Microsoft Teams.",
-        "webhook_path": "/api/channels/teams/messages",
-        "setup_guide": {
-            "title": "Microsoft Teams Bot Setup",
-            "url": "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-            "steps": [
-                "In the Azure portal, go to Entra ID > App registrations > New registration. Note the Application (client) ID and Directory (tenant) ID.",
-                "Under Certificates & secrets, create a new Client secret and copy the value.",
-                "Under API permissions, add the Microsoft Graph **application** permissions listed below. Then click 'Grant admin consent'.",
-                "Create an Azure Bot resource from https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.BotService%2FbotServices. Use 'Single Tenant' and 'Use existing app registration' with the Application ID from step 1.",
-                "In the Azure Bot resource > Settings > Configuration, set the Messaging endpoint to: {base_url}/api/channels/teams/messages",
-                "In the Azure Bot resource > Channels, add the Microsoft Teams channel.",
-                "Create the Teams app package in the Teams Developer Portal: https://dev.teams.microsoft.com/apps. Start from the example app manifest below: replace `<YOUR_APP_ID>` with the Application ID from step 1, `your-domain.com` with your platform's domain and the `developer` block (`Your Company`, the `example.com` URLs) with your organization's name, website, privacy and terms pages, and keep the RSC permissions listed below (`ChannelMessage.Read.Group`, `ChatMessage.Read.Chat`, `ChannelMember.Read.Group`) under `authorization.permissions.resourceSpecific`.",
-                "Package the manifest with two icons, `color.png` (192×192) and `outline.png` (32×32, a white outline on a transparent background), all three at the root of a .zip file (no folder inside it), and install the bot in your Teams tenant via the Teams admin center or by sideloading the app package.",
-            ],
-            "permissions": [
-                {
-                    "scope": "Tenant ID",
-                    "description": "The Directory (tenant) ID from Entra ID > App registrations > Overview",
-                },
-                {
-                    "scope": "Client ID",
-                    "description": "The Application (client) ID from Entra ID > App registrations > Overview",
-                },
-                {
-                    "scope": "Client Secret",
-                    "description": "The secret value from Entra ID > App registrations > Certificates & secrets",
-                },
-                {
-                    "scope": "Channel.ReadBasic.All",
-                    "description": "Read the names and descriptions of all channels (application permission, requires admin consent)",
-                },
-                {
-                    "scope": "Chat.Create",
-                    "description": "Create chats (application permission, requires admin consent)",
-                },
-                {
-                    "scope": "Chat.Read.WhereInstalled",
-                    "description": "Read all chat messages for chats where the Teams app is installed (application permission, requires admin consent)",
-                },
-                {
-                    "scope": "Chat.ReadWrite.WhereInstalled",
-                    "description": "Read and write all chat messages for chats where the Teams app is installed (application permission, requires admin consent)",
-                },
-                {
-                    "scope": "ChatMember.Read.WhereInstalled",
-                    "description": "Read the members of all chats where the Teams app is installed (application permission, requires admin consent)",
-                },
-                {
-                    "scope": "Team.ReadBasic.All",
-                    "description": "Get a list of all teams (application permission, requires admin consent)",
-                },
-                {
-                    "scope": "ChannelMessage.Read.Group (RSC)",
-                    "description": "Read channel messages in teams where the app is installed (resource-specific consent, declared in Teams app manifest)",
-                },
-                {
-                    "scope": "ChatMessage.Read.Chat (RSC)",
-                    "description": "Read chat messages in chats where the app is installed (resource-specific consent, declared in Teams app manifest)",
-                },
-                {
-                    "scope": "ChannelMember.Read.Group (RSC)",
-                    "description": "Receive membership events of shared and private channels the app is added to (resource-specific consent, declared in Teams app manifest)",
-                },
-            ],
-            # ``{APP_NAME}`` placeholders are substituted in
-            # ``list_channel_bot_catalog`` against the active
-            # ``PlatformSettings.platform_name``, so the rendered manifest
-            # example matches the current deployment branding (e.g.
-            # "XTM One", "Filigran XTM One", or an admin-customised name)
-            # instead of permanently advertising a single product.
-            "manifest_example": '{\n  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.29/MicrosoftTeams.schema.json",\n  "manifestVersion": "1.29",\n  "version": "1.0.0",\n  "id": "<YOUR_APP_ID>",\n  "developer": {\n    "name": "Your Company",\n    "websiteUrl": "https://example.com",\n    "privacyUrl": "https://example.com/privacy",\n    "termsOfUseUrl": "https://example.com/terms"\n  },\n  "name": {\n    "short": "My {APP_NAME} Bot",\n    "full": "My {APP_NAME} Bot for Teams"\n  },\n  "description": {\n    "short": "AI assistant bot",\n    "full": "AI assistant bot powered by {APP_NAME}"\n  },\n  "icons": {\n    "outline": "outline.png",\n    "color": "color.png"\n  },\n  "accentColor": "#FFFFFF",\n  "supportsChannelFeatures": "tier1",\n  "bots": [\n    {\n      "botId": "<YOUR_APP_ID>",\n      "scopes": ["personal", "team", "groupChat"],\n      "supportsFiles": true,\n      "isNotificationOnly": false\n    }\n  ],\n  "composeExtensions": [\n    {\n      "botId": "<YOUR_APP_ID>",\n      "messageHandlers": [\n        {\n          "type": "link",\n          "value": {\n            "domains": ["your-domain.com"]\n          }\n        }\n      ]\n    }\n  ],\n  "permissions": ["identity", "messageTeamMembers"],\n  "validDomains": ["your-domain.com"],\n  "webApplicationInfo": {\n    "id": "<YOUR_APP_ID>",\n    "resource": "api://botid-<YOUR_APP_ID>"\n  },\n  "authorization": {\n    "permissions": {\n      "resourceSpecific": [\n        {\n          "name": "ChannelMessage.Read.Group",\n          "type": "Application"\n        },\n        {\n          "name": "ChatMessage.Read.Chat",\n          "type": "Application"\n        },\n        {\n          "name": "ChannelMember.Read.Group",\n          "type": "Application"\n        }\n      ]\n    }\n  }\n}',
-        },
-    },
-    "whatsapp_bot": {
-        "name": "WhatsApp",
-        "fields": ["api_key"],
-        "extra_fields": {
-            "phone_number_id": "WhatsApp Business phone number ID",
-            "verify_token": "Webhook verification token (you define this)",
-            "app_secret": "Meta app secret (enables X-Hub-Signature-256 webhook verification)",
-        },
-        "description": "Send and receive WhatsApp messages via Meta Cloud API.",
-        "webhook_path": "/api/channels/whatsapp/webhook",
-        "setup_guide": {
-            "title": "WhatsApp Business Cloud API Setup",
-            "url": "https://developers.facebook.com/apps/",
-            "steps": [
-                "Go to developers.facebook.com > My Apps > Create App > Business type.",
-                "Add the WhatsApp product to your app.",
-                "Go to WhatsApp > API Setup. Copy the Phone Number ID and generate a permanent Access Token.",
-                "Go to WhatsApp > Configuration > Webhook. Set the callback URL to: {base_url}/api/channels/whatsapp/webhook",
-                "Choose a Verify Token (any string you define) and paste it in both Meta and the field below.",
-                "Subscribe to the 'messages' webhook field.",
-            ],
-            "permissions": [
-                {
-                    "scope": "whatsapp_business_messaging",
-                    "description": "Send and receive WhatsApp messages",
-                },
-                {
-                    "scope": "whatsapp_business_management",
-                    "description": "Manage phone numbers and templates",
-                },
-            ],
-        },
-    },
-    "telegram_bot": {
-        "name": "Telegram",
-        "fields": ["api_key"],
-        "extra_fields": {
-            "webhook_secret_token": (
-                "Webhook secret token (you define this; pass the same value as secret_token to setWebhook)"
-            ),
-        },
-        "description": "Send and receive Telegram messages via Bot API.",
-        "webhook_path": "/api/channels/telegram/webhook",
-        "setup_guide": {
-            "title": "Telegram Bot Setup",
-            "url": "https://core.telegram.org/bots#botfather",
-            "steps": [
-                "Open Telegram and message @BotFather.",
-                "Send /newbot and follow the prompts to create a new bot.",
-                "Copy the bot token (e.g. 123456:ABC-DEF...).",
-                "Paste the token below.",
-                "Set the webhook by running: curl -X POST 'https://api.telegram.org/bot<YOUR_TOKEN>/setWebhook' -d 'url={base_url}/api/channels/telegram/webhook'",
-                "Send a message to your bot to test the connection.",
-            ],
-            "permissions": [
-                {
-                    "scope": "Bot Token",
-                    "description": "The token provided by @BotFather for your bot",
-                },
-            ],
-        },
-    },
-    "googlechat_bot": {
-        "name": "Google Chat",
-        "fields": ["api_key"],
-        "extra_fields": {
-            "project_number": ("Google Cloud project number (enables bearer JWT webhook verification)"),
-        },
-        "description": "Receive and reply to messages in Google Chat spaces and DMs.",
-        "webhook_path": "/api/channels/googlechat/webhook",
-        "setup_guide": {
-            "title": "Google Chat Bot Setup",
-            "url": "https://console.cloud.google.com/apis/api/chat.googleapis.com",
-            "steps": [
-                "In Google Cloud Console, enable the Google Chat API.",
-                "Go to the Chat API configuration page.",
-                "Under 'Configuration', set the App name and description.",
-                "Set the connection settings to HTTPS endpoint URL.",
-                "Set the URL to: {base_url}/api/channels/googlechat/webhook",
-                "Create a service account (IAM → Service Accounts) and download the JSON key.",
-                "Paste the full JSON key contents below as the API key.",
-            ],
-            "permissions": [
-                {
-                    "scope": "Service Account JSON Key",
-                    "description": "The full JSON key file contents for the Chat bot's service account",
-                },
-            ],
-        },
-    },
-    "discord_bot": {
-        "name": "Discord",
-        "fields": ["api_key"],
-        "extra_fields": {
-            "public_key": ("Application public key (enables Ed25519 verification on the interactions endpoint)"),
-        },
-        "description": "Receive and reply to messages in Discord servers and DMs.",
-        "webhook_path": "/api/channels/discord/interactions",
-        "setup_guide": {
-            "title": "Discord Bot Setup",
-            "url": "https://discord.com/developers/applications",
-            "steps": [
-                "Go to discord.com/developers/applications and create a New Application.",
-                "Go to 'Bot' and click 'Reset Token' to generate a new bot token. Copy it.",
-                "Under 'Privileged Gateway Intents', enable 'Message Content Intent'.",
-                "Go to 'OAuth2' → 'URL Generator'. Select the 'bot' scope.",
-                "Select permissions: Send Messages, Read Message History, Add Reactions.",
-                "Copy the generated URL and open it to invite the bot to your server.",
-                "Paste the bot token below.",
-            ],
-            "permissions": [
-                {
-                    "scope": "Send Messages",
-                    "description": "Send messages in text channels",
-                },
-                {
-                    "scope": "Read Message History",
-                    "description": "Read messages in channels",
-                },
-                {"scope": "Add Reactions", "description": "React to messages"},
-                {
-                    "scope": "Message Content Intent",
-                    "description": "Read message content (privileged intent)",
-                },
-            ],
-        },
-    },
+CHANNEL_BOT_CATALOG: dict[str, Mapping[str, Any]] = {
+    profile.bot_provider: profile.bot_form
+    for profile in sorted(channel_profiles().values(), key=lambda profile: profile.bot_form_rank)
 }
 
 _VALID_PROVIDERS = set(CHANNEL_BOT_CATALOG.keys())
+
+#: The profile of the channel each bot provider serves.
+_PROFILES_BY_BOT = {profile.bot_provider: profile for profile in channel_profiles().values()}
 
 
 def _build_catalog_tools() -> dict[str, list[ProviderTool]]:
@@ -726,6 +458,7 @@ async def list_channel_bot_tools(
     """List available tools for a channel bot."""
     bot = await get_user_channel_bot(db, user.id, bot_id, is_admin=user.is_admin)
 
+    from app.api.v1.integration_catalog import build_dummy_token
     from app.services.integration_tools import CHANNEL_BOT_TOOLS as _BUILDERS
     from app.tools.base import CallableToolExecutor
 
@@ -733,8 +466,7 @@ async def list_channel_bot_tools(
     if not builder:
         return {"tools": []}
 
-    compound_token_providers = {"teams_bot", "whatsapp_bot"}
-    dummy_token = "https://dummy.example.com||__dummy__" if bot.provider in compound_token_providers else "__dummy__"
+    dummy_token = build_dummy_token(bot.provider)
     dummy_exec = CallableToolExecutor()
     try:
         defs = builder(dummy_token, dummy_exec, refresh_fn=lambda: None)
@@ -846,8 +578,7 @@ async def list_channel_bot_channels(
 
     Uses the bot's stored credentials to query the platform API and return
     a flat list of ``{id, name, group}`` objects (same shape as
-    ``AllowedChannel``).  Supports Slack and Teams bots.  WhatsApp and
-    Telegram return empty lists (no channel-listing concept).
+    ``AllowedChannel``); an empty list when the platform lists none.
     """
     bot = await get_user_channel_bot(db, user.id, bot_id, is_admin=user.is_admin)
 
@@ -869,171 +600,13 @@ async def list_channel_bot_channels(
 async def _list_platform_channels(bot: ChannelBot) -> list[dict]:
     """Fetch all channels from the bot's messaging platform.
 
-    Only Slack and Teams support channel listing.  WhatsApp and Telegram
-    have no channel-listing concept; Discord and Google Chat listing is
-    not implemented — their whitelist pickers fall back to manual ID entry.
+    A bot whose platform lists none answers an empty list: its whitelist
+    picker takes ids by hand.
     """
-    if bot.provider == "slack_bot":
-        return await _list_slack_channels(bot)
-    if bot.provider == "teams_bot":
-        return await _list_teams_channels(bot)
-    return []
-
-
-async def _list_slack_channels(bot: ChannelBot) -> list[dict]:
-    """List all Slack channels the bot can see."""
-    import httpx
-
-    token = (await reveal_field(bot, "api_key_enc")) or None
-    if not token:
+    profile = _PROFILES_BY_BOT.get(bot.provider)
+    if profile is None or profile.list_channels is None:
         return []
-
-    headers = {"Authorization": f"Bearer {token}"}
-    elements: list[dict] = []
-    cursor: str | None = None
-    channel_types = "public_channel,private_channel"
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        while True:
-            params: dict[str, str] = {
-                "types": channel_types,
-                "exclude_archived": "true",
-                "limit": "200",
-            }
-            if cursor:
-                params["cursor"] = cursor
-            resp = await client.get(
-                "https://slack.com/api/conversations.list",
-                headers=headers,
-                params=params,
-            )
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Slack conversations.list returned HTTP %s: %s",
-                    resp.status_code,
-                    resp.text[:300],
-                )
-                return elements
-            data = resp.json()
-            if not data.get("ok"):
-                # Fallback: if groups:read scope is missing, retry public only
-                if data.get("error") == "missing_scope" and "private_channel" in channel_types:
-                    logger.info("Slack missing groups:read, falling back to public channels only")
-                    channel_types = "public_channel"
-                    cursor = None
-                    elements.clear()
-                    continue
-                logger.warning(
-                    "Slack conversations.list ok=false: error=%s",
-                    data.get("error", "unknown"),
-                )
-                return elements
-            for ch in data.get("channels", []):
-                elements.append(
-                    {
-                        "id": ch.get("id", ""),
-                        "name": ch.get("name", ""),
-                        "group": "private" if ch.get("is_private") else "public",
-                    }
-                )
-            next_cursor = data.get("response_metadata", {}).get("next_cursor", "")
-            if not next_cursor:
-                break
-            cursor = next_cursor
-    return elements
-
-
-async def _list_teams_channels(bot: ChannelBot) -> list[dict]:
-    """List all Teams channels the bot can see."""
-    import httpx
-
-    # Resolve credentials: tenant_id, client_id, client_secret
-    client_id = decrypt_value(bot.client_id_enc) if bot.client_id_enc else None
-    client_secret = (await reveal_field(bot, "client_secret_enc")) or None
-    extra = await reveal_json_field(bot, "extra_config_enc")
-    tenant_id = (extra or {}).get("tenant_id", "")
-
-    if not client_id or not client_secret:
-        return []
-
-    # Acquire app-level Graph API token via client credentials
-    from app.integrations.providers.teams_bot import _token_url
-
-    token_url = _token_url(tenant_id)
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        token_resp = await client.post(
-            token_url,
-            data={
-                "grant_type": "client_credentials",
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "scope": "https://graph.microsoft.com/.default",
-            },
-        )
-        if not token_resp.is_success:
-            logger.warning(
-                "Failed to acquire Teams bot token: %s %s",
-                token_resp.status_code,
-                token_resp.text[:300],
-            )
-            return []
-        access_token = token_resp.json().get("access_token")
-        if not access_token:
-            return []
-
-    from app.integrations.providers.microsoft import GRAPH_API
-
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-    }
-    elements: list[dict] = []
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        # List teams using /teams endpoint (requires Team.ReadBasic.All)
-        teams = await paginate_graph_collection(
-            client,
-            initial_url=f"{GRAPH_API}/teams",
-            headers=headers,
-            select_fields="id,displayName",
-            top=100,
-            max_pages=50,
-            logger=logger,
-            error_prefix="Failed to list Teams",
-            truncate_prefix="Teams bot team listing",
-        )
-        if not teams:
-            return []
-
-        # For each team, list channels
-        for team in teams:
-            team_id = team.get("id", "")
-            team_name = team.get("displayName", "Untitled")
-            channels = await paginate_graph_collection(
-                client,
-                initial_url=f"{GRAPH_API}/teams/{team_id}/channels",
-                headers=headers,
-                select_fields="id,displayName",
-                # The /teams/{id}/channels endpoint rejects $top with
-                # HTTP 400 — omit it. The helper also
-                # self-heals if $top ever leaks back in.
-                top=None,
-                max_pages=50,
-                logger=logger,
-                error_prefix=f"Failed to list channels for team {team_name}",
-                truncate_prefix=f"Teams bot channel listing for team {team_name}",
-            )
-            for ch in channels:
-                elements.append(
-                    {
-                        "id": f"{team_id}:{ch.get('id', '')}",
-                        "name": ch.get("displayName", "Untitled"),
-                        "group": team_name,
-                    }
-                )
-
-    return elements
+    return await profile.list_channels(bot)
 
 
 def _to_response(

@@ -6,7 +6,7 @@ import asyncio
 from datetime import UTC, datetime
 
 from app.integrations.http import format_entity_list
-from app.services.agent_posts import record_todo_write
+from app.services.microsoft_posts import record_todo_write
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
