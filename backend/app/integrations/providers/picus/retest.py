@@ -19,6 +19,7 @@ from app.services.ctem.validation.contract import (
     failed_launch,
 )
 
+from . import endpoints
 from . import signals as findings
 
 #: The run states that will never complete, as the vendor names them.
@@ -60,7 +61,7 @@ class PicusRetest:
 
     async def launch(self, token: str, check: Mapping[str, Any]) -> RetestLaunch:
         """Run the simulation now, once."""
-        path = f"/v1/simulations/{check['simulation_id']}/simulate-now"
+        path = endpoints.launch(check["simulation_id"])
         body, err = await picus.api_client(token)("post", path, "run the simulation")
         if err:
             return failed_launch(err)

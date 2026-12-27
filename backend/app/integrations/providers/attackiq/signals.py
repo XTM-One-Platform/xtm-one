@@ -22,6 +22,8 @@ from app.integrations.providers import attackiq
 from app.services.ctem.sources import simulations
 from app.services.ctem.sources.contract import CutReadError, SourceRead, SourceReading, text_of
 
+from . import endpoints
+
 PROVIDER = "attackiq"
 LABEL = "AttackIQ"
 PAGE_SIZE = 100
@@ -114,11 +116,11 @@ class Tenant:
     async def results(self, assessment: str, run_id: str) -> list[Mapping[str, Any]]:
         """The results of one run of an assessment."""
         params = {"project_id": assessment, "run_id": run_id, "assessment_results": "true"}
-        return await self.rows("/v1/results", "list the results of a run", params)
+        return await self.rows(endpoints.RESULTS, "list the results of a run", params)
 
     async def running(self, assessment: str) -> bool:
         """Whether an on-demand run of the assessment is going: its results are then still partial."""
-        body = await self.get(f"/v1/assessments/{assessment}/is_on_demand_running", "read an assessment's state")
+        body = await self.get(endpoints.running(assessment), "read an assessment's state")
         # Documented as ``{"message": <bool>}``; anything else is not known to be finished.
         return not (isinstance(body, Mapping) and body.get("message") is False)
 
@@ -134,12 +136,12 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
     """Every assessment of the tenant read against its previous run, or the error that cut the read."""
     tenant, read = Tenant(attackiq.api_client(token)), SourceRead()
     try:
-        for row in await tenant.rows("/v1/assessments", "list assessments"):
+        for row in await tenant.rows(endpoints.ASSESSMENTS, "list assessments"):
             ref, name = text_of(row.get("id")), text_of(row.get("name"))
             if not ref:
                 continue
             found, _more = await tenant.page(
-                f"/v1/public/assessment/{ref}/runs", "list the runs of an assessment", {"page": 1, "page_size": 20}
+                endpoints.runs(ref), "list the runs of an assessment", {"page": 1, "page_size": 20}
             )
             runs = newest_first(found)[:2]
             if not runs or await tenant.running(ref):

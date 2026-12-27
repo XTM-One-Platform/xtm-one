@@ -226,6 +226,13 @@ def test_an_adapter_names_its_source_but_no_product() -> None:
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
 
 
+def test_a_source_read_on_the_schedule_reads_its_catalog_name() -> None:
+    from app.services.ctem_signals import provider_name
+
+    names = [provider_name(key) for key in ("horizon3", "picus", "attackiq")]
+    assert names == ["Horizon3 NodeZero", "Picus Security", "AttackIQ"]
+
+
 def test_a_provider_package_names_its_own_source_alone() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'picus' or x == 'macos'"))
     module = "integrations/providers/picus/signals.py"

@@ -18,6 +18,8 @@ from app.integrations.providers import picus
 from app.services.ctem.sources import simulations
 from app.services.ctem.sources.contract import CutReadError, SourceRead, SourceReading, text_of
 
+from . import endpoints
+
 PROVIDER = "picus"
 LABEL = "Picus Security"
 PAGE_SIZE = 50
@@ -106,23 +108,22 @@ class Account:
 
     async def simulation(self, ref: str) -> Mapping[str, Any]:
         """One simulation with its agent and its run history; empty when the answer holds none."""
-        body = await self.get(f"/v1/simulations/{ref}", "read a simulation")
+        body = await self.get(endpoints.simulation(ref), "read a simulation")
         detail = body.get("Simulations") if isinstance(body, Mapping) else None
         detail = detail if isinstance(detail, Mapping) else body
         return detail if isinstance(detail, Mapping) else {}
 
     async def run(self, ref: str, run_id: str, machine: simulations.Machine) -> simulations.TestedRun:
         """One completed run of a simulation with its threats."""
-        base = f"/v1/simulations/{ref}/run/{run_id}"
-        result = await self.get(base, "read a run")
-        threats = await self.rows(f"{base}/threats", "threats", "list the threats of a run")
+        result = await self.get(endpoints.run(ref, run_id), "read a run")
+        threats = await self.rows(endpoints.threats(ref, run_id), "threats", "list the threats of a run")
         return tested_run(run_id, machine, result if isinstance(result, Mapping) else {}, threats)
 
     async def machine(self, agent: Mapping[str, Any], known: dict[str, simulations.Machine]) -> simulations.Machine:
         """The machine of a simulation agent, with the addresses the inventory may know it by."""
         key = text_of(agent.get("id")) or text_of(agent.get("name"))
         if key not in known:
-            body = await self.get(f"/v1/agents/{key}", "read a simulation agent") if agent.get("id") else {}
+            body = await self.get(endpoints.agent(key), "read a simulation agent") if agent.get("id") else {}
             detail = body.get("agent") if isinstance(body, Mapping) and isinstance(body.get("agent"), Mapping) else body
             detail = detail if isinstance(detail, Mapping) else {}
             names = (text_of(agent.get("name")) or text_of(detail.get("name")), text_of(detail.get("ip")))
@@ -135,7 +136,7 @@ async def read_account(token: str, _paths: tuple[str, ...], integration_id: str)
     account, read = Account(picus.api_client(token)), SourceRead()
     machines: dict[str, simulations.Machine] = {}
     try:
-        for row in await account.rows("/v1/simulations", "simulations", "list simulations"):
+        for row in await account.rows(endpoints.SIMULATIONS, "simulations", "list simulations"):
             ref = text_of(row.get("simulation_id"))
             if not ref:
                 continue

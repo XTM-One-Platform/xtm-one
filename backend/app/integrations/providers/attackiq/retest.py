@@ -22,6 +22,7 @@ from app.services.ctem.validation.contract import (
     failed_launch,
 )
 
+from . import endpoints
 from . import signals as findings
 
 UNREAD_SCOPE = "AttackIQ did not name every asset this assessment runs on, so its scope cannot be shown."
@@ -49,8 +50,8 @@ class AttackIQRetest:
             raise RetestError("This finding names no assessment to run again.")
         tenant, assets = findings.Tenant(attackiq.api_client(token)), []
         try:
-            for test in await tenant.rows("/v1/tests", "list the tests of an assessment", {"project": assessment}):
-                body = await tenant.get(f"/v1/tests/{text_of(test.get('id'))}", "read a test")
+            for test in await tenant.rows(endpoints.TESTS, "list the tests of an assessment", {"project": assessment}):
+                body = await tenant.get(endpoints.test(text_of(test.get("id"))), "read a test")
                 assets += assets_of(body if isinstance(body, Mapping) else {})
         except CutReadError as exc:
             raise RetestError(str(exc).removeprefix("Error: ")) from exc
@@ -65,7 +66,7 @@ class AttackIQRetest:
 
     async def launch(self, token: str, check: Mapping[str, Any]) -> RetestLaunch:
         """Run the assessment now, once."""
-        path = f"/v1/assessments/{check['assessment_id']}/run_all"
+        path = endpoints.launch(check["assessment_id"])
         body, err = await attackiq.api_client(token)("post", path, "run the assessment", json_body={})
         if err:
             return failed_launch(err)
