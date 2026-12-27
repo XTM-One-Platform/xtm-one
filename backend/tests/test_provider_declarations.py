@@ -90,6 +90,31 @@ def test_no_two_providers_claim_one_model_name() -> None:
     assert clashes == []
 
 
+def test_the_packages_a_provider_failure_is_told_by() -> None:
+    """What ``kb_document_errors`` held by name before."""
+    assert sorted(router.PROVIDER_ERROR_PACKAGES) == [
+        "aiobotocore",
+        "aiohttp",
+        "anthropic",
+        "botocore",
+        "google",
+        "httpcore",
+        "httpx",
+        "litellm",
+        "mistralai",
+        "openai",
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(router.PROVIDER_MAP))
+def test_a_provider_declares_the_package_of_every_error_type_it_names(name: str) -> None:
+    cls = router.PROVIDER_MAP[name]
+    named = {
+        error.__module__.split(".")[0] for error in (*cls.transport_errors, *cls.timeout_errors, *cls.stream_errors)
+    }
+    assert named - {"app"} <= router.PROVIDER_ERROR_PACKAGES
+
+
 def test_the_providers_validated_by_a_probe_for_embeddings() -> None:
     assert {name for name, cls in router.PROVIDER_MAP.items() if cls.embedding_validated_by_probe} == {
         "custom_openai",

@@ -151,6 +151,7 @@ class OpenAIProvider(OpenAISpeechMixin, OpenAIVideosMixin, BaseLLMProvider):
     default_model = "gpt-4o"
     max_output_tokens = 16_384
     model_id_prefixes = ("gpt-", "o1-", "o3-", "o4-", "chatgpt-")
+    error_packages = ("openai", "httpx", "httpcore")
     transport_errors = (openai.APIConnectionError,)
     timeout_errors = (openai.APITimeoutError,)
     stream_errors = (openai.APIError, ResponsesStreamError)

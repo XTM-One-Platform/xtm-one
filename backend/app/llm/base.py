@@ -2322,6 +2322,8 @@ class BaseLLMProvider(ABC):
     # reads them on every error, whichever provider raised it: a gateway or a
     # proxy relays another provider's.
     #
+    # The packages whose exceptions a call may raise: the SDK's and its transport's.
+    error_packages: tuple[str, ...] = ()
     # The SDK's errors for a call that got no answer (no connection, a timeout).
     transport_errors: tuple[type[BaseException], ...] = ()
     # Those of them that are a time limit reached.

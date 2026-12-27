@@ -280,6 +280,7 @@ class BedrockProvider(BaseLLMProvider):
     # Bedrock names a model ``vendor.model``.
     model_id_prefixes = ("anthropic.", "meta.", "mistral.", "amazon.", "cohere.")
     default_embedding_model = "amazon.titan-embed-text-v2:0"
+    error_packages = ("botocore", "aiobotocore")
     transport_errors = _TRANSPORT_ERRORS
     timeout_errors = _TIMEOUT_ERRORS
     stream_errors = _STREAM_ERRORS

@@ -428,6 +428,8 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "services/stix_extraction/iocs.py": frozenset({"_DEFANGED", "_PATTERNS"}),
         "services/structured_output.py": frozenset({"_LITERAL_WORDS", "_STRICT_UNSUPPORTED_KEYWORDS"}),
         "services/svg_raster.py": frozenset({"_CSS_BOUND_SAFE_PREFIXES", "_CSS_LENGTH", "_DATA_IMAGE"}),
+        # The fixed messages of ffmpeg's log, which gives no code: they word one line, and decide nothing.
+        "services/video_studio/take_repair.py": frozenset({"_EXTRACTION_REASONS"}),
         "services/video_studio/themes.py": frozenset({"_FUNC"}),
     },
     "words the platform writes for a person or a model, never compared with what one wrote": {
@@ -473,6 +475,14 @@ KEPT: dict[str, dict[str, frozenset[str]]] = {
     "an answer that announces work and stops: the loop holds no fact that tells it from a finished one, and asking "
     "the model would add a call at the end of nearly every turn": {
         "tools/agent_loop.py": frozenset({"_ACTION_INTENT_RE", "_HANDBACK_RE"}),
+    },
+    "a dead refresh token some OAuth servers answer with the code of a refused client (`invalid_client`, "
+    "`unauthorized_client`): only the description tells which of the two an administrator has to fix": {
+        "services/token_refresh.py": frozenset({"_TERMINAL_REFRESH_TOKEN_MARKERS"}),
+    },
+    "an answer imported, or stored before its run's failure was: its text is all there is of the run that wrote "
+    "it (a run that raises is classified from its error)": {
+        "services/evaluation/framing.py": frozenset({"_TRANSIENT_EXECUTION_KEYWORDS"}),
     },
 }
 

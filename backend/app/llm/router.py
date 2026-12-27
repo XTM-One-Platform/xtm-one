@@ -976,8 +976,11 @@ EMBEDDING_ONLY_PROVIDERS: frozenset[str] = frozenset(
 )
 
 #: What each provider's errors say its own way, as its class declares it: read by
-#: :func:`answered_status`, :func:`is_provider_unavailable_error` and
+#: ``kb_document_errors``, :func:`answered_status`, :func:`is_provider_unavailable_error` and
 #: :func:`is_request_too_large_error`.
+PROVIDER_ERROR_PACKAGES: frozenset[str] = frozenset(
+    package for cls in PROVIDER_MAP.values() for package in cls.error_packages
+)
 _TRANSPORT_ERRORS: tuple[type[BaseException], ...] = tuple(
     {error for cls in PROVIDER_MAP.values() for error in cls.transport_errors}
 )
