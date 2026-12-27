@@ -5865,6 +5865,7 @@ async def run_agent_chat(
             # Integration tool building can refresh expiring OAuth tokens
             # (network round-trips) — surface the phase (P2.1).
             await _emit_preparing("integrations")
+            from app.services.consult_partner_tasks import CONSULT_PARTNER_TASKS_KEY, TurnPartnerTasks
             from app.services.email_signature_settings import SIGNATURE_CONTEXT_KEY
             from app.services.integration_live_writes import LIVE_WRITES_CONTEXT_KEY, live_writes_overrides
             from app.services.integration_read_only import (
@@ -5873,6 +5874,9 @@ async def run_agent_chat(
             )
             from app.services.integration_tools import ATTACK_SOURCES_CONTEXT_KEY, PLATFORM_NAMES_CONTEXT_KEY
 
+            if conversation_id is None and not _evaluation_chain:
+                _turn_partner_tasks = TurnPartnerTasks(consult_partner_tasks, run_id=parent_run_id)
+            _partner_tasks = _turn_partner_tasks or consult_partner_tasks
             _integration_build_context: dict = {
                 "source": "agent_chat",
                 "agent": agent.name,
@@ -5894,14 +5898,8 @@ async def run_agent_chat(
                 PLATFORM_NAMES_CONTEXT_KEY: _platform_names,
                 ATTACK_SOURCES_CONTEXT_KEY: _attack_sources,
             }
-            if conversation_id is None and not _evaluation_chain:
-                from app.services.consult_partner_tasks import TurnPartnerTasks
-
-                _turn_partner_tasks = TurnPartnerTasks(consult_partner_tasks, run_id=parent_run_id)
-            if (_turn_partner_tasks or consult_partner_tasks) is not None:
-                from app.services.consult_partner_tasks import CONSULT_PARTNER_TASKS_KEY
-
-                _integration_build_context[CONSULT_PARTNER_TASKS_KEY] = _turn_partner_tasks or consult_partner_tasks
+            if _partner_tasks is not None:
+                _integration_build_context[CONSULT_PARTNER_TASKS_KEY] = _partner_tasks
             from app.services.integration_tools import BindingBasis, ToolBindings
 
             integ_defs, integ_exec = await build_integration_tools(
