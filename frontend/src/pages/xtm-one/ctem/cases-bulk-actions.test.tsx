@@ -4,6 +4,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { act, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
@@ -45,7 +46,7 @@ describe("The Cases bulk bar for a CTEM viewer (#5130)", () => {
   it("draws no case action for a person without the CTEM decide right", () => {
     state.decide = false;
     try {
-      const { container } = renderWithProviders(<CasesBulkActions cases={CASES} onDone={() => undefined} />);
+      const { container } = renderWithProviders(<MemoryRouter><CasesBulkActions cases={CASES} onDone={() => undefined} /></MemoryRouter>);
       expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
       expect(screen.queryByTestId("ctem-cases-bulk-assign")).toBeNull();
       expect(screen.queryByTestId("ctem-cases-bulk-merge")).toBeNull();
@@ -59,7 +60,7 @@ describe("The Cases bulk bar for a CTEM viewer (#5130)", () => {
 describe("Merge into an accepted risk (#6726)", () => {
   const merge = async (kept: string) => {
     const cases = CASES.map((c, i) => (i === 0 ? { ...c, state: kept } : c)) as CtemCaseSummary[];
-    renderWithProviders(<CasesBulkActions cases={cases} onDone={() => undefined} />);
+    renderWithProviders(<MemoryRouter><CasesBulkActions cases={cases} onDone={() => undefined} /></MemoryRouter>);
     await act(async () => screen.getByTestId("ctem-cases-bulk-merge").click());
     const helper = screen.queryByText(/An issue the accepted risk does not cover is decided on its own/);
     const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Merge 2 cases" });
@@ -91,7 +92,7 @@ describe("Start on the Cases list", () => {
       { updated: [], failed: [{ id: "c2", reason: "an accepted risk needs its expiry first" }] },
     ];
     const onDone = vi.fn();
-    renderWithProviders(<CasesBulkActions cases={CASES} onDone={onDone} />);
+    renderWithProviders(<MemoryRouter><CasesBulkActions cases={CASES} onDone={onDone} /></MemoryRouter>);
     await act(async () => screen.getByRole("button", { name: "Start" }).click());
     expect(await screen.findByText("2 cases refused")).toBeInTheDocument();
     const toast = screen.getByRole("region", { name: /Notifications/ });
@@ -107,7 +108,7 @@ describe("Start on the Cases list", () => {
       { updated: ["c2"], failed: [] },
     ];
     const onDone = vi.fn();
-    renderWithProviders(<CasesBulkActions cases={CASES} onDone={onDone} />);
+    renderWithProviders(<MemoryRouter><CasesBulkActions cases={CASES} onDone={onDone} /></MemoryRouter>);
     await act(async () => screen.getByRole("button", { name: "Start" }).click());
     expect(await screen.findByText("2 cases updated")).toBeInTheDocument();
     expect(onDone).toHaveBeenCalledTimes(1);
