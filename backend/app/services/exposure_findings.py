@@ -205,7 +205,8 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "", external_id: str 
 
     #6859: a package or a file holds several flaws, so neither is a key by itself, and a line moves with its file: a
     flaw with no advisory (a rule in a file, a secret) is known by the issue its source tracks it under. A check on a
-    file (a code scanning rule) is such a flaw; a check on a host is the check.
+    host is the check; a check on a file (a code scanning rule) finds several flaws, each with its issue after ``#``
+    (:func:`key_words` reads the key without it).
 
     #5242: ``source_finding_id`` is the id a source gives one finding of its own (an OpenAEV port, service or host
     it found), so two exposures of one asset are two findings, never one keyed on the asset (pure).
@@ -215,8 +216,9 @@ def finding_key(evidence: Mapping[str, Any], *, ref: str = "", external_id: str 
         if _CVE.match(cve):
             return cve
     check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
-    if check and not (evidence.get("affected_file") and external_id):
-        return f"check:{check}"
+    if check:
+        issue = _text(external_id, 200) if evidence.get("affected_file") else ""
+        return f"check:{check[: _MAX['key'] - len('check:#') - len(issue)]}#{issue}" if issue else f"check:{check}"
     # #5228: a cloud posture finding is its policy on its resource (Prisma Cloud ``policy_id``, the signal's ref):
     # two policies on one resource and one policy on two resources of one account are separate rows.
     policy = _text(evidence.get("policy_id"), 200)
@@ -257,6 +259,13 @@ def _without_asset(title: str, assets: Iterable[str]) -> str:
     return title.strip()
 
 
+def key_words(finding: Mapping[str, Any]) -> str:
+    """#6859: the key of a :func:`to_dict` row without the source issue that tells two flaws of one check apart (pure)."""
+    key = str(finding.get("finding_key") or "").strip()
+    issue = str(finding.get("external_id") or "").strip()
+    return key.removesuffix(f"#{issue}") if issue else key
+
+
 def main_value(finding: Mapping[str, Any]) -> str:
     """#5242: what one finding is, its asset aside: the primary line of every findings list (pure).
 
@@ -267,7 +276,7 @@ def main_value(finding: Mapping[str, Any]) -> str:
     check, rule or location of its key. Never the asset key, unless the finding names nothing else.
     *finding* is a :func:`to_dict` row.
     """
-    key = str(finding.get("finding_key") or "").strip()
+    key = key_words(finding)
     asset = str(finding.get("asset_key") or "").strip()
     assets = [asset, *(str(a) for a in finding.get("identity_keys") or [])]
     title = _without_asset(str(finding.get("title") or ""), assets)
@@ -1873,22 +1882,14 @@ async def findings_of_case(
     keys = [(str(p), str(e)) for p, e in pairs if p and e]
     if not keys:
         return {"findings": [], "total": 0}
-    rows: list[Any] = []
+    by_id: dict[Any, Any] = {}  # #6859: a finding whose issues fall in two batches is read twice, listed once
     for start in range(0, len(keys), CASE_MATCH_BATCH):
         batch = keys[start : start + CASE_MATCH_BATCH]
-        rows.extend(
-            (
-                await db.execute(
-                    select(F).where(
-                        F.organization_id == organization_id,
-                        *of_signals(batch),
-                        on_an_asset(),
-                    )
-                )
-            )
-            .scalars()
-            .all()
+        found = await db.execute(
+            select(F).where(F.organization_id == organization_id, *of_signals(batch), on_an_asset())
         )
+        by_id.update({row.id: row for row in found.scalars().all()})
+    rows = list(by_id.values())
     rows.sort(key=lambda r: (r.state != "open", -(r.last_seen_at.timestamp() if r.last_seen_at else 0.0), str(r.id)))
     page = rows[: max(1, int(limit))]
     names = await asset_names(db, organization_id, page)

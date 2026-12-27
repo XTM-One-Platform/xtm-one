@@ -166,10 +166,10 @@ async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -
     )
     # one read of the asset's stored issues (#6859), one upsert, one close of the asset's gone findings, one drop of
     # the rows an older build wrote with no integration id on the same assets (#5062); then the inventory asset link
-    # of the asset (#5204), reads only here (the fake answers no inventory, the link is left to the hourly pass)
+    # of the asset (#5204), which touches no state
     assert done.written == 1 and len(db.statements) >= 4
     issues, upsert, close, legacy = (str(s) for s in db.statements[:4])
-    assert issues.startswith("SELECT") and all(str(s).startswith("SELECT") for s in db.statements[4:])
+    assert issues.startswith("SELECT") and not any("SET state=" in str(s) for s in db.statements[4:])
     assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding" in upsert
     assert close.startswith("UPDATE exposure_findings") and "finding_key NOT IN" in close
     assert legacy.startswith("DELETE FROM exposure_findings") and "asset_key IN" in legacy

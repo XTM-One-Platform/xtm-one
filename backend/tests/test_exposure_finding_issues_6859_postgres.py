@@ -20,10 +20,10 @@ from app.core.database import Base
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
-from app.services import ctem_case_asset_table
+from app.services import ctem_case_asset_table, exposure_finding_issues
 from app.services import exposure_finding_issue_repair as repair
-from app.services import exposure_finding_issues
 from app.services import exposure_findings as ef
+from app.services.ctem_accepted_risk_fixed import source_states
 from tests.scratch_database import ScratchDatabase, scratch_database
 
 pytestmark = pytest.mark.integration
@@ -304,12 +304,15 @@ async def test_a_joined_case_backs_the_finding_whatever_came_after(db: ScratchDa
         )
         session.add(case)
         await session.flush()
-        session.add(_signal("1", "low", state="case_opened", case_id=case.id))
+        signal = _signal("1", "low", state="case_opened", case_id=case.id)
+        session.add(signal)
         await session.commit()
         rows = [ef.to_dict(r) for r in (await session.execute(sa.select(F))).scalars()]
         assert await ef.case_backed(session, ORG, rows) == {rows[0]["id"]}
         assert [c["id"] for c in (await ef.all_cases_of_findings(session, ORG, rows))[rows[0]["id"]]] == [str(case.id)]
         assert (await ef.findings_of_case(session, ORG, case.id))["total"] == 1
+        # The finding is led by the other issue: the accepted risk of this one still reads it open.
+        assert await source_states(session, [signal]) == {signal.id: "open"}
 
 
 async def test_the_migration_adds_the_column_and_its_index_twice_over(db: ScratchDatabase) -> None:

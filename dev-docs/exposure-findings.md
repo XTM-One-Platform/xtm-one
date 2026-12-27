@@ -34,7 +34,8 @@ One row per `(organization, source provider, integration, asset key, finding
 key)`. The finding key (`finding_key`, the one rule) is the CVE, else the
 scanner's check id, else the source's own finding id, else the advisory with its
 package and location, else the id of the source's issue, so two flaws of one
-package or file never share a row (#6859). `kind` follows the CTEM path the reader
+package or file never share a row (#6859). A check on a file (a code scanning
+rule) carries its issue too (`check:<rule>#<issue>`). `kind` follows the CTEM path the reader
 routes to (`PATH_KINDS`); a threat, a rating or a stale asset is not a finding.
 A secret is kept by `secret_fingerprint` (sha256 of the name the source gives
 it), never its value. `asset_quality` is `stable` when one identity key is a

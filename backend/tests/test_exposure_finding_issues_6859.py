@@ -63,7 +63,10 @@ SAST = {"type": "sast", "affected_file": "src/db.py"}
         ),
         (_aikido(1, "high", cve_id="AIKIDO-2026-1", **DEP), _aikido(2, "low", cve_id="AIKIDO-2026-2", **DEP)),
         (_aikido(1, "high", rule="SQL injection", **SAST), _aikido(2, "low", rule="Weak hash", **SAST)),
-        (_aikido(1, "high", type="leaked_secret", affected_file=".env"), _aikido(2, "low", type="iac", **DEP)),
+        (
+            _aikido(1, "high", type="leaked_secret", affected_file=".env"),
+            _aikido(2, "low", type="leaked_secret", affected_file=".env"),
+        ),
         (_dependabot(1, "high", "GHSA-2222-3333-4444"), _dependabot(2, "low", "GHSA-5555-6666-7777")),
         (_gitlab(1, "high"), _gitlab(2, "low")),
         (_snyk("a", "high", "SNYK-JS-1"), _snyk("b", "low", "SNYK-JS-2")),
@@ -117,7 +120,11 @@ def test_a_line_that_moves_keeps_its_key() -> None:
 
 def test_a_check_on_a_host_stays_the_check() -> None:
     assert ef.finding_key({"check_id": "tls-weak"}, external_id="host:tls-weak") == "check:tls-weak"
-    assert ef.finding_key({"rule_id": "py/sql", "affected_file": "a.py"}, external_id="7:code:3") == "id:7:code:3"
+    assert (
+        ef.finding_key({"rule_id": "py/sql", "affected_file": "a.py"}, external_id="7:code:3")
+        == "check:py/sql#7:code:3"
+    )
+    assert ef.key_words({"finding_key": "check:py/sql#7:code:3", "external_id": "7:code:3"}) == "check:py/sql"
 
 
 def test_a_row_split_in_its_issues_folds_back_the_same() -> None:

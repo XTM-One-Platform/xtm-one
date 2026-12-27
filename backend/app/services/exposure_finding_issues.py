@@ -72,7 +72,9 @@ def _facts(row: Any) -> dict[str, Any]:
 
 
 def _with_facts(row: FindingRow, issue_id: str, facts: Mapping[str, Any]) -> FindingRow:
-    values: dict[str, Any] = {name: facts.get(name) or "" if name in _TEXT_FACTS else facts.get(name) for name in ISSUE_FACTS}
+    values: dict[str, Any] = {
+        name: facts.get(name) or "" if name in _TEXT_FACTS else facts.get(name) for name in ISSUE_FACTS
+    }
     values["cwes"] = tuple(values["cwes"] or ())
     return replace(row, external_id=issue_id, other_issues=None, **values)
 
