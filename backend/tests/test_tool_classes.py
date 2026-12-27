@@ -66,6 +66,19 @@ def test_every_definition_of_one_name_keeps_the_class_of_the_name() -> None:
     assert not sorted({d.name for d in definitions if d.name in asked and effects_of(d).access == "read"})
 
 
+#: The one read that asks when only its name is known (an activation check, a rehearsal of a run): a
+#: built-in tool is not looked up by name, and no word of this one says it reads.
+ASKS_BY_NAME = {"render_chart"}
+
+
+def test_a_tool_known_by_its_name_alone_keeps_its_class() -> None:
+    access = census.COLUMNS.index("approval")
+    before = {name: row[access] for name, row in census.read_snapshot().items()}
+    now = {name: known_tool_type(name) for name in before}
+    assert not sorted(name for name, was in before.items() if was == "write" and now[name] == "read")
+    assert {name for name, was in before.items() if was == "read" and now[name] == "write"} == ASKS_BY_NAME
+
+
 #: The definitions of tools the platform does not define: nothing it could declare, so each is read
 #: from its name. A tool of the platform never goes here.
 SOMEBODY_ELSES = [
