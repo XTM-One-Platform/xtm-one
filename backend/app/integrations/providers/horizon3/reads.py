@@ -546,7 +546,7 @@ def register(
             persist_file_fn=persist_file_fn,
         )
 
-    async def run_nodezero_graphql_query(query: str, variables: str = "") -> str:
+    async def query_nodezero_graphql(query: str, variables: str = "") -> str:
         """Run one query document; anything that changes something is refused before it is sent."""
         if refusal := query_refusal(query):
             return refusal
@@ -572,7 +572,7 @@ def register(
             return result.error or f"Error: {PROVIDER} answered nothing."
         return show(result.data.get("session_user_account") or {})
 
-    for fn in (download_nodezero_report, run_nodezero_graphql_query, get_nodezero_account):
+    for fn in (download_nodezero_report, query_nodezero_graphql, get_nodezero_account):
         executor.register(fn.__name__, fn)
     definitions += [
         _definition(
@@ -589,7 +589,7 @@ def register(
             workspace_ingest=True,
         ),
         _definition(
-            "run_nodezero_graphql_query",
+            "query_nodezero_graphql",
             "Run a read-only GraphQL query against the NodeZero API, for what the other tools do not cover. Queries "
             "only: a mutation is refused, and so are the fields that hold captured secrets.",
             {
