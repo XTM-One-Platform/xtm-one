@@ -17,7 +17,7 @@ from app.services.builtin_tools.ctem_admin import RESUME_RESYNC_TOOL, build_ctem
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
 from tests.test_ctem_signal_purge import client, redis  # noqa: F401 (fixtures)
 
-WORLD = [w.key for w in resync.WINDOWS if w.entity_type]
+WORLD = [w.key for w in resync.ENTITY_WINDOWS]
 
 
 class _Source:
@@ -31,7 +31,7 @@ class _Source:
         ran: list[str] = []
         self.calls.append(ran)
         routes: dict[str, Any] = {}
-        for key in resync.ROUTE_KEYS:
+        for key in resync.route_keys():
             if key in set(skip or ()):
                 continue
             if self.cut_after is not None and len(ran) == self.cut_after:
@@ -85,9 +85,9 @@ async def test_a_resync_cut_after_five_routes_resumes_on_the_rest_only(
     status = await _cut_job(source, 5)
     assert status["state"] == "failed" and status["steps"]["resync"]["state"] == "failed"
     first = list(status["steps"]["resync"]["counts"]["paths"])
-    assert first == list(resync.ROUTE_KEYS[:5])
+    assert first == list(resync.route_keys()[:5])
     routes, _ = purge.resumable(status)
-    assert routes == list(resync.ROUTE_KEYS[5:])
+    assert routes == list(resync.route_keys()[5:])
 
     deletes: list[str] = []
 
@@ -101,20 +101,20 @@ async def test_a_resync_cut_after_five_routes_resumes_on_the_rest_only(
     done = await _resume(status, source)
 
     assert deletes == []
-    assert source.calls[-1] == list(resync.ROUTE_KEYS[5:])
+    assert source.calls[-1] == list(resync.route_keys()[5:])
     assert done["state"] == "done" and done["error"] is None
     counts = done["steps"]["resync"]["counts"]
-    assert set(counts["paths"]) == set(resync.ROUTE_KEYS)
+    assert set(counts["paths"]) == set(resync.route_keys())
     # The finished routes keep the counts their own run wrote, the skip stays the job's plan.
-    assert set(counts["routes"]) >= set(resync.ROUTE_KEYS[:5])
+    assert set(counts["routes"]) >= set(resync.route_keys()[:5])
     assert counts["skip"] == []
-    assert counts["progress"]["routes_done"] == resync.ROUTE_COUNT
+    assert counts["progress"]["routes_done"] == len(resync.route_keys())
     # The held signals were raised once, by the cut run, never again.
     assert len(held) == 1
     # The reason the run before stopped stays readable.
     (resume,) = done["resumes"]
     assert resume["cancelled"] is True and resume["error"].startswith("resync: stopped by a platform restart")
-    assert resume["not_reached"] == list(resync.ROUTE_KEYS[5:])
+    assert resume["not_reached"] == list(resync.route_keys()[5:])
     assert not purge.resumable(done)[0]
 
 
@@ -130,9 +130,9 @@ async def test_a_resume_cut_again_stays_resumable_on_the_union(
     with pytest.raises(asyncio.CancelledError):
         await purge.run_resume(reopened, ADMIN, sessions=_sessions, resync=source)
     assert reopened["state"] == "failed" and reopened["steps"]["resync"]["state"] == "failed"
-    assert list(reopened["steps"]["resync"]["counts"]["paths"]) == list(resync.ROUTE_KEYS[:7])
+    assert list(reopened["steps"]["resync"]["counts"]["paths"]) == list(resync.route_keys()[:7])
     left, why = purge.resumable(reopened)
-    assert left == list(resync.ROUTE_KEYS[7:]), why
+    assert left == list(resync.route_keys()[7:]), why
     assert "routes not reached" in reopened["error"]
 
 

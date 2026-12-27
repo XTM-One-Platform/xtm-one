@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 from app.services import ctem_signal_sources as sources
@@ -139,18 +140,16 @@ async def test_the_aikido_resync_attributes_each_integrations_issues(monkeypatch
         async def request(self, *_a: Any, **_k: Any) -> tuple[Any, None]:
             return SimpleNamespace(data=[{"id": 1, "first_detected_at": "2026-11-29T00:00:00Z"}]), None
 
-    import app.integrations.providers.aikido._client as aikido_client
-
-    monkeypatch.setattr(resync, "_integrations", _integrations)
-    monkeypatch.setattr(resync, "_token", _token)
-    monkeypatch.setattr(aikido_client, "AikidoClient", _Client)
-    monkeypatch.setattr(aikido_client, "parse_aikido_token", lambda t: t)
+    monkeypatch.setattr(resync, "visible_integrations", _integrations)
+    monkeypatch.setattr(resync, "starter_token", _token)
+    monkeypatch.setattr(aikido_resync, "AikidoClient", _Client)
+    monkeypatch.setattr(aikido_resync, "parse_aikido_token", lambda t: t)
     seen: list[str | None] = []
 
     async def _note(provider: str, event: str, payload: dict[str, Any], **kw: Any) -> bool:
         seen.append(kw.get("integration_id"))
         return True
 
-    out = await resync.resync_aikido(lambda: None, windows={"aikido": None}, note=_note)
+    out = await aikido_resync.resync_signals(lambda: None, windows={"aikido": None}, note=_note)
     assert seen == [ORG_A, ORG_B]
     assert out["recorded"] == 2
