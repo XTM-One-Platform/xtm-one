@@ -25467,7 +25467,7 @@
   "Accepted risk not found": "受容したリスクが見つかりません",
   "It does not exist, or it was accepted on a case you cannot see.": "存在しないか、閲覧できないケースで受容されたものです。",
   "The accepted risk could not be read. Try again.": "受容したリスクを読み込めませんでした。もう一度お試しください。",
-  "Back to Accepted risks": "受容したリスクに戻る",
+  "Back to Accepted Risks": "受容したリスクに戻る",
   "Somebody changed this accepted risk while you had it open. Nothing was saved: close this window and read it again.": "開いている間に別の人がこの受容したリスクを変更しました。何も保存されていません。このウィンドウを閉じて読み直してください。",
   "It never ends by itself: a person ends it.": "自動では終了しません。担当者が終了します。",
   "On {date} their cases reopen as New and the signals held are judged again.": "{date}に各ケースは新規として再開され、保留中のシグナルは再評価されます。",
