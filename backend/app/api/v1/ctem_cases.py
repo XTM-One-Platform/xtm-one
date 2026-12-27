@@ -985,9 +985,10 @@ async def merge_ctem_cases(
 ) -> dict[str, Any]:
     """Merge cases the caller sees into the surviving one; answers the survivor.
 
+    ``not_covered`` names what an accepted survivor did not take (#6726): each is decided on its own.
+
     Every case named must be visible to the caller (404 otherwise, as for an
-    unknown one): a person cannot fold a case they see nothing of. A case accepted as a
-    risk takes no open flaw or device its acceptance does not cover (#6726).
+    unknown one): a person cannot fold a case they see nothing of.
     """
     _require_xtm_one()
     vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
@@ -996,6 +997,7 @@ async def merge_ctem_cases(
         if found is None or demo_hidden_from(found[0][0], user):
             raise HTTPException(status_code=404, detail="Case not found")
         await require_acts_on(db, user, found[0][1], vertical)
+    not_covered: list[dict[str, Any]] = []
     try:
         await store.merge_cases(
             db,
@@ -1008,6 +1010,7 @@ async def merge_ctem_cases(
             audit_user=user,
             # #4379: a person's merge ends the merged-away case's work, held items included.
             actor_kind="user",
+            not_covered=not_covered,
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1015,7 +1018,7 @@ async def merge_ctem_cases(
     shown = await visible_case(db, body.target_id, str(user.id), vertical)
     if shown is None:
         raise HTTPException(status_code=404, detail="Case not found")
-    return shown[1]
+    return {**shown[1], "not_covered": not_covered}
 
 
 class CaseBulkDelete(BaseModel):

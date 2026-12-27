@@ -28,7 +28,7 @@ Code compares only what is exact. Which flaw is harmless is the fleet's judgemen
 ## An entry and its case
 
 - Accepting a risk on a case writes the entry with what the case holds then. Accepting it again, or correcting its reason, date or owner, corrects the entry. Reopening the case ends it.
-- A merge into an accepted case sends what its entry does not cover back to the scope gate. The entry of an accepted case that is merged or deleted stays in force with no case.
+- A merge into an accepted case is never refused: what its entry does not cover, a flaw or a device, goes back to the scope gate, and the answer names it (`not_covered`, on the page and in `merge_ctem_cases`). A merged case the entry does not cover whole gives it no priority, and a pin a merge brought is no acceptance (#6726). The entry of an accepted case that is merged or deleted stays in force with no case.
 - An accepted case takes no flaw its entry does not cover (`takes`, #6726).
 
 ## Changing an entry

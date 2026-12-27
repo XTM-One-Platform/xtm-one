@@ -3,7 +3,7 @@
 // an error toast naming each case with its rule, and the selection is kept.
 
 import { describe, expect, it, vi } from "vitest";
-import { act, screen } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
@@ -12,6 +12,7 @@ import { CasesBulkActions } from "./CasesBulkActions";
 const state = vi.hoisted(() => ({
   results: [] as { updated: string[]; failed: { id: string; reason: string }[] }[],
   decide: true,
+  notCovered: [] as { name: string; devices: string[] }[],
 }));
 
 vi.mock("@/hooks/useCtemRights", () => ({ useCtemRights: () => ({ decide: state.decide, configure: false }) }));
@@ -29,7 +30,10 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
     mutate: () => undefined,
     mutateAsync: () => Promise.resolve(state.results.shift() ?? { updated: [], failed: [] }),
   }),
-  useMergeCtemCases: () => ({ isPending: false, mutate: () => undefined }),
+  useMergeCtemCases: () => ({
+    isPending: false,
+    mutate: (_body: unknown, options: { onSuccess: (survivor: unknown) => void }) => options.onSuccess({ not_covered: state.notCovered }),
+  }),
 }));
 
 const CASES = [
@@ -49,6 +53,34 @@ describe("The Cases bulk bar for a CTEM viewer (#5130)", () => {
     } finally {
       state.decide = true;
     }
+  });
+});
+
+describe("Merge into an accepted risk (#6726)", () => {
+  const merge = async (kept: string) => {
+    const cases = CASES.map((c, i) => (i === 0 ? { ...c, state: kept } : c)) as CtemCaseSummary[];
+    renderWithProviders(<CasesBulkActions cases={cases} onDone={() => undefined} />);
+    await act(async () => screen.getByTestId("ctem-cases-bulk-merge").click());
+    const helper = screen.queryByText(/An issue the accepted risk does not cover is decided on its own/);
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Merge 2 cases" });
+    await act(async () => confirm.click());
+    return helper;
+  };
+
+  it("says before and after the merge what the accepted risk does not take", async () => {
+    state.notCovered = [{ name: "CVE-1", devices: ["srv-a", "srv-b", "srv-c", "srv-d", "srv-e"] }, { name: "CVE-2", devices: [] }];
+    expect(await merge("accepted_risk")).not.toBeNull();
+    expect(await screen.findByText("1 case merged")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Notifications/ })).toHaveTextContent(
+      "2 issues the accepted risk does not cover are decided on their own: CVE-1 (srv-a, srv-b, srv-c, +2), CVE-2",
+    );
+  });
+
+  it("says nothing of it for an open case", async () => {
+    state.notCovered = [];
+    expect(await merge("new")).toBeNull();
+    expect(await screen.findByText("1 case merged")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Notifications/ })).not.toHaveTextContent("does not cover");
   });
 });
 

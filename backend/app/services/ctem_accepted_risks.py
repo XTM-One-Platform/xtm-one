@@ -844,7 +844,10 @@ async def complete_facts(db: AsyncSession, *, limit: int = 100) -> int:
 
 
 async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> bool:
-    """Whether the accepted *case* may hold *signal*: the entry of the case alone covers everything it names."""
+    """Whether the accepted *case* may hold *signal*: the entry of the case alone covers everything it names.
+
+    Devices an unreadable inventory leaves uncompared are not covered: the gate waits for them.
+    """
     entries = await entries_in_force(db, case.organization_id, case.vertical, now=now)
     own = [entry for entry in entries if entry.case_id == case.id]
     if not own:
@@ -853,7 +856,7 @@ async def takes(db: AsyncSession, case: Any, signal: Any, *, now: datetime) -> b
     if issue and any(issue in item.issues for entry in own for item in entry.items):
         return True
     reading = await covering(db, signal, vertical=case.vertical, now=now, entries=own)
-    return bool(reading.held)
+    return bool(reading.held) and not reading.unread
 
 
 def names_flaw_of(entry: Entry, signal: Any) -> bool:
