@@ -226,12 +226,22 @@ type NamedIntegration = { id?: string; provider: string; name: string; status: s
 export type PassProfile = Pick<OrganizationProfile, "attack_surface" | "evidence_health">;
 
 /**
+ * The integrations a pass source is resolved on: the caller's own, and the ones the path answer names for a reader who
+ * cannot open them (#6998). The provider's OAuth default app is none: a pass runs on an integration.
+ */
+function knownIntegrations(source: Pick<CtemSignalPathSource, "provider" | "integrations">, own: readonly NamedIntegration[]): NamedIntegration[] {
+  const ids = new Set(own.map((i) => i.id));
+  const named = (source.integrations ?? []).filter((i) => i.id !== "oauth_default" && !ids.has(i.id));
+  return [...own, ...named.map((i) => ({ id: i.id, provider: source.provider, name: i.name, status: i.status }))];
+}
+
+/**
  * The integration ids a scheduled pass source runs on (#3934), as `resolve_pass` picks them: the attack surface pass
  * its declared integrations; the evidence health pass its declared one, else the single connected one of its provider
  * (#1937). Empty for any other source, and for a pass with nothing to run on.
  */
 export function passSourceIntegrationIds(
-  source: Pick<CtemSignalPathSource, "provider" | "kind">,
+  source: Pick<CtemSignalPathSource, "provider" | "kind" | "integrations">,
   profile: PassProfile | undefined,
   integrations: readonly NamedIntegration[],
 ): string[] {
@@ -239,7 +249,7 @@ export function passSourceIntegrationIds(
   if (field === "attack_surface") return passIntegrationIds({ ...DEFAULT_ATTACK_SURFACE, ...(profile?.attack_surface ?? {}) });
   if (field !== "evidence_health") return [];
   const pass: EvidenceHealthPass = { ...DEFAULT_EVIDENCE_HEALTH, ...((profile?.evidence_health ?? {}) as Partial<EvidenceHealthPass>) };
-  const connectedIds = integrations.filter((i) => i.provider === source.provider && i.status === "connected" && i.id).map((i) => i.id as string);
+  const connectedIds = knownIntegrations(source, integrations).filter((i) => i.provider === source.provider && i.status === "connected" && i.id).map((i) => i.id as string);
   const runs = evidenceHealthRuns(pass, connectedIds).integration || pass.integration.trim();
   return runs ? [runs] : [];
 }
@@ -249,12 +259,13 @@ export function passSourceIntegrationIds(
  * provider. The one resolver of the table's Integrations column and the opened row's "Runs on".
  */
 export function passSourceRunsOn(
-  source: Pick<CtemSignalPathSource, "provider" | "kind">,
+  source: Pick<CtemSignalPathSource, "provider" | "kind" | "integrations">,
   profile: PassProfile | undefined,
   integrations: readonly NamedIntegration[],
 ): string[] {
+  const known = knownIntegrations(source, integrations);
   const names = passSourceIntegrationIds(source, profile, integrations)
-    .map((id) => integrations.find((i) => i.id === id))
+    .map((id) => known.find((i) => i.id === id))
     .filter((i): i is NamedIntegration => Boolean(i) && i?.provider === source.provider)
     .map((i) => i.name);
   return [...new Set(names)];
@@ -510,6 +521,11 @@ export function withPirSelection(current: SignalSourcesSettings | undefined, pat
  */
 export function canExclude(source: CtemSignalPathSource): boolean {
   return Boolean(source.available || source.excluded);
+}
+
+/** The ids of the paths that use the source *key* now (#6998): on there, never only able to feed them. */
+export function pathsUsing(paths: readonly Pick<CtemSignalPath, "id" | "sources">[], key: string): Set<string> {
+  return new Set(paths.filter((p) => (p.sources ?? []).some((s) => sourceKey(s) === key && s.bound && !s.excluded)).map((p) => p.id));
 }
 
 /** The profile field the switch of a profile pass writes (`enabled`), or null for any other source. */
