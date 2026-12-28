@@ -1238,7 +1238,9 @@ async def test_the_closing_is_read_on_a_steered_run_only() -> None:
         ([("BlackRock is validated", False), ("[Platform] a task finished", True)], [_PROMISE_TEXT]),
     ],
 )
-async def test_only_a_message_a_person_wrote_makes_the_closing_read(folded, closings_read) -> None:
+async def test_only_a_message_a_person_wrote_makes_the_closing_read(
+    folded: list[tuple[str, bool]], closings_read: list[str]
+) -> None:
     """A task's notice folded into the run reaches the model and pays for no question."""
     from app.services.chat_turn_guard import SteeringPayload
     from app.services.parent_wake import PartnerAnswerQueue
@@ -1253,7 +1255,7 @@ async def test_only_a_message_a_person_wrote_makes_the_closing_read(folded, clos
     queue = PartnerAnswerQueue("c1")
     pending = list(folded)
 
-    async def _fold(event: dict) -> None:
+    async def _fold(event: dict[str, object]) -> None:
         while event.get("status") == "tool_start" and pending:
             text, platform_text = pending.pop(0)
             queue.put_fold(text, SteeringPayload(text=text, platform_text=platform_text))

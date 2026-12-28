@@ -124,8 +124,8 @@ def world(monkeypatch):
             }
 
         async def _offer(
-            item_id, holder_run_id, note, *, title=None, writer_run_ids=None, any_item=False, from_person=False
-        ):
+            item_id: object, holder_run_id: object, note: str, *, title: str | None = None, **_kwargs: object
+        ) -> bool:
             offers.append({"item": str(item_id), "holder": str(holder_run_id), "note": note, "title": title})
             return True
 
