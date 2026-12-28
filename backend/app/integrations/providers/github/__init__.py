@@ -51,6 +51,7 @@ from app.integrations.reference_state import (
     register_branch_closings_reader,
     register_commit_containment_reader,
     register_pull_request_ci_reader,
+    register_queue_removal_dater,
     register_reference_state_reader,
     register_tag_reader,
     register_workflow_run_reader,
@@ -92,6 +93,7 @@ from .event_enrichment import GITHUB_EVENT_ENRICHER
 from .full_ci_gate import redispatch as redispatch_full_ci
 from .page_links import read_page_link, reference_address
 from .pr_events import parse_github_pull_request_event
+from .queue_removal import date_queue_removal
 from .reference_state import (
     read_branch_closings,
     read_commit_containment,
@@ -112,6 +114,8 @@ register_event_enricher("github", GITHUB_EVENT_ENRICHER)
 register_run_payload_shaper("github", shape_github_run_payload)
 # The state of a reference a blocked work item waits on, when no event came.
 register_reference_state_reader("github", read_reference_state)
+# When a pull request left its merge queue, which the delivery does not say.
+register_queue_removal_dater("github", date_queue_removal)
 # The closed pull requests of a head branch, for a reference that follows its successor.
 register_branch_closings_reader("github", read_branch_closings)
 # Whether a build carries a merge commit, for an item blocked on a deployment.
