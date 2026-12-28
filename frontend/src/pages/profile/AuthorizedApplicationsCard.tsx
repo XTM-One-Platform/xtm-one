@@ -77,7 +77,7 @@ export function AuthorizedApplicationsCard() {
     {
       key: "name",
       header: "Application",
-      width: 240,
+      width: 230,
       fill: true,
       cell: (client) => (
         <div className="min-w-0">
@@ -106,8 +106,10 @@ export function AuthorizedApplicationsCard() {
       key: "destination",
       header: "Authorization sent to",
       hint: "The address that received your authorization. localhost is an application on the computer you signed in from.",
-      width: 190,
+      width: 200,
       hideable: true,
+      // End access stays in view in a narrow card: these two step aside, Columns brings them back.
+      hideBelow: "6xl",
       cell: destinationOf,
       sortValue: destinationOf,
       csv: destinationOf,
@@ -117,6 +119,7 @@ export function AuthorizedApplicationsCard() {
       header: "Authorized",
       width: 130,
       hideable: true,
+      hideBelow: "6xl",
       cell: (client) => timeCell(client.authorized_at),
       sortValue: (client) => client.authorized_at,
       csv: (client) => client.authorized_at,
@@ -124,7 +127,7 @@ export function AuthorizedApplicationsCard() {
     {
       key: "used",
       header: "Last used",
-      width: 130,
+      width: 160,
       hideable: true,
       cell: (client) => timeCell(client.last_used_at),
       sortValue: (client) => client.last_used_at,
