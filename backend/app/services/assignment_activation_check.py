@@ -474,9 +474,9 @@ def describe_check(check: dict) -> str:
 def text_only_tools(check: Any) -> list[str]:
     """The tools of a stored *check* (its chained ones included) not declared to answer data (#7083).
 
-    A tool that answers plain text leaves its check not evaluated, so every
-    run starts. A tool nothing is known of (an MCP server's, a custom one) is
-    not listed.
+    A tool that answers plain text leaves its check not evaluated: it is passed
+    over, and never skips a run. A tool nothing is known of (an MCP server's, a
+    custom one) is not listed.
     """
     if not isinstance(check, dict):
         return []
@@ -489,6 +489,13 @@ def text_only_warning(check: Any) -> str | None:
     names = text_only_tools(check)
     if not names:
         return None
+    if not is_any_of(check) and any(item.get("tool") not in names for item in chained_checks(check)):
+        # An ``also`` chain goes on to its other checks, and one of them can skip the run.
+        return (
+            f"Warning: part of the gate check calls {', '.join(names)}, not declared to answer data a condition can "
+            "test. When a tool answers plain text its check is passed over, and only the other checks decide whether "
+            "a run starts. Use tools that answer data, or gate with activation_prompt."
+        )
     return (
         f"Warning: the gate check calls {', '.join(names)}, not declared to answer data a condition can test. "
         "When a tool answers plain text the check is not evaluated and every run starts. "

@@ -50,6 +50,38 @@ def test_every_listed_check_is_read_and_a_tool_named_once(key: str) -> None:
     assert text_only_tools(check) == ["list_agents", "web_fetch"]
 
 
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"tool": "list_work_items", "also": [{"tool": "list_agents"}]},
+        {"tool": "list_agents", "also": [{"tool": "list_work_items"}]},
+        {"tool": "list_agents", "also": [{"tool": "some_mcp_server_tool"}]},
+    ],
+)
+def test_a_mixed_also_chain_says_the_other_checks_decide(check: dict[str, object]) -> None:
+    """The text-only check is passed over, and another one can still skip the run."""
+    warning = text_only_warning(check)
+    assert warning is not None
+    assert "calls list_agents, not declared" in warning
+    assert "only the other checks decide whether a run starts" in warning
+    assert "every run starts" not in warning
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"tool": "list_agents", "also": [{"tool": "web_fetch"}]},
+        {"tool": "list_agents", "or": [{"tool": "web_fetch"}]},
+        {"tool": "list_work_items", "or": [{"tool": "list_agents"}]},
+    ],
+)
+def test_a_chain_that_can_never_skip_a_run_says_every_run_starts(check: dict[str, object]) -> None:
+    warning = text_only_warning(check)
+    assert warning is not None
+    assert "every run starts" in warning
+    assert "other checks" not in warning
+
+
 @pytest.mark.parametrize("check", [None, {}, "x"])
 def test_no_check_no_warning(check: object) -> None:
     assert text_only_tools(check) == []
