@@ -127,7 +127,8 @@ shape the tests record, never approximated.
 (`Port.tls`, a `TlsPosture`): protocol versions, the key exchange group the
 server picked, the post-quantum groups it accepts, the leaf key type and size,
 the signature algorithm and the CA keys of the presented chain (an ECDSA P-256
-authority is flagged `ca_p256`). Shodan: the banner's `ssl` block (`versions`,
+authority is flagged `ca_p256`). The record of each provider is read in its package
+(`integrations/providers/<provider>/crypto.py`). Shodan: the banner's `ssl` block (`versions`,
 a leading `-` for a refused one; `cert.pubkey`, `cert.sig_alg`; the chain PEMs
 parsed for their keys); it names no group. Censys: `tls.versions`,
 `tls.key_exchange_group`, `tls.pqc_groups`, `cert.parsed` and the chain keys of
@@ -255,7 +256,9 @@ the card says so and offers no export. The card never recomputes a status.
 ### Cryptographic inventories (CBOM, #3976)
 
 The discovery tools an organization already runs state more cryptography than
-the outside view: `services/ctem_crypto_inventory.py` (pure) turns each into
+the outside view: the parser of each, in its package
+(`integrations/providers/<vendor>/crypto.py`; CycloneDX in
+`services/ctem_crypto_inventory.py`, with the model and the rules, pure), gives
 `CryptoComponent` rows on the asset the source names (kind `algorithm`,
 `certificate`, `protocol` or `key`, name, key size, protocol, certificate,
 location) with a quantum verdict: `yes` for a public-key scheme Shor's algorithm

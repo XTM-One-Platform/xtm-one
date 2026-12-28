@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev.crypto import from_tls_pqc
 from app.services import ctem_crypto_inventory as inv
 from app.services import ctem_crypto_sync
 
@@ -64,7 +65,7 @@ def _by_kind(components: list[inv.CryptoComponent]) -> dict[str, list[inv.Crypto
 
 
 def test_a_tls_pqc_report_gives_protocols_group_and_chain_on_the_host() -> None:
-    components = inv.from_tls_pqc(json.dumps(REPORT))
+    components = from_tls_pqc(json.dumps(REPORT))
     assert {c.asset_ref for c in components} == {"filigran.io"}
     assert {c.location for c in components} == {"443/tcp"}
     kinds = _by_kind(components)
@@ -98,7 +99,7 @@ def test_a_classical_group_is_quantum_vulnerable_and_a_pq_certificate_is_not() -
             }
         ]
     }  # fmt: skip
-    kinds = _by_kind(inv.from_tls_pqc(report))
+    kinds = _by_kind(from_tls_pqc(report))
     (group,) = kinds[inv.ALGORITHM]
     assert group.name == "X25519" and group.quantum_vulnerable == inv.QV_YES
     verdicts = {c.certificate: (c.name, c.quantum_vulnerable) for c in kinds[inv.CERTIFICATE]}
@@ -109,7 +110,7 @@ def test_a_classical_group_is_quantum_vulnerable_and_a_pq_certificate_is_not() -
 
 @pytest.mark.parametrize("bad", ["", "not json", None, {"endpoints": "x"}, {"endpoints": [{"port": 443}]}])
 def test_a_malformed_report_states_nothing(bad: Any) -> None:
-    assert inv.from_tls_pqc(bad) == []
+    assert from_tls_pqc(bad) == []
 
 
 def test_only_finished_tls_pqc_injects_are_read() -> None:

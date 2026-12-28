@@ -9,15 +9,15 @@ discovery sources state their cryptography outside any finding, so they are read
 the platform's connected integrations, read-only:
 
 - ``wiz``: the Security Graph entities ``CERTIFICATE`` and ``ENCRYPTION_KEY``
-  (``graphSearch``, paged), parsed by ``ctem_crypto_inventory.from_wiz``;
+  (``graphSearch``, paged), parsed by ``providers/wiz/crypto.from_wiz``;
 - ``crowdstrike``: the Falcon Exposure Management external assets
   (``/fem/queries/external-assets/v1`` then ``/fem/entities/external-assets/v1``), parsed by
-  ``ctem_crypto_inventory.from_crowdstrike``;
+  ``providers/crowdstrike/crypto.from_crowdstrike``;
 - ``cloudflare``: every zone the API token reads, its settings and certificate packs
   (``/zones``, ``/zones/{id}/settings``, ``/zones/{id}/ssl/certificate_packs``), parsed by
-  ``ctem_crypto_inventory.from_cloudflare``;
+  ``providers/cloudflare/crypto.from_cloudflare``;
 - ``openaev``: the latest ``tls-pqc`` measure of each probed host (the injector's report on
-  the inject's execution trace, #4073), parsed by ``ctem_crypto_inventory.from_tls_pqc``.
+  the inject's execution trace, #4073), parsed by ``providers/openaev/crypto.from_tls_pqc``.
 
 Each source is one daily pass (a Redis slot per provider, a backoff after a read that did not
 complete), every connected integration of the provider read together and stored once through
@@ -77,7 +77,8 @@ WIZ_CRYPTO_QUERY = (
 
 def wiz_components(nodes: list[Any]) -> list[Any]:
     """The components of one ``graphSearch`` page of crypto entities (pure)."""
-    from app.services.ctem_crypto_inventory import from_wiz, unique
+    from app.integrations.providers.wiz.crypto import from_wiz
+    from app.services.ctem_crypto_inventory import unique
 
     out: list[Any] = []
     for node in nodes:
@@ -89,7 +90,8 @@ def wiz_components(nodes: list[Any]) -> list[Any]:
 
 async def read_wiz(token: str, *, client: Any = None) -> CryptoRead:
     """The certificates and managed keys of the Wiz Security Graph (``endpoint||client_id||secret``); never raises."""
-    from app.services.ctem_crypto_inventory import WIZ_CRYPTO_TYPES, unique
+    from app.integrations.providers.wiz.crypto import WIZ_CRYPTO_TYPES
+    from app.services.ctem_crypto_inventory import unique
     from app.services.inventory.connectors.wiz import _Graph
 
     result = CryptoRead()
@@ -135,7 +137,8 @@ async def read_wiz(token: str, *, client: Any = None) -> CryptoRead:
 
 def crowdstrike_components(assets: list[Any]) -> list[Any]:
     """The components of a page of Falcon external assets (pure)."""
-    from app.services.ctem_crypto_inventory import from_crowdstrike, unique
+    from app.integrations.providers.crowdstrike.crypto import from_crowdstrike
+    from app.services.ctem_crypto_inventory import unique
 
     return unique(c for asset in assets for c in from_crowdstrike(asset))
 
@@ -217,7 +220,7 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> CryptoRead:
 
 def cloudflare_components(zone: Any, settings: Any, packs: Any) -> list[Any]:
     """The components of one zone from its settings and certificate packs answers (pure)."""
-    from app.services.ctem_crypto_inventory import from_cloudflare
+    from app.integrations.providers.cloudflare.crypto import from_cloudflare
 
     return from_cloudflare(zone, settings, packs)
 
@@ -348,7 +351,8 @@ def tls_pqc_report(status: Any) -> tuple[Any, bool]:
 
 def tls_pqc_components(reports: list[Any]) -> list[Any]:
     """The components of the reports, newest first: a host measured again keeps only its newest measure (pure)."""
-    from app.services.ctem_crypto_inventory import from_tls_pqc, unique
+    from app.integrations.providers.openaev.crypto import from_tls_pqc
+    from app.services.ctem_crypto_inventory import unique
 
     out: list[Any] = []
     seen: set[str] = set()
