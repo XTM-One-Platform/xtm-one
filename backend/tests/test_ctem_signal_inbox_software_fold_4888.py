@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
@@ -34,7 +35,7 @@ def _has(n: int, source: str, *, cve: str = CVE) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": source, "target_value": cve}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": source, "target_value": cve}
             },
         },
     }

@@ -151,13 +151,15 @@ async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(mo
 
 def test_every_module_declared_for_deliveries_serves_them() -> None:
     """A delivery reaches its provider's module through the registry; a provider that declares none acts on nothing."""
-    assert set(sources.DELIVERY_READERS) == {"aikido", "github"}
+    assert set(sources.DELIVERY_READERS) == {"aikido", "github", "openaev", "opencti", "wiz"}
+    assert set(sources.DELIVERY_READERS) == {row.provider for row in ctem_signal_listeners.LISTENERS}
     for provider in sources.DELIVERY_READERS:
         declared = deliveries.of(provider)
-        assert declared.act is not None and declared.acts_on, provider
+        assert declared.signal is not None, provider
+        assert (declared.act is None) is (not declared.acts_on), provider
         assert (declared.complete is None) is (not declared.completes), provider
         assert all(ctem_signal_listeners.records_event(provider, key) for key in declared.acts_on), provider
-    assert deliveries.of("wiz") == deliveries.SourceDeliveries()
+    assert deliveries.of("snyk") == deliveries.SourceDeliveries()
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(

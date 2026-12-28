@@ -179,7 +179,7 @@ def score_refresh(member: Member, alert: Mapping[str, Any] | None) -> dict[str, 
     daily pass reads the repository's open alerts anyway, so their advisory fills the evidence in.
     A score the advisory no longer gives is kept, never erased.
     """
-    from app.services.ctem_signal_listeners import advisory_score_evidence
+    from .deliveries import advisory_score_evidence
 
     if not isinstance(alert, Mapping):
         return {}

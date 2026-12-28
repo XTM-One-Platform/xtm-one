@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import _common as aev
+from app.integrations.providers.openaev import deliveries as openaev
 from app.services import ctem_openaev_events as events
 from app.services import ctem_openaev_finding_relabel as relabel
 from app.services import ctem_signal_listeners as listeners
@@ -215,7 +216,7 @@ async def test_a_stored_credential_is_the_owner_s_as_before() -> None:
     ],
 )
 def test_the_label_is_readable_per_type(kind: str, value: str, assets: tuple[str, ...], name: str, label: str) -> None:
-    assert listeners.finding_label(kind, value, assets, name) == label
+    assert openaev.finding_label(kind, value, assets, name) == label
 
 
 @pytest.mark.asyncio

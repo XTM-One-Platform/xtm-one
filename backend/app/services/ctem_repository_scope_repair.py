@@ -48,7 +48,7 @@ def repository_of(row: CtemSignal) -> str:
 
 def flags_of(repository: dict[str, Any]) -> dict[str, bool]:
     """The evidence flags of a GitHub repository answer (``ctem_signal_listeners.repository_scope``)."""
-    from app.services.ctem_signal_listeners import repository_scope
+    from app.integrations.providers.github.deliveries import repository_scope
 
     return repository_scope(repository)
 

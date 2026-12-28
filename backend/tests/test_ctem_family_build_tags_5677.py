@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import CtemSignal
 from app.services import ctem_family_key_repair as repair
 from app.services import ctem_primary_assets as pa
@@ -80,7 +81,7 @@ def _delivery(software: str, n: int) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": CVE}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": CVE}
             },
         },
     }
@@ -88,7 +89,7 @@ def _delivery(software: str, n: int) -> dict[str, Any]:
 
 def test_two_builds_of_one_cve_give_one_signal_with_both_versions() -> None:
     builds = ["ggml llama.cpp b3309 (b3309)", "ggml llama.cpp b2930 (b2930)"]
-    recorded = [listeners._opencti_signal(_row(), _delivery(name, n)) for n, name in enumerate(builds)]
+    recorded = [opencti.signal(_row(), _delivery(name, n)) for n, name in enumerate(builds)]
     assert all(r is not None for r in recorded)
     keys = {r["dedupe_key"] for r in recorded if r}
     assert keys == {f"new_vulnerability:opencti:{CVE}"}

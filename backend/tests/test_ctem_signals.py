@@ -22,6 +22,7 @@ from app.api.deps import get_current_user
 from app.api.v1 import ctem_signals as api_module
 from app.core.config import settings
 from app.core.database import get_db
+from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS, CtemSignal
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
@@ -250,7 +251,7 @@ def _has_relationship(*, target_value: str | None = None, message: str | None = 
     }
     if target_value is not None:
         data["extensions"] = {
-            listeners.OPENCTI_EXTENSION: {
+            opencti.OPENCTI_EXTENSION: {
                 "id": "rel-internal",
                 "source_value": "Veeam Plug-In for AWS",
                 "target_value": target_value,
@@ -325,7 +326,7 @@ def test_an_opencti_actor_is_a_path_2_signal_and_a_report_is_nothing():
 def _malware(stix_id: str, name: str, *, internal: str | None = "5b7f1c2e-internal") -> dict[str, Any]:
     data: dict[str, Any] = {"type": "malware", "id": stix_id, "name": name}
     if internal is not None:
-        data["extensions"] = {listeners.OPENCTI_EXTENSION: {"id": internal}}
+        data["extensions"] = {opencti.OPENCTI_EXTENSION: {"id": internal}}
         data["x_opencti_stix_ids"] = ["malware--older"]
     return {"type": "update", "data": data}
 
@@ -378,7 +379,7 @@ def test_an_opencti_delivery_without_the_extension_keeps_the_stix_id_as_key() ->
 
 
 def test_opencti_relationships_sightings_and_identities_are_keyed_on_the_internal_id() -> None:
-    ext = {listeners.OPENCTI_EXTENSION: {"id": "rel-internal"}}
+    ext = {opencti.OPENCTI_EXTENSION: {"id": "rel-internal"}}
     relationship: dict[str, Any] = {
         "type": "create",
         "data": {

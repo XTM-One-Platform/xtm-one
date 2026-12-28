@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signals as signals
 
@@ -44,7 +45,7 @@ def _has(n: int, source: str, *, cve: str | None = CVE) -> dict[str, Any]:
             "relationship_type": "has",
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--6301",
-            "extensions": {listeners.OPENCTI_EXTENSION: extension},
+            "extensions": {opencti.OPENCTI_EXTENSION: extension},
         },
     }
 
@@ -54,7 +55,7 @@ def _sku(n: int) -> str:
 
 
 def _recorded(n: int) -> dict[str, Any]:
-    fields = listeners._opencti_signal(_row(), _has(n, _sku(n)))
+    fields = opencti.signal(_row(), _has(n, _sku(n)))
     assert fields is not None
     return fields
 
@@ -67,7 +68,7 @@ def test_ten_skus_of_one_cve_share_one_dedupe_key() -> None:
 
 
 def test_a_delivery_without_the_cve_id_keys_on_the_vulnerability_alone() -> None:
-    fields = listeners._opencti_signal(_row(), _has(1, _sku(1), cve=None))
+    fields = opencti.signal(_row(), _has(1, _sku(1), cve=None))
     assert fields is not None
     assert fields["dedupe_key"] == "new_vulnerability:opencti:vulnerability--6301"
 

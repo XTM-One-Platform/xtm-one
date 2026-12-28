@@ -12,8 +12,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from app.integrations.providers.github import deliveries as github
 from app.services import ctem_code_findings, ctem_scanner_findings
-from app.services import ctem_signal_listeners as listeners
 from app.services.inventory.connectors import code, microsoft
 
 MACHINE = {
@@ -108,8 +108,8 @@ def test_github_reader_alerts_keep_the_webhook_keys() -> None:
         if (fields := ctem_code_findings.github_signal_fields(alert))
     }
     delivered = {
-        listeners.dependabot_alert_id({"alert": DEPENDABOT, "repository": REPOSITORY}),
-        listeners.scanning_alert_id({"alert": CODE_SCANNING, "repository": REPOSITORY}),
+        github.dependabot_alert_id({"alert": DEPENDABOT, "repository": REPOSITORY}),
+        github.scanning_alert_id({"alert": CODE_SCANNING, "repository": REPOSITORY}),
     }
     assert read_keys == delivered and "" not in delivered
 

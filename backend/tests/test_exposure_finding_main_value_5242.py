@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from app.integrations.providers.openaev import deliveries as openaev
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_distribution_opencrq as opencrq
 from app.services import exposure_findings as ef
@@ -39,7 +40,7 @@ def _openaev(resource_id: str, value: str) -> dict[str, Any]:
 def _row(payload: dict[str, Any]) -> ef.FindingRow:
     row = next(r for r in listeners.LISTENERS if r.provider == "openaev")
     listener: Any = SimpleNamespace(object_types=(), trigger_path=row.trigger_path)
-    fields = listeners._openaev_signal(listener, payload)
+    fields = openaev.signal(listener, payload)
     assert fields is not None
     out = ef.from_signal_fields(fields, asset_key=HOST, trigger_path="new_exposure")
     assert out is not None

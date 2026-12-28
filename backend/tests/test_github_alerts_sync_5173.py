@@ -139,12 +139,13 @@ def test_the_repository_sync_reads_no_alert() -> None:
 
 
 def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
+    from app.integrations.providers.github import deliveries as github
     from app.services import ctem_signal_listeners as listeners
 
     repository = {"id": "4242", "full_name": "acme/api"}
     synced = ccf.github_signal_fields({"kind": "dependabot", "alert": CVE_ALERT, "repository": repository})
     row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == "code_flaw")
-    delivered = listeners._dependabot_signal(row, {"action": "created", "alert": CVE_ALERT, "repository": REPO})
+    delivered = github.dependabot_signal(row, {"action": "created", "alert": CVE_ALERT, "repository": REPO})
     assert synced is not None and delivered is not None
     assert synced["external_id"] == delivered["external_id"] == "4242:7"
     rows, _ = ef.rows_of_read(

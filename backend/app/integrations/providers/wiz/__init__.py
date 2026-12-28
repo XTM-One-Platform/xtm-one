@@ -126,6 +126,7 @@ register_signal_sources(
     ),
     order=100,
     pass_read=f"{__name__}.signals",
+    deliveries=f"{__name__}.deliveries",
 )
 
 _PROVIDER = "Wiz"

@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.github import deliveries as github
 from app.models.exposure_finding import ExposureFinding
 from app.models.oauth_default import OAuthDefault
 from app.models.organization import Organization
@@ -64,7 +65,7 @@ SOURCES = {cti.PUSH_FINDINGS_FILTER: True, "findings": True, "finding_providers"
 
 def _delivery(alert: dict[str, Any]) -> dict[str, Any]:
     row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == "code_flaw")
-    fields = listeners._dependabot_signal(row, {"action": "created", "alert": alert, "repository": REPO})
+    fields = github.dependabot_signal(row, {"action": "created", "alert": alert, "repository": REPO})
     assert fields is not None
     return fields
 

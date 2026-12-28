@@ -15,6 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.integrations.providers.github import deliveries as github
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
@@ -111,7 +112,7 @@ def test_the_listener_keeps_the_advisory_cve_cvss_and_epss() -> None:
 def test_an_unscored_advisory_keeps_no_cvss() -> None:
     """GitHub writes a score of 0 for an advisory it did not score: read as none."""
     assert "cvss_base_score" not in _evidence(_alert(cve="CVE-2026-0001", score=0.0))
-    assert listeners.dependabot_cvss({}) is None and listeners.dependabot_epss({"epss": None}) is None
+    assert github.dependabot_cvss({}) is None and github.dependabot_epss({"epss": None}) is None
 
 
 def test_a_signal_stored_before_the_fix_names_its_cve() -> None:

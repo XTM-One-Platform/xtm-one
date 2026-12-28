@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_signal_listeners as listeners
 
@@ -75,15 +76,15 @@ def _delivery(software: str, cve: str, n: int) -> dict[str, Any]:
             "source_ref": "software--00000000-0000-4000-8000-000000000001",
             "target_ref": f"vulnerability--{n:04d}",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": cve}
+                opencti.OPENCTI_EXTENSION: {"id": f"internal-{n}", "source_value": software, "target_value": cve}
             },
         },
     }
 
 
 def test_a_placeholder_software_signal_names_no_product_and_keys_on_the_cve() -> None:
-    first = listeners._opencti_signal(_row(), _delivery(PLACEHOLDER, "CVE-2026-75162", 1))
-    second = listeners._opencti_signal(_row(), _delivery(PLACEHOLDER, "CVE-2026-75160", 2))
+    first = opencti.signal(_row(), _delivery(PLACEHOLDER, "CVE-2026-75162", 1))
+    second = opencti.signal(_row(), _delivery(PLACEHOLDER, "CVE-2026-75160", 2))
     assert first is not None and second is not None
     for signal in (first, second):
         assert "software" not in signal["evidence"]
@@ -94,7 +95,7 @@ def test_a_placeholder_software_signal_names_no_product_and_keys_on_the_cve() ->
 
 
 def test_a_real_software_signal_is_unchanged() -> None:
-    signal = listeners._opencti_signal(_row(), _delivery("google chrome 107.0.5261.0", "CVE-2026-10001", 3))
+    signal = opencti.signal(_row(), _delivery("google chrome 107.0.5261.0", "CVE-2026-10001", 3))
     assert signal is not None
     assert signal["evidence"]["software"] == ["google chrome"]
     # #6301: keyed on the CVE alone, as a placeholder; the product stays in the evidence.

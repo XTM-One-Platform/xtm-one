@@ -219,7 +219,7 @@ signal sources, then the active administrators, the owner last
 (`organization_pirs.ordered_identities`); the identity accepted is tried first next
 time, and a read no identity could make logs a warning naming the integration. A
 stored credential is the owner's, as before. The label is per type
-(`ctem_signal_listeners.finding_label`): a host, IP or port shows its value; a `text`
+(`providers/openaev/deliveries.finding_label`): a host, IP or port shows its value; a `text`
 finding its `finding_name` and the first host of the value (`discovered_hosts
 chat.example.com`); a credential its type alone. The signals recorded before with
 OpenAEV's line are read again by an administrator's one-off
@@ -228,7 +228,7 @@ OpenAEV's line are read again by an administrator's one-off
 writes the live label and facts, decides each signal again and answers `next_cursor`.
 
 An OpenAEV `asset_created` delivery records `surface_drift` only for an exposed,
-network-reachable asset (#4307, `ctem_signal_listeners.asset_exposure`): OpenAEV's
+network-reachable asset (#4307, `providers/openaev/deliveries.asset_exposure`): OpenAEV's
 internet-facing flag, or a public address of its own on an asset of a reachable
 category no agent enrolled. A code-platform object (`SOURCE_CODE`), an identity, a
 container workload, an agent's endpoint or an asset whose kind was not read is a new
@@ -675,7 +675,7 @@ writes the repository to `evidence.assets` as for a Dependabot alert.
 A Wiz Automation Rule delivery (#3925 S3) reaches the integration webhook route
 with the custom header `X-Wiz-Webhook-Token`, compared in constant time with the
 Wiz integration's `webhook_secret`. Its event key is `wiz_<object>_<trigger>`
-(`integrations/providers/wiz_webhooks.event_key`: `wiz_issue_created`,
+(`integrations/providers/wiz/webhooks.event_key`: `wiz_issue_created`,
 `wiz_vulnerability_finding_resolved`). Four listener sources, each off by default
 (new after #2436, none mirrors a default-on source): `wiz:listener:vulnerability`
 (path 1, lens inside: a vulnerability finding with a CVE, subject the CVE so it
@@ -1691,7 +1691,7 @@ order:
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
      a second resync adds nothing; #3208: it also carries `finding_type`,
-     `finding_value` and `finding_assets`, which `_openaev_signal` turns into the
+     `finding_value` and `finding_assets`, which `providers/openaev/deliveries.signal` turns into the
      `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on;
      #4418: the signal's `subject_ref` is the asset the finding is on
      (`finding_subject`: a named asset of its location, else the host, IP or URL
@@ -1727,7 +1727,7 @@ order:
      a live `asset_created` delivery (path 7) gets the asset's `asset_name`, `asset_hostname`,
      `asset_mac_addresses` and `asset_external_reference` from one `GET /api/endpoints/{id}`
      read (else `/api/assets/{id}`), `ctem_openaev_events.stamp_asset_facts`, which
-     `_openaev_signal` carries as `assets` / `hostnames` / `macs` / `external_references`
+     `providers/openaev/deliveries.signal` carries as `assets` / `hostnames` / `macs` / `external_references`
      evidence, never the IPs); skipped with its reason when that source is
      off on path 5, a refused read is one error line naming the integration and
      "the purge starter's credential" (#3157) and the other routes go on; like
