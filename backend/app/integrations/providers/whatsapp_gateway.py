@@ -532,6 +532,28 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
     client = GATEWAY_CLIENTS[vendor](base_url, channel_token)
     persist_file_fn = kwargs.get("persist_file_fn")
     integration_id = str(kwargs.get("integration_id") or "")
+    send_origin = dict(kwargs.get("send_origin") or {})
+
+    async def _log_send(tool: str, chat: str, text: str, data: Any, error: str | None) -> None:
+        """The send in the activity log of the WhatsApp agent account on this integration."""
+        if not integration_id:
+            return
+        from app.services.agent_accounts.sent_log import record_proactive_send
+
+        group = is_group(chat)
+        message_id = _sent_id(data)
+        await record_proactive_send(
+            integration_id,
+            provider="whatsapp",
+            tool=tool,
+            # The conversation as the inbound store names it: a group id, a bare number.
+            conversation_id=chat if group else chat.split("@", 1)[0],
+            conversation_type="group" if group else "direct",
+            text=text,
+            message_id=None if message_id == "unknown" else message_id,
+            error=error,
+            origin=send_origin,
+        )
 
     async def get_whatsapp_pairing_status() -> str:
         data, err = await client.health()
@@ -581,6 +603,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
             return refused
         logger.debug("whatsapp gateway send to %s (%d characters)", chat, len(text))
         data, err = await client.send_text(chat, text[:_MAX_TEXT], typing=typing_seconds(text[:_MAX_TEXT]))
+        await _log_send("send_whatsapp_message", chat, text[:_MAX_TEXT], data, err)
         if err:
             return err
         cut = f" (cut to {_MAX_TEXT} characters)" if len(text) > _MAX_TEXT else ""
@@ -600,7 +623,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         refused = await pace_send(integration_id, chat)
         if refused:
             return _error(refused)
-        sent, err = await client.send_media(chat, kind, data, mime, (filename or "").strip() or piped_name, caption)
+        name = (filename or "").strip() or piped_name
+        sent, err = await client.send_media(chat, kind, data, mime, name, caption)
+        await _log_send("send_whatsapp_media", chat, f"[{kind} {name}] {caption or ''}".strip(), sent, err)
         if err:
             return err
         return f"WhatsApp {kind} sent to {chat} (message ID: {_sent_id(sent)})."
@@ -662,6 +687,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **kwargs: Any) -> li
         if refused:
             return refused
         data, err = await client.send_poll(payload)
+        poll_text = f"[poll {payload['title']}] {' | '.join(payload['options'])}"
+        await _log_send("send_whatsapp_poll", str(payload["to"]), poll_text, data, err)
         if err:
             return err
         msg_id = _sent_id(data)

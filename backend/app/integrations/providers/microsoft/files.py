@@ -25,7 +25,7 @@ from app.integrations.file_delivery import (
     untrusted_file_facts,
     uploaded_file_answer,
 )
-from app.integrations.http import AutoRefreshClient, format_entity_list
+from app.integrations.http import AutoRefreshClient, accepted_json, format_entity_list
 from app.integrations.word_comments import (
     MAX_ANCHOR_CHARS,
     MAX_COMMENT_CHARS,
@@ -42,6 +42,7 @@ from app.llm.base import FileRef
 from app.services.agent_posts import (
     record_teams_channel_post,
 )
+from app.services.teams_chat_posts import record_teams_chat_post
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 
@@ -1301,7 +1302,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         resp, err = await _throttled_request(client, "post", post_url, _PROVIDER, action, json=payload)
         if err:
             return None, err
-        return resp.json(), None
+        return accepted_json(resp), None
 
     async def _share_with_chat_members(
         client: AutoRefreshClient, chat_id: str, item: dict
@@ -1432,6 +1433,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
             )
             if err:
                 return err
+        await record_teams_chat_post(chat_id, msg or {})
         location = "Stored in the sending account's OneDrive, folder 'Microsoft Teams Chat Files'."
         access = (
             f"Read access granted to the chat's {len(shared_with)} other member(s) and checked: "

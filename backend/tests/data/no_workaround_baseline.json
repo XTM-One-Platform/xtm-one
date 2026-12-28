@@ -647,7 +647,7 @@
         "https://graph.microsoft.com/.default": 1,
         "https://purview.azure.net/.default": 1,
         "hubspot": 1,
-        "microsoft": 5,
+        "microsoft": 3,
         "notion": 1,
         "openaev": 1,
         "openapi": 1,
@@ -662,7 +662,6 @@
         "teams": 1,
         "teams_bot": 1,
         "teams_channel_scope": 1,
-        "whatsapp": 2,
         "whatsapp_bot": 1
       },
       "imports": [

@@ -620,3 +620,8 @@ def providers() -> dict[str, AccountProvider]:
 
 def get_provider(key: str) -> AccountProvider | None:
     return providers().get(key)
+
+
+def runs_agent_accounts(integration_provider: str) -> bool:
+    """Whether agent accounts run on the integrations of *integration_provider*."""
+    return any(provider.integration_provider == integration_provider for provider in providers().values())
