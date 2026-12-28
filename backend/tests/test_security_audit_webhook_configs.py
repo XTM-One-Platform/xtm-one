@@ -538,9 +538,9 @@ async def test_an_integration_is_listed_exactly_when_its_route_refuses_it_for_it
     [
         pytest.param("github", {"webhook_secret": SECRET}, False, id="text"),
         pytest.param("github", {"webhook_secret": [SECRET]}, True, id="list"),
-        pytest.param("microsoft", {"tenant_id": "t", "webhook_secret": 0.0}, True, id="float-zero"),
-        pytest.param("hubspot", {"client_secret": True}, False, id="the-provider-route-reads-the-webhook-secret-only"),
-        pytest.param("slack", {"webhook_secret": 7}, False, id="a-number-is-its-digits"),
+        pytest.param("github", {"tenant_id": "t", "webhook_secret": 0.0}, True, id="float-zero"),
+        pytest.param("github", {"client_secret": True}, False, id="the-provider-route-reads-the-webhook-secret-only"),
+        pytest.param("github", {"webhook_secret": 7}, False, id="a-number-is-its-digits"),
         pytest.param("github", {}, False, id="none-configured"),
     ],
 )
@@ -579,7 +579,7 @@ async def test_an_integration_is_listed_exactly_when_its_route_cannot_read_it(mo
     ("provider", "extra_config_enc", "client_secret_enc", "unreadable"),
     [
         pytest.param("github", _UNREADABLE["another-key"], None, True, id="config-under-another-key"),
-        pytest.param("microsoft", _UNREADABLE["not-an-object"], None, True, id="config-not-an-object"),
+        pytest.param("github", _UNREADABLE["not-an-object"], None, True, id="config-not-an-object"),
         pytest.param("github", _READABLE["a-secret"], None, False, id="config-readable"),
         pytest.param("github", _READABLE["no-config"], None, False, id="no-config"),
         pytest.param(

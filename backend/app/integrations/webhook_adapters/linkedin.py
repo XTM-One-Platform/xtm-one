@@ -61,4 +61,5 @@ ADAPTER = WebhookAdapter(
         claims=lambda _headers, payload: payload.get("type") == _SOCIAL_ACTIONS, read=_event_key, on_direct_url=False
     ),
     secret_headers=("x-li-signature",),
+    shared_address=True,
 )

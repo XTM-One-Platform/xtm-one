@@ -126,6 +126,11 @@ async def test_the_audit_counts_what_the_router_loads_less_what_the_match_path_d
                     _assignment(bound, "webhook", {"path": "deploy"}),
                     _assignment(bound, "schedule", {"cron": "0 * * * *"}),
                     OAuthDefault(
+                        provider="github",
+                        client_id_enc=encrypt_value("github-app"),
+                        client_secret_enc=encrypt_value("github-client-secret"),
+                    ),
+                    OAuthDefault(
                         provider="gmail",
                         client_id_enc=encrypt_value("gmail-app"),
                         client_secret_enc=encrypt_value("gmail-client-secret"),
@@ -142,10 +147,11 @@ async def test_the_audit_counts_what_the_router_loads_less_what_the_match_path_d
     loaded = {uuid.UUID(matcher.assignment_id) for matcher in routing.matchers}
     assert loaded == reached_ids | {dropped_id}
     finding = findings["integrations.provider_webhook_unverified"]
-    assert finding.description.startswith("Up to 3 active assignment(s)")
-    assert f"github: {len(reached_ids)} assignment(s), no OAuth default" in finding.description
-    assert "gmail: 1 assignment(s), no webhook secret on its OAuth default" in finding.description
-    assert "deploy" not in finding.description and "jira" not in finding.description
+    assert finding.description.startswith("Up to 2 active assignment(s)")
+    assert f"github: {len(reached_ids)} assignment(s), no webhook secret on its OAuth default" in finding.description
+    # Bound and enabled, but the URL does not serve gmail.
+    for absent in ("gmail", "deploy", "jira"):
+        assert absent not in finding.description
 
 
 async def test_a_signed_provider_is_a_pass() -> None:
@@ -225,6 +231,11 @@ async def test_rows_postgresql_cannot_parse_are_counted_from_their_text_or_skipp
                     _assignment(agent, "integration_event", GITHUB_ISSUES),
                     _assignment(paired_bindings, "integration_event", GITHUB_ISSUES),
                     _assignment(unreadable_bindings, "integration_event", GITHUB_ISSUES),
+                    OAuthDefault(
+                        provider="github",
+                        client_id_enc=encrypt_value("github-app"),
+                        client_secret_enc=encrypt_value("github-client-secret"),
+                    ),
                     *unparsed,
                 ]
             )
@@ -237,4 +248,4 @@ async def test_rows_postgresql_cannot_parse_are_counted_from_their_text_or_skipp
 
     finding = findings["integrations.provider_webhook_unverified"]
     assert finding.description.startswith("Up to 5 active assignment(s)")
-    assert "github: 5 assignment(s), no OAuth default" in finding.description
+    assert "github: 5 assignment(s), no webhook secret on its OAuth default" in finding.description

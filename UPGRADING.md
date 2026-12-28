@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## The shared webhook address serves GitHub and LinkedIn with an OAuth default only
+
+**No migration. Action needed only if you configured `/api/hooks/providers/<provider>` by hand.**
+
+- **What changes**: `/api/hooks/providers/<provider>` serves GitHub and LinkedIn only, and only when an OAuth default is configured for that provider. It answers `404` otherwise. Other integrations receive their events on their own address or by polling, as before. GitHub and LinkedIn with an OAuth default need no change.
+- **Action**: if you configured this address by hand, for another service or with no OAuth default, use the address shown on your integration or assignment. For Slack events, that is `/api/v1/integrations/notifications/slack`, shown in `Settings` > `Integrations` > `OAuth Defaults`.
+- **Security Audit**: `integrations.provider_webhook_unverified` and `integrations.provider_webhook_verified` now name GitHub and LinkedIn only, and only with an OAuth default.
+
 ## The included agentic allowance: 3,000 a year, no daily or monthly ceiling
 
 **No migration. No action needed; a Filigran license already installed keeps its ceilings.**
