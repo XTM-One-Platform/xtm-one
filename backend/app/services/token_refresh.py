@@ -555,6 +555,23 @@ def _mark_needs_reauthorization(integration: Integration | IntegrationUserCreden
     )
 
 
+def retry_with_new_client_secret(integration: Integration) -> None:
+    """Put a sign-in suspended for its refused client secret back in the refresh sweep.
+
+    Called where the secret is replaced: the refusal was about the old one, and
+    the refresh token was never judged. ``error`` is what the sweep retries; it
+    ends ``connected``, or ``reauthorize`` again. Any other status is left alone.
+    """
+    if (
+        integration.status == "reauthorize"
+        and integration.refresh_token_enc
+        and _CLIENT_REJECTED_REASON in (integration.status_reason or "")
+    ):
+        record_status_reason(
+            integration, "error", "the OAuth client secret was replaced: the next token refresh uses the new one"
+        )
+
+
 async def _token_endpoint_allowed(token_url: str, *, what: str) -> bool:
     """Check the destination before a refresh POST; on refusal, say why."""
     try:

@@ -2253,6 +2253,11 @@ async def _do_all_startup_work() -> None:
     # Bindings whose integration gained its direction after them (#11786).
     await _a2a_converge_exposures_once()
 
+    # Integrations left on the credentials an OAuth default had before it was changed (#7127).
+    from app.services.integration_state import repair_admin_oauth_copies
+
+    await repair_admin_oauth_copies()
+
     # The CTEM one-off repairs of an upgrade (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557,
     # #4444, #4377, #4379, #4388, #4435): the worker runs them; this web process only when no worker
     # holds the background work after a grace (#4671: the #4444 backfill held a web pod's pool 16 min).

@@ -18,14 +18,17 @@ And the one rule putting an OAuth integration created or left without its own
 client id on its provider's admin OAuth app (:func:`takes_admin_oauth_app`,
 :func:`admin_oauth_app`, :func:`put_on_admin_oauth_app`,
 :func:`repair_onto_admin_oauth_app`), shared by the REST create and update
-and the agent builder's create and update, so the paths cannot drift.
+and the agent builder's create and update, so the paths cannot drift. The
+integration keeps a copy of that app, so every path that writes an OAuth
+default ends with :func:`sync_admin_oauth_app`, which brings the copies in line
+in the same transaction; :func:`repair_admin_oauth_copies` does it at startup.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -160,12 +163,24 @@ def takes_admin_oauth_app(auth_type: str | None, *, client_id_given: bool, is_co
 
 
 async def admin_oauth_app(db: AsyncSession, provider: str) -> AdminOAuthApp | None:
-    """The provider's admin OAuth app, ``None`` without a readable OAuth default."""
+    """The provider's admin OAuth app, ``None`` without a readable OAuth default.
+
+    The default is share-locked until the caller's transaction ends: an app
+    copied onto an integration is either the one a concurrent save of the
+    default replaces, and that save then finds the integration, or the new one.
+    """
     from sqlalchemy import select
 
     from app.models.oauth_default import OAuthDefault
 
-    row = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))).scalar_one_or_none()
+    row = (
+        await db.execute(
+            select(OAuthDefault)
+            .where(OAuthDefault.provider == provider)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if not isinstance(row, OAuthDefault) or not row.client_id_enc:
         return None
     try:
@@ -198,6 +213,214 @@ def put_on_admin_oauth_app(integration: Integration, app: AdminOAuthApp) -> None
     integration.uses_admin_oauth_credentials = True
     integration.status = "configured"
     logger.info("Auto-filled OAuth credentials from admin defaults for %s", integration.provider)
+
+
+@dataclass(frozen=True)
+class AdminOAuthSync:
+    """What :func:`sync_admin_oauth_app` changed."""
+
+    #: Integrations given the default's current credentials.
+    updated: int = 0
+    #: Those among them that were signed in to the previous app and must sign in again.
+    to_reauthorize: int = 0
+    #: The token holders whose refresh back-off no longer applies (:func:`forget_refresh_back_offs`).
+    holder_refs: tuple[str, ...] = ()
+
+
+def _stored_credential_text(ciphertext: str | None) -> str | None:
+    """The stored text (a vault reference stays one), ``None`` when empty or unreadable."""
+    try:
+        return decrypt_stored_value(ciphertext) if ciphertext else None
+    except Exception:
+        return None
+
+
+def _without_webhook_secret(app: AdminOAuthApp) -> AdminOAuthApp:
+    """*app* without the secret that signs the provider's shared webhook address.
+
+    An integration's own addresses check the integration's own webhook secret:
+    given the default's, they would refuse genuine deliveries signed otherwise.
+    """
+    extra = {key: value for key, value in (app.extra_config or {}).items() if key != "webhook_secret"}
+    return replace(app, extra_config=extra or None)
+
+
+def _follow_copied_extra(integration: Integration, previous: AdminOAuthApp | None, app: AdminOAuthApp) -> None:
+    """Give an integration moved to *app* the extra values that go with it.
+
+    Only the values still equal to the previous default's (a tenant id copied at
+    creation belongs to the previous app); one set on the integration is kept.
+    """
+    before = (previous.extra_config if previous else None) or {}
+    after = app.extra_config or {}
+    try:
+        extra = decrypt_json(integration.extra_config_enc) if integration.extra_config_enc else None
+    except Exception:
+        return
+    if not isinstance(extra, dict):
+        return
+    changed = {key: value for key, value in before.items() if after.get(key) != value and extra.get(key) == value}
+    if not changed:
+        return
+    kept = {key: value for key, value in extra.items() if key not in changed}
+    kept.update({key: after[key] for key in changed if key in after})
+    integration.extra_config_enc = encrypt_value(json.dumps(kept)) if kept else None
+
+
+async def sync_admin_oauth_app(
+    db: AsyncSession, provider: str, *, previous: AdminOAuthApp | None = None
+) -> AdminOAuthSync:
+    """Bring the integrations on *provider*'s admin OAuth app in line with its default.
+
+    Called in the transaction that writes the default, with *previous*, the app
+    it held before; without it, at startup. The integrations are those of
+    :func:`uses_admin_oauth_app` (a NULL row is judged against the previous
+    client id); one on its own app is never touched.
+
+    * Same client id: the secret is replaced and the sign-ins are kept. A
+      sign-in suspended because the old secret was refused is tried again.
+    * The client id was changed: the integration moves to the new app. Its
+      tokens, and the people's own ones, were issued to the previous app: they
+      are cleared and it waits for a new sign-in. The default's webhook secret
+      is never given to it.
+    * An integration found on a former client id otherwise (one changed before
+      this rule) moves only when it holds no working sign-in to lose.
+
+    The caller commits, then calls :func:`forget_refresh_back_offs`.
+    """
+    from sqlalchemy import or_, select, update
+
+    from app.models.integration import Integration
+    from app.models.integration_user_credential import IntegrationUserCredential
+    from app.services.integration_user_credentials import (
+        USER_CREDENTIAL_REF_PREFIX,
+        delete_user_credentials,
+        usable_credential_clause,
+    )
+    from app.services.token_refresh import retry_with_new_client_secret
+
+    app = await admin_oauth_app(db, provider)
+    if app is None:
+        return AdminOAuthSync()
+    client_id_changed = previous is not None and previous.client_id != app.client_id
+    rows = (
+        (
+            await db.execute(
+                select(Integration)
+                .where(
+                    # access_restricted: bypass - platform maintenance of the app's copies, serves no row.
+                    Integration.provider == provider,
+                    Integration.auth_type == "oauth",
+                    Integration.client_id_enc.isnot(None),
+                    or_(
+                        Integration.uses_admin_oauth_credentials.is_(True),
+                        Integration.uses_admin_oauth_credentials.is_(None),
+                    ),
+                )
+                .order_by(Integration.id)
+                .with_for_update(of=Integration)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    updated = to_reauthorize = 0
+    refs: list[str] = []
+    for row in rows:
+        judged_against = previous.client_id if previous else app.client_id
+        if not uses_admin_oauth_app(row.uses_admin_oauth_credentials, row.client_id_enc, judged_against):
+            continue
+        client_id = _stored_credential_text(row.client_id_enc)
+        if client_id == app.client_id:
+            if _stored_credential_text(row.client_secret_enc) == app.client_secret:
+                continue
+            row.client_secret_enc = encrypt_value(app.client_secret) if app.client_secret else None
+            retry_with_new_client_secret(row)
+            # A person's own sign-in keeps no reason: one the provider ended is refused once more.
+            await db.execute(
+                update(IntegrationUserCredential)
+                .where(
+                    IntegrationUserCredential.integration_id == row.id,
+                    IntegrationUserCredential.status == "reauthorize",
+                    IntegrationUserCredential.refresh_token_enc.isnot(None),
+                )
+                .values(status="error")
+            )
+            people = (
+                await db.execute(
+                    select(IntegrationUserCredential.id).where(IntegrationUserCredential.integration_id == row.id)
+                )
+            ).scalars()
+            refs += [str(row.id), *(f"{USER_CREDENTIAL_REF_PREFIX}{credential_id}" for credential_id in people)]
+            updated += 1
+            continue
+        signed_in = row.status != "reauthorize" and bool(row.access_token_enc or row.refresh_token_enc)
+        if not signed_in:
+            signed_in = (
+                await db.execute(
+                    select(IntegrationUserCredential.id)
+                    .where(IntegrationUserCredential.integration_id == row.id, usable_credential_clause())
+                    .limit(1)
+                )
+            ).first() is not None
+        if signed_in and not client_id_changed and client_id is not None:
+            continue
+        replace_oauth_client_id(row, app.client_id)
+        moved_to = _without_webhook_secret(app)
+        _follow_copied_extra(row, _without_webhook_secret(previous) if previous else None, moved_to)
+        put_on_admin_oauth_app(row, moved_to)
+        await delete_user_credentials(db, row.id)
+        updated += 1
+        to_reauthorize += int(signed_in)
+    await db.flush()
+    if updated:
+        logger.info(
+            "The admin OAuth app of %s reached %d integration(s), %d to sign in again",
+            provider,
+            updated,
+            to_reauthorize,
+        )
+    return AdminOAuthSync(updated=updated, to_reauthorize=to_reauthorize, holder_refs=tuple(refs))
+
+
+async def forget_refresh_back_offs(sync: AdminOAuthSync) -> None:
+    """Drop the refresh back-offs the replaced secret earned, once the new one is committed."""
+    from app.services.token_refresh import clear_refresh_cooldown, refresh_cooldown_key
+
+    for ref in sync.holder_refs:
+        await clear_refresh_cooldown(refresh_cooldown_key(ref))
+
+
+async def repair_admin_oauth_copies() -> int:
+    """Bring every integration on an admin OAuth app in line with its default, once per boot.
+
+    For the copies left behind by a default saved before the save reached them.
+    One transaction per provider; a failure is logged and leaves that
+    provider's integrations as they are. Returns how many were updated.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import async_session
+    from app.models.oauth_default import OAuthDefault
+
+    updated = 0
+    try:
+        async with async_session() as db:
+            providers = list((await db.execute(select(OAuthDefault.provider))).scalars().all())
+    except Exception:
+        logger.exception("Could not list the OAuth defaults to repair their integrations")
+        return 0
+    for provider in providers:
+        try:
+            async with async_session() as db:
+                sync = await sync_admin_oauth_app(db, provider)
+                await db.commit()
+            await forget_refresh_back_offs(sync)
+            updated += sync.updated
+        except Exception:
+            logger.exception("Could not bring the integrations of %s in line with its OAuth default", provider)
+    return updated
 
 
 #: The auth types whose stored secret is the credential: an API key or a bot

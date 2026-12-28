@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_json, encrypt_value
@@ -179,7 +179,7 @@ def credential_connected(credential: Any) -> bool:
     return bool(credential.access_token_enc or credential.refresh_token_enc or credential.api_key_enc)
 
 
-def usable_credential_clause():
+def usable_credential_clause() -> ColumnElement[bool]:
     """SQL form of :func:`credential_connected`."""
     from sqlalchemy import and_, or_
 
