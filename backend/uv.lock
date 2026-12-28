@@ -2591,11 +2591,11 @@ wheels = [
 
 [[package]]
 name = "pika"
-version = "1.4.4"
+version = "1.5.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7f/26/54e0b98a7f60b474cb0a6c05ecf048d4bc8c866e10ab1c82bc83865e7421/pika-1.4.4.tar.gz", hash = "sha256:8cfc8b33a5cb16e733bd60cffca9732c0d1d761ecd80a89f34ed7df2cd38d6d6", size = 154713, upload-time = "2026-08-06T21:33:39.836Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/71/ee65bdab1be514fff2d24684d1bb61630ecddde51338d8f471dd7877539c/pika-1.5.2.tar.gz", hash = "sha256:cd4741ed98af317cb56f10907ddfe9f2e21c6ce9fdf8724b12f72920f3bf4ffc", size = 209681, upload-time = "2026-12-15T17:27:19.317Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7c/f3/921170b78779ac3f8b405cb28fce88acca1562ac114072cbf0a115e19bb9/pika-1.4.4-py3-none-any.whl", hash = "sha256:48de960c97a93b55db06b8be4c53eb977c9c8a2754c57cdae9097abcbd70ce04", size = 165275, upload-time = "2026-08-06T21:33:38.449Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/4b/1c86ffa6d50af209ee38c100b04fd8c76bcd308b648d904087cb7411de9c/pika-1.5.2-py3-none-any.whl", hash = "sha256:5957406437e5d8d25ff4d214b155bbb2d619e8ba203becbd3f1a842226f4d6d0", size = 219887, upload-time = "2026-12-15T17:27:18.059Z" },
 ]
 
 [[package]]
@@ -2678,11 +2678,11 @@ wheels = [
 
 [[package]]
 name = "prometheus-client"
-version = "0.26.0"
+version = "0.27.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/52/73/f1334c29c2af4cd9dba6c7817e61b611bd0215e2eb5565c6064a4de18802/prometheus_client-0.26.0.tar.gz", hash = "sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b", size = 92910, upload-time = "2026-07-24T19:36:41.893Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/30/09679b96a81c4a2e908013d5a55fbbcfa053879bc7d921a79242a1fcefa0/prometheus_client-0.27.0.tar.gz", hash = "sha256:31d444c2b0ede36066a749b48b81cd7ef7f9243a0b3a8a13834f1dd51ffb78d0", size = 103828, upload-time = "2026-12-15T21:17:30.356Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/a3/b69efbf4143b5b9859b977770bbbabcc2796b702fa69dc40271e45cd5a56/prometheus_client-0.26.0-py3-none-any.whl", hash = "sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6", size = 64494, upload-time = "2026-07-24T19:36:40.854Z" },
+    { url = "https://files.pythonhosted.org/packages/05/34/796475cef46aab6d8090366a4a1518d3c4c4c468eeb1623c080198499603/prometheus_client-0.27.0-py3-none-any.whl", hash = "sha256:1698cdc725dec6256cc9e7080217907ac8dd6cc7fa580eefd11af72c9db10b78", size = 68529, upload-time = "2026-12-15T21:17:29.414Z" },
 ]
 
 [[package]]
@@ -2847,7 +2847,7 @@ wheels = [
 
 [[package]]
 name = "pycti"
-version = "7.261210.0"
+version = "7.261223.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -2869,9 +2869,9 @@ dependencies = [
     { name = "stix2" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7f/c9/2daeb1c46d6d5a01b716d5a1d535c5edbd8685bc1895119ebe11ff63a43d/pycti-7.261210.0.tar.gz", hash = "sha256:88c9ebca583132163a5d49bce1d58d798f523fb50607f09a471c26cf3b17b106", size = 307455, upload-time = "2026-12-10T13:44:59.34Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/37/75/c61ea490ca24c67dc7e9dfe9841c881b51403140f30a2346a47a809cbcb0/pycti-7.261223.0.tar.gz", hash = "sha256:f78b42fd20ba05f0ca35a5cf861ebb866364d7c5dba4b19b5ed3fdce44bf39de", size = 307613, upload-time = "2026-12-23T13:01:54.521Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/5e/8909fdbcd5d78ca2143ee840a7a9e3aabbaadaf28860800eae48f116e1a0/pycti-7.261210.0-py3-none-any.whl", hash = "sha256:378d8161b6e6434624131eab5afefcbe7f46e18d15816d42f14e379b53c0dc8c", size = 400311, upload-time = "2026-12-10T13:44:57.568Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/21/a6938ce4ac96e5d750014d32681efc5b16517fca382c77a6b444c034c39e/pycti-7.261223.0-py3-none-any.whl", hash = "sha256:ad8a00a825c42e70122ada3b97e96ca8c33259cb2e0abac4a7e536167a721e44", size = 400409, upload-time = "2026-12-23T13:01:52.671Z" },
 ]
 
 [[package]]
@@ -4375,8 +4375,8 @@ requires-dist = [
     { name = "pgvector", specifier = "==0.5.1" },
     { name = "pillow", specifier = ">=11.0.0" },
     { name = "playwright", specifier = "==1.66.0" },
-    { name = "prometheus-client", specifier = "==0.26.0" },
-    { name = "pycti", specifier = "==7.261210.0" },
+    { name = "prometheus-client", specifier = "==0.27.0" },
+    { name = "pycti", specifier = "==7.261223.0" },
     { name = "pydantic", extras = ["email"], specifier = "==2.14.4" },
     { name = "pydantic-settings", specifier = "==2.16.4" },
     { name = "pyjwt", specifier = "==2.15.1" },
