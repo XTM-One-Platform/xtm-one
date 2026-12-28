@@ -564,7 +564,6 @@ ee:
   - frontend/src/components/ui/emergency-stop-badge.tsx
   - frontend/src/components/ui/held-badge.tsx
   - frontend/src/components/ui/annotation-*.tsx
-  - frontend/src/components/ui/*family-badge.tsx
   - frontend/src/components/ui/scope-enforcement-badge.tsx
   - frontend/src/components/workspaces/knowledge/**
   - frontend/src/components/workspaces/FleetWorkspaceChip.tsx

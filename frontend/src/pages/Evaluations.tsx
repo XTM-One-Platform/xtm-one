@@ -29,7 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { CardGridSkeleton, cardSkeletonCount } from "@/components/ui/card-grid";
 import { SearchInput } from "@/components/ui/search-input";
 import { SelectionBox } from "@/components/ui/list-control-bar";
-import { FamilyBadge } from "@/components/ui/family-badge";
+import { FamilyBadge } from "@/components/evaluation/family-badge";
 import { Icon } from "@filigran/design-system";
 import { comparisonEligibility } from "@/lib/evaluation-compare";
 import { EmptyState } from "@/components/ui/empty-state";

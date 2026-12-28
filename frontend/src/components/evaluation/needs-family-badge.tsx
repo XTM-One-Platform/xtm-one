@@ -26,7 +26,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *   <NeedsFamilyBadge size="sm" /> → small icon, for card headers / compact rows; both use the caption type token
  */
 
-import { AlertTriangle } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { InfoLabel } from "@/components/ui/info-tip";
 import { useFormatter } from "@/i18n";
@@ -45,7 +45,7 @@ export function NeedsFamilyBadge({ size = "default" }: NeedsFamilyBadgeProps) {
         variant="outline"
         className="content-caption gap-1 whitespace-nowrap border-feedback-alert-primary/40 text-feedback-warning-primary"
       >
-        <AlertTriangle className={iconClass} /> {t_i18n("Needs family")}
+        <Icon name="triangle-alert" className={iconClass} /> {t_i18n("Needs family")}
       </Badge>
     </InfoLabel>
   );

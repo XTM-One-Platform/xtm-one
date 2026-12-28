@@ -51,7 +51,9 @@ const PENDING: Record<string, number> = {
   "src/components/health": 6,
   "src/components/custom-dashboard": 33,
   "src/components/desktop": 1,
-  "src/components/evaluation": 15,
+  // The run detail's cpu, hash and gavel, moved from src/pages with its panels
+  // (components/evaluation/run-detail/glyphs.ts): no design-system glyph yet.
+  "src/components/evaluation": 16,
   "src/components/fleets": 25,
   "src/components/integrations": 5,
   "src/components/investigation": 9,
@@ -63,7 +65,7 @@ const PENDING: Record<string, number> = {
   "src/components/runs": 1,
   "src/components/studio": 2,
   "src/components/traces": 10,
-  "src/components/ui": 83,
+  "src/components/ui": 82,
   "src/components/video-studio": 19,
   "src/components/work-items": 3,
   "src/components/workspaces": 8,
@@ -71,7 +73,7 @@ const PENDING: Record<string, number> = {
   "src/hooks": 1,
   "src/lib": 5,
   "src/lib/commands": 1,
-  "src/pages": 110,
+  "src/pages": 109,
   "src/pages/agent-detail": 28,
   "src/pages/ai-adoption": 3,
   "src/pages/analytics": 8,
