@@ -4,7 +4,7 @@
 // entry, rendered.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -48,6 +48,7 @@ const listCalls: MemoryListParams[] = [];
 const refetch = vi.fn();
 
 const idle = { mutate: vi.fn(), isPending: false };
+const change = { mutate: vi.fn(), isPending: false };
 vi.mock("@/hooks/api/useMemoryApi", () => ({
   useAgentMemories: (_id: string, params: MemoryListParams) => {
     listCalls.push(params);
@@ -58,6 +59,7 @@ vi.mock("@/hooks/api/useMemoryApi", () => ({
   useSearchAgentMemory: () => ({ data: undefined, isFetching: false, isError: false, refetch }),
   useUpdateMemoryEntry: () => idle,
   useDeleteMemoryEntry: () => idle,
+  useChangeAgentMemoryEntries: () => change,
   useClearAgentMemory: () => idle,
   useAgentMemoryHealth: () => ({ data: undefined }),
   useTriggerMemoryMaintenance: () => idle,
@@ -82,6 +84,7 @@ afterEach(() => {
   entries = defaultEntries;
   listError = false;
   listCalls.length = 0;
+  change.mutate.mockReset();
 });
 
 describe("MemoryTab", () => {
@@ -153,6 +156,77 @@ describe("MemoryTab", () => {
 
     expect(screen.getAllByRole("button", { name: "Edit memory" })).toHaveLength(3);
     expect(screen.getAllByRole("button", { name: "Delete memory" })).toHaveLength(3);
+  });
+
+  it("sends the URL's time range to the API", () => {
+    show(false, "/agents/agent-1/memory?mem_df=2026-10-10&mem_dt=2026-10-11");
+
+    expect(tableCall()).toMatchObject({
+      created_from: new Date("2026-10-10T00:00:00").toISOString(),
+      created_to: new Date("2026-10-11T23:59:59.999").toISOString(),
+    });
+  });
+});
+
+describe("MemoryTab bulk changes (#7124)", () => {
+  const tick = (index: number) => fireEvent.click(within(screen.getAllByTestId("memory-row")[index]).getByRole("checkbox"));
+
+  it("offers no selection to a reader", () => {
+    show();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  it("offers Retire for a current entry and Restore for a superseded one", () => {
+    show(true);
+
+    tick(0);
+    expect(screen.getByRole("button", { name: "Retire" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+    tick(0);
+    tick(1);
+    expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retire" })).toBeNull();
+  });
+
+  it("retires only the current entries of a mixed selection, with the reason, once confirmed", () => {
+    show(true);
+    tick(0);
+    tick(1);
+    tick(2);
+    fireEvent.click(screen.getByRole("button", { name: "Retire" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Retire 2 memory entries?");
+    expect(change.mutate).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText("Reason (optional)"), { target: { value: " unwanted run " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retire" }));
+    expect(change.mutate.mock.calls[0][0]).toEqual({ action: "retire", entryIds: ["final", "fact"], reason: "unwanted run" });
+  });
+
+  it("changes nothing when the dialog is cancelled", () => {
+    show(true);
+    tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(change.mutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([true, false])("keeps focus in the tab after the selected rows leave (rows left: %s)", async (left) => {
+    change.mutate.mockImplementation((_vars, { onSuccess }) => {
+      // The list is read again before the change settles.
+      entries = left ? defaultEntries.slice(1) : [];
+      onSuccess({ action: "delete", dry_run: false, changed: ["final"], unchanged: [], retired_by_restore: [] });
+    });
+    show(true);
+    tick(0);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    });
+    if (left) expect(document.activeElement).toBe(screen.getAllByTestId("memory-row")[0]);
   });
 });
 

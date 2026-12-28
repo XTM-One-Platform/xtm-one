@@ -8,7 +8,7 @@
  * comma-separated; the API takes the same form.
  */
 import type { DataTableState } from "./data-table-state.ts";
-import type { DateRange } from "./date-range.ts";
+import { dateRangeParamKeys, readDateRange, type DateRange } from "./date-range.ts";
 
 /** The columns the API sorts on (`GET /audit-logs?sort=`), newest first by default. */
 const AUDIT_LOG_SORT_KEYS = ["time", "action", "entity", "user"] as const;
@@ -52,7 +52,7 @@ export function readAuditLogParams(params: URLSearchParams, prefix: string, fall
       pageSize: Number.isInteger(size) && size > 0 ? size : fallbackPageSize,
       filters,
     },
-    range: { preset: get("dp") ?? "", from: get("df") ?? "", to: get("dt") ?? "" },
+    range: readDateRange(params, prefix),
   };
 }
 
@@ -85,20 +85,10 @@ export function writeAuditLogTable(
   return params;
 }
 
-/** `prev` with the time range written under `prefix`, back to page one. */
-export function writeAuditLogRange(prev: URLSearchParams, prefix: string, range: DateRange): URLSearchParams {
-  const params = new URLSearchParams(prev);
-  const set = (key: string, value: string) => (value ? params.set(prefix + key, value) : params.delete(prefix + key));
-  set("dp", range.preset);
-  set("df", range.from);
-  set("dt", range.to);
-  params.delete(prefix + "page");
-  return params;
-}
-
 /** `prev` without any search, filter, range or page under `prefix`; the sort and page size stay. */
 export function clearAuditLogFilters(prev: URLSearchParams, prefix: string): URLSearchParams {
   const params = new URLSearchParams(prev);
-  for (const key of ["q", ...Object.values(FILTER_KEYS), "dp", "df", "dt", "page"]) params.delete(prefix + key);
+  for (const key of ["q", ...Object.values(FILTER_KEYS), "page"]) params.delete(prefix + key);
+  for (const key of dateRangeParamKeys(prefix)) params.delete(key);
   return params;
 }

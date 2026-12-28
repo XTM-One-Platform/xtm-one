@@ -33,10 +33,24 @@ export interface MemoryListParams {
   state?: "current" | "superseded";
   /** Words the content or the subject holds (a text match, no provider). */
   q?: string;
+  /** Created at or after, and before (ISO 8601). */
+  created_from?: string;
+  created_to?: string;
   sort?: "date" | "type";
   direction?: "asc" | "desc";
   limit?: number;
   offset?: number;
+}
+
+export type MemoryChangeAction = "retire" | "restore" | "delete";
+
+/** The answer of `POST /agents/{id}/memory/change`: each id left as it was is named with why. */
+export interface MemoryChangeResult {
+  action: MemoryChangeAction;
+  dry_run: boolean;
+  changed: string[];
+  unchanged: { id: string; reason: string }[];
+  retired_by_restore: { id: string; replaced_by: string }[];
 }
 
 function makeMemoryHooks<TMaint = AgentMemoryMaintenanceResult>(
@@ -61,6 +75,8 @@ function makeMemoryHooks<TMaint = AgentMemoryMaintenanceResult>(
     for (const source of params.source ?? []) query.append("source", source);
     if (params.state) query.set("state", params.state);
     if (params.q) query.set("q", params.q);
+    if (params.created_from) query.set("created_from", params.created_from);
+    if (params.created_to) query.set("created_to", params.created_to);
     if (params.sort) query.set("sort", params.sort);
     if (params.direction) query.set("direction", params.direction);
     if (params.limit) query.set("limit", String(params.limit));
@@ -112,6 +128,17 @@ function makeMemoryHooks<TMaint = AgentMemoryMaintenanceResult>(
     });
   }
 
+  /** Retire, restore or delete chosen entries. Settles once the lists are read again, so the caller moves focus on the new rows. */
+  function useChangeMemoryEntries(entityId: string | undefined) {
+    const qc = useQueryClient();
+    return useMutation<MemoryChangeResult, Error, { action: MemoryChangeAction; entryIds: string[]; reason?: string }>({
+      mutationFn: ({ action, entryIds, reason }) =>
+        api.post(`/${entityPath}/${entityId}/memory/change`, { action, entry_ids: entryIds, reason: reason || undefined }),
+      onSuccess: () =>
+        Promise.all([memoriesKey, searchKey, healthKey].map((key) => qc.invalidateQueries({ queryKey: [key, entityId] }))),
+    });
+  }
+
   function useClearMemory(entityId: string | undefined) {
     const qc = useQueryClient();
     return useMutation({
@@ -150,6 +177,7 @@ function makeMemoryHooks<TMaint = AgentMemoryMaintenanceResult>(
     useSearchMemory,
     useUpdateMemoryEntry,
     useDeleteMemoryEntry,
+    useChangeMemoryEntries,
     useClearMemory,
     useMemoryHealth,
     useTriggerMemoryMaintenance,
@@ -162,6 +190,7 @@ export const useAgentMemories = _agent.useMemories;
 export const useSearchAgentMemory = _agent.useSearchMemory;
 export const useUpdateMemoryEntry = _agent.useUpdateMemoryEntry;
 export const useDeleteMemoryEntry = _agent.useDeleteMemoryEntry;
+export const useChangeAgentMemoryEntries = _agent.useChangeMemoryEntries;
 export const useClearAgentMemory = _agent.useClearMemory;
 export const useAgentMemoryHealth = _agent.useMemoryHealth;
 export const useTriggerMemoryMaintenance = _agent.useTriggerMemoryMaintenance;

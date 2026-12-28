@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   clearAuditLogFilters,
   readAuditLogParams,
-  writeAuditLogRange,
   writeAuditLogTable,
 } from "./audit-log-table-state";
+import { writeDateRange } from "./date-range";
 
 const params = (query: string) => new URLSearchParams(query);
 
@@ -48,7 +48,7 @@ describe("audit log table URL state (#9378 slice 6y)", () => {
   });
 
   it("writes a range back to page one and clears the filters but not the sort", () => {
-    expect(writeAuditLogRange(params("page=2"), "", { preset: "", from: "2026-11-01", to: "" }).toString()).toBe("df=2026-11-01");
+    expect(writeDateRange(params("page=2"), "", { preset: "", from: "2026-11-01", to: "" }).toString()).toBe("df=2026-11-01");
     expect(clearAuditLogFilters(params("q=x&user=u&dp=7d&page=2&sort=user&size=50"), "").toString()).toBe("sort=user&size=50");
   });
 });
