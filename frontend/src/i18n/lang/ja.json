@@ -20004,6 +20004,8 @@
   "An issue releases it once closed.": "Issue がクローズされると解放されます。",
   "A deployment releases it once the change runs in production.": "変更が本番環境で稼働するとデプロイによって解放されます。",
   "A workflow releases it at its next successful run.": "ワークフローの次回の実行が成功すると解放されます。",
+  "A workflow releases it once its next run ends.": "ワークフローの次回の実行が終了すると解放されます。",
+  "A workflow releases it once its next run ends or succeeds.": "ワークフローの次回の実行が終了または成功すると解放されます。",
   "Deployment": "デプロイ",
   "Workflow run": "ワークフロー実行",
   "Goes back to the queue by itself once what it waits for is released: nothing to do.": "待っているものが解放されると自動的にキューに戻ります。操作は不要です。",

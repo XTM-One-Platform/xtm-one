@@ -641,8 +641,8 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
             },
         },
         "description": (
-            "Replaces ([] clears); all met reopens. PR/issue: release_on. "
-            "deployment: in build. workflow_run: success. tag: carries. a2a_task: collect_task_id."
+            "Replaces ([] clears); all met reopens. "
+            "deployment: in build. workflow_run: succeeded|terminal. tag: carries. a2a_task: collect_task_id."
         ),
     },
     "blocked_reason": {

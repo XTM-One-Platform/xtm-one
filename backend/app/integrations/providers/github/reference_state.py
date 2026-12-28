@@ -12,9 +12,10 @@ reference keeps its item blocked, it never releases it.
 ``GET /repos/{repo}/compare/{commit}...{build}`` reads ``ahead`` or
 ``identical`` when the build is that commit or a descendant of it.
 
-:func:`read_successful_workflow_run` answers the first successful run of a
-workflow created after a time (a release run deploying an infrastructure change):
-``GET /repos/{repo}/actions/workflows/{workflow}/runs?status=success&created=>=<after>``.
+:func:`read_first_workflow_run` answers the first successful run of a workflow
+created after a time (a release run deploying an infrastructure change), or the
+first one that ended whatever its conclusion (#7018):
+``GET /repos/{repo}/actions/workflows/{workflow}/runs?status=success|completed&created=>=<after>``.
 
 :func:`read_tag_carrying` answers the newest tag matching a pattern that carries a
 commit (a release cut from a merge, #2209).
@@ -123,16 +124,26 @@ _WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 
 
-def first_successful_run(data: Any, after: str, title_contains: str | None = None) -> dict[str, Any] | None:
+def first_run(
+    data: Any, after: str, title_contains: str | None = None, any_conclusion: bool = False
+) -> dict[str, Any] | None:
     """The oldest successful run of GitHub's runs answer *data* created at or after *after*; ``None`` when none. Pure.
 
+    *any_conclusion* takes the oldest completed run instead (failed, cancelled...): a run
+    in progress has not ended, a re-run of an ended one included.
     *after* and ``created_at`` are both ``YYYY-MM-DDTHH:MM:SSZ``, so they compare as text. *title_contains*, when
     given, keeps only the runs whose ``display_title`` holds it (the tag build of a release workflow, #34).
     """
     runs = data.get("workflow_runs") if isinstance(data, dict) else None
     found: dict[str, Any] | None = None
     for run in runs if isinstance(runs, list) else []:
-        if not isinstance(run, dict) or run.get("conclusion") != "success":
+        if not isinstance(run, dict):
+            continue
+        conclusion = _text(run.get("conclusion"))
+        if any_conclusion:
+            if run.get("status") != "completed" or conclusion is None:
+                continue
+        elif conclusion != "success":
             continue
         if title_contains and title_contains not in str(run.get("display_title") or ""):
             continue
@@ -147,17 +158,25 @@ def first_successful_run(data: Any, after: str, title_contains: str | None = Non
                 "updated_at": _text(run.get("updated_at")),
                 "head_sha": _text(run.get("head_sha")),
                 "display_title": _text(run.get("display_title")),
+                "conclusion": conclusion,
             }
     return found
 
 
-async def read_successful_workflow_run(
-    repo: str, workflow: str, after: str, branch: str | None, title_contains: str | None, token: str
+async def read_first_workflow_run(
+    repo: str,
+    workflow: str,
+    after: str,
+    branch: str | None,
+    title_contains: str | None,
+    token: str,
+    any_conclusion: bool = False,
 ) -> dict[str, Any] | None:
     owner, name, err = parse_repo(repo)
     if err or not _WORKFLOW_RE.match(workflow or "") or (branch and not _BRANCH_RE.match(branch)):
         return None
-    params = {"status": "success", "created": f">={after}", "per_page": "100", "exclude_pull_requests": "true"}
+    status = "completed" if any_conclusion else "success"
+    params = {"status": status, "created": f">={after}", "per_page": "100", "exclude_pull_requests": "true"}
     if branch:
         params["branch"] = branch
     async with egress_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
@@ -166,7 +185,7 @@ async def read_successful_workflow_run(
             "get",
             f"{_BASE_URL}/repos/{owner}/{name}/actions/workflows/{workflow}/runs",
             "GitHub",
-            f"read the successful runs of {workflow} in {repo}",
+            f"read the {status} runs of {workflow} in {repo}",
             headers=_headers(token),
             params=params,
             max_total_seconds=MAX_TOTAL_SECONDS,
@@ -182,7 +201,7 @@ async def read_successful_workflow_run(
         data = resp.json()
     except ValueError:
         return None
-    found = first_successful_run(data, after, title_contains)
+    found = first_run(data, after, title_contains, any_conclusion)
     # A workflow with no run at all may be a reusable one: it never runs on its own,
     # so the reference would wait forever (#2211). A read failure, told on the item.
     if (

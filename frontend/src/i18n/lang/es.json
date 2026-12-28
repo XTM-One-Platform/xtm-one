@@ -20004,6 +20004,8 @@
   "An issue releases it once closed.": "Una issue lo libera al cerrarse.",
   "A deployment releases it once the change runs in production.": "Un despliegue lo libera en cuanto el cambio se ejecuta en producción.",
   "A workflow releases it at its next successful run.": "Un workflow lo libera en su próxima ejecución correcta.",
+  "A workflow releases it once its next run ends.": "Un workflow lo libera en cuanto termina su próxima ejecución.",
+  "A workflow releases it once its next run ends or succeeds.": "Un workflow lo libera en cuanto su próxima ejecución termina o es correcta.",
   "Deployment": "Despliegue",
   "Workflow run": "Ejecución de workflow",
   "Goes back to the queue by itself once what it waits for is released: nothing to do.": "Vuelve solo a la cola en cuanto se libera lo que espera: no hay nada que hacer.",
