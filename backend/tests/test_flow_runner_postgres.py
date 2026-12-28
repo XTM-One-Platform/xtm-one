@@ -1307,6 +1307,39 @@ async def test_by_default_a_flow_keeps_running_what_its_owner_cannot_see(monkeyp
         assert "FLOW_TARGETS_OWNER_REACH_STRICT" in finding.recommendation
 
 
+async def test_the_audit_lists_assignments_using_an_integration_their_agent_no_longer_binds():
+    from app.api.v1 import security_audit
+    from app.models.integration import Integration
+
+    async with _temp_database() as sessions, sessions() as session:
+        owner = await _seed_user(session)
+        colleague = await _seed_user(session)
+        integration = Integration(
+            id=uuid.uuid4(), provider="jira", name="Jira", status="connected", auth_type="api_key", user_id=owner.id
+        )
+        session.add(integration)
+        listed = {"jira": [str(integration.id)]}
+        shared = {"shared_user_ids": [str(colleague.id)]}
+        unbound = await _seed_assignment(session, owner, **shared)
+        others = [
+            await _seed_assignment(session, owner, **shared, integration_bindings=listed),
+            await _seed_assignment(
+                session, owner, **shared, integration_withholding={"integration_ids": listed["jira"]}
+            ),
+            await _seed_assignment(session, owner),
+        ]
+        for assignment in (unbound, *others):
+            assignment.integration_bindings = listed
+        await session.flush()
+
+        findings: list = []
+        await security_audit._check_assignment_unbound_integrations(session, findings)
+        [finding] = findings
+        assert (finding.id, finding.severity) == ("access.assignment_integration_not_bound", "warning")
+        assert str(unbound.id) in finding.description
+        assert not [other for other in others if str(other.id) in finding.description]
+
+
 async def test_the_audit_passes_when_owners_see_what_their_flows_run():
     from app.api.v1 import security_audit
 

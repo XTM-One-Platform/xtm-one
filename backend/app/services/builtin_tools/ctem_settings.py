@@ -479,6 +479,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
                 "and internet exposure, and each inventory sync with its last run."
             ),
             input_schema=empty,
+            own_records=True,
         ),
     ]
     executor = CallableToolExecutor()

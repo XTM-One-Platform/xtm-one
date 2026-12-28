@@ -30,6 +30,7 @@ registration endpoint, so every answer quoting it is fenced as untrusted.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -78,6 +79,26 @@ def _names(value: Any, name: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(entry, str) and entry.strip() for entry in value):
         raise ValueError(f"{name} is a list of text values.")
     return [entry.strip() for entry in value]
+
+
+def _option_value(key: str, value: Any) -> Any:
+    """*value* as the option's kind writes it, when a model sent a scalar as text.
+
+    The schema allows text for the options that take it, so an agent's ``false``
+    or ``12`` can arrive as ``"false"`` or ``"12"``. Any other text is left as it
+    is, for the option's own check to refuse.
+    """
+    from app.core.security_options import SECURITY_OPTIONS
+
+    option = SECURITY_OPTIONS.get(key)
+    if option is None or not isinstance(value, str):
+        return value
+    text = value.strip()
+    if option.kind == "bool":
+        return {"true": True, "false": False}.get(text.lower(), value)
+    if option.kind == "int" and re.fullmatch(r"-?[0-9]{1,18}", text):
+        return int(text)
+    return value
 
 
 def _options(keys: list[str]) -> list[dict[str, Any]]:
@@ -239,7 +260,8 @@ def build_platform_admin_security_tools(user_id: str) -> tuple[list[Any], dict[s
 
         async def work(db: Any, admin: Any) -> Any:
             try:
-                stored, changed = await tighten_security_option(db, key, args.get("value"), user=admin)
+                value = _option_value(key, args.get("value"))
+                stored, changed = await tighten_security_option(db, key, value, user=admin)
             except SecurityOptionsError as exc:
                 raise ValueError(exc.detail) from exc
             # Commit, then publish, like the settings page: never a value a rollback takes back.

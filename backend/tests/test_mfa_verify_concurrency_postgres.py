@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.api.v1 import auth as auth_module
 from app.models.user import User
 from app.services import mfa
+from tests.memory_redis_double import MemoryRedis
 from tests.scratch_database import scratch_database
 
 pytestmark = pytest.mark.integration
@@ -66,10 +67,20 @@ def _rendezvous(monkeypatch) -> None:
     monkeypatch.setattr(auth_module, "_load_user_secret", _meet_then_load)
 
 
+def _challenge_store(monkeypatch) -> None:
+    store = MemoryRedis()
+
+    async def _redis():
+        return store
+
+    monkeypatch.setattr(mfa, "redis_client", _redis)
+
+
 @pytest.mark.parametrize("factor", ["totp", "recovery"])
 async def test_two_verifications_with_one_code_issue_exactly_one_session(monkeypatch, factor):
     monkeypatch.setattr(auth_module, "enforce_rate_limit", _noop)
     monkeypatch.setattr(auth_module, "log_audit", _noop)
+    _challenge_store(monkeypatch)
     _rendezvous(monkeypatch)
 
     secret = mfa.generate_secret()
@@ -123,3 +134,52 @@ async def test_two_verifications_with_one_code_issue_exactly_one_session(monkeyp
                 assert stored_user.mfa_last_used_step is not None
             else:
                 assert mfa.count_unused_recovery_codes(stored_user.mfa_recovery_codes) == (mfa.RECOVERY_CODE_COUNT - 1)
+
+
+async def test_two_verifications_of_one_challenge_issue_exactly_one_session(monkeypatch):
+    """Two different valid codes against one challenge: one session."""
+    monkeypatch.setattr(auth_module, "enforce_rate_limit", _noop)
+    monkeypatch.setattr(auth_module, "log_audit", _noop)
+    _challenge_store(monkeypatch)
+    _rendezvous(monkeypatch)
+
+    secret = mfa.generate_secret()
+    plaintext, stored = mfa.generate_recovery_codes()
+    totp = pyotp.TOTP(secret, digits=mfa.TOTP_DIGITS, interval=mfa.TOTP_PERIOD_SECONDS)
+
+    async with _temp_database() as sessions:
+        user_id = uuid.uuid4()
+        async with sessions() as session:
+            session.add(
+                User(
+                    id=user_id,
+                    email="mfa.challenge@example.com",
+                    full_name="MFA Challenge",
+                    is_active=True,
+                    mfa_enabled=True,
+                    mfa_secret=mfa.encrypt_secret(secret),
+                    mfa_recovery_codes=stored,
+                )
+            )
+            await session.commit()
+
+        request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
+        challenge = mfa.create_challenge_token(user_id)
+
+        async def _attempt(code: str):
+            async with sessions() as session:
+                try:
+                    return await auth_module.mfa_verify(
+                        body=auth_module.MfaVerifyRequest(mfa_token=challenge, code=code),
+                        request=request,
+                        db=session,
+                    )
+                except HTTPException as exc:
+                    return exc
+
+        outcomes = await asyncio.gather(_attempt(totp.generate_otp(mfa.current_step())), _attempt(plaintext[0]))
+
+        sessions_issued = [o for o in outcomes if not isinstance(o, HTTPException)]
+        refusals = [o for o in outcomes if isinstance(o, HTTPException)]
+        assert len(sessions_issued) == 1, f"one challenge must open one session: {outcomes}"
+        assert [r.status_code for r in refusals] == [401]

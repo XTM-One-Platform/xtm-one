@@ -20,6 +20,7 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from fastapi import HTTPException, Request
@@ -1107,6 +1108,98 @@ async def prune_group_grants(db: AsyncSession, group_id: uuid.UUID) -> int:
     return changed
 
 
+def _highest_raised_tier(
+    stored_ids: Any,
+    stored_permissions: Any,
+    ids: list[str] | None,
+    permissions: dict[str, str] | None,
+) -> str | None:
+    """The strongest tier a write gives to a person or a group that held less, or ``None``.
+
+    A grant kept, lowered or removed raises nothing.
+    """
+    held = {
+        key: tier
+        for key, tier in ((_canonical_uuid(k), v) for k, v in dict(stored_permissions or {}).items())
+        if key is not None
+    }
+    before = {
+        key: _SHARE_PERMISSION_RANK.get(held.get(key, SHARE_PERMISSION_READ_ONLY), 0)
+        for key in (_canonical_uuid(raw) for raw in stored_ids or [])
+        if key is not None
+    }
+    raised: str | None = None
+    for grantee in ids or []:
+        tier = (permissions or {}).get(grantee, SHARE_PERMISSION_READ_ONLY)
+        rank = _SHARE_PERMISSION_RANK.get(tier, 0)
+        if rank > before.get(_canonical_uuid(grantee) or grantee, -1) and (
+            raised is None or rank > _SHARE_PERMISSION_RANK.get(raised, 0)
+        ):
+            raised = tier
+    return raised
+
+
+#: The refusal of a share grant stronger than the caller's own.
+SHARE_ABOVE_OWN_TIER = (
+    "You can share this at your own access level or below. Only the owner, an admin or someone who holds "
+    "a higher level can give it. Nothing was changed."
+)
+
+
+def share_grants_held(entity: Any) -> SimpleNamespace:
+    """The grants *entity* holds now, for the *grants_before* of a write in several steps.
+
+    Taken before the first step: a caller who moves their own access from a
+    group to a person, or back, still holds it while the write is judged.
+    """
+    return SimpleNamespace(
+        shared_group_ids=getattr(entity, "shared_group_ids", None),
+        shared_group_permissions=getattr(entity, "shared_group_permissions", None),
+        shared_user_ids=getattr(entity, "shared_user_ids", None),
+        shared_user_permissions=getattr(entity, "shared_user_permissions", None),
+    )
+
+
+async def refuse_grants_above_own_tier(
+    db: AsyncSession,
+    entity: Any,
+    raised: str | None,
+    acting_user_id: uuid.UUID | str | None,
+    *,
+    grants_before: Any = None,
+) -> None:
+    """403 when *raised*, the strongest tier a write newly gives, is above the caller's own.
+
+    The one rule of every share write: whoever may edit an entity shares it, at
+    their own tier or below. The owner and an admin give any tier. Both writers
+    below and the tools' group writer ask it, so no route spells it. *raised*
+    comes from :func:`_highest_raised_tier`; *grants_before*
+    (:func:`share_grants_held`) holds the grants as they were when an earlier
+    step of the same write already changed them.
+
+    Everyone who may change an entity's sharing holds at least ``config`` on it,
+    so a tier up to that one is never above theirs and costs no query. A
+    stronger one with no caller named is refused.
+    """
+    if raised is None or _SHARE_PERMISSION_RANK.get(raised, 0) <= _SHARE_PERMISSION_RANK[SHARE_PERMISSION_CONFIG]:
+        return
+    caller = _canonical_uuid(acting_user_id)
+    if caller is not None:
+        if caller == _canonical_uuid(getattr(entity, "user_id", None)):
+            return
+        caller_id = uuid.UUID(caller)
+        if (await db.execute(select(User.role).where(User.id == caller_id))).scalar_one_or_none() == "admin":
+            return
+        own = get_effective_permission(
+            entity if grants_before is None else grants_before, caller, await get_user_group_ids(db, caller_id)
+        )
+        if own is not None and _SHARE_PERMISSION_RANK.get(own, 0) >= _SHARE_PERMISSION_RANK.get(raised, 0):
+            return
+    # An agent's sharing is its owner's and the admins' alone, whatever the tier.
+    detail = SHARE_GRANTS_OWNER_ONLY if isinstance(entity, Agent) else SHARE_ABOVE_OWN_TIER
+    raise HTTPException(status_code=403, detail=detail)
+
+
 async def apply_group_share_fields(
     db: AsyncSession,
     entity: Any,
@@ -1114,6 +1207,8 @@ async def apply_group_share_fields(
     *,
     partial: bool,
     null_keeps_stored: bool = False,
+    acting_user_id: uuid.UUID | str | None = None,
+    grants_before: Any = None,
 ) -> None:
     """Validate and copy ``shared_group_ids`` / ``shared_group_permissions``
     from *body* onto *entity* through :func:`normalize_group_grants`.
@@ -1126,7 +1221,8 @@ async def apply_group_share_fields(
     the stored value" too. The pair is normalised together whenever the
     request changes either field, so a permission map is checked against the
     ids it ends up with; a request changing neither leaves the stored grants
-    alone.
+    alone. An update names its caller in *acting_user_id*: nobody gives a tier
+    above their own (:func:`refuse_grants_above_own_tier`, which *grants_before* is for).
     """
     fields_set: set[str] = (
         {
@@ -1145,14 +1241,19 @@ async def apply_group_share_fields(
             return getattr(entity, name, None)
         return getattr(body, name, None)
 
-    entity.shared_group_ids, entity.shared_group_permissions = await normalize_group_grants(
+    stored_ids = getattr(entity, "shared_group_ids", None)
+    ids, permissions = await normalize_group_grants(
         db,
         _incoming("shared_group_ids"),
         _incoming("shared_group_permissions"),
         # Grants already stored stay unless their group was deleted; only
         # a newly added id must name an existing group.
-        existing_ids=getattr(entity, "shared_group_ids", None),
+        existing_ids=stored_ids,
     )
+    if partial:
+        raised = _highest_raised_tier(stored_ids, getattr(entity, "shared_group_permissions", None), ids, permissions)
+        await refuse_grants_above_own_tier(db, entity, raised, acting_user_id, grants_before=grants_before)
+    entity.shared_group_ids, entity.shared_group_permissions = ids, permissions
 
 
 def wants_access_restriction(body: Any, entity: CompanyManagedEntity) -> bool:
@@ -1174,6 +1275,8 @@ async def apply_user_share_fields(
     body: Any,
     *,
     partial: bool,
+    acting_user_id: uuid.UUID | str | None = None,
+    grants_before: Any = None,
 ) -> None:
     """Validate and copy the sharing fields from *body* onto *entity*.
 
@@ -1191,6 +1294,9 @@ async def apply_user_share_fields(
     longer granted anything. When it touches neither, normalisation is skipped
     outright — an unrelated edit must not depend on the stored grants still
     being revalidatable.
+
+    An update names its caller in *acting_user_id*: nobody gives a tier above
+    their own (:func:`refuse_grants_above_own_tier`, which *grants_before* is for).
     """
     fields_set: set[str] = getattr(body, "model_fields_set", set()) if partial else set()
 
@@ -1205,18 +1311,20 @@ async def apply_user_share_fields(
     touches_grants = (not partial) or bool({"shared_user_ids", "shared_user_permissions"} & fields_set)
     if touches_grants:
         stored_ids = getattr(entity, "shared_user_ids", None)
-        entity.shared_user_ids, entity.shared_user_permissions = await normalize_user_grants(
+        stored_permissions = getattr(entity, "shared_user_permissions", None)
+        ids, permissions = await normalize_user_grants(
             db,
             _incoming("shared_user_ids", stored_ids),
-            _incoming(
-                "shared_user_permissions",
-                getattr(entity, "shared_user_permissions", None),
-            ),
+            _incoming("shared_user_permissions", stored_permissions),
             # Grants already on the entity survive their grantee being
             # deactivated; only newly added ones must name an active user.
             existing_ids=stored_ids,
             owner_id=getattr(entity, "user_id", None),
         )
+        if partial:
+            raised = _highest_raised_tier(stored_ids, stored_permissions, ids, permissions)
+            await refuse_grants_above_own_tier(db, entity, raised, acting_user_id, grants_before=grants_before)
+        entity.shared_user_ids, entity.shared_user_permissions = ids, permissions
 
     if not entity.is_company_managed:
         # Clearing rather than rejecting: an entity that stops being
