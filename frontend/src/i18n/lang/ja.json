@@ -2738,6 +2738,7 @@
   "Enter a name...": "名前を入力...",
   "Enter a query above to test semantic search against the {count} embedded chunks.": "上にクエリを入力して、{count} 個の埋め込み済みチャンクに対するセマンティック検索をテストします。",
   "Enter a recovery code": "リカバリコードを入力してください",
+  "Your verification session has expired. Please sign in again.": "確認セッションの有効期限が切れました。もう一度サインインしてください。",
   "Enter a search query to test against this knowledge base...": "このナレッジベースでテストする検索クエリを入力...",
   "Enter a support code": "サポートコードを入力",
   "Enter a valid positive integer dimension before validating.": "検証する前に有効な正の整数の次元数を入力してください。",
