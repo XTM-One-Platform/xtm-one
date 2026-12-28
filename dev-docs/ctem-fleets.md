@@ -2535,10 +2535,17 @@ links. A `work_item.needs_human` event is raised after the commit
 (`publish_waiting`), so the recipients get the card within the tick.
 `answer_work_item` hands the answer to `end_repair_on_answer`: `repaired`
 ends the repair done, `cannot_repair` cancelled, and the fault card is given
-back at once (`restore_after_repair`) asking `fixed`, `accept` or `route`;
-after `cannot_repair` it recommends `accept`. The re-run gate stays parked
-until the fault is answered `fixed` or `accept`. Repair items filed before
-the fix (open, no `needs_human`) are carried over by the scheduler tick
+back at once (`restore_after_repair`) asking `fixed`, `accept` or `route`.
+After `cannot_repair` it recommends `accept` and keeps its question. After
+`repaired` (#7183) it asks whether the injector runs again
+(`repaired_question`) and recommends `fixed`, or nothing when the card does
+not offer it; `route` stays an option and is never recommended there, since
+it would file a second repair for the fault just repaired. The question and
+the recommendation the card was filed with are kept in the fault's payload
+(`ask_before_repaired`), and a new `route` puts them back, so the next repair
+names the fault. The re-run gate stays parked until the fault is answered
+`fixed` or `accept`. Repair items filed before the #5486 fix (open, no
+`needs_human`) are carried over by the scheduler tick
 (`give_repairs_an_audience`, after `route_unrouted_answers`): one whose fault
 still waits gets the audience and the card, one whose fault ended is
 cancelled; a repair already waiting for a person is never touched. A `route`

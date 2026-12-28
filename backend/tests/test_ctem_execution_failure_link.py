@@ -697,9 +697,59 @@ async def test_answering_the_repair_ends_it_and_the_fault_card_comes_back(answer
     assert back is failure
     assert repair.status == status and repair.needs_human is None and repair.completed_at == NOW
     assert failure.needs_human is True and failure.blocked_on is None and "answer" not in failure.payload
-    assert failure.ask["recommendation"] == ("route" if answer == "repaired" else "accept")
+    # #7183: a repair just attested is never followed by a second one.
+    assert failure.ask["recommendation"] == ("fixed" if answer == "repaired" else "accept")
+    assert [o["key"] for o in failure.ask["options"]] == ["fixed", "accept", "route"]
+    assert failure.ask["question"] == (
+        "The repair of the injector-nmap execution was reported done: does the injector run again?"
+        if answer == "repaired"
+        else "Refused: route, fix or accept?"
+    )
     # The re-run stays parked until the fault is answered fixed or accept.
     assert link.is_parked(gate.blocked_reason) and gate.needs_human is None
+
+
+async def test_a_repaired_fault_without_a_fixed_option_recommends_nothing() -> None:
+    from app.services.decision_ask import unreadable_reasons
+
+    failure = _uuid_routable(
+        ask={
+            "question": "Route or accept?",
+            "options": [{"key": "accept"}, {"key": "route"}],
+            "recommendation": "route",
+        }
+    )
+    gate = _parked_gate([str(failure.id)])
+    db: Any = _RouteDb([failure, gate])
+    repair = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert await link.end_repair_on_answer(db, repair, option="repaired", now=NOW) is failure
+    assert "recommendation" not in failure.ask
+    assert [o["key"] for o in failure.ask["options"]] == ["accept", "route"]
+    # The question names no id, even when the injector is only known by one.
+    assert unreadable_reasons(failure.ask["question"]) == []
+    assert link.is_parked(gate.blocked_reason) and gate.needs_human is None
+
+
+async def test_a_fault_routed_again_after_repaired_names_the_fault_to_the_next_repair() -> None:
+    asked = "Refused: route, fix or accept?"
+    failure = _routable(
+        ask={
+            "question": asked,
+            "options": [{"key": "fixed"}, {"key": "accept"}, {"key": "route"}],
+            "recommendation": "route",
+        }
+    )
+    db: Any = _RouteDb([failure])
+    first = await link.route_on_answer(db, failure, option="route", now=NOW)
+    await link.end_repair_on_answer(db, first, option="repaired", now=NOW)
+    second = await link.route_on_answer(db, failure, option="route", now=NOW)
+    assert second is not first
+    assert asked in second.ask["context"] and asked in second.description
+    assert "does the injector run again" not in second.ask["context"] + second.description
+    # The card is as filed again, so cannot_repair ends the second repair as it ends a first one.
+    assert failure.ask["question"] == asked and link.FILED_ASK_KEY not in failure.payload
+    await link.end_repair_on_answer(db, second, option="cannot_repair", now=NOW)
+    assert failure.ask["question"] == asked and failure.ask["recommendation"] == "accept"
 
 
 async def test_other_answers_and_other_items_leave_the_repair_as_it_is() -> None:
