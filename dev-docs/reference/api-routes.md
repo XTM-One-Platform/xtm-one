@@ -135,6 +135,7 @@ The root `AGENTS.md` keeps one line per entry, because every agent session loads
 | `POST /xtm/auth/exchange` | A registered platform's user token (bearer) for an XTM One token addressed to another active registration (`{audience}`), 10 minutes, never cached (`dev-docs/cross-platform-identity.md` step 7) |
 | `/api/auth/oidc/*`, `/api/auth/saml/*` | SSO flows (OIDC + SAML 2.0 with automatic group mapping) |
 | `/api/oauth/callback` | OAuth redirect callback (unified) |
+| `/api/oauth/client-metadata.json` | The platform's own OAuth Client ID Metadata Document (MCP 2025-11-25), public: what a remote MCP server reads when XTM One presents it as its `client_id` |
 | `/api/channels/*` | Channel webhooks (Slack, Teams, WhatsApp, Telegram, Discord, Google Chat) |
 | `/mcp` | MCP agent endpoint — expose agents as MCP tools (global + user, Streamable HTTP) |
 | `/mcp/opencti`, `/mcp/openaev`, `/mcp/opencrq` | Platform MCP servers — native OpenCTI / OpenAEV / OpenCRQ business tools via Streamable HTTP (CE; bearer = an `fcp-...` key or an OAuth 2.1 token; active once the platform is registered) |

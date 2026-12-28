@@ -110,6 +110,7 @@ from app.services.mcp_config_import import (
     ConfigImportError,
     parse_mcp_config,
 )
+from app.services.mcp_oauth_discovery import stored_client_document
 from app.services.relays import load_egress_routes, mcp_server_egress_route
 from app.services.vault import (
     VaultPrincipal,
@@ -297,7 +298,7 @@ def _to_response(
         authorize_url=redact_secret_text(srv.authorize_url),
         token_url=redact_secret_text(srv.token_url),
         registration_url=redact_secret_text(srv.registration_url),
-        dcr_registered=srv.dcr_registered_at is not None,
+        dcr_registered=srv.dcr_registered_at is not None or stored_client_document(srv) is not None,
         tags=srv.tags or [],
         enabled=srv.enabled,
         hide_from_chat=srv.hide_from_chat,
@@ -749,14 +750,16 @@ async def discover_mcp_oauth(
     """Probe a remote MCP server for its OAuth metadata.
 
     Lets the "Add server" form show what a URL supports *before* anything is
-    saved — in particular whether the server allows dynamic client registration,
-    which is what decides if the operator has to go and create an OAuth app by
-    hand or can simply click Connect.
+    saved — in particular whether a client can be obtained automatically (this
+    platform's metadata document, or dynamic client registration), which is
+    what decides if the operator has to go and create an OAuth app by hand or
+    can simply click Connect.
 
     Read-only and side-effect free: it fetches well-known documents and returns
     the endpoint URLs it found, never the remote response bodies.
     """
     from app.services.mcp_oauth_discovery import (
+        client_document_presentable,
         discover_oauth_endpoints,
         fallback_registration_url,
         is_safe_endpoint,
@@ -811,17 +814,23 @@ async def discover_mcp_oauth(
     # operator most needs to see (a server that publishes no registration
     # endpoint, where the conventional ``{origin}/register`` is the only lead).
     registration_url = endpoints.registration_url or fallback_registration_url(endpoints)
+    # Where this platform's metadata document is enough, a guessed registration
+    # endpoint is not offered: it would only be a URL that may answer 404.
+    automatic = bool(security_option("mcp_outbound_dcr_enabled"))
+    presents_document = automatic and bool(endpoints.client_document_supported) and await client_document_presentable()
+    if presents_document:
+        registration_url = endpoints.registration_url
 
     return MCPOAuthDiscoveryResponse(
         authorize_url=endpoints.authorize_url,
         token_url=endpoints.token_url,
         registration_url=registration_url,
-        registration_url_advertised=endpoints.registration_url is not None,
+        registration_url_advertised=presents_document or endpoints.registration_url is not None,
         resource=endpoints.resource,
         scopes=endpoints.scopes,
         issuer=endpoints.issuer,
         discovered=endpoints.discovered,
-        supports_dynamic_registration=bool(registration_url and security_option("mcp_outbound_dcr_enabled")),
+        supports_dynamic_registration=presents_document or bool(registration_url and automatic),
     )
 
 
@@ -836,14 +845,16 @@ async def start_mcp_oauth(
 
     Client credentials are optional. With no ``client_id`` configured, the
     authorization server is discovered from the server URL (RFC 9728 ->
-    RFC 8414) and this platform registers itself dynamically (RFC 7591) to mint
-    one, which is then stored encrypted like any other credential. That is the
-    MCP spec's intended onboarding path and it is what lets an operator connect
-    a server knowing nothing but its URL.
+    RFC 8414) and this platform presents its own metadata document as its
+    ``client_id``, or registers itself dynamically (RFC 7591) to mint one,
+    which is then stored encrypted like any other credential. That is the MCP
+    spec's intended onboarding path and it is what lets an operator connect a
+    server knowing nothing but its URL.
     """
     from app.integrations.oauth import build_authorize_url_for_mcp_server
     from app.services.mcp_oauth_discovery import (
         MCPOAuthDiscoveryError,
+        client_document_url,
         ensure_mcp_oauth_client,
     )
     from app.services.mcp_user_credentials import is_per_user
@@ -884,6 +895,20 @@ async def start_mcp_oauth(
             entity_name=srv.name,
             summary=f"Registered an OAuth client for MCP server '{srv.name}'",
             details={"registration_url": redact_secret_text(srv.registration_url)},
+            request=request,
+        )
+        await db.commit()
+
+    if setup.document_presented:
+        await log_audit(
+            db,
+            user=user,
+            action="update",
+            entity_type="mcp_server",
+            entity_id=srv.id,
+            entity_name=srv.name,
+            summary=f"Presented this platform's client metadata document to MCP server '{srv.name}'",
+            details={"client_id": client_document_url()},
             request=request,
         )
         await db.commit()

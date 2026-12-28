@@ -59,7 +59,7 @@ Use this when the provider gives you a static API key. Add one `Header Name` / `
 Use this when the provider asks you to sign in. In most cases you only need the server URL:
 
 1. Choose `OAuth 2.0` and click `Detect settings`. XTM One reads the server's published OAuth metadata (RFC 9728 protected-resource metadata, then the authorization server's RFC 8414 or OpenID Connect metadata) and fills `Authorize URL`, `Token URL` and `Registration URL (optional)`. Every discovered endpoint must use `https://` (`http://` is accepted only for `localhost`).
-2. Leave `Client ID (optional)` and `Client Secret (optional)` empty unless the provider gave you a client. Without one, XTM One registers itself with the provider automatically (RFC 7591). It first requests a public client and uses PKCE; if the provider rejects that registration mode, it retries without selecting an authentication method and securely stores any client secret the provider returns.
+2. Leave `Client ID (optional)` and `Client Secret (optional)` empty unless the provider gave you a client. Without one, XTM One presents its own client metadata document when the provider accepts it (another XTM One does by default): nothing is registered. Otherwise it registers itself with the provider automatically (RFC 7591). It first requests a public client and uses PKCE; if the provider rejects that registration mode, it retries without selecting an authentication method and securely stores any client secret the provider returns.
 3. Set `Scopes (space-separated)` if the provider documents required scopes.
 4. Create the server, then open its `Configuration` tab and click `Authorize` in the `OAuth Connection` card. You are sent to the provider to sign in and consent, then back to the server page, which shows `OAuth connected` and discovers the tools.
 
@@ -78,7 +78,7 @@ If the provider requires a pre-registered client, create an OAuth application on
 
 Tokens are refreshed automatically before they expire when the provider issued a refresh token. The `OAuth Connection` card shows `Connected`, `Error` (a refresh failed: click `Re-authorize`) or `Not connected`. Switching the server back to `Secret Headers` discards the stored tokens.
 
-Administrators control two related settings: `MCP_OUTBOUND_DCR_ENABLED` turns automatic client registration off (every OAuth server then needs a client ID), and `OAUTH_TOKEN_URL_STRICT` restricts which token URLs are accepted. See [MCP OAuth](../../deployment/configuration.md#mcp-oauth) and [Security](../../deployment/configuration.md#security).
+Administrators control two related settings: `MCP_OUTBOUND_DCR_ENABLED` turns off the automatic client, document or registration (every OAuth server then needs a client ID), and `OAUTH_TOKEN_URL_STRICT` restricts which token URLs are accepted. See [MCP OAuth](../../deployment/configuration.md#mcp-oauth) and [Security](../../deployment/configuration.md#security).
 
 ### Import from a client configuration
 
@@ -137,7 +137,8 @@ For a server the whole organisation relies on, prefer a company-managed server c
 | The test times out on a stdio server | The first `npx` / `uvx` download is slow or blocked. Check the containers' access to the package registry, or pre-install the package in your image. |
 | `Authorization required` | The server needs credentials: set headers, or switch to `OAuth 2.0` and click `Authorize`. On a server you do not own, its owner (or an administrator, for a company-managed server) has to authorize it. |
 | `Connection test failed: the server redirects to …` | The server answered with a redirect the connection does not follow (another host, or one that changes the request). If the address it names is the intended server, save the server with that URL. |
-| `Automatic OAuth client registration is disabled on this platform…` | `MCP_OUTBOUND_DCR_ENABLED` is off. Create a client at the provider (redirect URI `<BASE_URL>/api/oauth/callback`) and enter its `Client ID`. |
+| `Automatic OAuth client registration is disabled on this platform…` | `MCP_OUTBOUND_DCR_ENABLED` is off. Create a client at the provider (redirect URI `<BASE_URL>/api/oauth/callback`) and enter its `Client ID`. When the message says the server accepts a client metadata document, the address it names can be entered as the `Client ID` instead. |
+| `…this platform could not read its own (…) over HTTPS at a public address…` | The provider accepts a client metadata document, but XTM One could not read its own at the address in the message, and registering did not work either. Create a client at the provider and enter its `Client ID`, or see [MCP OAuth](../../deployment/configuration.md#mcp-oauth) to make the document readable. |
 | `…enter the Authorize URL and Token URL in the server configuration.` | The server publishes no OAuth metadata. Copy both URLs from the provider's documentation. |
 | The provider shows an error instead of its sign-in page, or `OAuth failed` after signing in | The provider rejected the client or the redirect URI. Check that the redirect URI registered at the provider is exactly `<BASE_URL>/api/oauth/callback`, and that the client ID and secret are the ones it issued. |
 | OAuth status `Error` | The token could not be refreshed (revoked consent, expired refresh token). Click `Re-authorize`. |

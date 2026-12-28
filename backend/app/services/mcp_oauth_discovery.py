@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Outbound MCP OAuth: metadata discovery + RFC 7591 dynamic client registration.
+"""Outbound MCP OAuth: metadata discovery, client metadata document, RFC 7591 registration.
 
 This is the **client** side of MCP OAuth — how this platform connects to a
 *remote* MCP server that requires OAuth.  (Its mirror image, where the platform
 *is* the authorization server for inbound MCP clients, lives in
 ``app.api.v1.mcp_oauth``.)
 
-The MCP authorization spec (2025-06-18) is explicitly designed so a client can
-onboard with **no pre-provisioned credentials**: it discovers the authorization
-server from the resource, registers itself dynamically to obtain a ``client_id``,
-then runs Authorization Code + PKCE in the user's browser.  That is what this
-module implements, so configuring a remote MCP server needs only its URL — or,
+The MCP authorization spec is explicitly designed so a client can onboard with
+**no pre-provisioned credentials**: it discovers the authorization server from
+the resource, identifies itself with its own metadata document (2025-11-25) or
+registers itself dynamically to obtain a ``client_id``, then runs Authorization
+Code + PKCE in the user's browser.  That is what this module implements, so
+configuring a remote MCP server needs only its URL — or,
 for servers that publish no metadata, just the Authorize + Token URLs — never a
 ``client_id`` / ``client_secret`` pair pasted from a provider console.
 
@@ -25,9 +26,15 @@ whatever an operator configured by hand always wins over what is discovered:
 2. **RFC 8414 / OIDC Discovery** — ``/.well-known/oauth-authorization-server``
    then ``/.well-known/openid-configuration`` on the authorization server.
    Yields ``authorization_endpoint``, ``token_endpoint`` and — the part that
-   makes credential-free onboarding possible — ``registration_endpoint``.
-3. **RFC 7591** Dynamic Client Registration — ``POST`` to that registration
-   endpoint to mint a ``client_id`` for this platform.
+   makes credential-free onboarding possible —
+   ``client_id_metadata_document_supported`` and ``registration_endpoint``.
+3. **Client ID Metadata Document** (MCP 2025-11-25) — where the authorization
+   server accepts one, the ``client_id`` is the URL of the document this
+   platform serves about itself (:func:`client_document`). Nothing is
+   registered: the server reads the document. It must be readable from the
+   internet, which :func:`client_document_presentable` checks first.
+4. **RFC 7591** Dynamic Client Registration — otherwise, ``POST`` to that
+   registration endpoint to mint a ``client_id`` for this platform.
 
 Every endpoint that comes out of discovery is scheme-checked before it is used
 (:func:`is_safe_endpoint`): HTTPS everywhere, plain HTTP only for loopback hosts.
@@ -53,9 +60,16 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
+from cryptography.fernet import InvalidToken
 
 from app.core.config import settings
 from app.core.utils import format_exception_message
+from app.services.mcp_oauth_clients import (
+    MAX_CLIENT_NAME_LENGTH,
+    displayed_client_name,
+    document_is_served,
+    is_metadata_document_url,
+)
 from app.tools.mcp_destinations import guarded_client
 
 logger = logging.getLogger(__name__)
@@ -115,6 +129,10 @@ class OAuthEndpoints:
     #: Entra ID or Auth0 require before they issue a refresh token, which an
     #: MCP server does not advertise itself (MCP 2026-07-28, "Refresh Tokens").
     offline_access_supported: bool = False
+    #: That same authorization server accepts a Client ID Metadata Document
+    #: (``client_id_metadata_document_supported``). ``None`` when its metadata
+    #: could not be read, which says nothing of a client already in use.
+    client_document_supported: bool | None = None
     #: True when at least one well-known document answered — i.e. the endpoints
     #: below are the server's own, not a fallback guess.
     discovered: bool = False
@@ -131,6 +149,8 @@ class MCPOAuthClientSetup:
 
     #: A client was registered dynamically (RFC 7591).
     registered: bool = False
+    #: The client became this platform's metadata document (nothing registered).
+    document_presented: bool = False
     #: ``offline_access`` was added to the scopes.
     offline_access_added: bool = False
 
@@ -155,6 +175,99 @@ class DynamicClient:
 def oauth_redirect_uri() -> str:
     """The single callback URI this platform registers and redirects to."""
     return f"{settings.base_url.rstrip('/')}/api/oauth/callback"
+
+
+# ── This platform's own metadata document ────────────────────────────────────
+
+#: Where the document is served, under ``BASE_URL`` (``api/oauth_callbacks.py``).
+#: The URL is a ``client_id`` other servers store: never move it.
+CLIENT_DOCUMENT_PATH = "/api/oauth/client-metadata.json"
+
+
+def client_document_url() -> str:
+    """The URL of this platform's metadata document: its ``client_id``."""
+    return f"{settings.base_url.rstrip('/')}{CLIENT_DOCUMENT_PATH}"
+
+
+def _client_description(client_name: str, redirect_uri: str) -> dict[str, Any]:
+    """What this platform says of itself as a client, registered or not."""
+    return {
+        "client_name": client_name,
+        "redirect_uris": [redirect_uri],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "application_type": "web",
+    }
+
+
+def client_document(platform_name: str) -> dict[str, Any] | None:
+    """This platform's Client ID Metadata Document, or ``None`` when it has none.
+
+    A document is named by an HTTPS URL, so a platform on plain HTTP has none.
+    Public by nature: the platform's name and its redirect URI, nothing else.
+    The name is held to what a document may carry (``displayed_client_name``).
+    """
+    url = client_document_url()
+    if not is_metadata_document_url(url):
+        return None
+    name = displayed_client_name(platform_name)[:MAX_CLIENT_NAME_LENGTH].strip() or "XTM One"
+    return {
+        "client_id": url,
+        **_client_description(name, oauth_redirect_uri()),
+        "token_endpoint_auth_method": "none",
+    }
+
+
+async def client_document_presentable() -> bool:
+    """Whether a remote authorization server can be expected to read the document.
+
+    Read back the way this platform's own authorization server reads a
+    client's (``mcp_oauth_clients``): over HTTPS, at an address that must be
+    public, with no redirect. A platform on a private address or plain HTTP, or
+    behind an access proxy that answers the document with a sign-in page, keeps
+    the other ways to get a client.
+    """
+    url = client_document_url()
+    return is_metadata_document_url(url) and await document_is_served(url)
+
+
+def stored_client_document(srv: Any) -> str | None:
+    """The document URL *srv* has as its client ID, or ``None`` for any other client.
+
+    Such a client is neither registered (``dcr_registered_at``) nor typed by
+    hand. Read from the client ID itself, whatever host it names: the address
+    of this platform may have changed since.
+    """
+    if not srv.client_id_enc or srv.dcr_registered_at is not None or srv.client_secret_enc:
+        return None
+    from app.core.security import decrypt_value
+
+    try:
+        client_id = decrypt_value(srv.client_id_enc)
+    except (InvalidToken, ValueError):
+        return None
+    if is_metadata_document_url(client_id) and client_id.endswith(CLIENT_DOCUMENT_PATH):
+        return client_id
+    return None
+
+
+def _by_hand(endpoints: OAuthEndpoints, *, document_readable: bool) -> str:
+    """How to connect when no client was obtained, for the end of an error."""
+    register = (
+        "Register this platform by hand on the remote server, with the redirect URI "
+        f"{oauth_redirect_uri()}, and configure the client ID it gives for this server."
+    )
+    if document_readable:
+        return (
+            "This server accepts a client metadata document: configure "
+            f"{client_document_url()} as the client ID. {register.replace('Register', 'Or register', 1)}"
+        )
+    if endpoints.client_document_supported:
+        return (
+            "This server accepts a client metadata document, but this platform could not read its own "
+            f"({client_document_url()}) over HTTPS at a public address. {register}"
+        )
+    return register
 
 
 def is_safe_endpoint(url: str) -> bool:
@@ -423,6 +536,7 @@ async def discover_oauth_endpoints(
                 result.offline_access_supported = (
                     OFFLINE_ACCESS_SCOPE in (_join_scopes(asm.get("scopes_supported")) or "").split()
                 )
+                result.client_document_supported = asm.get("client_id_metadata_document_supported") is True
                 break
     finally:
         if own_client:
@@ -504,13 +618,7 @@ async def register_dynamic_client(
     if not is_safe_endpoint(registration_url):
         raise MCPOAuthDiscoveryError(f"The OAuth registration endpoint must use HTTPS (got: {registration_url})")
 
-    base_body: dict[str, Any] = {
-        "client_name": client_name,
-        "redirect_uris": [redirect_uri],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "application_type": "web",
-    }
+    base_body = _client_description(client_name, redirect_uri)
     if scopes:
         base_body["scope"] = scopes
 
@@ -588,9 +696,21 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
     Called right before the browser is sent to the authorization server. Fills
     in whatever is missing — authorize / token / registration URLs, the RFC 8707
     resource identifier, advertised scopes — and, when no ``client_id`` was ever
-    provisioned, registers this platform dynamically to mint one. A server that
-    already has a ``client_id`` and both endpoints is left untouched, apart
-    from ``offline_access`` (see :func:`_scopes_with_offline_access`).
+    provisioned, presents this platform's metadata document where the
+    authorization server accepts one, or registers this platform dynamically to
+    mint one. A server that already has a ``client_id`` and both endpoints is
+    left untouched, apart from ``offline_access`` (see
+    :func:`_scopes_with_offline_access`).
+
+    ``mcp_outbound_dcr_enabled`` covers both: turned off, it means that every
+    client ID is configured by hand, and a document presented by itself would
+    go around that although it registers nothing. The document's URL can then
+    be entered as the client ID.
+
+    A server connected with the document keeps it. It changes only when it can
+    no longer work: this platform's address changed, or the authorization
+    server says it accepts no document any more. The client is then chosen
+    again, as for a new server.
 
     The scopes are settled before a client is registered, so the client is
     registered with the scopes the authorization will request (an
@@ -603,8 +723,8 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
     the connection is handed back before any request leaves. ``srv`` is only
     changed in memory until the final commit, so a failure stores nothing.
 
-    Returns what changed: whether a new client was registered and whether
-    ``offline_access`` was added.
+    Returns what changed: whether a new client was registered or the document
+    presented, and whether ``offline_access`` was added.
     Raises :class:`MCPOAuthDiscoveryError` with an operator-facing message when
     the server cannot be onboarded automatically.
     """
@@ -620,14 +740,17 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
     )
     from app.services.branding import get_branding
 
+    stored_document = stored_client_document(srv)
+    configured = bool(srv.client_id_enc) and stored_document is None
+
     # Read before any change to ``srv``: a query would flush those changes and
     # hold the server row locked across the registration request.
     client_name = (
-        (await get_branding(db)).name if not srv.client_id_enc and security_option("mcp_outbound_dcr_enabled") else None
+        (await get_branding(db)).name if not configured and security_option("mcp_outbound_dcr_enabled") else None
     )
     await release_db_connection_before_loop(db)
 
-    if srv.client_id_enc and srv.authorize_url and srv.token_url:
+    if configured and srv.authorize_url and srv.token_url:
         scopes = await _scopes_with_offline_access(srv)
         if scopes is None:
             return MCPOAuthClientSetup()
@@ -673,20 +796,31 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
     if added:
         srv.scopes = scopes
 
-    if srv.client_id_enc:
+    accepted = endpoints.client_document_supported
+    # Unreadable metadata is no reason to change a client that works.
+    keeps_document = stored_document == client_document_url() and accepted is not False
+    if configured or keeps_document:
         await db.commit()
         return MCPOAuthClientSetup(offline_access_added=added)
 
-    if client_name is None or not security_option("mcp_outbound_dcr_enabled"):
-        raise MCPOAuthDiscoveryError(
-            "Automatic OAuth client registration is disabled on this platform. Configure a client ID for this server."
-        )
+    automatic = client_name is not None and bool(security_option("mcp_outbound_dcr_enabled"))
+    document_readable = bool(accepted) and await client_document_presentable()
+    by_hand = _by_hand(endpoints, document_readable=document_readable)
+    if automatic and document_readable:
+        srv.client_id_enc = encrypt_value(client_document_url())
+        srv.client_secret_enc = None
+        srv.dcr_registered_at = None
+        await db.commit()
+        return MCPOAuthClientSetup(document_presented=True, offline_access_added=added)
+
+    if client_name is None or not automatic:
+        raise MCPOAuthDiscoveryError(f"Automatic OAuth client registration is disabled on this platform. {by_hand}")
 
     registration_url = srv.registration_url or fallback_registration_url(endpoints)
     if not registration_url:
         raise MCPOAuthDiscoveryError(
             "This server does not advertise a dynamic client registration "
-            "endpoint. Configure a client ID, or enter the registration URL."
+            f"endpoint. Enter the registration URL if it has one. {by_hand}"
         )
 
     # Serialize registration per server: a double-clicked "Connect" would
@@ -706,6 +840,8 @@ async def ensure_mcp_oauth_client(db, srv) -> MCPOAuthClientSetup:
             redirect_uri=oauth_redirect_uri(),
             scopes=srv.scopes,
         )
+    except MCPOAuthDiscoveryError as exc:
+        raise MCPOAuthDiscoveryError(f"{str(exc).rstrip('.')}. {by_hand}") from exc
     finally:
         await redis.delete(lock_key)
 
@@ -737,10 +873,12 @@ async def _scopes_with_offline_access(srv, endpoints: OAuthEndpoints | None = No
     platform registered dynamically without it keeps the scopes it was
     registered with, since an authorization server enforcing the registered
     scope would refuse the authorization; clearing its client ID registers a new
-    one that carries it. ``endpoints`` is the discovery the caller already ran;
-    without one, a discovery runs here, best effort: a failure leaves the scopes
-    as they are. Returns the scopes to store, ``None`` when they stay as they
-    are; the caller stores them and commits.
+    one that carries it. A metadata document names no scope, so a client it
+    describes is asked for it like one typed by hand. ``endpoints`` is the
+    discovery the caller already ran; without one, a discovery runs here, best
+    effort: a failure leaves the scopes as they are. Returns the scopes to
+    store, ``None`` when they stay as they are; the caller stores them and
+    commits.
     """
     scopes = (srv.scopes or "").split()
     if not scopes or OFFLINE_ACCESS_SCOPE in scopes:
@@ -779,7 +917,10 @@ async def forget_dynamic_client(db, srv) -> bool:
     therefore to register again, not to ask the operator to fix something.
 
     A hand-configured client is never touched: forgetting it would silently
-    discard credentials only the operator can restore.
+    discard credentials only the operator can restore. Nor is this platform's
+    metadata document: the server holds no record of it to have lost, and the
+    next authorization presents it again
+    (:func:`ensure_mcp_oauth_client` says when it stops doing so).
     """
     if not srv.dcr_registered_at:
         return False

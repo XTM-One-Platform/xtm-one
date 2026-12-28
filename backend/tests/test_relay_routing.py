@@ -169,6 +169,7 @@ async def test_the_oauth_discovery_probes_from_the_chosen_group(monkeypatch):
             resource=None,
             scopes=None,
             issuer=None,
+            client_document_supported=False,
             discovered=True,
         )
 
