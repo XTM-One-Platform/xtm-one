@@ -112,6 +112,7 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       run: ${{ steps.select.outputs.run }}
+      left-out: ${{ steps.select.outputs.left-out }}
     steps:
       # Given a base, the selection measures the commit the shards test (its
       # tooling included); otherwise the run's own commit, so a full run of an
@@ -163,6 +164,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ steps.base.outputs.sha }}
+          # A private repository's runners are half the size: the selection leaves out
+          # the project they cannot measure, and the required check names it.
+          PRIVATE: ${{ github.event.repository.private }}
           # Project and shard only, so the values GitHub appends to the shard
           # job's name stay those two. Evaluation runs only in copilot or dev
           # mode with EVALUATION on: its specs get a stack of their own
@@ -181,6 +185,7 @@ jobs:
           else
             scope=(--full "a $EVENT run runs every project")
           fi
+          if [ "$PRIVATE" = true ]; then scope+=(--private-repository); fi
           python -m tests.selection e2e "${scope[@]}" --matrix "$MATRIX" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
@@ -588,6 +593,7 @@ jobs:
         env:
           SELECT: ${{ needs.select.result }}
           RUN: ${{ needs.select.outputs.run }}
+          LEFT_OUT: ${{ needs.select.outputs.left-out }}
           SHARDS: ${{ needs.shard.result }}
           # Nightly only: a run whose weights failed to publish is red, not silently stale.
           PUBLISH: ${{ needs.shard-weights.result }}
@@ -596,6 +602,10 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          if [ -n "${LEFT_OUT:-}" ]; then
+            echo "::warning::Not run, so not passed: $LEFT_OUT"
+            echo "**Not run, so not passed:** $LEFT_OUT" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$SHARDS" = failure ] || [ "$SHARDS" = cancelled ]; then
             if ! red=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
                          --jq '.jobs[] | select(.status == "completed") | . as $job | .steps[]? | select(.conclusion == "failure") | "\($job.name)\t\(.name)\t\($job.html_url)"'); then
@@ -615,7 +625,7 @@ jobs:
             exit 1
           fi
           if [ "$RUN" = false ]; then
-            echo "The merge group's change reaches no E2E project."
+            echo "No E2E project to run."
             exit 0
           fi
           if [ "$SHARDS" != success ]; then
@@ -624,7 +634,7 @@ jobs:
             fi
             exit 1
           fi
-          echo "All E2E shards passed."
+          echo "Every E2E shard that ran passed."
 
   # Every nightly run measures the spec files on its own reports and publishes
   # the median of the last five nightly measures: every later run's select job
