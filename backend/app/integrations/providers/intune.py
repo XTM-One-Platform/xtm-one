@@ -15,25 +15,17 @@ actions (lock, wipe, sync), and feed findings into incident workflows.
 
 from __future__ import annotations
 
-import json
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 
 from app.core.egress import egress_client
-from app.core.failures import FailureKind, failure, kind_of
 from app.integrations.base import BaseIntegration, OAuthDefaults
-from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
-    AutoRefreshClient,
-    format_entity_list,
-    is_rate_limited_response,
-    safe_request,
-)
-from app.integrations.providers.intune_management import management_tools
+from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
+from app.integrations.odata_filter import ODataFilterError, split_alternatives
+from app.integrations.providers.intune_management import _same_collection, management_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -41,13 +33,14 @@ logger = logging.getLogger(__name__)
 
 _PROVIDER = "Microsoft Intune"
 _BASE_URL = "https://graph.microsoft.com/v1.0"
-#: Graph beta has settings the v1.0 schema leaves out of its answers without a word.
-_BETA_URL = "https://graph.microsoft.com/beta"
-
-#: What an answer shows in place of a credential held by a policy or a profile.
-_HIDDEN_VALUE = "[configured, value hidden]"
-_NAME_WORD_RE = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
-_CREDENTIAL_WORDS = frozenset({"password", "passcode", "passphrase", "secret", "token", "credential", "pin"})
+_DEVICES_URL = f"{_BASE_URL}/deviceManagement/managedDevices"
+#: The most devices one list answers, and the most Graph is asked for in one page of the overview.
+_MAX_LISTED_DEVICES = 100
+_OVERVIEW_PAGE = 999
+#: Pages one read of the managed devices follows.
+_DEVICE_PAGES = 20
+#: Requests one filter can be split into, one per alternative of its ``or``.
+_MAX_ALTERNATIVES = 20
 
 
 class IntuneIntegration(BaseIntegration):
@@ -287,41 +280,51 @@ def _device_filter_refusal(resp: httpx.Response, odata_filter: str) -> str:
     )
 
 
-def _holds_a_credential(name: str) -> bool:
-    """Whether a Graph property is named after the credential it holds.
+async def _read_devices(
+    client: AutoRefreshClient,
+    action: str,
+    params: dict[str, Any],
+    devices: dict[str, dict[str, Any]],
+    limit: int,
+) -> tuple[bool, httpx.Response | None, str | None]:
+    """Add the devices *params* matches to *devices*, by id, following Graph's pages until it holds *limit*.
 
-    The last word decides: ``preSharedKey`` and ``sharedSecret`` are credentials,
-    ``requiredPasswordComplexity`` and ``passwordRequiredType`` are rules about
-    one, which the reader needs. A property named ``key`` alone names a key/value pair.
+    Returns whether more devices may match, then the failed response and its error. A full
+    page without a next link counts as "may match": Graph can leave the link out while rows
+    remain (#7024).
     """
-    words = [word.lower() for word in _NAME_WORD_RE.findall(name)]
-    if not words:
-        return False
-    return words[-1].removesuffix("s") in _CREDENTIAL_WORDS or (len(words) > 1 and words[-1] in ("key", "keys"))
+    url: str = _DEVICES_URL
+    query: dict[str, Any] | None = params
+    for _ in range(_DEVICE_PAGES):
+        resp, err = await safe_request(client, "get", url, _PROVIDER, action, expected_statuses=set(), params=query)
+        if err or resp is None:
+            return False, resp, err or f"Error: {_PROVIDER} did not answer."
+        data = resp.json()
+        page = data.get("value") or []
+        for device in page:
+            devices.setdefault(str(device.get("id") or f"row {len(devices)}"), device)
+        link = data.get("@odata.nextLink") or ""
+        if not link:
+            return len(page) >= params["$top"], None, None
+        if len(devices) >= limit or not _same_collection(link, _DEVICES_URL):
+            break
+        # A next link carries its own query: ``None`` keeps it, an empty dict would erase it.
+        url, query = link, None
+    return True, None, None
 
 
-def _without_credentials(value: Any, *, hidden: bool = False) -> Any:
-    """*value* with the text of every credential property replaced; a switch or a number stays."""
-    if isinstance(value, dict):
-        return {name: _without_credentials(item, hidden=_holds_a_credential(name)) for name, item in value.items()}
-    if isinstance(value, list):
-        return [_without_credentials(item, hidden=hidden) for item in value]
-    return _HIDDEN_VALUE if hidden and isinstance(value, str) and value else value
-
-
-def _settings_json(body: dict[str, Any]) -> str:
-    return json.dumps(_without_credentials(body), indent=2, default=str)
-
-
-def _beta_is_the_problem(resp: httpx.Response | None, err: str) -> bool:
-    """Whether a failed beta read is worth asking v1.0.
-
-    A refused credential or permission, an unknown id and a throttled call are
-    the answer itself: v1.0 would repeat it, or hide it.
-    """
-    if resp is None:
-        return kind_of(err) is FailureKind.TIMEOUT
-    return resp.status_code not in (401, 403, 404) and not is_rate_limited_response(resp)
+def _device_list(devices: list[dict[str, Any]], top: int, *, more: bool) -> str:
+    """The first *top* devices, opened by a line that says so when the list is, or may be, cut."""
+    shown = format_entity_list(devices[:top], _fmt_device, noun="device")
+    if len(devices) <= top and not more:
+        return shown
+    cut = "Not the full list: more devices match"
+    if len(devices) <= top:
+        cut = "Possibly not the full list: more devices may match"
+    advice = "narrow the criteria"
+    if top < _MAX_LISTED_DEVICES:
+        advice = f"raise top (up to {_MAX_LISTED_DEVICES}) or {advice}"
+    return f"{cut} than the {min(len(devices), top)} shown. To see them, {advice}.\n\n{shown}"
 
 
 # ---------------------------------------------------------------------------
@@ -358,35 +361,39 @@ def build_tools(
         device_name: str = "",
         user_principal_name: str = "",
     ) -> str:
-        params: dict[str, Any] = {"$top": max(1, min(top, 100)), "$select": _DEVICE_SELECT}
-        odata_filter = _device_filter(
-            odata_filter=filter.strip(),
-            search=search.strip(),
-            device_name=device_name.strip(),
-            user_principal_name=user_principal_name.strip(),
-            compliance_state=compliance_state.strip(),
-            operating_system=operating_system.strip(),
-        )
-        if odata_filter:
-            params["$filter"] = odata_filter
+        top = max(1, min(top, _MAX_LISTED_DEVICES))
+        # Graph drops matches, with no error, from an ``or`` on some managedDevices
+        # properties (#7061), so each alternative is a request of its own.
+        try:
+            alternatives = split_alternatives(filter.strip(), limit=_MAX_ALTERNATIVES) if filter.strip() else [""]
+        except ODataFilterError as exc:
+            return f"Error: the filter was not sent to {_PROVIDER}: {exc}."
 
+        devices: dict[str, dict[str, Any]] = {}
+        more = False
         async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/deviceManagement/managedDevices",
-                _PROVIDER,
-                "list managed devices",
-                expected_statuses=set(),
-                params=params,
-            )
-            if err:
-                if resp is not None and resp.status_code == 400:
-                    return _device_filter_refusal(resp, odata_filter)
-                return err
-            data = resp.json()  # type: ignore[union-attr]
-            devices = data.get("value", [])
-            return format_entity_list(devices, _fmt_device, noun="device")
+            for alternative in alternatives:
+                odata_filter = _device_filter(
+                    odata_filter=alternative,
+                    search=search.strip(),
+                    device_name=device_name.strip(),
+                    user_principal_name=user_principal_name.strip(),
+                    compliance_state=compliance_state.strip(),
+                    operating_system=operating_system.strip(),
+                )
+                params: dict[str, Any] = {"$top": top, "$select": _DEVICE_SELECT}
+                if odata_filter:
+                    params["$filter"] = odata_filter
+                unread, resp, err = await _read_devices(client, "list managed devices", params, devices, top)
+                if err:
+                    # Never the devices already read: they would pass for the whole answer.
+                    if resp is not None and resp.status_code == 400:
+                        return _device_filter_refusal(resp, odata_filter)
+                    return err
+                more = more or unread
+                if len(devices) > top or (more and len(devices) == top):
+                    break
+        return _device_list(list(devices.values()), top, more=more)
 
     # ── Get device details ───────────────────────────────────────────────
 
@@ -501,32 +508,20 @@ def build_tools(
             )
 
     async def intune_get_compliance_policy(policy_id: str) -> str:
-        path = f"deviceManagement/deviceCompliancePolicies/{policy_id}"
-        action = "get compliance policy"
-        warning = ""
         async with _client() as client:
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{_BETA_URL}/{path}",
+                f"{_BASE_URL}/deviceManagement/deviceCompliancePolicies/{policy_id}",
                 _PROVIDER,
-                action,
-                expected_statuses=set(),
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
+                "get compliance policy",
             )
             if err:
-                if not _beta_is_the_problem(resp, err):
-                    return err
-                beta_failure = f"HTTP {resp.status_code}" if resp is not None else "no answer in time"
-                resp, err = await safe_request(client, "get", f"{_BASE_URL}/{path}", _PROVIDER, action)
-                if err:
-                    return failure(f"{err} Microsoft Graph beta failed first ({beta_failure}).", err)
-                warning = (
-                    f"Warning: Microsoft Graph beta could not be read ({beta_failure}), so this is the v1.0 answer. "
-                    "It leaves out some settings: one that is not shown here may still be configured.\n"
-                )
+                return err
             p = resp.json()  # type: ignore[union-attr]
-            return f"{warning}Compliance Policy: {p.get('displayName', 'Unnamed')}\n{_settings_json(p)}"
+            import json
+
+            return f"Compliance Policy: {p.get('displayName', 'Unnamed')}\n{json.dumps(p, indent=2, default=str)}"
 
     async def intune_get_compliance_policy_device_statuses(policy_id: str, top: int = 50) -> str:
         async with _client() as client:
@@ -574,13 +569,9 @@ def build_tools(
             if err:
                 return err
             p = resp.json()  # type: ignore[union-attr]
-            # Not read from beta: its profile types carry credentials inside
-            # opaque content (a Wi-Fi XML, a payload), which no name gives away.
-            return (
-                "Note: read from Microsoft Graph v1.0, which leaves out some settings and profile types: "
-                "a setting that is not shown here may still be configured.\n"
-                f"Configuration Profile: {p.get('displayName', 'Unnamed')}\n{_settings_json(p)}"
-            )
+            import json
+
+            return f"Configuration Profile: {p.get('displayName', 'Unnamed')}\n{json.dumps(p, indent=2, default=str)}"
 
     # ── Device categories ────────────────────────────────────────────────
 
@@ -620,20 +611,19 @@ def build_tools(
 
     async def intune_compliance_overview() -> str:
         async with _client() as client:
-            resp, err = await safe_request(
+            found: dict[str, dict[str, Any]] = {}
+            more, _, err = await _read_devices(
                 client,
-                "get",
-                f"{_BASE_URL}/deviceManagement/managedDevices",
-                _PROVIDER,
                 "get compliance overview",
-                params={"$top": 999, "$select": "complianceState,operatingSystem"},
+                {"$top": _OVERVIEW_PAGE, "$select": "id,complianceState,operatingSystem"},
+                found,
+                _DEVICE_PAGES * _OVERVIEW_PAGE,
             )
             if err:
                 return err
-            data = resp.json()  # type: ignore[union-attr]
-            devices = data.get("value", [])
+            devices = list(found.values())
             total = len(devices)
-            if total == 0:
+            if total == 0 and not more:
                 return "No managed devices found."
 
             states: dict[str, int] = {}
@@ -645,6 +635,11 @@ def build_tools(
                 os_counts[os_name] = os_counts.get(os_name, 0) + 1
 
             lines = [f"Compliance Overview ({total} devices):"]
+            if more:
+                lines = [
+                    f"Compliance Overview ({total} devices read, partial):",
+                    "More devices may remain in Intune: these counts are not fleet totals.",
+                ]
             lines.append("\nBy compliance state:")
             for state, count in sorted(states.items(), key=lambda x: -x[1]):
                 pct = count * 100 / total
@@ -685,14 +680,16 @@ def build_tools(
                 "properties": {
                     "top": {
                         "type": "integer",
-                        "description": "Max results (1-100, default 25)",
+                        "description": "Max results (1-100, default 25). The answer says when more devices may match",
                         "default": 25,
                     },
                     "filter": {
                         "type": "string",
                         "description": (
                             "OData $filter expression, combined with the other criteria using 'and' "
-                            f"(e.g. \"managementAgent eq 'mdm'\"). Filterable: {', '.join(_FILTERABLE_DEVICE_PROPERTIES)}"
+                            "(e.g. \"managementAgent eq 'mdm'\"). Look up several devices in one call with 'or' or "
+                            f"in ('A','B'), at most {_MAX_ALTERNATIVES} values. "
+                            f"Filterable: {', '.join(_FILTERABLE_DEVICE_PROPERTIES)}"
                         ),
                     },
                     "search": {
@@ -839,12 +836,7 @@ def build_tools(
         ToolDefinition(
             name="intune_get_compliance_policy",
             effects=Effects.READ,
-            description=(
-                "Get one compliance policy with all its configured rules and settings, read from Microsoft Graph beta. "
-                "When only Graph v1.0 answers, the result starts with a warning that settings may be missing. "
-                "Assignments and noncompliance actions are not included. A credential is shown as configured, "
-                "without its value."
-            ),
+            description="Get full details of a specific compliance policy including all configured rules and settings.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -894,12 +886,7 @@ def build_tools(
         ToolDefinition(
             name="intune_get_config_profile",
             effects=Effects.READ,
-            description=(
-                "Get one device configuration profile with the settings Microsoft Graph v1.0 returns. Graph v1.0 leaves "
-                "out some settings and profile types, so a setting that is not shown may still be configured. "
-                "Assignments are not included. A property named as a password, key, secret or token is shown as "
-                "configured, without its value."
-            ),
+            description="Get full details of a specific device configuration profile including all configured settings.",
             input_schema={
                 "type": "object",
                 "properties": {
