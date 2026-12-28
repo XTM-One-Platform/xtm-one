@@ -148,6 +148,17 @@ def test_every_mirror_route_is_read_only_and_drops_credentials() -> None:
     assert "repo.maven.apache.org/maven2" in conf.split("worker_processes", 1)[0]
 
 
+def test_the_shipped_mirror_accepts_a_chain_of_several_intermediates() -> None:
+    conf = NGINX_CONF.read_text(encoding="utf-8")
+
+    # nginx's default depth (1) refuses Maven Central's chain (#7038). Set once, above the server block,
+    # it covers the four upstreams; certificate verification stays on in each of them.
+    http_level = conf.split("http {", 1)[1].split("server {", 1)[0]
+    assert "\n    proxy_ssl_verify_depth 3;\n" in http_level
+    assert conf.count("proxy_ssl_verify_depth ") == 1
+    assert conf.count("proxy_ssl_verify on;") == conf.count("proxy_pass https://") == 4
+
+
 def test_maven_mirrors_every_repository_to_the_maven_route(mirror: SetMirror) -> None:
     from defusedxml import ElementTree  # type: ignore[import-untyped]
 
