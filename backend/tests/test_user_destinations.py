@@ -1,7 +1,8 @@
 """Where a URL a person or an agent gave may lead (``app.core.user_destinations``).
 
 Real loopback servers, no network: only the resolver is a double. The website
-crawl of a knowledge base is driven through the same client.
+crawl of a knowledge base and the skills fetched from a URL are driven through
+the same client.
 """
 
 from __future__ import annotations
@@ -13,13 +14,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.api.v1 import security_audit
 from app.core import user_destinations
 from app.core.config import Settings, settings
 from app.core.pinned_transport import is_policy_refusal
 from app.core.user_destinations import REFUSED_DETAIL, address_refusal, guarded_client
-from app.services import kb_sync
+from app.services import autonomous, kb_sync, skill_source
 
 METADATA = "169.254.169.254"
 PUBLIC = "93.184.216.34"
@@ -210,6 +212,69 @@ async def test_a_source_that_leads_to_a_metadata_address_fails_and_says_why(monk
     with pytest.raises(ValueError, match="an address the platform does not connect to"):
         await kb_sync.sync_website(None, kb, f"http://www.example:{site.port}/")
     assert site.requests == ["GET / HTTP/1.1"]
+
+
+# --- the skills fetched from a URL ----------------------------------------------
+
+
+async def _first_url_admitted(url: str) -> str:
+    """The check of the first URL, which refuses the loopback these servers listen on."""
+    return url
+
+
+async def test_a_skill_url_is_followed_to_an_internal_host_and_not_to_a_metadata_address(monkeypatch, site):
+    _names(monkeypatch, www_example="127.0.0.1", git_corp="127.0.0.1")
+    monkeypatch.setattr(skill_source, "_validate_skill_url", _first_url_admitted)
+    site.redirects = {"/SKILL.md": f"http://git.corp:{site.port}/raw/SKILL.md", "/moved": f"http://{METADATA}/"}
+    base = f"http://www.example:{site.port}"
+    content, _meta = await skill_source.fetch_skill_content(f"{base}/SKILL.md")
+    assert "internal handbook" in content
+    with pytest.raises(HTTPException) as refused:
+        await skill_source.fetch_skill_content(f"{base}/moved")
+    assert (refused.value.status_code, refused.value.detail) == (400, REFUSED_DETAIL)
+
+
+async def test_the_option_keeps_a_skill_url_to_public_addresses(monkeypatch, site, public_only):
+    _names(monkeypatch, git_corp="127.0.0.1")
+    monkeypatch.setattr(skill_source, "_validate_skill_url", _first_url_admitted)
+    with pytest.raises(HTTPException, match=REFUSED_DETAIL):
+        await skill_source.fetch_skill_content(f"http://git.corp:{site.port}/SKILL.md")
+    assert site.requests == []
+
+
+async def test_the_daily_refresh_reads_an_internal_skill_and_not_a_metadata_address(monkeypatch, site):
+    """A refused skill keeps its content, and is not counted towards the quarantine of a broken URL."""
+
+    def skill(path: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=path,
+            url=f"http://git.corp:{site.port}{path}",
+            name=path,
+            content="last content",
+            fetched_at=None,
+            enabled=True,
+            description=None,
+            compatibility=None,
+            refresh_failure_count=0,
+            auth_failure_count=0,
+        )
+
+    async def nothing(*_args, **_kwargs) -> None:
+        return None
+
+    inside, moved = skill("/SKILL.md"), skill("/moved")
+    rows = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [inside, moved]))
+
+    async def execute(_statement) -> SimpleNamespace:
+        return rows
+
+    _names(monkeypatch, git_corp="127.0.0.1")
+    site.redirects = {"/moved": f"http://{METADATA}/"}
+    monkeypatch.setattr("app.core.database.release_db_connection_before_loop", nothing)
+    monkeypatch.setattr("app.services.skill_versioning.version_skill_if_changed", nothing)
+    assert await autonomous._refresh_stale_skills(SimpleNamespace(execute=execute, commit=nothing)) == 1
+    assert "internal handbook" in inside.content
+    assert (moved.content, moved.refresh_failure_count) == ("last content", 0)
 
 
 # --- the Security Audit -------------------------------------------------------
