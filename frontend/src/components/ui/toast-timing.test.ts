@@ -17,3 +17,7 @@ test("a toast with an action is left to Radix, whose timer pauses while it is ho
   assert.equal(forcedRemovalDelay({ durationMs: 15_000, action }), null);
   assert.equal(forcedRemovalDelay({ action }), null);
 });
+
+test("a toast with a tooltip is left to Radix too, so it stays while the tooltip is read", () => {
+  assert.equal(forcedRemovalDelay({ durationMs: 15_000, descriptionTip: "1,234 integrations" }), null);
+});

@@ -157,6 +157,55 @@ describe("OAuthDefaultsSection", () => {
     expect(screen.queryByText(/must sign in again/)).toBeNull();
   });
 
+  it.each([
+    ["en", { integrations_to_reauthorize: 1234 }, "1.2K integrations must sign in again with the new app.", "1,234 integrations must sign in again with the new app."],
+    ["en", { integrations_updated: 1234 }, "1.2K integrations now use them.", "1,234 integrations now use them."],
+    ["fr", { integrations_updated: 1234 }, "1,2 k intégrations les utilisent désormais.", "1 234 intégrations les utilisent désormais."],
+    ["es", { integrations_updated: 1234 }, "1,2 mil integraciones ya los usan.", "1234 integraciones ya los usan."],
+    ["ja", { integrations_to_reauthorize: 1234 }, "1,200 件の連携で再サインインが必要です。", "1,234 件の連携で再サインインが必要です。"],
+  ])("shortens a count of 1,234 in %s and gives the exact one on keyboard focus", async (locale, counts, shown, exact) => {
+    defaults = [storedDefault("github")];
+    renderWithProviders(<OAuthDefaultsSection />, { locale });
+    const card = screen.getByTestId("oauth-default-card-github");
+    fireEvent.click(card.querySelector("#oauth-default-github-open-form")!);
+    type(card.querySelector("#oauth-default-github-client-secret")!, "new-secret");
+    fireEvent.click(within(screen.getByTestId("oauth-default-form-github")).getAllByRole("button").pop()!);
+    answer(counts);
+    const sentence = await screen.findByText(shown);
+    act(() => sentence.focus());
+    expect(sentence).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(exact);
+  });
+
+  it.each(["Save", "Cancel"])("gives the focus back to the Edit button after %s", (name) => {
+    defaults = [storedDefault("github")];
+    const form = openForm("github");
+    type(form.getByLabelText("Client Secret", { selector: "input" }), "new-secret");
+    const button = form.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+    if (name === "Save") answer({});
+    const card = within(screen.getByTestId("oauth-default-card-github"));
+    expect(card.getByRole("button", { name: "Edit OAuth defaults" })).toHaveFocus();
+  });
+
+  it("moves the focus to the Edit button once a first configuration is listed", () => {
+    const { rerender } = renderWithProviders(<OAuthDefaultsSection />);
+    const card = within(screen.getByTestId("oauth-default-card-github"));
+    fireEvent.click(card.getByRole("button", { name: "Configure" }));
+    type(card.getByLabelText("Client ID", { selector: "input" }), "app");
+    type(card.getByLabelText("Client Secret", { selector: "input" }), "secret");
+    card.getByRole("button", { name: "Save" }).focus();
+    fireEvent.click(card.getByRole("button", { name: "Save" }));
+    answer({});
+    expect(card.getByRole("button", { name: "Configure" })).toHaveFocus();
+
+    // The list is read again after the form closed.
+    defaults = [storedDefault("github")];
+    rerender(<OAuthDefaultsSection />);
+    expect(card.getByRole("button", { name: "Edit OAuth defaults" })).toHaveFocus();
+  });
+
   it("requires both credentials on a new default", () => {
     const form = openForm("github");
     type(form.getByLabelText("Webhook secret", { selector: "input" }), "whsec");

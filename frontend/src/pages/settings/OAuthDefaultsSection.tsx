@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { platformOrigin } from "@/lib/base-path";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { IconButton, Spinner } from "@filigran/design-system";
 import {
   Check,
@@ -26,6 +26,7 @@ import { useAuthConfig } from "@/hooks/api/useAuthApi";
 import { useProviderCatalog } from "@/hooks/api/useIntegrationApi";
 import { useOAuthDefaults, useUpsertOAuthDefault, useDeleteOAuthDefault } from "@/hooks/api/useSettingsApi";
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { oauthDefaultWebhookPath } from "@/lib/slack-events";
 import type { OAuthDefault } from "@/types";
@@ -51,8 +52,11 @@ const APP_URL_PLACEHOLDER = "https://flow.example.com";
 // Long enough to read how many integrations wait for a new sign-in.
 const REAUTHORIZE_TOAST_MS = 15_000;
 
+// The button that opens a provider's form: Edit once a default is stored, Configure before.
+const openFormButtonId = (provider: string) => `oauth-default-${provider}-open-form`;
+
 export function OAuthDefaultsSection() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const { toast } = useToast();
   const { data: oauthDefaults } = useOAuthDefaults();
   const { data: catalog } = useProviderCatalog("integration");
@@ -71,6 +75,8 @@ export function OAuthDefaultsSection() {
   // Set by a refused Save: the empty required fields then show their inline
   // error, and the error clears as soon as the field is filled.
   const [saveAttempted, setSaveAttempted] = useState(false);
+  // The form just closed: its focused button is gone, the focus goes back to the button that opened it.
+  const [returnFocus, setReturnFocus] = useState<{ provider: string; untilStored: boolean } | null>(null);
 
   const baseUrl = authConfig?.base_url || platformOrigin();
 
@@ -86,7 +92,19 @@ export function OAuthDefaultsSection() {
   const clientIdError = saveAttempted && clientIdMissing ? t_i18n("Client ID is required") : undefined;
   const clientSecretError = saveAttempted && clientSecretMissing ? t_i18n("Client Secret is required") : undefined;
 
-  const closeForm = () => {
+  const returnFocusStored = Boolean(oauthDefaults?.some((d) => d.provider === returnFocus?.provider));
+  useEffect(() => {
+    if (!returnFocus) return;
+    // Only a lost focus is moved, never one the person placed elsewhere.
+    if (!document.activeElement || document.activeElement === document.body) {
+      document.getElementById(openFormButtonId(returnFocus.provider))?.focus();
+    }
+    // After a first save, Edit replaces Configure once the list is read again: the focus follows.
+    if (!returnFocus.untilStored || returnFocusStored) setReturnFocus(null);
+  }, [returnFocus, returnFocusStored]);
+
+  const closeForm = (saved = false) => {
+    if (configuring) setReturnFocus({ provider: configuring, untilStored: saved });
     setConfiguring(null);
     setClientId("");
     setClientSecret("");
@@ -100,10 +118,16 @@ export function OAuthDefaultsSection() {
   const reportSaved = (saved: OAuthDefault) => {
     const toReauthorize = saved.integrations_to_reauthorize ?? 0;
     const updated = saved.integrations_updated ?? 0;
+    // The sentence with a compact count, and with the exact one when that differs.
+    const counted = (count: number, sentence: (shown: string) => string) => {
+      const shown = formatCount(intl.locale, count);
+      const exact = exactCount(intl.locale, count);
+      return { description: sentence(shown), descriptionTip: shown === exact ? undefined : sentence(exact) };
+    };
     if (toReauthorize > 0) {
       toast({
         title: t_i18n("OAuth defaults saved"),
-        description: t_i18n("{count, plural, one {# integration must sign in again with the new app.} other {# integrations must sign in again with the new app.}}", { count: toReauthorize }),
+        ...counted(toReauthorize, (shown) => t_i18n("{count, plural, one {{shown} integration must sign in again with the new app.} other {{shown} integrations must sign in again with the new app.}}", { count: toReauthorize, shown })),
         variant: "warning",
         durationMs: REAUTHORIZE_TOAST_MS,
       });
@@ -111,9 +135,9 @@ export function OAuthDefaultsSection() {
     }
     toast({
       title: t_i18n("OAuth defaults saved"),
-      description: updated > 0
-        ? t_i18n("{count, plural, one {# integration now uses them.} other {# integrations now use them.}}", { count: updated })
-        : undefined,
+      ...(updated > 0
+        ? counted(updated, (shown) => t_i18n("{count, plural, one {{shown} integration now uses them.} other {{shown} integrations now use them.}}", { count: updated, shown }))
+        : {}),
       variant: "success",
     });
   };
@@ -141,7 +165,7 @@ export function OAuthDefaultsSection() {
     }
     upsert.mutate({ provider: configuring, ...changes }, {
       onSuccess: (saved) => {
-        closeForm();
+        closeForm(true);
         reportSaved(saved);
       },
     });
@@ -306,6 +330,7 @@ export function OAuthDefaultsSection() {
   };
 
   const startEditing = (provider: string) => {
+    setReturnFocus(null);
     setConfiguring(provider);
     setSaveAttempted(false);
     setClientId("");
@@ -368,12 +393,13 @@ export function OAuthDefaultsSection() {
                         {t_i18n("Configured")}
                       </Badge>
                       <div className="ml-auto flex items-center gap-1">
-                        <IconButton variant="default" priority="tertiary" aria-label={t_i18n("Edit OAuth defaults")} icon={<Pencil className="h-3 w-3" />} className="h-7 w-7" onClick={() => startEditing(provider.provider)} />
+                        <IconButton id={openFormButtonId(provider.provider)} variant="default" priority="tertiary" aria-label={t_i18n("Edit OAuth defaults")} icon={<Pencil className="h-3 w-3" />} className="h-7 w-7" onClick={() => startEditing(provider.provider)} />
                         <IconButton variant="default" priority="tertiary" aria-label={t_i18n("Remove OAuth defaults")} icon={<Trash2 className="h-3 w-3" />} className="h-7 w-7 text-default-secondary hover:text-feedback-error-primary" onClick={() => remove.mutate(provider.provider)} />
                       </div>
                     </>
                   ) : (
                     <Button
+                      id={openFormButtonId(provider.provider)}
                       variant="secondary"
                       size="sm"
                       className="gap-1.5 content-compact w-full"
@@ -557,7 +583,7 @@ export function OAuthDefaultsSection() {
                     })}
 
                     <div className="flex flex-wrap justify-end gap-2">
-                      <Button variant="secondary" onClick={closeForm} disabled={upsert.isPending}>
+                      <Button variant="secondary" onClick={() => closeForm()} disabled={upsert.isPending}>
                         {t_i18n("Cancel")}
                       </Button>
                       <Button
