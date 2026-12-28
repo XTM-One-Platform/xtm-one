@@ -840,6 +840,7 @@ async def test_a_document_client_exchanges_its_code(monkeypatch):
     assert json.loads(response.body)["access_token"]
     (entry,) = stored
     assert entry.pop("family_started_at") == pytest.approx(time.time(), abs=5)
+    assert entry.pop("grant").redirect_host == "localhost"
     assert entry == {
         "user_id": "8f0e0e9c-63d5-4a61-9a5e-0b7f1c2d3e4f",
         "client_id": CLIENT_ID,

@@ -407,6 +407,10 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
             oai_messages = tool_references.reference_openai_results(oai_messages, ordered, references)
         return oai_messages
 
+    async def takes_tool_references(self, model: str | None) -> bool:
+        m = model or self.default_model
+        return tool_references.route_takes_references("gateway", m) and await self._carries_tool_references(m)
+
     async def _carries_tool_references(self, model: str) -> bool:
         """Whether the listing marks *model*. An older gateway marks none: it drops the
         flag and refuses the part. Waits only for the first listing."""

@@ -70,6 +70,12 @@ from app.services.integration_credentials import (
     flatten_binding_ids,
     pipeline_refs_refusal,
 )
+from app.services.run_window import (
+    count_runs_by_status,
+    read_run_window,
+    run_status_vocabulary,
+    status_counts_line,
+)
 from app.services.vault import (
     holds_any_reference,
     reference_problem,
@@ -1122,27 +1128,6 @@ def _catalog_list_page(
         head = page_line(start, len(page), total, f"{noun}s") + "\n" + head
     body = [r[3] if compact else r[2] for r in page]
     return "\n".join([head, *body]) if not compact else head + "\n".join(body)
-
-
-def _run_status_vocabulary() -> tuple[str, ...]:
-    """Canonical run status vocabulary for the run tools.
-
-    Single source of truth: the engine's ``ACTIVE_RUN_STATUSES``, its
-    ``QUEUED_RUN_STATUS`` (a delivery waiting for a busy assignment, neither
-    active nor terminal, so a filter without it answered a silent zero) and
-    ``TERMINAL_RUN_STATUSES`` (includes the reserved "skipped" /
-    "cancelled" states), imported lazily because ``assignment_engine``
-    imports ``builtin_tools`` at module level. Shared by the ``list_runs``
-    status validation AND its tool-schema description so the two can
-    never drift.
-    """
-    from app.services.assignment_engine import (
-        ACTIVE_RUN_STATUSES,
-        QUEUED_RUN_STATUS,
-        TERMINAL_RUN_STATUSES,
-    )
-
-    return (*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS, *TERMINAL_RUN_STATUSES)
 
 
 #: In-run deep search (``get_run`` with ``search``) — excerpt shaping caps.
@@ -8885,7 +8870,15 @@ def build_agent_builder_tool(
     # not in a partner task with a known partner, the normal path runs.
 
     async def _partner_list_runs(
-        agent_id: str, assignment_id: str, status: str, search: str, scope: str, limit: int, offset: int
+        agent_id: str,
+        assignment_id: str,
+        status: str,
+        search: str,
+        scope: str,
+        limit: int,
+        offset: int,
+        created_from: str,
+        created_to: str,
     ) -> str | None:
         from app.a2a.partner_owner_reads import audit_partner_read, list_owner_runs, partner_owner_id
         from app.a2a.partner_runs import list_partner_runs
@@ -8899,11 +8892,11 @@ def build_agent_builder_tool(
             if owner_id is not None:
                 return (
                     "In a partner task, list_runs lists the runs the owner sees: "
-                    "filter by agent_id or status, without assignment_id, search or scope."
+                    "filter by agent_id, status or dates, without assignment_id, search or scope."
                 )
             return (
                 "In a partner task, list_runs lists the runs of your own tasks only: "
-                "filter by agent_id or status, without assignment_id, search or scope."
+                "filter by agent_id, status or dates, without assignment_id, search or scope."
             )
         agent_uuid = None
         if agent_id:
@@ -8914,13 +8907,20 @@ def build_agent_builder_tool(
         if page_err:
             return page_err
         status = (status or "").strip().lower()
-        if status and status not in _run_status_vocabulary():
-            return f"Invalid status `{status}`. Use one of: {', '.join(_run_status_vocabulary())}."
+        if status and status not in run_status_vocabulary():
+            return f"Invalid status `{status}`. Use one of: {', '.join(run_status_vocabulary())}."
+        window, window_err = await read_run_window(created_from, created_to)
+        if window_err:
+            return window_err
         if owner_id is not None:
             # #2638: the exposure lends the owner's read scope, each read audited.
             await audit_partner_read(partner, owner_id, "list_runs", str(agent_uuid or ""))
-            return await list_owner_runs(owner_id, agent_id=agent_uuid, status=status, limit=limit, offset=offset)
-        return await list_partner_runs(partner, agent_id=agent_uuid, status=status, limit=limit, offset=offset)
+            return await list_owner_runs(
+                owner_id, agent_id=agent_uuid, status=status, window=window, limit=limit, offset=offset
+            )
+        return await list_partner_runs(
+            partner, agent_id=agent_uuid, status=status, window=window, limit=limit, offset=offset
+        )
 
     async def _partner_get_run(run_id: str) -> str | None:
         from app.a2a.partner_owner_reads import audit_partner_read, get_owner_run, partner_owner_id
@@ -8951,15 +8951,19 @@ def build_agent_builder_tool(
         scope: str = "visible",
         limit: int = 20,
         offset: int = 0,
+        created_from: str = "",
+        created_to: str = "",
     ) -> str:
-        from sqlalchemy import Text, cast, func, or_, select
+        from sqlalchemy import Text, cast, or_, select
 
         from app.api.v1.helpers import run_visible_filter
         from app.core.database import async_session as _builder_session
         from app.models.agent import Agent
         from app.models.assignment import Assignment, AssignmentRun
 
-        partner_reply = await _partner_list_runs(agent_id, assignment_id, status, search, scope, limit, offset)
+        partner_reply = await _partner_list_runs(
+            agent_id, assignment_id, status, search, scope, limit, offset, created_from, created_to
+        )
         if partner_reply is not None:
             return partner_reply
 
@@ -8983,10 +8987,14 @@ def build_agent_builder_tool(
         if page_err:
             return page_err
 
-        _known_statuses = _run_status_vocabulary()
+        _known_statuses = run_status_vocabulary()
         status = (status or "").strip().lower()
         if status and status not in _known_statuses:
             return f"Invalid status `{status}`. Use one of: {', '.join(_known_statuses)}."
+
+        window, window_err = await read_run_window(created_from, created_to)
+        if window_err:
+            return window_err
 
         scope = (scope or "visible").strip().lower()
         if scope not in ("visible", "all"):
@@ -9030,6 +9038,7 @@ def build_agent_builder_tool(
                 q = q.where(AssignmentRun.assignment_id == assignment_uuid)
             if status:
                 q = q.where(AssignmentRun.status == status)
+            q = q.where(*window.clauses())
             if search:
                 # The outer joins exist only to serve the cross-entity
                 # search (names for display are batch-resolved separately
@@ -9073,6 +9082,7 @@ def build_agent_builder_tool(
                 )
 
             total: int | None = None
+            counts: dict[str, int] = {}
             has_more = False
             if search:
                 # The deep-search predicates (ILIKE over the ``error`` text
@@ -9097,6 +9107,8 @@ def build_agent_builder_tool(
                             ("agent_id", agent_uuid),
                             ("assignment_id", assignment_uuid),
                             ("status", status),
+                            ("created_from", window.start),
+                            ("created_to", window.end),
                         )
                         if not value
                     ]
@@ -9118,25 +9130,27 @@ def build_agent_builder_tool(
                     # search-term variants — spell out what was
                     # searched and what to try instead.
                     return (
-                        f"No runs matched search `{search}` (searched agent "
+                        f"No runs matched search `{search}`{window.label} (searched agent "
                         "name, assignment name, result summary, error, "
                         "trigger payload, and actions taken — NOT the "
                         "conversation log). Next steps: (1) if you already "
                         "have candidate run ids, use get_run with the "
                         "`search` argument to grep inside a single run "
                         "including its conversation log; (2) list runs by "
-                        "agent_id/assignment_id and a time window instead of "
+                        "agent_id/assignment_id and a time window "
+                        "(created_from / created_to) instead of "
                         "retrying search variants; (3) if a run for an "
                         "expected event (e.g. a webhook) does not appear "
                         "here, the most likely explanation is that the event "
                         "was never received or the assignment did not "
                         "trigger — report that finding instead of searching "
-                        "again."
+                        f"again.{window.note_line}"
                     )
             else:
-                total = (await _db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
+                counts = await count_runs_by_status(_db, q)
+                total = sum(counts.values())
                 if not total:
-                    return "No runs found."
+                    return f"No runs found{window.label}.{window.note_line}"
 
                 result = await _db.execute(
                     q.order_by(AssignmentRun.created_at.desc(), AssignmentRun.id).limit(limit).offset(offset)
@@ -9161,15 +9175,18 @@ def build_agent_builder_tool(
             first = offset + 1
             last = offset + len(runs)
             if total is not None:
-                header = f"Found {total} run(s) [{scope_label}] — showing {first}-{last}, most recent first:\n"
+                header = (
+                    f"Found {total} run(s){window.label} [{scope_label}] — showing {first}-{last}, most recent first:\n"
+                    f"{status_counts_line(counts)}{window.note_line}\n"
+                )
             else:
                 # Search mode has no exact total (see the COUNT(*) note
                 # above) — "N+" signals that more matches exist.
                 plus = "+" if has_more else ""
                 header = (
-                    f"Found {len(runs)}{plus} run(s) matching `{search}` "
+                    f"Found {len(runs)}{plus} run(s) matching `{search}`{window.label} "
                     f"[{scope_label}] — showing {first}-{last}, most recent "
-                    "first:\n"
+                    f"first:\n{window.note}"
                 )
             parts: list[str] = [header]
             for r in runs:
@@ -14367,35 +14384,39 @@ def build_agent_builder_tool(
                 f"List assignment runs (executions) in the "
                 f"{_platform_label()} platform, most recent first, "
                 "paginated. Each entry shows the run id, agent, assignment, "
-                "status, timing, and a result/error preview. By default "
-                "lists runs visible to the current user (own runs + "
-                "company-managed runs); admins can pass scope='all' to "
-                "list every run on the platform. Filter by agent, "
-                "assignment, status, or a search string. Use this to "
-                "answer questions like 'what happened in the last run?' "
-                "or 'show me recent failures'."
+                "status, timing, and a result/error preview. Lists the runs "
+                "visible to the current user unless scope='all'. Filter "
+                "by agent, assignment, status, created_from / created_to or "
+                "a search string. Without search, the header counts the "
+                "runs per status."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "agent_id": {
                         "type": "string",
-                        "description": ("Optional agent id (or its first 8+ hex characters) — only runs of this agent"),
+                        "description": "Only runs of this agent: its id (or its first 8+ hex characters)",
                         "default": "",
                     },
                     "assignment_id": {
                         "type": "string",
-                        "description": (
-                            "Optional assignment id (or its first 8+ hex characters) — only runs of this assignment"
-                        ),
+                        "description": "Only runs of this assignment: its id (or its first 8+ hex characters)",
                         "default": "",
                     },
                     "status": {
                         "type": "string",
                         "description": (
-                            "Optional status filter. One of: " + ", ".join(f"'{s}'" for s in _run_status_vocabulary())
+                            "Optional status filter. One of: " + ", ".join(f"'{s}'" for s in run_status_vocabulary())
                         ),
                         "default": "",
+                    },
+                    "created_from": {
+                        "type": "string",
+                        "description": "Runs created at or after this ISO 8601 date or datetime (no zone: UTC)",
+                    },
+                    "created_to": {
+                        "type": "string",
+                        "description": "Runs created before it. A bare date is midnight UTC: 2026-12-28 excludes the 28th",
                     },
                     "search": {
                         "type": "string",
@@ -14406,10 +14427,8 @@ def build_agent_builder_tool(
                             "this to check whether a run was ever triggered "
                             "for a given item), and actions taken. Does NOT "
                             "search the conversation log — use get_run with "
-                            "`search` for that. If a search finds nothing, "
-                            "do not retry many variants: filter by "
-                            "agent_id/assignment_id instead, or conclude "
-                            "the event never triggered a run."
+                            "`search` for that. If nothing matches, do not "
+                            "retry variants."
                         ),
                         "default": "",
                     },
@@ -14418,9 +14437,8 @@ def build_agent_builder_tool(
                         "description": (
                             "Listing scope: 'visible' (default — your own "
                             "runs + company-managed runs) or 'all' (ADMIN "
-                            "ONLY — every run on the platform). Only use "
-                            "'all' when the user explicitly asks for a "
-                            "platform-wide view."
+                            "ONLY — every run on the platform, when the "
+                            "user explicitly asks for it)."
                         ),
                         "default": "visible",
                     },

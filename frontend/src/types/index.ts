@@ -6529,6 +6529,19 @@ export interface AuditLogListResponse {
   total: number;
 }
 
+/** An object a finding asks the administrator to open; without `id` it is no longer stored. */
+export interface SecurityAuditFindingObject {
+  kind: "integration" | "assignment" | "flow" | "channel_bot";
+  id?: string | null;
+  name?: string | null;
+  /** The provider, as the catalog names it. */
+  type?: string | null;
+  /** The field to fill in, as its form names it. */
+  field?: string | null;
+  /** The URL path to block when no field can protect it. */
+  path_to_block?: string | null;
+}
+
 // Security Audit (GET /security-audit, admin) — the audit gains checks over
 // time, so `category` and `severity` are open strings: `critical` / `warning`
 // / `info` / `pass` are the severities it emits today, not a closed set.
@@ -6540,6 +6553,9 @@ export interface SecurityAuditFinding {
   title: string;
   description: string;
   recommendation?: string | null;
+  /** The first objects it is about; `objects_total` counts them all. */
+  objects?: SecurityAuditFindingObject[];
+  objects_total?: number;
   /** The id of the control the finding reports on (`SecurityControlStatus.id`), when it is about one. */
   control?: string | null;
   /** An administrator accepted it: it is out of every count and the score, and never notified. */
@@ -18255,6 +18271,21 @@ export interface OwnerTransferResult {
   owner_name: string | null;
   transferred: boolean;
   keep_access: boolean;
+}
+
+/** `GET /mcp-client-access`: one MCP client the signed-in person authorized. */
+export interface AuthorizedMcpClient {
+  client_id: string;
+  /** What the client says it is; may be empty. */
+  client_name: string;
+  /** The host its metadata document is served from; `null` when it registered itself. */
+  client_host: string | null;
+  /** Where its authorizations were sent; empty when it was not recorded. */
+  redirect_hosts: string[];
+  /** The MCP endpoints it reaches (`user`, `xtm`, a product id...); `null` = every one. */
+  endpoints: string[] | null;
+  authorized_at: string;
+  last_used_at: string;
 }
 
 /** `GET /login-history`: the signed-in person's own last successful sign-ins. */

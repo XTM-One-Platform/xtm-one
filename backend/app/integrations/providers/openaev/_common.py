@@ -856,8 +856,62 @@ def destructive_command_markers(command: str) -> list[str]:
     return markers + file_write_markers(text)
 
 
+_ARGUMENT_PLACEHOLDER = re.compile(r"#\{([^#{}]+)\}")
+#: A placeholder that is a whole word: OpenAEV passes its value as one argument.
+_ARGUMENT_WORD = re.compile(r"(?<![^\s;|&>=:])#\{([^#{}]+)\}(?![^\s;|&])")
+#: Argument types whose value is chosen at run time (the file placed on the
+#: endpoint, the target's address): their stored default is an id or a property
+#: name, never the text of the command.
+_RUN_TIME_ARGUMENT_TYPES = frozenset({"document", "targeted-asset"})
+
+
+def _with_argument_defaults(command: str, payload: dict[str, Any]) -> str:
+    """*command* with each ``#{key}`` replaced by the payload's own default for it.
+
+    An argument without a default, or with a value chosen at run time, stays a
+    placeholder: its value is unknown here, never guessed (xtm-one #7077).
+    """
+    arguments = payload.get("payload_arguments")
+    defaults = {
+        str(argument.get("key")): str(argument["default_value"])
+        for argument in (arguments if isinstance(arguments, list) else [])
+        if isinstance(argument, dict)
+        and argument.get("default_value") not in (None, "")
+        and argument.get("type") not in _RUN_TIME_ARGUMENT_TYPES
+    }
+
+    def word(match: re.Match[str]) -> str:
+        value = defaults.get(match.group(1), match.group(0))
+        return f"'{value}'" if re.search(r"\s", value) and "'" not in value else value
+
+    command = _ARGUMENT_WORD.sub(word, command)
+    return _ARGUMENT_PLACEHOLDER.sub(lambda match: defaults.get(match.group(1), match.group(0)), command)
+
+
+def _unique_markers(markers: list[str]) -> list[str]:
+    """*markers* once each, in the order met, whatever their case."""
+    unique: dict[str, str] = {}
+    for marker in markers:
+        unique.setdefault(marker.lower(), marker)
+    return list(unique.values())
+
+
+def _destructive_markers_by_source(payload: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The destructive patterns of a payload's command, and of the get commands
+    of its prerequisites. A check command only tests a condition: left out."""
+    command = destructive_command_markers(_with_argument_defaults(str(payload.get("command_content") or ""), payload))
+    prerequisites = payload.get("payload_prerequisites")
+    from_prerequisites: list[str] = []
+    for prerequisite in prerequisites if isinstance(prerequisites, list) else []:
+        if isinstance(prerequisite, dict):
+            get_command = _with_argument_defaults(str(prerequisite.get("get_command") or ""), payload)
+            from_prerequisites += destructive_command_markers(get_command)
+    return command, _unique_markers(from_prerequisites)
+
+
 def destructive_without_cleanup(payload: Any) -> list[str]:
-    """The destructive patterns of a payload that carries no cleanup command.
+    """The destructive patterns of a payload that carries no cleanup command,
+    in its command or in the get command of a prerequisite (xtm-one #7077).
 
     Empty when the payload has a ``payload_cleanup_command``, runs no
     destructive command, or is not a payload (a native contract).
@@ -866,7 +920,19 @@ def destructive_without_cleanup(payload: Any) -> list[str]:
         return []
     if str(payload.get("payload_cleanup_command") or "").strip():
         return []
-    return destructive_command_markers(str(payload.get("command_content") or ""))
+    command, from_prerequisites = _destructive_markers_by_source(payload)
+    return _unique_markers(command + from_prerequisites)
+
+
+def describe_destructive(payload: dict[str, Any]) -> str:
+    """What a destructive payload runs and where: ``its payload runs X``, ``its
+    payload's prerequisite runs Y``, or both."""
+    command, from_prerequisites = _destructive_markers_by_source(payload)
+    if not from_prerequisites:
+        return f"its payload runs {', '.join(command)}"
+    if not command:
+        return f"its payload's prerequisite runs {', '.join(from_prerequisites)}"
+    return f"its payload runs {', '.join(command)} and its prerequisite runs {', '.join(from_prerequisites)}"
 
 
 #: Removal verbs a cleanup may run on a folder (xtm-one #4900).
@@ -966,6 +1032,19 @@ def overlapping_cleanup_roots(cleanup: str, command: str) -> list[str]:
     ]
 
 
+def _answers_cleanup_check(payload: dict[str, Any]) -> bool:
+    """Whether an embedded payload holds every field the cleanup check reads.
+
+    With a cleanup command the answer is known without the prerequisites and
+    the arguments; without one, a missing field is not an empty one (#7077).
+    """
+    if "command_content" not in payload or "payload_cleanup_command" not in payload:
+        return False
+    if str(payload["payload_cleanup_command"] or "").strip():
+        return True
+    return "payload_prerequisites" in payload and "payload_arguments" in payload
+
+
 async def read_contract_payload(
     get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
     contract_id: str,
@@ -980,8 +1059,10 @@ async def read_contract_payload(
     *full_record* says it is the whole ``GET /api/injector_contracts/{id}``
     answer, so a record without a payload is a native contract, never re-read.
     Returns ``({}, None)`` for a native contract, ``(None, error)`` when it
-    cannot be read. A contract whose embedded payload lacks the command or
-    cleanup field is completed from ``GET /api/payloads/{id}``.
+    cannot be read. A contract whose embedded payload lacks a field the cleanup
+    check reads (:func:`_answers_cleanup_check`) is completed from
+    ``GET /api/payloads/{id}``. When that read fails, a change the embedded
+    record already shows is still reported; otherwise the check is not run.
     """
     if not isinstance(contract, dict) or (not full_record and "injector_contract_payload" not in contract):
         contract, err = await get_json(f"/api/injector_contracts/{contract_id}", "read injector contract payload")
@@ -990,10 +1071,12 @@ async def read_contract_payload(
     payload = contract.get("injector_contract_payload")
     if not isinstance(payload, dict):
         return {}, None
-    if not payload.get("payload_id") or ("command_content" in payload and "payload_cleanup_command" in payload):
+    if not payload.get("payload_id") or _answers_cleanup_check(payload):
         return payload, None
     full, err = await get_json(f"/api/payloads/{payload['payload_id']}", "read payload cleanup")
     if err or not isinstance(full, dict):
+        if "payload_cleanup_command" in payload and destructive_without_cleanup(payload):
+            return payload, None
         return None, err or "no payload answered"
     return full, None
 

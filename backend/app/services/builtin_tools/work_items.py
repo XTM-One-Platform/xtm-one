@@ -43,9 +43,11 @@ the ones it may not change.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +71,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from app.services.fleet_oversight import OversightTurn
     from app.services.work_item import WorkItemOrigin
     from app.tools.base import FileContext
 
@@ -951,6 +954,9 @@ def build_work_item_tools(
     # The one work item the platform started this run for (#6475): the agent
     # writes it whatever tiers the person it acts as holds.
     run_item_id: str | None = None,
+    # The turn may update, complete and cancel any agent's item when its person
+    # is an administrator, read again at each call (#7124).
+    oversight: OversightTurn | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """Build the work-item + delegate-to-assignment tools for an agent.
 
@@ -984,6 +990,26 @@ def build_work_item_tools(
         run_person_chosen=run_person_chosen,
         run_item_id=run_item_id,
     )
+
+    async def _as_administrator(
+        reason: str, write: Callable[..., Awaitable[dict[str, Any] | None]]
+    ) -> dict[str, Any] | None:
+        """*write* on the agent's own tiers, then, when they do not admit it, as the administrator it acts for."""
+        from app.services.fleet_oversight import administrator_writer
+
+        try:
+            item = await write(user_id=acting_user_id, writer=writer)
+        except CompanyManagedWriteRefusedError:
+            administrator = await administrator_writer(oversight, reason=reason)
+            if administrator is None:
+                raise
+            return await write(user_id=str(administrator.administrator_id), writer=administrator)
+        if item is not None:
+            return item
+        administrator = await administrator_writer(oversight, reason=reason)
+        if administrator is None:
+            return None
+        return await write(user_id=str(administrator.administrator_id), writer=administrator)
 
     async def _unwritable_text(work_item_id: str) -> str | None:
         """Said of an item this run reads and may not write, ``None`` when it reads none (#6475)."""
@@ -1461,9 +1487,9 @@ def build_work_item_tools(
         if blockers_err:
             return blockers_err
         try:
-            item = await update_work_item(
+            write = functools.partial(
+                update_work_item,
                 work_item_id,
-                user_id=acting_user_id,
                 title=title or None,
                 description=description or None,
                 owner_agent_id=resolved_owner,
@@ -1482,7 +1508,6 @@ def build_work_item_tools(
                 fleet_impact=impact,
                 program_key=program_key,
                 blocked_on_release_on=blocked_on_release_on or None,
-                writer=writer,
                 # The platform dates the note and names its run: a time
                 # the model types drifts from the store's.
                 stamp_note=True,
@@ -1500,6 +1525,7 @@ def build_work_item_tools(
                 # Compare-and-set: a write built from a stale read is refused (#4928).
                 expect_updated_at=expect_updated_at or None,
             )
+            item = await _as_administrator(note, write)
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, work_item_id)
         except ValueError as exc:
@@ -2104,14 +2130,21 @@ def build_work_item_tools(
         item = await get_work_item(work_item_id, user_id=acting_user_id, reader=writer)
         return await _outside_scope(item, allow_all=False) if item is not None else None
 
-    async def _cancel_scheduled_instead(work_item_id: str, refusal: str) -> str:
+    async def _cancel_scheduled_instead(work_item_id: str, refusal: str, reason: str) -> str:
+        from app.services.fleet_oversight import administrator_writer
         from app.services.scheduled_work_items import ScheduledWorkItemError, cancel_scheduled_work_item
 
-        if not acting_user_id:
+        administrator = await administrator_writer(oversight, reason=reason)
+        person_id = acting_user_id or (str(administrator.administrator_id) if administrator else None)
+        if not person_id:
             return f"Error: {refusal}"
         try:
             item = await cancel_scheduled_work_item(
-                work_item_id, user_id=acting_user_id, agent_id=agent_id, via="complete_work_item"
+                work_item_id,
+                user_id=person_id,
+                agent_id=agent_id,
+                via="complete_work_item",
+                administrator=administrator,
             )
         except ScheduledWorkItemError as exc:
             return f"Error: {exc}"
@@ -2192,13 +2225,12 @@ def build_work_item_tools(
         if ambiguous:
             return ambiguous
         try:
-            item = await complete_work_item(
+            write = functools.partial(
+                complete_work_item,
                 work_item_id,
-                user_id=acting_user_id,
                 result=result or None,
                 status=status or "done",
                 fleet_impact=impact,
-                writer=writer,
                 verdict=verdict or None,
                 # A live run of another holder completes its item itself,
                 # unless taken over on purpose (#11740).
@@ -2207,6 +2239,7 @@ def build_work_item_tools(
                 **({"attachment_file_ids": attached} if attached else {}),
                 **({"cited_file_ids": cited} if cited else {}),
             )
+            item = await _as_administrator(result, write)
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, work_item_id)
         except ScheduledWorkItemError as exc:
@@ -2216,7 +2249,7 @@ def build_work_item_tools(
             # it, or a blocked or missed leftover).
             if (status or "").strip() != "cancelled":
                 return f"Error: {exc}"
-            return await _cancel_scheduled_instead(work_item_id, str(exc))
+            return await _cancel_scheduled_instead(work_item_id, str(exc), result)
         except ValueError as exc:
             # An item a live run of another holder works is completed by that run.
             return f"Error: {exc}"

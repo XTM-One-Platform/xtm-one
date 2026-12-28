@@ -4261,6 +4261,12 @@ PROVIDER_CATALOG = {
         },
     },
     "whatsapp": {
+        # Its number's messages arrive on the channel webhook, checked once ``field`` is filled in.
+        # Read by the Security Audit alone.
+        "channel_webhook_check": {
+            "field": "app_secret",
+            "in_use": "phone_number_id",
+        },
         "name": "WhatsApp",
         "description": (
             "WhatsApp Business Platform (Cloud API) as one business phone number: "
