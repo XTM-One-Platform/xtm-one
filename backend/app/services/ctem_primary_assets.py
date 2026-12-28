@@ -1674,6 +1674,8 @@ class PrimaryAssetIndex:
         #6609: a reference to macOS is compared on the device's OS version. A Mac at or above the fix of its release
         line gives a hop ``version_not_affected``; a Windows device at its fix still gives none (#4282).
         #6750: *fixed_version* is a :class:`FlawVersions` when the fixes and ranges keep the product they are of.
+        #7110: a one-word reference (``Workspace``) that ends a longer product of the same flaw (``OnlyOffice
+        Workspace``) gives no version verdict, neither way, on another product's label (:func:`longer_names`).
         """
         if not self.reachers:
             return []
@@ -1681,6 +1683,10 @@ class PrimaryAssetIndex:
 
         cve_ids = [str(c).strip().upper() for c in cves or () if str(c or "").strip()]
         generic = generic_refs(software)
+        # #7110: a one-word reference that ends a longer product of the flaw is compared on that product's labels only.
+        flaw = flaw_versions(fixed_version)
+        longer = longer_names(software, flaw)
+        others = _other_products(software, flaw, longer)
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -1699,7 +1705,12 @@ class PrimaryAssetIndex:
             # The #5700 endpoint-finding basis on the same CVE and asset still may verify the hop.
             # #6609: a system named beside its CPE is one reference: the OS version decides both.
             versionable = own_os or matched not in generic
-            basis, proven = proven_rows(reacher, matched, fixed_version=fixes) if versionable else ("", [])
+            full = longer.get(matched, ())
+            basis, proven = (
+                proven_rows(reacher, matched, fixed_version=fixes, longer=full)
+                if versionable and matched not in others
+                else ("", [])
+            )
             if family:
                 label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             else:
@@ -1721,7 +1732,8 @@ class PrimaryAssetIndex:
                 if own_os
                 else not family
                 and matched not in generic
-                and running_version_not_affected(reacher, matched, fixed_version=fixes)
+                and matched not in others
+                and running_version_not_affected(reacher, matched, fixed_version=fixes, longer=full)
             )
             # #4282: a family reference the device's OS build verified below the fix is a running product.
             # #6610: nor is a device the evidence names reached by the family word: the source names it, so its link to
@@ -1913,6 +1925,98 @@ def generic_refs(software: list[str]) -> frozenset[str]:
     return frozenset(out)
 
 
+def _full_name_words(name: str) -> tuple[str, ...]:
+    """The words of the product *name* gives, numbers left out (#7110); a CPE of one product word keeps its vendor."""
+    parsed = cpe_vendor_product(name)
+    if parsed is None:
+        words = list(_name_words(label_before_for(name.lower()))[0])
+    else:
+        vendor, product = parsed
+        words = _TOKEN.findall(product)
+        if len(words) == 1 and vendor not in {"", "*", "-"}:
+            words = _TOKEN.findall(vendor) + words
+    return tuple(w for w in words if not w.isdigit())
+
+
+def longer_names(software: Iterable[str], flaw: FlawVersions) -> dict[str, tuple[frozenset[str], ...]]:
+    """Per one-word reference of *software*, the longer products of the same flaw that end with its word (#7110).
+
+    ``Workspace`` is the end of ``OnlyOffice Workspace``, ``CLI`` of ``@react-native-community/cli``: the word a
+    source cut from the name, so a version is compared only on a label :func:`_same_name` accepts. The longer name is
+    one the signal lists, or the product a fix or an affected range is stated for. :func:`generic_refs` reads the list
+    alone, and never sees a package name or a long title there (:func:`reference_names`). A CPE, an operating system
+    and a generic word keep their own rules.
+    """
+    refs = [str(r) for r in software if str(r or "").strip()]
+    word_of: dict[str, str] = {}
+    for ref in dict.fromkeys(refs):
+        if cpe_vendor_product(ref) is not None or is_generic_word(ref):
+            continue
+        own = [w for w in _name_words(ref)[0] if not w.isdigit()]
+        if len(own) == 1 and not is_operating_system(ref):
+            word_of[ref] = own[0]
+    if not word_of:
+        return {}
+    wanted = set(word_of.values())
+    stated = [name for name, _version in (*flaw.named, *flaw.ranges)]
+    longer: dict[str, dict[frozenset[str], None]] = {}
+    # What the signal itself names: a product of the organization's profile is no name of the flaw.
+    for name in dict.fromkeys([*(flaw.software or refs), *stated]):
+        words = _full_name_words(str(name))
+        if words and words[-1] in wanted and len(set(words)) > 1:
+            longer.setdefault(words[-1], {})[frozenset(words)] = None
+    return {ref: tuple(longer[word]) for ref, word in word_of.items() if word in longer}
+
+
+@lru_cache(maxsize=65536)
+def _label_name(label: str) -> tuple[frozenset[str], frozenset[str], bool]:
+    """``(every word, name words, package)`` of an inventory label (#7110).
+
+    The name words leave out its asides, architecture, version and numbers: ``Firefox 120.0 (x64 en-US)`` is
+    ``firefox``. *package*: it is one joined package name (``openssl-libs``).
+    """
+    text = label.lower()
+    name = _ARCHITECTURE.sub("", _ASIDE.sub(" ", text))
+    words = frozenset(w for w in _name_words(name)[0] if not w.isdigit())
+    return frozenset(_TOKEN.findall(text)), words, _name_words(text)[1]
+
+
+def _same_name(label: str, longer: Sequence[frozenset[str]]) -> bool:
+    """Whether *label*, named by a one-word reference, may be one of the products *longer* names (#7110).
+
+    With no longer name known, any label may. Else it carries one of them whole (``Mozilla Firefox ESR``), or adds no
+    word to it (``Firefox`` for ``Mozilla Firefox``): ``Zoom Workspace`` is not ``OnlyOffice Workspace``. A joined
+    package name is reached by one word only when it packages that very product (:func:`label_names`).
+    """
+    if not longer:
+        return True
+    every, words, package = _label_name(label)
+    return package or any(full <= every or words <= full for full in longer)
+
+
+def _other_products(
+    refs: Iterable[str], flaw: FlawVersions, longer: dict[str, tuple[frozenset[str], ...]]
+) -> frozenset[str]:
+    """The profile products of *refs* that only a one-word reference of the signal names, by another name (#7110).
+
+    The gate adds the profile products a signal's software names to its references: ``Zoom Workspace``, met by
+    ``Workspace`` alone, is no more ``OnlyOffice Workspace`` than the installed row of that name.
+    """
+    if not longer or not flaw.software:
+        return frozenset()
+    signal = set(flaw.software)
+    added = [ref for ref in refs if ref not in signal]
+    if not added:
+        return frozenset()
+    index = ProductIndex(flaw.software)
+    out: set[str] = set()
+    for ref in added:
+        naming = list(index.matching(ref))
+        if naming and all(by in longer and not _same_name(ref, longer[by]) for by in naming):
+            out.add(ref)
+    return frozenset(out)
+
+
 def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> bool:
     """Whether *reacher* runs software *ref* from an installed row that reports its version (#2628).
 
@@ -2054,11 +2158,14 @@ def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: Fixes = 
     return proven_rows(reacher, ref, fixed_version=fixed_version)[0]
 
 
-def proven_rows(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> tuple[str, list[str]]:
+def proven_rows(
+    reacher: Reacher, ref: str, *, fixed_version: Fixes = None, longer: Sequence[frozenset[str]] = ()
+) -> tuple[str, list[str]]:
     """``(basis, labels)``: the strongest :func:`running_version_basis` and the installed rows that gave it (#6558).
 
     The rows are in inventory order; none for a bare OS family reference, verified by the device's OS build.
     #6609: nor for the device's own system, named by a CPE or not: the device's OS version decides.
+    #7110: *longer* are the longer names of a one-word *ref* (:func:`longer_names`).
     """
     if ref and (_own_system(ref, reacher.os_builds) or is_family_word(ref)):
         basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
@@ -2070,7 +2177,7 @@ def proven_rows(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> t
         label: basis
         for label in reacher.versioned
         if product_matches(label, ref) or product_matches(ref, label, ref_exact=False)
-        if names_product(ref, label)
+        if names_product(ref, label) and _same_name(label, longer)
         if (basis := version_basis(label, reacher.versions.get(label), ref, fixed_version=fixed_version))
     }
     if not bases:
@@ -2110,7 +2217,9 @@ def finding_version_basis(
     return ""
 
 
-def running_version_not_affected(reacher: Reacher, ref: str, *, fixed_version: Fixes = None) -> bool:
+def running_version_not_affected(
+    reacher: Reacher, ref: str, *, fixed_version: Fixes = None, longer: Sequence[frozenset[str]] = ()
+) -> bool:
     """Whether every version *reacher* reports for the labels *ref* names is proven not affected (#5238).
 
     The opposite proof of :func:`running_version_basis`: each label the asset runs that *ref* names
@@ -2118,6 +2227,7 @@ def running_version_not_affected(reacher: Reacher, ref: str, *, fixed_version: F
     and is outside it (at or above the fix of its branch). A label run with no version read, a version
     that does not compare, a bare family or generic reference, or no fix and no range: ``False``
     (unknown, never not affected). #6609: a reference to the device's own system is read on its OS version.
+    #7110: *longer* as :func:`proven_rows`; a label of another product proves nothing.
     """
     if _own_system(ref, reacher.os_builds):
         return os_at_fix(reacher, ref, fixed_version=fixed_version)
@@ -2131,7 +2241,7 @@ def running_version_not_affected(reacher: Reacher, ref: str, *, fixed_version: F
     if not labels:
         return False
     for label in labels:
-        if not names_product(ref, label):
+        if not names_product(ref, label) or not _same_name(label, longer):
             # #5309: a label named by one shared word proves nothing about the product's version.
             return False
         installed = reacher.versions.get(label)

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.organization import Organization
-from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource
+from app.models.organization_asset import OrganizationAsset, OrganizationAssetSource, OrganizationSoftware
 from app.services.inventory import query as q
 from app.services.organization.profile import ASSET_CATEGORIES
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -119,6 +119,33 @@ async def test_find_assets_running_names_the_categories_no_source_inventories() 
         assert "network_device" in {u["category"] for u in coverage["uncovered"]}
         assert "host" not in {u["category"] for u in coverage["uncovered"]}
         assert q.COVERAGE_NOTE in coverage["note"]
+
+
+async def test_a_software_search_that_finds_nothing_names_the_categories_no_source_inventories() -> None:
+    """#7176: the same coverage as find_assets_running beside the hint, none on a search with a match."""
+    async with _database() as sessions, sessions() as session:
+        org = await _inventory(session, _ENDPOINT_AND_CODE)
+        session.add(
+            OrganizationSoftware(
+                organization_id=org,
+                name="Google Chrome",
+                vendor="Google",
+                product="Chrome",
+                vendor_key="google",
+                product_key="chrome",
+            )
+        )
+        await session.commit()
+        none = await q.search_software(session, org, query="fortios")
+        assert none["total"] == 0 and none["items"] == []
+        assert none["hint"] == q.NO_SOFTWARE_HINT
+        uncovered = {u["category"] for u in none["coverage"]["uncovered"]}
+        assert "network_device" in uncovered and not uncovered & {"host", "source_code"}
+        running = await q.find_assets_running(session, org, product="fortios")
+        assert none["coverage"] == running["coverage"]
+
+        found = await q.search_software(session, org, query="chrome")
+        assert found["total"] == 1 and "coverage" not in found and "hint" not in found
 
 
 def test_a_connected_source_that_reports_none_is_named() -> None:

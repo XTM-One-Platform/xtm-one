@@ -37,7 +37,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
+import { changedDecisionToast, heldAnswerToast, heldAnswered } from "@/components/decisions/held-answer";
 import { useAnswerDecision, useWaitingDecisions, type WaitingDecision } from "@/hooks/api/useDecisionApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useFormatter } from "@/i18n";
@@ -116,7 +116,7 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
   const send = async ({ option, text }: DecisionAnswer) => {
     if (aiOff || (!option && !text)) return;
     try {
-      const outcome = await answer.mutateAsync({ id: row.id, option, text });
+      const outcome = await answer.mutateAsync({ id: row.id, option, text, ask_revision: row.ask.revision });
       toast(
         heldAnswerToast(t_i18n, outcome) ?? {
           title: t_i18n("Answer sent"),
@@ -128,11 +128,13 @@ function DecisionDialog({ row, onClose }: { row: WaitingDecision; onClose: () =>
     } catch (e) {
       // The backend detail is untranslated: log it, show a translated hint.
       console.error("decision answer failed", e);
-      toast({
-        title: t_i18n("Failed to send the answer"),
-        description: t_i18n("Try again, or reload the item if it changed."),
-        variant: "error",
-      });
+      toast(
+        changedDecisionToast(t_i18n, e) ?? {
+          title: t_i18n("Failed to send the answer"),
+          description: t_i18n("Try again, or reload the item if it changed."),
+          variant: "error",
+        },
+      );
     }
   };
 

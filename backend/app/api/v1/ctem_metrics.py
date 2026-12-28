@@ -1131,7 +1131,7 @@ async def _named_artifact(
     names = await _case_names(db, data, user_id)
     if not names:
         return run, parsed
-    return run, _apply_auth_coverage(run, _readable(data, names))
+    return run, _apply_coverage(run, _readable(data, names))
 
 
 #: At most this many id tokens of one artifact are looked up in the case store.
@@ -1588,6 +1588,7 @@ def _artifact_columns() -> Any:
         AssignmentRun.error,
         AssignmentRun.trigger_context,
         AssignmentRun.integration_auth_failures,
+        AssignmentRun.integration_reads,
     )
 
 
@@ -1723,6 +1724,56 @@ def _run_degraded_unassessed(run: Any, parsed: dict[str, Any]) -> bool:
     return str(parsed.get("score_read") or "").strip().lower() == "unknown"
 
 
+def _unread_product(entry: Any) -> str:
+    """The product a ``coverage.unread`` entry names: an object's ``product``, or the lead of a line ("openaev: error")."""
+    if isinstance(entry, dict):
+        return str(entry.get("product") or "").lower()
+    line = str(entry or "").strip().lower()
+    return next((p for p in _POSTURE_PRODUCTS if re.match(rf"{re.escape(p)}\b", line)), "")
+
+
+def _apply_read_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
+    """Correct a flag that says a product returned data when the run read none from it (#7067).
+
+    Read from ``AssignmentRun.integration_reads``, the platform's own record of
+    the calls that succeeded. Nothing is concluded without one, nor when the run
+    called an integration that is not a product of the suite: an imported API or
+    a partner agent may have relayed the product's data.
+    """
+    coverage = parsed.get("coverage")
+    reads = getattr(run, "integration_reads", None)
+    if not isinstance(coverage, dict) or not isinstance(reads, dict) or not set(reads) <= set(PRODUCT_IDS):
+        return parsed
+    unread = coverage.get("unread")
+    unread = list(unread) if isinstance(unread, list) else []
+    listed = {_unread_product(u) for u in unread}
+    for product in _POSTURE_PRODUCTS:
+        if coverage.get(product) is not True or reads.get(product):
+            continue
+        coverage[product] = False
+        if isinstance(coverage.get("partial"), list):
+            # Read in part is read: a product with no successful call is not.
+            coverage["partial"] = [p for p in coverage["partial"] if p != product]
+        if product not in listed:
+            reason = "no call to it succeeded in this run" if product in reads else "not queried in this run"
+            unread.append(_unread_entry(parsed, unread, product, "every read", reason))
+            coverage["unread"] = unread
+    return parsed
+
+
+def _unread_entry(parsed: dict[str, Any], unread: list[Any], product: str, source: str, reason: str) -> Any:
+    """An entry of ``coverage.unread`` in the shape its schema declares: a line in a stage assessment, else an object."""
+    as_line = isinstance(unread[0], str) if unread else "stage" in parsed
+    if as_line:
+        return f"{product}: {reason}"
+    return {"product": product, "source": source, "reason": reason}
+
+
+def _apply_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
+    """*parsed* with its coverage corrected from what the platform recorded of *run*'s calls."""
+    return _apply_read_coverage(run, _apply_auth_coverage(run, parsed))
+
+
 def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
     """Mark a product partially covered when the run hit a 401 / 403 on it (#5962).
 
@@ -1731,7 +1782,7 @@ def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
     out of ``coverage.unread``, an entry is added from the run's
     ``integration_auth_failures``, so the briefing never claims full coverage
     of a product it could only partly read. A result without a ``coverage``
-    object (a stage assessment) is returned unchanged.
+    object is returned unchanged.
     """
     coverage = parsed.get("coverage")
     failures = getattr(run, "integration_auth_failures", None) or []
@@ -1739,7 +1790,7 @@ def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
         return parsed
     unread = coverage.get("unread")
     unread = list(unread) if isinstance(unread, list) else []
-    listed = {str(u.get("product") or "").lower() for u in unread if isinstance(u, dict)}
+    listed = {_unread_product(u) for u in unread}
     for failure in failures:
         if not isinstance(failure, dict):
             continue
@@ -1753,7 +1804,7 @@ def _apply_auth_coverage(run: Any, parsed: dict[str, Any]) -> dict[str, Any]:
             if status == "401"
             else "this account is not allowed to make this call (403)"
         )
-        unread.append({"product": product, "source": ", ".join(str(t) for t in tools), "reason": reason})
+        unread.append(_unread_entry(parsed, unread, product, ", ".join(str(t) for t in tools), reason))
         listed.add(product)
     coverage["unread"] = unread
     coverage["partial"] = sorted(p for p in listed if p in _POSTURE_PRODUCTS)
@@ -1830,7 +1881,7 @@ async def _recent_vertical_artifacts(
         parsed = _parse_briefing(r.result_summary)
         if not parsed:
             continue
-        parsed = _apply_auth_coverage(r, parsed)
+        parsed = _apply_coverage(r, parsed)
         rv = parsed.get("vertical")
         if rv:
             if normalize_vertical(rv) == vertical:

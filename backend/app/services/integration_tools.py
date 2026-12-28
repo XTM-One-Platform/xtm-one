@@ -36,6 +36,7 @@ from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import TRUNCATE_SNIPPET
+from app.core.db_availability import database_error_answer
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.integration_tool_slug import derive_tool_slug, tool_slug_error
 from app.core.module_versions import registered_version_reader
@@ -1886,7 +1887,7 @@ class _SafeIntegrationExecutor(CallableToolExecutor):
             logger.exception("Integration tool '%s' execution failed", call.name)
             return ToolResult(
                 tool_call_id=call.id,
-                content=f"Error executing tool '{call.name}': {exc}",
+                content=f"Error executing tool '{call.name}': {database_error_answer(exc) or exc}",
                 is_error=True,
             )
 
@@ -4936,6 +4937,13 @@ async def _parallel_refresh_expiring_tokens(
     return prefetched, attempted
 
 
+#: The run a chat turn's downloads belong to when it works for one (a delegated
+#: or handed-over run): recorded on the file alone (#7088). Never ``run_id``,
+#: which the approval of the OpenCTI tools, the workspace binding and the
+#: partner tasks of the turn also read.
+FILE_RUN_CONTEXT_KEY = "file_run_id"
+
+
 def _make_persist_file_fn(
     context: dict[str, Any],
     executor: Any | None = None,
@@ -4986,7 +4994,7 @@ def _make_persist_file_fn(
                     raw_bytes=raw_bytes,
                     content_type=content_type,
                     conversation_id=context.get("conversation_id"),
-                    assignment_run_id=context.get("run_id"),
+                    assignment_run_id=context.get("run_id") or context.get(FILE_RUN_CONTEXT_KEY),
                     source="agent_download",
                 )
                 # Build the FileRef while the row's attributes are still loaded

@@ -17,7 +17,7 @@ import pytest
 
 from app.api.v1.integration_catalog import build_dummy_token
 from app.integrations.providers.grafana import _format_table, build_tools
-from app.tools.base import CallableToolExecutor
+from app.tools.base import CallableToolExecutor, ToolResult
 
 _UID = "P8E80F9AEF21F6940"
 
@@ -85,7 +85,8 @@ def _tools() -> CallableToolExecutor:
 async def test_proxy_tools_answer_by_uid_when_the_numeric_route_is_gone(monkeypatch, tool_name, kwargs, expected):
     paths = _grafana_13(monkeypatch)
 
-    result = await _tools()._handlers[tool_name](**kwargs)
+    answer = await _tools()._handlers[tool_name](**kwargs)
+    result = answer.content if isinstance(answer, ToolResult) else answer
 
     assert "not found" not in result.lower(), result
     assert expected in result

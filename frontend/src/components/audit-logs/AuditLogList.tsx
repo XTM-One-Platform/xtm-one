@@ -9,16 +9,15 @@
  * Action, Entity and User (the admin list only) are filter pills of the table; the time
  * range is the page's own pill beside them, counted by Clear all.
  */
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
-import { DateRangeFilter } from "@/components/ui/date-range-filter";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FilterPillPanel, FilterPillTrigger, isInsideFloatingPicker, useFilterPopover } from "@/components/ui/filter-pill";
+import { TimeRangePill } from "@/components/ui/time-range-pill";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useUsers } from "@/hooks/api/useAuthApi";
 import { useAuditLogActions, useAuditLogEntityTypes, useAuditLogs } from "@/hooks/api/useMiscApi";
@@ -29,13 +28,12 @@ import {
   AUDIT_LOG_DEFAULT_SORT,
   clearAuditLogFilters,
   readAuditLogParams,
-  writeAuditLogRange,
   writeAuditLogTable,
 } from "@/lib/audit-log-table-state";
 import { AUDIT_ACTION_COLORS, AUDIT_ACTION_ICONS, COPY_FEEDBACK_DELAY, auditActionLabel, auditEntityLabel } from "@/lib/constants";
 import type { DataTableState } from "@/lib/data-table-state";
 import { storedPageSize } from "@/lib/data-table-state";
-import { type DateRange, hasDateRange, resolveDateRange } from "@/lib/date-range";
+import { type DateRange, hasDateRange, resolveDateRange, writeDateRange } from "@/lib/date-range";
 import { formatDateTime } from "@/lib/utils";
 import type { AuditLog } from "@/types";
 
@@ -54,31 +52,6 @@ interface AuditLogListProps {
   userId?: string;
   /** Already translated: nothing logged yet. */
   emptyLabel: string;
-}
-
-/** The time range pill of the toolbar: a preset or a From / To day, as the page always had. */
-function TimeRangePill({ value, onChange }: { value: DateRange; onChange: (next: DateRange) => void }) {
-  const { t_i18n } = useFormatter();
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const panelId = useId();
-  useFilterPopover(rootRef, open, setOpen, isInsideFloatingPicker);
-  return (
-    <div ref={rootRef} className="relative shrink-0" data-testid="audit-logs-time-range">
-      <FilterPillTrigger
-        label={t_i18n("Time range")}
-        open={open}
-        count={hasDateRange(value) ? 1 : 0}
-        aria-controls={open ? panelId : undefined}
-        onClick={() => setOpen((v) => !v)}
-      />
-      {open && (
-        <FilterPillPanel id={panelId} role="group" aria-label={t_i18n("Time range")} className="w-auto p-3">
-          <DateRangeFilter value={value} onChange={onChange} stacked />
-        </FilterPillPanel>
-      )}
-    </div>
-  );
 }
 
 /** The row's detail: its summary, badges and the raw event with Copy. */
@@ -168,7 +141,7 @@ export function AuditLogList({ prefix, storageKey, userId, emptyLabel }: AuditLo
 
   const onTableState = (next: DataTableState) =>
     setSearchParams((prev) => writeAuditLogTable(prev, prefix, table, next, AUDIT_LOG_DEFAULT_PAGE_SIZE), { replace: true });
-  const onRange = (next: DateRange) => setSearchParams((prev) => writeAuditLogRange(prev, prefix, next), { replace: true });
+  const onRange = (next: DateRange) => setSearchParams((prev) => writeDateRange(prev, prefix, next), { replace: true });
   const clearAll = () => setSearchParams((prev) => clearAuditLogFilters(prev, prefix), { replace: true });
 
   const filters: DataTableFilter<AuditLog>[] = [
@@ -269,7 +242,7 @@ export function AuditLogList({ prefix, storageKey, userId, emptyLabel }: AuditLo
         searchPlaceholder={t_i18n("Search logs...")}
         compactSearch
         filters={filters}
-        filterPills={<TimeRangePill value={range} onChange={onRange} />}
+        filterPills={<TimeRangePill value={range} onChange={onRange} testId="audit-logs-time-range" />}
         externalFilterCount={rangeCount}
         onClearAll={clearAll}
         isLoading={isLoading}

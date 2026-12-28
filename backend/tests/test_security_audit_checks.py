@@ -743,6 +743,9 @@ def _mcp(monkeypatch):
         defaults = {
             "mcp_dcr_enabled": False,
             "mcp_cimd_enabled": False,
+            "mcp_end_access_on_password_change": True,
+            "mcp_registered_client_access_limit": True,
+            "mcp_require_resource": True,
             "a2a_client_dev_trusted_origins": [],
             "a2a_allow_insecure_loopback": False,
             "test_only_insecure_transport_peers": [],
@@ -788,7 +791,7 @@ async def test_dynamic_client_registration_names_the_clients_it_registered(_mcp)
     _mcp(mcp_dcr_enabled=True)
     findings, db = await _mcp_findings(registered=7)
     finding = findings["mcp.dynamic_client_registration_on"]
-    assert (finding.severity, finding.title) == ("info", "MCP clients can register themselves (7 registered)")
+    assert (finding.severity, finding.title) == ("warning", "MCP clients can register themselves (7 registered)")
     assert "MCP_DCR_ENABLED=false" in (finding.recommendation or "")
     assert db.queries == 3
 
@@ -801,6 +804,22 @@ async def test_client_metadata_documents_are_reported_when_on(_mcp):
     assert "MCP_CIMD_ENABLED=false" in (finding.recommendation or "")
     # Nothing counted: a document client leaves no row behind.
     assert db.queries == 2
+
+
+@pytest.mark.parametrize(
+    ("option", "finding_id"),
+    [
+        ("mcp_end_access_on_password_change", "mcp.access_kept_on_password_change"),
+        ("mcp_registered_client_access_limit", "mcp.registered_client_access_unlimited"),
+        ("mcp_require_resource", "mcp.resource_not_required"),
+    ],
+)
+async def test_each_mcp_access_option_left_off_is_a_warning_that_names_it(_mcp, option, finding_id):
+    _mcp(**{option: False})
+    findings, _db = await _mcp_findings()
+    assert set(findings) == {finding_id}
+    assert findings[finding_id].severity == "warning"
+    assert f"{option.upper()}=true" in (findings[finding_id].recommendation or "")
 
 
 async def test_the_xtm_one_mcp_server_is_read_from_the_loaded_row(_mcp):

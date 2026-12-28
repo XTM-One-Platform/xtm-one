@@ -171,7 +171,7 @@ from app.services.orchestration_engine import (
     queued_deadline,
 )
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
-from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor
+from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor, storing_files_as
 from app.tools.effects import Effects
 from app.tools.wait_policy import WaitPolicy
 
@@ -179,6 +179,7 @@ if TYPE_CHECKING:
     from app.services.agentic_gate import AgenticVerdict
     from app.services.assignment_activation_check import ActivationCheckOutcome
     from app.services.builtin_tools import ResolvedSkill
+    from app.services.fleet_oversight import OversightTurn
     from app.services.quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -4213,6 +4214,19 @@ def _resolve_run_file_owner_id(run: AssignmentRun) -> str | None:
     return str(run.user_id) if run.user_id else None
 
 
+def _run_oversight(run: AssignmentRun, assignment: Assignment | None) -> OversightTurn | None:
+    """What lets the run clean up any agent when it acts for an administrator (#7124).
+
+    ``None`` for a run with no acting person, and for a company-managed run
+    whose person nobody chose: its owner only stands in.
+    """
+    from app.services.fleet_oversight import OversightTurn
+
+    if not run.user_id or (run.is_company_managed and not _run_person_chosen(run, assignment)):
+        return None
+    return OversightTurn(person_id=str(run.user_id), agent_id=str(run.agent_id), run_id=str(run.id))
+
+
 def _run_person_chosen(run: AssignmentRun, assignment: Assignment | None) -> bool:
     """Whether ``run.user_id`` was chosen: its triggering user or the run-as user (#2422).
 
@@ -6376,7 +6390,7 @@ async def execute_assignment_run(
             _run_file_owner_id = _resolve_run_file_owner_id(run)
 
             # Gather tools via MCP + custom tools
-            composite = CompositeToolExecutor()
+            composite = CompositeToolExecutor(agent_id=agent.id)
             mcp_manager = None
             integration_notice = ""
             # The agent's deprecated handovers: the run goes without them and says so.
@@ -6386,6 +6400,14 @@ async def execute_assignment_run(
             from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
 
             auth_guard = IntegrationAuthGuard()
+            # The same record says which integrations returned data (#7067). A
+            # resumed attempt goes on from the one its checkpoint kept; a run
+            # resumed after a person's answer kept none.
+            auth_guard.watch(composite)
+            if _hitl_resume or getattr(run, "human_input_history", None):
+                auth_guard.mark_reads_unknown()
+            elif _run_replay is not None and _run_replay.resumed.found:
+                auth_guard.restore_reads(_run_replay.integration_reads)
 
             from app.services.builtin_tools import load_custom_tools, load_mcp_tools
 
@@ -7097,6 +7119,7 @@ async def execute_assignment_run(
                     getattr(await db.get(_CoordActingUser, effective_user_id), "is_admin", False)
                 )
 
+            _oversight = _run_oversight(run, assignment)
             # --- Work-item queue tools (built-in, opt-in) ---
             if "work_items" in agent_builtin_tool_ids:
                 from app.services.builtin_tools import (
@@ -7122,6 +7145,7 @@ async def execute_assignment_run(
                     # file owner above stays empty for a company-managed run.
                     run_person_id=str(run.user_id) if run.user_id else None,
                     run_person_chosen=_run_person_chosen(run, assignment),
+                    oversight=_oversight,
                 )
                 composite.add_tools(wi_defs, wi_exec)
                 # An administrator's decision delegation offers its answer tool (#2878).
@@ -7145,6 +7169,7 @@ async def execute_assignment_run(
                     agent_name=agent.name,
                     # An agent's run: its one-offs are silent unless they escalate.
                     caller_is_person=False,
+                    oversight=_oversight,
                 )
                 composite.add_tools(_sched_defs, _sched_exec)
 
@@ -7244,6 +7269,7 @@ async def execute_assignment_run(
                             caller_is_admin=_ua_acting_admin,
                             agent_name=agent.name,
                             run_id=str(run.id),
+                            oversight=_oversight,
                         )
                     )
 
@@ -9018,6 +9044,7 @@ async def execute_assignment_run(
                 loop_kwargs["on_checkpoint"] = _run_checkpoint.offer
                 # Every snapshot keeps the run's write contexts, for its resume (#4036).
                 _run_checkpoint.run_scope = _run_scope_headers
+                _run_checkpoint.read_record = auth_guard
                 # The run's own build and narrowing, replayed by the loop when a
                 # tool of the run changes an integration it is bound to (#1874).
                 if loop_kwargs["executor"] is not None and _rebuild_integration_tools is not None:
@@ -9036,6 +9063,7 @@ async def execute_assignment_run(
                                 str(agent.id),
                                 str(effective_user_id),
                                 run_id=str(run.id),
+                                oversight=_oversight,
                             )
                             if effective_user_id
                             else None
@@ -9477,6 +9505,7 @@ async def execute_assignment_run(
             # never a plain success: the record names the integrations, and
             # the result says which data it had (#1454).
             run.integration_auth_failures = auth_guard.failures() or None
+            run.integration_reads = auth_guard.integration_reads()
             _coverage_notice = auth_guard.coverage_notice()
             if _coverage_notice and agent.output_format != "json":
                 run.result_summary = (
@@ -9510,13 +9539,14 @@ async def execute_assignment_run(
             if code_images:
                 from app.services.code_interpreter import inject_code_images
 
-                run.result_summary = await inject_code_images(
-                    run.result_summary or "",
-                    code_images,
-                    db=db,
-                    user_id=_run_file_owner_id or "",
-                    assignment_run_id=str(run.id),
-                )
+                with storing_files_as(agent.id):
+                    run.result_summary = await inject_code_images(
+                        run.result_summary or "",
+                        code_images,
+                        db=db,
+                        user_id=_run_file_owner_id or "",
+                        assignment_run_id=str(run.id),
+                    )
             if run_charts or "[[CHART:" in (run.result_summary or "").upper():
                 from app.services.chat_charts import inject_charts
 

@@ -197,6 +197,8 @@ class WebhookAdapter:
     #: The secret its signature is made with, read from the integration's
     #: configuration, in place of ``webhook_secret``. Raises ``UnusableSecretError``.
     webhook_secret: Callable[[Mapping[str, Any]], str | None] | None = None
+    #: The key of the configuration that secret is stored under.
+    webhook_secret_key: str = "webhook_secret"  # noqa: S105 - a key name, not a secret
     #: A check of its own a delivery passes first, on the integration's URL and on
     #: the URL of one assignment. It refuses when nothing is configured.
     gate: Callable[[WebhookDelivery], None] | None = None
@@ -230,6 +232,9 @@ class WebhookAdapter:
     pushed_entity: Callable[[Mapping[str, Any]], tuple[str, str] | None] | None = None
 
     # Routing
+    #: Whether the provider has one app, set by the administrator, whose events arrive on
+    #: ``/api/hooks/providers/<provider>``. That URL answers 404 for every other name.
+    shared_address: bool = False
     installations: InstallationRules | None = None
     self_echo: SelfEcho | None = None
     #: Why a rule of the platform drops the event before the trigger's own filter.

@@ -241,7 +241,7 @@ async def test_the_text_format_still_notes_a_withheld_name() -> None:
     calls: list[tuple[str, str]] = []
     fake = _fake_notion([rows], calls)
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
-        result = await _handler()(database_id="db-1", count=21)
+        result = (await _handler()(database_id="db-1", count=21)).content
 
     assert "Owner: @Anonymous" in result
     assert result.count("[Notion withheld the name of 1 person in this result") == 1
@@ -264,7 +264,7 @@ async def test_the_default_text_format_is_unchanged() -> None:
     rows = [_page(f"p{i}", {"Name": {"type": "title", "title": [{"plain_text": f"Row {i}"}]}}) for i in range(21)]
     fake = _fake_notion([rows], calls)
     with patch("app.integrations.providers.notion._common.safe_request", new=fake):
-        result = await _handler()(database_id="db-1", count=21)
+        result = (await _handler()(database_id="db-1", count=21)).content
 
     assert result.startswith("• Row 0\n  ID: p0\n  URL: https://www.notion.so/p0\n  Name: Row 0")
     assert result.count("• Row ") == 21

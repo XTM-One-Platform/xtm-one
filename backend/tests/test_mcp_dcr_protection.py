@@ -1,13 +1,13 @@
 """Abuse-resistance tests for MCP OAuth Dynamic Client Registration
 (``app.api.v1.mcp_oauth.register_client``) — SEC-6.
 
-RFC 7591 / the MCP spec require ``POST /mcp/oauth/register`` to stay
-unauthenticated (clients self-register before any user session exists), so
-the endpoint cannot be protected with a login gate. Instead it is hardened
-against abuse with three independent layers, each pinned here:
+``POST /mcp/oauth/register`` takes no authentication (clients self-register
+before any user session exists), so it cannot be protected with a login gate.
+Instead it is off by default and hardened with three independent layers, each
+pinned here:
 
-* an operator kill switch (``settings.mcp_dcr_enabled``) that turns the
-  endpoint into a 403 when the platform does not use MCP OAuth at all;
+* a switch (``settings.mcp_dcr_enabled``), off by default, that turns the
+  endpoint into a 403 and takes it out of the server metadata;
 * a per-IP rate limit (``enforce_rate_limit``) that runs BEFORE any DB
   work, so a registration flood is rejected with 429 without touching
   Postgres;
@@ -28,6 +28,7 @@ These tests exercise the route function directly with lightweight stubs
 
 from __future__ import annotations
 
+import json
 import re
 from types import SimpleNamespace
 
@@ -45,6 +46,12 @@ from app.api.v1.mcp_oauth import (
 from app.core.config import Settings, settings
 
 REDIRECT_URI = "https://app.example.com/callback"
+
+
+@pytest.fixture(autouse=True)
+def _registration_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An administrator allowed registration, unless the test says otherwise."""
+    monkeypatch.setattr(settings, "mcp_dcr_enabled", True)
 
 
 class _StubDB:
@@ -148,21 +155,34 @@ async def test_register_refuses_with_403_when_dcr_disabled(monkeypatch):
         await _call(db)
 
     assert exc.value.status_code == 403
-    assert "disabled" in exc.value.detail.lower()
+    # What to do instead, and the setting an administrator turns on.
+    assert "disabled" in exc.value.detail and "API key" in exc.value.detail
+    assert '"MCP client self-registration" (MCP_DCR_ENABLED)' in exc.value.detail
     assert db.scalar_calls == 0 and not db.delete_stmts and not db.added
     assert db.lock_calls == 0, "no advisory lock when DCR is disabled"
 
 
-async def test_register_enabled_by_default():
-    """The kill switch must default to enabled — DCR is part of the MCP
-    spec onboarding flow and must work out of the box.
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_the_metadata_advertises_registration_only_while_it_is_on(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    monkeypatch.setattr(settings, "mcp_dcr_enabled", enabled)
+    for document in (mcp_oauth_module.authorization_server_metadata, mcp_oauth_module.openid_configuration):
+        metadata = json.loads(bytes((await document("")).body))
+        assert ("registration_endpoint" in metadata) is enabled
+        # A client with a metadata document needs no registration.
+        assert metadata["client_id_metadata_document_supported"] is True
+
+
+async def test_register_disabled_by_default() -> None:
+    """Self-registration is an administrator's choice: off until one turns it on.
 
     Pins the CODE default on the ``Settings`` model (not the runtime
     ``settings`` instance, which an ambient ``MCP_DCR_ENABLED`` env var
     could override and make this test environment-dependent) — same
     pattern as ``test_assignment_engine_schedule_spread``.
     """
-    assert Settings.model_fields["mcp_dcr_enabled"].default is True
+    assert Settings.model_fields["mcp_dcr_enabled"].default is False
     assert Settings.model_fields["mcp_dcr_max_clients"].default == 500
 
 

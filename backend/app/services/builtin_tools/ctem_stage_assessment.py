@@ -153,6 +153,7 @@ def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinit
                 "required": ["stage"],
             },
             source=_SOURCE,
+            own_records=True,
         ),
     ]
     return definitions, executor

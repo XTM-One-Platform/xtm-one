@@ -25,6 +25,8 @@ from app.integrations.granted_scopes import requested_scopes
 from app.integrations.tool_build_adapter import ToolBuild, tool_build_adapter, tool_build_log_fields
 from app.integrations.webhook_adapter import webhook_adapters
 from app.services.element_scope import enforceable_scope_labels
+from app.services.fleet_docs import doc_modules
+from app.services.mcp_tool_metadata import tool_title
 
 
 def _declaring(fact: str) -> set[str]:
@@ -159,6 +161,20 @@ def test_the_scope_readers_use_the_keys_the_catalog_declares() -> None:
         TEAMS_CHANNEL_SCOPE_KEY,
         SLACK_CHANNEL_SCOPE_KEY,
     }
+
+
+def test_an_answer_read_from_the_catalog_follows_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An answer kept from a replaced catalog failed whichever test read it next in the process (#7126).
+    with monkeypatch.context() as replaced:
+        replaced.setattr("app.api.v1.integration_catalog.PROVIDER_CATALOG", {"acme": {}})
+        assert enforceable_scope_labels() == {}
+        assert "acme" in doc_modules()
+        assert "OpenCTI" not in tool_title("search_opencti")
+
+    assert "github:repository" in enforceable_scope_labels()
+    assert "acme" not in doc_modules()
+    assert "github" in doc_modules()
+    assert "OpenCTI" in tool_title("search_opencti")
 
 
 def test_the_company_directory() -> None:

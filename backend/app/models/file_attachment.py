@@ -72,6 +72,17 @@ class FileAttachment(Base):
         index=True,
     )
 
+    # The agent whose tool stored the file (``app.tools.base.storing_agent_id``),
+    # what lets that agent delete it when the row has neither a conversation nor
+    # a run: a turn of an agent account (#7088). NULL for a person's upload, a
+    # file someone sent to an agent, and every row stored before the column.
+    stored_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     # Optional association to a template container. ``CASCADE`` (not
     # ``SET NULL``) because a template asset has no meaning outside its
     # container: deleting the container must take its assets' rows with it.

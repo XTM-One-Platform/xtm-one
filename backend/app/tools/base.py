@@ -15,6 +15,7 @@ import inspect
 import json
 import logging
 import re
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -22,7 +23,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from app.core.db_availability import database_error_answer
 from app.core.failures import FailureKind, kind_of, noting_failures, quoted_kind
+from app.core.utils import safe_uuid
 from app.tools.effects import ToolEffects
 
 if TYPE_CHECKING:
@@ -1584,6 +1587,11 @@ class ToolDefinition:
     #: (an integration's spec or credentials): the loop reloads its tool list
     #: through the caller's refresher at the end of that step (#1874).
     changes_tool_surface: bool = False
+    #: A built-in tool that answers from the platform's own stored records alone: never with what a
+    #: product, an integration or another agent reads for the call. A tool that does not say so may
+    #: carry any product's data, so a run that called it concludes nothing about what it did not
+    #: read (``integration_auth_guard.IntegrationAuthGuard.integration_reads``, #7067).
+    own_records: bool = False
     #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
     starts_test: StartsTest | None = None
 
@@ -1750,6 +1758,10 @@ class ToolResult:
             assignment's gate check (``services/assignment_activation_check``).
             ``None``: the tool gives none. "Nothing found" is an empty list
             or object, never ``None``.
+        partial: True when *structured* does not hold all the source has for
+            the call, or is an estimate: more pages, a line cut, a field the
+            source left out, an approximate count. A gate check never skips
+            its run on what such a result does not show (#7083).
         transient: True when the answer is a state the source is still
             computing (GitHub's ``unknown`` mergeability): not an error, but
             never kept in the loop's identical-call cache, so the next
@@ -1786,6 +1798,7 @@ class ToolResult:
     outcome_failure: bool = False
     refused: bool = False
     structured: Any = None
+    partial: bool = False
     transient: bool = False
     # The id of an agent whose tool scope this call changed (``update_agent``
     # on its built-in groups, bindings or scoping, #2205): the loop refreshes
@@ -1842,6 +1855,32 @@ def consent_approved() -> bool:
     consent must check before acting: the screen only predicts which calls need
     it, the tool knows what the call really does."""
     return _consent.get() == CONSENT_APPROVED
+
+
+#: The agent whose tool is running: what a file stored by the call records
+#: (``FileAttachment.stored_by_agent_id``, #7088). Bound by the agent's
+#: executors around each dispatch, so every tool that stores a file names the
+#: same agent whatever its own arguments, and a nested turn binds its own.
+_storing_agent: ContextVar[uuid.UUID | None] = ContextVar("storing_agent", default=None)
+
+
+def storing_agent_id() -> uuid.UUID | None:
+    """The agent a file stored now is stored by; ``None`` when no agent is at work (a person's upload)."""
+    return _storing_agent.get()
+
+
+@contextmanager
+def storing_files_as(agent_id: object) -> Iterator[None]:
+    """Record the files stored inside the block as stored by *agent_id*; no agent keeps the one already bound."""
+    agent_uuid = safe_uuid(str(agent_id)) if agent_id else None
+    if agent_uuid is None:
+        yield
+        return
+    token = _storing_agent.set(agent_uuid)
+    try:
+        yield
+    finally:
+        _storing_agent.reset(token)
 
 
 class DispatchInterceptor(Protocol):
@@ -1918,9 +1957,10 @@ class InterceptedExecutor:
     """An executor a turn runs outside its composite (a pipeline stage's tool),
     kept behind the turn's interceptor like every composite dispatch (#8255)."""
 
-    def __init__(self, definitions: list[ToolDefinition], executor: ToolExecutor) -> None:
+    def __init__(self, definitions: list[ToolDefinition], executor: ToolExecutor, *, agent_id: object = None) -> None:
         self._inner = executor
         self._definitions = {d.name: d for d in definitions}
+        self._agent_id = agent_id
 
     @property
     def file_context(self) -> FileContext | None:
@@ -1932,11 +1972,12 @@ class InterceptedExecutor:
 
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         interceptor = _dispatch_interceptor.get()
-        if interceptor is None:
-            return await self._inner.execute_tool(call)
-        return await interceptor.intercept(
-            call, self._definitions.get(call.name), lambda: self._inner.execute_tool(call)
-        )
+        with storing_files_as(self._agent_id):
+            if interceptor is None:
+                return await self._inner.execute_tool(call)
+            return await interceptor.intercept(
+                call, self._definitions.get(call.name), lambda: self._inner.execute_tool(call)
+            )
 
 
 @contextmanager
@@ -3321,7 +3362,8 @@ class CallableToolExecutor:
             raise  # Let HITL signal propagate to the assignment engine
         except Exception as exc:
             logger.exception("Tool %s execution failed", call.name)
-            return ToolResult(tool_call_id=call.id, content=str(exc), is_error=True, failure_kind=kind_of(exc))
+            content = database_error_answer(exc) or str(exc)
+            return ToolResult(tool_call_id=call.id, content=content, is_error=True, failure_kind=kind_of(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -3504,14 +3546,24 @@ def _log_shadowed_mcp_tools(source: str, names: list[str]) -> None:
     )
 
 
+class CallObserver(Protocol):
+    """Told of every call a composite dispatches, after its gates and before its answer is returned."""
+
+    def call_started(self, definition: ToolDefinition | None) -> None: ...
+
+    def call_ended(self, definition: ToolDefinition | None, result: ToolResult) -> None: ...
+
+
 class CompositeToolExecutor:
     """Multiplexes tool calls to the correct executor by tool name.
 
     Collects tools from multiple sources (built-in, MCP servers, …) and
-    routes calls to the right executor at runtime.
+    routes calls to the right executor at runtime. *agent_id* is the agent the
+    tools run for: the files they store are recorded as stored by it.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, agent_id: object = None) -> None:
+        self.agent_id = agent_id
         self._executors: dict[str, ToolExecutor] = {}  # tool_name -> executor
         self._definitions: list[ToolDefinition] = []
         # Exact / reordered / alias resolution for ``execute_tool``.
@@ -3521,6 +3573,8 @@ class CompositeToolExecutor:
         #: offer no tool included: a suffix two of them share names neither.
         self._bound_servers: dict[str, str] = {}
         self.file_context: FileContext | None = None
+        #: The run's record of what its calls read (``IntegrationAuthGuard.watch``).
+        self.call_observer: CallObserver | None = None
         # Optional per-tool approval gate. None = no gating, which is
         # what every path that has not opted in gets.
         self._approval_gate: ApprovalGate | None = None
@@ -4118,17 +4172,24 @@ class CompositeToolExecutor:
         if call.name in self._consent_screens:
             state = CONSENT_APPROVED if self._consent_given(call) else CONSENT_CLEARED
             self._consent_spent.add(call.id)
+        observer = self.call_observer
+        called = self.get_tool_definition(call.name) if observer is not None else None
+        if observer is not None:
+            observer.call_started(called)
         token = _consent.set(state)
         try:
             interceptor = _dispatch_interceptor.get()
-            if interceptor is not None:
-                result = await interceptor.intercept(
-                    call, self.get_tool_definition(call.name), lambda: self._dispatch(call, executor)
-                )
-            else:
-                result = await self._dispatch(call, executor)
+            with storing_files_as(self.agent_id):
+                if interceptor is not None:
+                    result = await interceptor.intercept(
+                        call, self.get_tool_definition(call.name), lambda: self._dispatch(call, executor)
+                    )
+                else:
+                    result = await self._dispatch(call, executor)
         finally:
             _consent.reset(token)
+        if observer is not None:
+            observer.call_ended(called, result)
         # A gate that keeps what an approved call covers reads its answer (the
         # fleet's validation grant, #1339); a failing observer never fails the call.
         observe = getattr(self._approval_gate, "observe", None)

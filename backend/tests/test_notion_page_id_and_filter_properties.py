@@ -163,7 +163,7 @@ async def test_query_resolves_names_to_ids_and_names_the_unknown_ones():
         raise AssertionError(f"Unexpected: {method} {url}")
 
     with patch("app.integrations.providers.notion._common.safe_request", new=fake_safe_request):
-        result = await handler(database_id="db-xyz", filter_properties="Name, status, BJXS")
+        result = (await handler(database_id="db-xyz", filter_properties="Name, status, BJXS")).content
 
     assert len(schema_fetches) == 1
     assert len(queries) == 2

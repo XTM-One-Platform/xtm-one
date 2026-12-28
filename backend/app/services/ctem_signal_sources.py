@@ -51,15 +51,18 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.signal_sources import ProviderSignals, signal_sources
+
+if TYPE_CHECKING:
+    from app.models.oauth_default import OAuthDefault
 
 logger = logging.getLogger(__name__)
 
@@ -597,15 +600,20 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
         return parse_excluded(None)
 
 
-async def connected_integration_ids(db: AsyncSession, providers: tuple[str, ...]) -> dict[str, set[str]]:
-    """The platform's connected integration ids per provider, lower-case, OAuth default apps included."""
+async def _default_apps(db: AsyncSession, providers: Sequence[str]) -> Sequence[OAuthDefault]:
+    """The OAuth default apps of *providers* the provider-level webhook route delivers for."""
+    from app.integrations.webhook_adapter import webhook_adapter
     from app.models.oauth_default import OAuthDefault
 
+    served = [p for p in providers if webhook_adapter(p).shared_address]
+    return (await db.execute(select(OAuthDefault).where(OAuthDefault.provider.in_(served)))).scalars().all()
+
+
+async def connected_integration_ids(db: AsyncSession, providers: tuple[str, ...]) -> dict[str, set[str]]:
+    """The platform's connected integration ids per provider, lower-case, OAuth default apps included."""
     out = {p: {str(i).lower() for i in v} for p, v in (await platform_connected_ids(db, providers)).items()}
-    for provider in (
-        await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))
-    ).scalars():
-        out.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
+    for default in await _default_apps(db, providers):
+        out.setdefault(default.provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
     return out
 
 
@@ -844,15 +852,14 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
     One entry each: ``id``, ``name``, ``status`` (the integration's), ``webhook_secret_set`` (a
     delivery is trusted with a signal only when signed with it) and ``last_delivery_at`` (the ISO
     time of its last verified delivery, :func:`note_delivery`; ``None`` before any). A provider
-    whose OAuth default app is configured also lists that app under
-    :data:`OAUTH_DEFAULT_INTEGRATION`: the provider-level webhook route delivers on it. #6860: ``webhooks``
+    the provider-level webhook route serves also lists its configured OAuth default app under
+    :data:`OAUTH_DEFAULT_INTEGRATION`: that route delivers on it. #6860: ``webhooks``
     (:func:`managed_webhooks`) and ``read_gaps`` (the last findings read's), read per source by :func:`path_sources`.
     #6998: an added integration the caller cannot open names no organization and no repository: its webhooks read
     under its own name and its read gaps are left out.
     """
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
-    from app.models.oauth_default import OAuthDefault
     from app.services.exposure_findings import last_runs
     from app.services.organizations import get_primary
     from app.services.trigger_provisioning import webhook_secret_state
@@ -885,8 +892,7 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
                 "read_gaps": ((runs.get(str(integration.id).lower()) or {}).get("gaps") or {}) if own else {},
             }
         )
-    defaults = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider.in_(providers)))).scalars().all()
-    for default in defaults:
+    for default in await _default_apps(db, providers):
         state = await webhook_secret_state(default)
         out.setdefault(default.provider, []).append(
             {
@@ -1095,16 +1101,13 @@ async def measuring_sources(db: AsyncSession) -> list[str]:
     """#5173: the connected scanner sources of the platform (:func:`measuring_source_keys`), whoever reads.
 
     The routes answer the exclusions once the organization holds them, else the profile's lists; an
-    OAuth default app counts as a connected provider (its webhook route delivers with no integration).
+    OAuth default app counts as a connected provider when the provider-level webhook route serves it.
     """
-    from app.models.oauth_default import OAuthDefault
     from app.services.organization import profile as org_context
 
     providers = tuple(sorted({s.provider for p in MEASURING_PATHS for s in PATH_SOURCES.get(p, ())}))
     connected = set(await platform_connected_ids(db, providers))
-    connected |= set(
-        (await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))).scalars()
-    )
+    connected |= {default.provider for default in await _default_apps(db, providers)}
     if not connected:
         return []
     routed = await routed_maps(db, None)

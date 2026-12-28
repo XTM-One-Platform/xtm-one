@@ -38,9 +38,14 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
+
+from app.services.fleet_oversight import oversight_details
+
+if TYPE_CHECKING:
+    from app.services.company_managed_writes import CompanyManagedWriter
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +104,12 @@ def audit_summary(item: Any, cancelled: list[str]) -> str:
     return f"Deleted work item '{title}' ({getattr(item, 'status', None)})"
 
 
-async def settle_before_delete(db: Any, user_uuid: uuid.UUID | None, items: Sequence[Any]) -> list[str]:
+async def settle_before_delete(
+    db: Any, user_uuid: uuid.UUID | None, items: Sequence[Any], *, writer: CompanyManagedWriter | None = None
+) -> list[str]:
     """Cancel the open decisions of *items* and write one audit row each, in *db*, before their delete.
+
+    *writer*, an administrator, adds the owner, the acting agent and the reason to the row of another person's item.
 
     Returns the cancelled decision ids: the caller passes them to
     :func:`refresh_cancelled_cards` once its commit landed.
@@ -120,6 +129,9 @@ async def settle_before_delete(db: Any, user_uuid: uuid.UUID | None, items: Sequ
         return decision_ids
     for item in items:
         mine = cancelled.get(item.id, [])
+        details = audit_details(item, mine)
+        if writer is not None and writer.administrator_id is not None and item.user_id != writer.administrator_id:
+            details |= oversight_details(writer, item.user_id)
         try:
             await log_audit(
                 db,
@@ -129,7 +141,7 @@ async def settle_before_delete(db: Any, user_uuid: uuid.UUID | None, items: Sequ
                 entity_id=item.id,
                 entity_name=(item.title or "")[:255],
                 summary=audit_summary(item, mine)[:1000],
-                details=audit_details(item, mine),
+                details=details,
             )
         except Exception as exc:
             logger.warning("Could not audit the delete of work item %s: %s", item.id, exc)

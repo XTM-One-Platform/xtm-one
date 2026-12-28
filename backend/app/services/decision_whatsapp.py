@@ -44,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.decision import Decision
 from app.services.channel_notices import notice
-from app.services.decision_ask import without_recommended_mark
+from app.services.decision_ask import card_revision, without_recommended_mark
 
 logger = logging.getLogger(__name__)
 
@@ -344,9 +344,10 @@ async def answer_reply(db: AsyncSession, channel_user_id: str, raw_reply_id: str
     if missing_typed_value(ask, key, None):
         # A reply carries no text, and this option's answer is the typed value (#4794).
         return notice("card_needs_text", language)
-    public = row.public_id
+    # The card names this row: what the row asked is what the person read (#7131).
+    public, revision = row.public_id, card_revision(row.ask)
     try:
-        result = await answer_decision(db, public, user, option=key, surface=SURFACE)
+        result = await answer_decision(db, public, user, option=key, surface=SURFACE, ask_revision=revision)
     except HTTPException as exc:
         logger.info("WhatsApp decision reply on %s refused: %s", public, exc.status_code)
         await db.rollback()

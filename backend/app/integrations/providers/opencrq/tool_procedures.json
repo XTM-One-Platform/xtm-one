@@ -160,6 +160,7 @@
   ],
   "get_opencrq_crq_what_if": [
     "controlCapabilities.getControlCapabilities",
+    "crqIndicators.getFigureFamilyDates",
     "crqIndicators.getLatestRun",
     "crqIndicators.getWhatIfResults",
     "tenants.getTenants"

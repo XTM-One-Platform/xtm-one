@@ -111,6 +111,7 @@ from app.services.frictions import binding_friction_scope, turn_friction_scope
 from app.services.health.identity import health_delegation_owner_id, is_health_agent
 from app.services.health.sandbox.turns import intercepted_agent_turn
 from app.services.health.turns import health_turn_scoped
+from app.services.integration_auth_guard import IntegrationAuthGuard
 from app.services.integration_user_credentials import connected_for_clause
 from app.services.interrupted_turn import TurnProgress, interrupted_memory_note, interrupted_memory_prefix
 from app.services.run_ledger import (
@@ -147,6 +148,7 @@ from app.tools.base import (
     ToolResult,
     finalizing_after,
     inlined_user_message_file_ids,
+    storing_files_as,
 )
 from app.tools.effects import Effects
 
@@ -681,7 +683,7 @@ async def _load_pipeline_tool_standalone(
     if loaded is None:
         return None
     definitions, executor = loaded
-    return definitions, InterceptedExecutor(definitions, executor)
+    return definitions, InterceptedExecutor(definitions, executor, agent_id=agent.id)
 
 
 async def _load_pipeline_tool_unbound(
@@ -2039,6 +2041,9 @@ async def run_agent_chat(
     # Handed the turn's own scope dict once it is made: a caller that
     # checkpoints the turn keeps its write contexts with each snapshot (#4036).
     on_scope: Callable[[dict[str, str]], None] | None = None,
+    # The caller's record of what this turn's integration calls read, written on
+    # the run the turn answers for (#7067). ``None``: nothing is recorded.
+    read_record: "IntegrationAuthGuard | None" = None,
     on_iteration_activity: OnIterationActivityCallback | None = None,
     transfer_chain: list[str] | None = None,
     # Tool calls a human just approved. Exempted from the gate by id so
@@ -2219,6 +2224,11 @@ async def run_agent_chat(
     # the message to one of them) and appended to the message the agent reads
     # like the reference brief - never stored, never in the system prompt.
     agents_after: list | None = None,
+    # The surface lets the turn clean up any agent when *user_id* is an
+    # administrator (``fleet_oversight.OversightTurn``, #7124): the web chat and
+    # a scheduled one-off pass it. Never an embedded, channel, API or partner
+    # turn, nor a turn this one hands work to.
+    oversight_surface: bool = False,
 ) -> tuple[str, str | None]:
     """Run a chat message through the agent's full agentic context.
 
@@ -2344,6 +2354,15 @@ async def run_agent_chat(
     # no memory, and the evaluation's prompt guard and tool approval
     # settings.
     _evaluation_chain = evaluation_mode or evaluation_chain
+    from app.services.fleet_oversight import OversightTurn
+
+    _oversight = (
+        OversightTurn(
+            person_id=str(user_id), agent_id=str(agent.id), run_id=str(parent_run_id) if parent_run_id else None
+        )
+        if oversight_surface and not _evaluation_chain and not identity_from_platform and is_valid_uuid(user_id)
+        else None
+    )
     # Only a turn with no person of its own is judged as no one.
     _for_no_one = for_no_one and not is_valid_uuid(user_id)
     _hands_down_no_one = hands_down_no_one(agent, user_id, for_no_one=_for_no_one)
@@ -4885,7 +4904,12 @@ async def run_agent_chat(
             )
 
         # Build tool executor
-        composite = CompositeToolExecutor()
+        composite = CompositeToolExecutor(agent_id=agent.id)
+        if read_record is not None:
+            read_record.watch(composite)
+            if agent.prepare_tool_ref or agent.finalize_tool_ref:
+                # A pipeline tool runs beside the composite: what it reads is not seen.
+                read_record.mark_reads_unknown()
         mcp_manager: object | None = None
 
         # --- read_conversation (per turn) ---
@@ -4973,6 +4997,7 @@ async def run_agent_chat(
                 # A turn under a run (a background task, a delegated turn) is
                 # an agent's: its one-offs are silent unless they escalate.
                 caller_is_person=parent_run_id is None,
+                oversight=_oversight,
             )
             composite.add_tools(_sched_defs, _sched_exec)
             # The organization profile (core, read-only): every agent ranks
@@ -5023,7 +5048,9 @@ async def run_agent_chat(
 
             if offers_user_admin(agent_builtin_tool_ids, acting_user_id=user_id, acting_is_admin=_caller_admin):
                 composite.add_tools(
-                    *build_user_admin_tools(user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name)
+                    *build_user_admin_tools(
+                        user_id=user_id, caller_is_admin=_caller_admin, agent_name=agent.name, oversight=_oversight
+                    )
                 )
             # No CTEM tool of any kind for a person with no CTEM right (#2441): the
             # built-in CTEM agents' tools and the ctem group (#2443).
@@ -5428,6 +5455,7 @@ async def run_agent_chat(
                 # An administrator's turn reads past every creator narrowing (#2161).
                 acting_admin=bool(getattr(user_record, "is_admin", False)),
                 run_item_id=session_run_item_id,
+                oversight=_oversight,
             )
             composite.add_tools(wi_defs, wi_exec)
             if session_run_item_id:
@@ -5879,7 +5907,11 @@ async def run_agent_chat(
                 READ_ONLY_CONTEXT_KEY,
                 read_only_integration_ids,
             )
-            from app.services.integration_tools import ATTACK_SOURCES_CONTEXT_KEY, PLATFORM_NAMES_CONTEXT_KEY
+            from app.services.integration_tools import (
+                ATTACK_SOURCES_CONTEXT_KEY,
+                FILE_RUN_CONTEXT_KEY,
+                PLATFORM_NAMES_CONTEXT_KEY,
+            )
 
             if conversation_id is None and not _evaluation_chain:
                 _turn_partner_tasks = TurnPartnerTasks(consult_partner_tasks, run_id=parent_run_id)
@@ -5892,6 +5924,7 @@ async def run_agent_chat(
                 "agent_id": str(agent.id),
                 "user_id": user_id,
                 "conversation_id": conversation_id,
+                FILE_RUN_CONTEXT_KEY: parent_run_id,
                 "binding_origin_map": binding_origin_map,
                 "scope_headers": scope_headers,
                 # The run's enforced Scope(s) is a hard boundary on the
@@ -6384,6 +6417,7 @@ async def run_agent_chat(
                         # The consulted turn's outcome: a schema violation it
                         # could not correct is named in the answer (#2765).
                         _consult_outcome: dict[str, Any] = {}
+                        _consult_reads = IntegrationAuthGuard()
                         start_ts = datetime.now(UTC)
                         # This consult's own id on its frames: two consults of
                         # one agent at once are two consults on screen too.
@@ -6462,6 +6496,7 @@ async def run_agent_chat(
                                     parent_run_id=_consult_run_id,
                                     messages_out=_consult_msgs,
                                     loop_outcome_out=_consult_outcome,
+                                    read_record=_consult_reads,
                                     degraded_out=_eval_degraded,
                                     on_event=_consult_on_event,
                                     # The consulted agent holds no thread of its
@@ -6532,6 +6567,7 @@ async def run_agent_chat(
                                         "completed",
                                         result_summary=(consulted_text[:10_000] if consulted_text else None),
                                         messages=_consult_msgs,
+                                        integration_reads=_consult_reads.integration_reads(),
                                     )
                                 except Exception as _ur_err:
                                     logger.warning(
@@ -7761,19 +7797,21 @@ async def run_agent_chat(
                     and str(event.get("content") or "").strip()
                 ):
                     try:
-                        event = {
-                            **event,
-                            "content": await finalize_segment_content(
-                                str(event.get("content") or ""),
-                                code_images=code_images,
-                                charts=turn_charts,
-                                resolve_base_urls=_resolve_seg_base_urls,
-                                db=db,
-                                user_id=user_id,
-                                conversation_id=conversation_id,
-                                assignment_run_id=parent_run_id,
-                            ),
-                        }
+                        # The figures it stores are the agent's, though no call runs.
+                        with storing_files_as(agent.id):
+                            event = {
+                                **event,
+                                "content": await finalize_segment_content(
+                                    str(event.get("content") or ""),
+                                    code_images=code_images,
+                                    charts=turn_charts,
+                                    resolve_base_urls=_resolve_seg_base_urls,
+                                    db=db,
+                                    user_id=user_id,
+                                    conversation_id=conversation_id,
+                                    assignment_run_id=parent_run_id,
+                                ),
+                            }
                     except Exception:
                         # Deliver the raw report rather than dropping a
                         # segment the user already read on screen.
@@ -8361,6 +8399,7 @@ async def run_agent_chat(
                             str(agent.id),
                             str(user_id),
                             conversation_id=str(conversation_id) if conversation_id else None,
+                            oversight=_oversight,
                         )
                     ),
                 )
@@ -9147,6 +9186,11 @@ async def run_agent_chat(
                         logger.warning("Failed to create transfer child run: %s", format_exception_message(_tr_err))
 
                 _transfer_msgs: list = []
+                # The target writes the answer from here: what it reads is its own run's record,
+                # and this turn's no longer says what the answer was made from.
+                _transfer_reads = IntegrationAuthGuard()
+                if read_record is not None:
+                    read_record.mark_reads_unknown()
                 transfer_start = datetime.now(UTC)
                 _next_depth = delegation_depth + 1
 
@@ -9211,6 +9255,7 @@ async def run_agent_chat(
                         parent_run_id=_transfer_run_id,
                         delegation_depth=_next_depth,
                         messages_out=_transfer_msgs,
+                        read_record=_transfer_reads,
                         transfer_chain=_visited_agents,
                         scope_headers=scope_headers,
                         file_context=file_context,
@@ -9291,6 +9336,7 @@ async def run_agent_chat(
                                 _child_ended,
                                 result_summary=(transferred_text[:10_000] if transferred_text else None),
                                 messages=_transfer_msgs,
+                                integration_reads=_transfer_reads.integration_reads(),
                             )
                         except Exception as _ur_err:
                             logger.warning("Failed to update transfer child run: %s", format_exception_message(_ur_err))
@@ -9453,14 +9499,15 @@ async def run_agent_chat(
 
                 # The call also stores the figures: made for a JSON answer too,
                 # which keeps its own text.
-                _with_figures = await inject_code_images(
-                    result,
-                    code_images,
-                    db=db,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    assignment_run_id=parent_run_id,
-                )
+                with storing_files_as(agent.id):
+                    _with_figures = await inject_code_images(
+                        result,
+                        code_images,
+                        db=db,
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        assignment_run_id=parent_run_id,
+                    )
                 if not _json_answer:
                     result = _with_figures
 

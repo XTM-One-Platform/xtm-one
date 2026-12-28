@@ -41,6 +41,32 @@ function isDateRangePreset(value: string): value is DateRangePreset {
   return (DATE_RANGE_PRESETS as string[]).includes(value);
 }
 
+/** The URL keys of a range, each under the table's prefix. */
+const DATE_RANGE_URL_KEYS = { preset: "dp", from: "df", to: "dt" } as const;
+
+/** The range keys under `prefix`, for a page's own "Clear all filters". */
+export function dateRangeParamKeys(prefix: string): string[] {
+  return Object.values(DATE_RANGE_URL_KEYS).map((key) => prefix + key);
+}
+
+/** The range the URL holds under `prefix`. */
+export function readDateRange(params: URLSearchParams, prefix: string): DateRange {
+  const get = (key: keyof DateRange) => params.get(prefix + DATE_RANGE_URL_KEYS[key]) ?? "";
+  return { preset: get("preset"), from: get("from"), to: get("to") };
+}
+
+/** `prev` with the range written under `prefix`, back to page one. */
+export function writeDateRange(prev: URLSearchParams, prefix: string, range: DateRange): URLSearchParams {
+  const params = new URLSearchParams(prev);
+  for (const key of ["preset", "from", "to"] as const) {
+    const urlKey = prefix + DATE_RANGE_URL_KEYS[key];
+    if (range[key]) params.set(urlKey, range[key]);
+    else params.delete(urlKey);
+  }
+  params.delete(`${prefix}page`);
+  return params;
+}
+
 /** Whether the range narrows anything. */
 export function hasDateRange(range: DateRange): boolean {
   return isDateRangePreset(range.preset) || !!range.from || !!range.to;

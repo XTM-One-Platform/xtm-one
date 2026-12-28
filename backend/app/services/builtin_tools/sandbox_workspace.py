@@ -1823,7 +1823,9 @@ def build_sandbox_workspace_tools(
                 continue
             try:
                 data = await read_ref_bytes(archives[0], composite.file_context)
-                tree = extract_tree(
+                # Decompressing a large repository takes seconds: in a thread, or every run on this worker waits.
+                tree = await asyncio.to_thread(
+                    extract_tree,
                     data,
                     sub_paths=subs,
                     max_bytes=remaining or session.limits.quota_bytes,

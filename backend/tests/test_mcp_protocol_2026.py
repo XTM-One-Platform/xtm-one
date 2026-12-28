@@ -423,7 +423,7 @@ def _token(aud: str | None) -> str:
 )
 async def test_a_modern_request_needs_an_audience_bound_token(monkeypatch, aud, require, accepted):
     monkeypatch.setattr(settings, "secret_key", "local-test-secret-" + "x" * 32)
-    user = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+    user = SimpleNamespace(id=uuid.uuid4(), is_active=True, password_changed_at=None)
     audience = aud.format(base=settings.base_url.rstrip("/")) if aud else None
     found = await mcp_auth.try_oauth_token(_token(audience), _UserDB(user), "mcp/xtm", require_audience=require)
     assert (found is user) is accepted

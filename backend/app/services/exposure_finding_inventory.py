@@ -315,6 +315,24 @@ def reader_providers() -> frozenset[str]:
     return frozenset({*READERS, *PROVIDERS})
 
 
+def reader_covers(provider: str, path: str, name: str) -> bool:
+    """#7158: whether the findings reader of *provider* reads its signal source *name* on trigger path *path* (pure).
+
+    Read from the specs the reader records under: a source no spec takes (one that only comes by webhook) is not
+    covered, so the reader's run says nothing of it.
+    """
+    from app.services import ctem_code_findings, ctem_code_findings_sync, ctem_scanner_findings
+
+    specs: tuple[ctem_code_findings.FindingSpec, ...]
+    if provider in ctem_scanner_findings.READERS:
+        specs = (ctem_scanner_findings.spec_of(provider),)
+    elif provider in ctem_code_findings_sync.PROVIDERS:
+        specs = ctem_code_findings.specs_of(provider)
+    else:
+        return False
+    return any(spec.trigger_path == path and name in (spec.source_name, *spec.lists) for spec in specs)
+
+
 async def modes(db: AsyncSession) -> dict[str, str]:
     """Integration id to its option; an integration with no row or no option is :data:`MATCH_ONLY` (absent)."""
     from app.models.exposure_finding import ExposureIntake

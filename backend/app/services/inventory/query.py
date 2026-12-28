@@ -270,7 +270,7 @@ async def category_coverage(
 
 
 async def _uncovered(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, Any]:
-    """What a zero of find_assets_running carries: the categories no connected source inventories."""
+    """What a zero of a product search carries (#4605, #7176): the categories no connected source inventories."""
     blocks = await category_coverage(db, organization_id)
     uncovered = [
         {"category": b["category"], "sources_that_would": b["sources_that_would"]}
@@ -463,8 +463,8 @@ async def search_software(
     """The Software entities matching *query* (name, vendor, product, CPE) and the filters, one SQL page.
 
     Every word of *query* must be found in the name, vendor or product, with ``_ - . /`` read as a
-    space on both sides (#5408). A search that finds nothing answers a ``hint``: a zero is not proof
-    the software is absent.
+    space on both sides (#5408). A search that finds nothing answers a ``hint`` and the ``coverage``
+    of the inventory (#7176): a zero is not proof the software is absent.
     """
     size, start = _limit(limit), _offset(offset)
     found = await software_store.list_software(
@@ -480,7 +480,8 @@ async def search_software(
         limit=size,
     )
     if not found.total and str(query or "").strip():
-        return page([], total=0, offset=start, limit=size, hint=NO_SOFTWARE_HINT)
+        coverage = await _uncovered(db, organization_id)
+        return page([], total=0, offset=start, limit=size, hint=NO_SOFTWARE_HINT, coverage=coverage)
     return page(list(found.items), total=found.total, offset=start, limit=size)
 
 

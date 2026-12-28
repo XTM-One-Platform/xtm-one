@@ -81,6 +81,7 @@ class _Db:
     def __init__(self, command: SimpleNamespace) -> None:
         self.command = command
         self.calls: list[str] = []
+        self.live_agent: uuid.UUID | None = None
         self._open = True
 
     def in_transaction(self) -> bool:
@@ -101,6 +102,9 @@ class _Db:
         self.calls.append("lock")
         return SimpleNamespace(scalar_one_or_none=lambda: self.command)
 
+    async def scalar(self, _statement):
+        return self.live_agent
+
 
 @pytest.fixture
 def upload(monkeypatch):
@@ -114,6 +118,7 @@ def upload(monkeypatch):
         kind="run_shell",
         conversation_id=None,
         assignment_run_id=None,
+        agent_id=None,
         user_id=None,
     )
     db = _Db(command)
@@ -470,3 +475,24 @@ def test_a_result_with_its_file_is_recorded(upload, monkeypatch):
     assert recorded["status"] == "completed"
     assert recorded["result_file_id"] == file_id
     assert recorded["result"]["byte_size"] == 3
+    assert stored[0]["stored_by_agent_id"] is None
+
+
+@pytest.mark.parametrize("alive", [True, False], ids=["agent-alive", "agent-deleted"])
+def test_the_file_a_machine_returns_names_the_agent_of_the_command(upload, monkeypatch, alive):
+    """#7088: a deleted agent is not named, or the row's foreign key would refuse the file."""
+    stored: list[dict] = []
+
+    async def _persist(**kwargs):
+        stored.append(kwargs)
+        return SimpleNamespace(id=uuid.uuid4())
+
+    monkeypatch.setattr(_shared, "_persist_generated_file", _persist)
+    upload.command.kind = "read_file"
+    upload.command.agent_id = uuid.uuid4()
+    upload.db.live_agent = upload.command.agent_id if alive else None
+
+    response = upload.post(json.dumps({"status": "completed", "result": {}}), [("a.bin", b"abc")])
+
+    assert response.status_code == 200, response.text
+    assert [s["stored_by_agent_id"] for s in stored] == [upload.db.live_agent]

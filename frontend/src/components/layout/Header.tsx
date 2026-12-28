@@ -2,11 +2,12 @@
 
 import { useState, useRef, useCallback } from "react";
 import { Header as HeaderBar, HeaderGroup } from "@filigran/design-system";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Bell, CheckCircle2, ChevronDown, Database, Gamepad2, Globe, Hand, Info, Key, LayoutDashboard, Link2Off, LogIn, LogOut, MessageCircleQuestion, MonitorDown, OctagonX, RotateCcw, Settings, Shield, ShieldAlert, Sparkles, Trophy, User as UserIcon, UserCog, Users, Workflow, AlarmClock, Bot } from "lucide-react";
 import { useMe } from "@/hooks/api/useAuthApi";
+import { signOut } from "@/hooks/useAuth";
 import { useDismissNotification, useMarkNotificationsRead, useNotifications } from "@/hooks/api/useNotificationApi";
-import { clearAllTokens } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AiDisabledBadge } from "@/components/ui/ai-disabled";
@@ -23,7 +24,6 @@ import { useDesktopBridge, useRunnersEnabled } from "@/hooks/useDesktop";
 import { useTick } from "@/hooks/useTick";
 import { REFETCH_INTERVAL_SLOW } from "@/lib/constants";
 import { withBasePath } from "@/lib/base-path";
-import { browserDraftStorage, clearAllWizardDrafts } from "@/pages/new-agent-wizard/draft-storage";
 import { ManualTriggerButton } from "./ManualTriggerButton";
 import { GlobalSearch } from "./GlobalSearch";
 import { NotificationBellRow } from "./NotificationBellRow";
@@ -123,11 +123,8 @@ export function Header() {
   useClickOutside(notifsRef, () => setShowNotifs(false));
   useClickOutside(userRef, () => setShowUser(false));
 
-  const handleLogout = () => {
-    clearAllTokens();
-    clearAllWizardDrafts(browserDraftStorage());
-    window.location.href = withBasePath("/login");
-  };
+  const queryClient = useQueryClient();
+  const handleLogout = () => signOut(queryClient);
 
   const allNotifs = feed?.items ?? [];
   // A decision still waiting stays unread until answered, whatever is opened

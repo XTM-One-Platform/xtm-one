@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 
 from app.core.log_once import fingerprint, log_once_soon
-from app.core.security_options import security_option, where_to_set
+from app.core.security_options import security_option
 
 logger = logging.getLogger(__name__)
 
@@ -92,8 +93,41 @@ def warn_unscoped_admin_app_delivery(provider: str, count: int, reason: str) -> 
 
 PROVIDER_WEBHOOK_PATH = "/api/hooks/providers/{provider}"
 
+# Longer than any routing snapshot is kept: past it, no process still holds one from before the change.
+_OAUTH_DEFAULT_MARK_SECONDS = 3600
+
+
+def _oauth_default_mark_key(provider: str) -> str:
+    return f"webhook:oauth_default_mark:{provider}"
+
+
+async def mark_oauth_default_changed(provider: str) -> None:
+    """Tell every process that *provider*'s OAuth default was saved or deleted; call it after the commit.
+
+    The provider webhook keeps a routing snapshot per process, and serves the provider only while it
+    has an OAuth default. Without Redis the snapshots end on their own lifetime.
+    """
+    try:
+        from app.core.redis import redis_client
+
+        redis = await redis_client()
+        await redis.set(_oauth_default_mark_key(provider), uuid.uuid4().hex, ex=_OAUTH_DEFAULT_MARK_SECONDS)
+    except Exception:
+        logger.warning("The change of the %s OAuth default was not shared with the other processes", provider)
+
+
+async def oauth_default_mark(provider: str) -> str | None:
+    """The mark of the last change of *provider*'s OAuth default, ``None`` when none is known."""
+    try:
+        from app.core.redis import redis_client
+
+        mark = await (await redis_client()).get(_oauth_default_mark_key(provider))
+    except Exception:
+        return None
+    return mark if isinstance(mark, str) else None
+
+
 # Why the admin app's provider webhook accepts a delivery it cannot verify.
-NO_OAUTH_DEFAULT = "no OAuth default"
 NO_WEBHOOK_SECRET = "no webhook secret on its OAuth default"  # noqa: S105
 NO_CLIENT_SECRET = "no client secret on its OAuth default"  # noqa: S105
 
@@ -102,19 +136,14 @@ def warn_unverified_provider_delivery(provider: str, reason: str, count: int) ->
     """Say (rate-limited, no payload) that the provider webhook ran assignments on a delivery it cannot verify."""
     if count <= 0:
         return
-    hint = (
-        "To keep such deliveries from reaching any assignment, " + where_to_set(VERIFICATION_OPTION, "true") + "."
-        if reason == NO_OAUTH_DEFAULT
-        else "The Security Audit (Settings > Access and security) says how to verify or block them."
-    )
     log_across_processes(
         f"provider-unverified:{provider}:{fingerprint(reason)}",
         logging.WARNING,
         "Provider webhook %s: a delivery the platform cannot verify (%s) triggered %d assignment(s), "
-        "as before signatures were checked; anyone who can reach %s can forge one. %s",
+        "as before signatures were checked; anyone who can reach %s can forge one. "
+        "The Security Audit (Settings > Access and security) says how to verify them.",
         provider,
         reason,
         count,
         PROVIDER_WEBHOOK_PATH.format(provider=provider),
-        hint,
     )

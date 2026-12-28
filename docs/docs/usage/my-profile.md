@@ -234,6 +234,21 @@ The same tab also shows the **Platform MCP Servers** card (unless an administrat
 
 When an administrator has enabled it, a **Platform Tools MCP Server** card appears too. It exposes XTM One's own tools on `/mcp/xtm` — agent traces, agents, assignments, runs, knowledge bases, prompts, skills, custom tools, integrations, and variables — scoped to what you can already see and manage. It is how you read an agent's traces from Claude Desktop or Cursor and fix its configuration there. The card also offers a downloadable installer package for Claude Code, Claude Desktop, and any Agent Plugins client — with **One-click install** on, the package already contains the endpoint URL and a freshly created API key, so there is nothing to configure (and the file is then a secret: delete it once installed). See [`Platform tools MCP server`](resources/platform-tools-mcp-server.md).
 
+### Authorized applications
+
+An MCP client that signs you in, instead of using an API key, holds an access you gave it on the `Authorize Application` page. That page names what the access covers: one MCP server, or everything offered over MCP when the client did not ask for one in particular.
+
+The **Authorized applications** card lists these clients with:
+
+- the name the application declares, and the host that publishes it, or `Registered itself, not verified`
+- the MCP servers it can reach
+- the address your authorization was sent to
+- when you authorized it and when it was last used
+
+`End access` signs one application out at once: it must ask for your authorization to connect again. Your other applications, your sessions and your API keys keep working. An administrator cannot end an access while impersonating you.
+
+An application that does not renew its access for 30 days leaves the list. One you authorized before this list existed keeps working and appears the next time it renews its access.
+
 ## Emergency stop
 
 Your profile menu — your name, top right — also holds the `Emergency stop`

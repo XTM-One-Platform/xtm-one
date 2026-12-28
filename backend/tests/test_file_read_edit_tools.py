@@ -1002,6 +1002,7 @@ def _row(name: str = "log.txt", source: str = "agent_download", conversation_id=
         s3_object_name=f"chat/conv/{name}",
         conversation_id=conversation_id,
         assignment_run_id=None,
+        stored_by_agent_id=None,
         source=source,
     )
 

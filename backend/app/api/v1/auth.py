@@ -30,7 +30,7 @@ from app.core.security import (
     hash_password_async,
     verify_password_async,
 )
-from app.core.sessions import WebSession, record_activity
+from app.core.sessions import WebSession, end_session, record_activity
 from app.core.sso_helpers import (
     note_password_set,
     password_is_idp_managed,
@@ -48,6 +48,8 @@ from app.services.platform_access_notices import registered_destination
 from app.services.relays import relays_active
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from app.services.mfa import MfaChallenge
 
 logger = logging.getLogger(__name__)
@@ -1262,6 +1264,34 @@ async def record_session_activity(
     return _session_status(await record_activity(web_session))
 
 
+@router.post("/logout", status_code=204)
+async def logout(
+    request: Request,
+    user: User = Depends(get_current_user_ungated),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Sign out: end the caller's web session on the server.
+
+    Only the session that asks, with an impersonation started from it: the
+    person's other sessions, API keys and connected clients go on. A credential
+    that is not a web session has none to end.
+    """
+    web_session = getattr(user, "web_session", None)
+    if web_session is None or not await end_session(web_session):
+        return
+    await log_audit(
+        db,
+        user=user,
+        action="logout",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.full_name,
+        summary=f'Signed out: "{user.full_name}"',
+        request=request,
+    )
+    await db.commit()
+
+
 # ---------------------------------------------------------------------------
 # Terms of Use acceptance gate
 #
@@ -1727,17 +1757,31 @@ async def complete_mfa_challenge(
     """
     await enforce_rate_limit(request, "mfa-verify", limit=10, window_seconds=60)
 
-    from app.services.mfa import MfaChallengeError, decode_challenge_token
+    from app.services.mfa import (
+        MfaChallengeError,
+        challenge_closed,
+        claim_challenge_attempt,
+        decode_challenge_token,
+        spend_challenge,
+    )
 
     try:
         challenge = decode_challenge_token(mfa_token)
     except MfaChallengeError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+    # Refused before any code is checked, so a closed challenge spends no code.
+    store = _ChallengeStore()
+    if await store.ask(challenge_closed, challenge, unavailable=False):
+        raise HTTPException(status_code=401, detail="Invalid or expired verification session")
 
     user = await db.get(User, challenge.user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     await _lock_mfa_state(db, user)
+    # Again under the lock: a completion of the same challenge that held it
+    # has spent the challenge by now.
+    if await store.ask(challenge_closed, challenge, unavailable=False):
+        raise HTTPException(status_code=401, detail="Invalid or expired verification session")
     if not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid credentials")
     # A password change between the two halves of the login invalidates the
@@ -1758,8 +1802,37 @@ async def complete_mfa_challenge(
             user.id,
         )
     else:
+        if not await store.ask(claim_challenge_attempt, challenge, unavailable=True):
+            raise HTTPException(status_code=401, detail="Invalid or expired verification session")
         factor = await _verify_second_factor(db, user, code, request=request, context=context)
+    # Each challenge signs in once: of two completions, only one spends it.
+    if not await store.ask(spend_challenge, challenge, unavailable=True):
+        raise HTTPException(status_code=401, detail="Invalid or expired verification session")
     return MfaCompletion(user=user, challenge=challenge, factor=factor)
+
+
+class _ChallengeStore:
+    """The challenge store as one completion asks it.
+
+    While Redis cannot answer, sign-in keeps working: *unavailable* is the
+    answer, and the store is not asked again by that completion. A code is
+    still accepted once, which the user's row records.
+    """
+
+    def __init__(self) -> None:
+        self._down = False
+
+    async def ask(
+        self, call: Callable[[MfaChallenge], Awaitable[bool]], challenge: MfaChallenge, *, unavailable: bool
+    ) -> bool:
+        if self._down:
+            return unavailable
+        try:
+            return await call(challenge)
+        except Exception:
+            logger.error("MFA challenge store unavailable: the challenge's use is not recorded", exc_info=True)
+            self._down = True
+            return unavailable
 
 
 @router.post("/mfa/setup", response_model=MfaSetupResponse)

@@ -2131,7 +2131,7 @@ PROVIDER_CATALOG = {
         "supported_auth_types": ["oauth", "api_key"],
         "fields": ["client_id", "client_secret"],
         # ``webhook_secret`` is the key every Slack signature check reads: the Slack
-        # events endpoint, and the integration and provider webhook routes.
+        # events endpoint, and the integration webhook route.
         "extra_fields": {
             "webhook_secret": "Signing secret (Slack app > Basic Information; verifies real-time events - without it they are accepted unverified, or polled every 5 minutes when verification is required)"
         },
@@ -4261,6 +4261,12 @@ PROVIDER_CATALOG = {
         },
     },
     "whatsapp": {
+        # Its number's messages arrive on the channel webhook, checked once ``field`` is filled in.
+        # Read by the Security Audit alone.
+        "channel_webhook_check": {
+            "field": "app_secret",
+            "in_use": "phone_number_id",
+        },
         "name": "WhatsApp",
         "description": (
             "WhatsApp Business Platform (Cloud API) as one business phone number: "

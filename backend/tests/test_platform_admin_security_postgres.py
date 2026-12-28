@@ -81,6 +81,12 @@ class Tenant:
             ).scalar_one()
             return stored
 
+    async def store(self, values: dict[str, Any]) -> None:
+        async with self.sessions() as session:
+            row = (await session.execute(select(PlatformSettings))).scalar_one()
+            row.security_options = values
+            await session.commit()
+
 
 @asynccontextmanager
 async def _tenant(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Tenant]:
@@ -268,21 +274,18 @@ async def test_a_removal_takes_one_to_a_hundred_explicit_ids(monkeypatch: pytest
 async def test_the_options_say_their_value_their_source_and_their_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _tenant(monkeypatch) as tenant:
         monkeypatch.setattr(settings, "_environment_fields", frozenset({"min_password_length"}))
-        async with tenant.sessions() as session:
-            row = (await session.execute(select(PlatformSettings))).scalar_one()
-            row.security_options = {"invitation_expire_hours": 24}
-            await session.commit()
+        await tenant.store({"invitation_expire_hours": 24})
         options = {option["key"]: option for option in (await tenant.read("get_security_options"))["options"]}
         assert set(options) == set(so.SECURITY_OPTIONS)
         assert options["mcp_dcr_enabled"] | {"label": ""} == {
             "key": "mcp_dcr_enabled",
             "label": "",
-            "value": True,
+            "value": False,
             "source": "default",
             "locked": False,
             "locked_by": None,
             "hardened": "false",
-            "state": "off",
+            "state": "enforced",
         }
         assert (options["invitation_expire_hours"]["value"], options["invitation_expire_hours"]["source"]) == (
             24,
@@ -292,13 +295,18 @@ async def test_the_options_say_their_value_their_source_and_their_lock(monkeypat
         assert options["min_password_length"]["locked_by"] == "MIN_PASSWORD_LENGTH"
 
         (one,) = (await tenant.read("get_security_options", keys=["mcp_dcr_enabled"]))["options"]
-        assert one["default"] is True and one["stored"] is None and "register" in one["impact"]
+        assert one["default"] is False and one["stored"] is None and "register" in one["impact"]
         assert "unknown security option(s): nope" in await tenant.ask("get_security_options", keys=["nope"])
 
 
-async def test_an_option_is_tightened_audited_and_read_back_never_loosened(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("off", [False, "false", " False "])
+async def test_an_option_is_tightened_audited_and_read_back_never_loosened(
+    monkeypatch: pytest.MonkeyPatch, off: bool | str
+) -> None:
+    """A model may send the value as text (#7117)."""
     async with _tenant(monkeypatch) as tenant:
-        answer = await tenant.read("tighten_security_option", key="mcp_dcr_enabled", value=False)
+        await tenant.store({"mcp_dcr_enabled": True})
+        answer = await tenant.read("tighten_security_option", key="mcp_dcr_enabled", value=off)
         assert answer["changed"] is True
         assert (answer["option"]["value"], answer["option"]["source"], answer["option"]["state"]) == (
             False,
@@ -312,25 +320,35 @@ async def test_an_option_is_tightened_audited_and_read_back_never_loosened(monke
         assert (entry.details or {}) | {"env_var": ""} == {
             "setting": "mcp_dcr_enabled",
             "env_var": "",
-            "from": None,
+            "from": True,
             "to": False,
         }
 
         # Again: nothing to change, nothing audited.
-        assert (await tenant.read("tighten_security_option", key="mcp_dcr_enabled", value=False))["changed"] is False
-        for value in (True, None, "false"):
+        assert (await tenant.read("tighten_security_option", key="mcp_dcr_enabled", value=off))["changed"] is False
+        for value in (True, "true", None, "", "off", "0", 0, ["false"]):
             assert (await tenant.ask("tighten_security_option", key="mcp_dcr_enabled", value=value)).startswith("Error")
         refused = await tenant.ask("tighten_security_option", key="mcp_dcr_enabled", value=True)
         assert so.SECURITY_OPTIONS_PATH in refused and "hardened value is false" in refused
         assert await tenant.stored() == {"mcp_dcr_enabled": False} and len(await tenant.audits()) == 1
 
 
+async def test_a_whole_number_may_arrive_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _tenant(monkeypatch) as tenant:
+        for value in ("twelve", "12.5", "1_2", "true", "9999"):
+            assert (await tenant.ask("tighten_security_option", key="min_password_length", value=value)).startswith(
+                "Error"
+            ), value
+        assert await tenant.stored() is None
+        await tenant.read("tighten_security_option", key="min_password_length", value="12")
+        assert await tenant.stored() == {"min_password_length": 12}
+        # Text changes nothing to the rule: a lower value is refused.
+        assert "is unchanged" in await tenant.ask("tighten_security_option", key="min_password_length", value="9")
+
+
 async def test_a_stricter_value_saved_elsewhere_is_never_undone(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _tenant(monkeypatch) as tenant:
-        async with tenant.sessions() as session:
-            row = (await session.execute(select(PlatformSettings))).scalar_one()
-            row.security_options = {"min_password_length": 20}
-            await session.commit()
+        await tenant.store({"min_password_length": 20})
         # This process's snapshot still says 8, where 12 would be a step up.
         assert so.security_option("min_password_length") == 8
         assert "is unchanged" in await tenant.ask("tighten_security_option", key="min_password_length", value=12)

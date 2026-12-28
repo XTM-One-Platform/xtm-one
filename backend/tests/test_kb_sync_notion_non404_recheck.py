@@ -101,12 +101,12 @@ async def _run_sync(
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
         patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
         patch(
-            "app.services.kb_source_notion._upsert_document",
+            "app.services.kb_sync._upsert_document",
             return_value=(MagicMock(id="doc-1"), False),
         ),
-        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
-        patch("app.services.kb_source_notion._recount_kb_stats"),
-        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
+        patch("app.services.kb_sync._recount_kb_stats"),
+        patch("app.services.kb_sync.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -240,12 +240,12 @@ async def _run_duplicate_blocks_sync(stale_non404: dict) -> MagicMock:
             side_effect=lambda client, headers, block_id, **kw: _blocks_for(block_id),
         ),
         patch(
-            "app.services.kb_source_notion._upsert_document",
+            "app.services.kb_sync._upsert_document",
             return_value=(MagicMock(id="doc-1"), False),
         ),
-        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
-        patch("app.services.kb_source_notion._recount_kb_stats"),
-        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
+        patch("app.services.kb_sync._recount_kb_stats"),
+        patch("app.services.kb_sync.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -345,12 +345,12 @@ async def _run_duplicate_blocks_sync_with_success(stale_non404: dict) -> MagicMo
             side_effect=lambda client, headers, block_id, **kw: _blocks_for(block_id),
         ),
         patch(
-            "app.services.kb_source_notion._upsert_document",
+            "app.services.kb_sync._upsert_document",
             return_value=(MagicMock(id="doc-1"), False),
         ),
-        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
-        patch("app.services.kb_source_notion._recount_kb_stats"),
-        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
+        patch("app.services.kb_sync._recount_kb_stats"),
+        patch("app.services.kb_sync.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)

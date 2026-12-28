@@ -228,6 +228,8 @@ class ProviderCatalogItem(BaseModel):
     element_types: list[ProviderElementType] = []  # selectable sub-elements (channels, repos, etc.)
     webhook_path: str | None = None
     needs_shared_webhook: bool = False  # True for providers with a single app-level webhook (GitHub, Slack)
+    # The admin app's webhook path, only for a provider ``/api/hooks/providers/<provider>`` serves
+    provider_webhook_path: str | None = None
     supports_assignment_webhooks: bool = (
         False  # True for providers that support per-assignment webhook URLs (e.g. OpenCTI)
     )

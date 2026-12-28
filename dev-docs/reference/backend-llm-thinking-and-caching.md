@@ -21,7 +21,11 @@ Anthropic caches tools, then system, then messages: a tool added to `tools[]` mi
 - **No text beside a reference.** The API refuses it. When the result says more than which tools were loaded (a partial load, an unknown name, search hits), that text follows the results of the turn: a text block on the Anthropic provider, a user message on the gateway. On the Anthropic provider such a turn ends the thinking replay's tool round.
 - **Who gets it.** Claude 4.5 and later (`takes_tool_references`) on the Anthropic provider, and on the AI Gateway when `/v1/models` marks the model `"tool_references": true`: an older gateway drops the flag and refuses the part. Bedrock, OpenRouter and every other provider get the plain tool list.
 - **A refusal never fails the run.** The request is sent once more with every tool up front, and the model gets that shape on that route for an hour. The process logs `Tool references refused`.
-- **What still resets the cache:** a group unloaded to fit the provider's tool cap, when it was sent up front or its reference leaves an earlier message.
+- **A cooling tool stays in the request.** A 401, a 403, a rate limit or repeated failures withdraw a tool for some iterations. Where the provider's `takes_tool_references(model)` says yes, the agent loop keeps its definition and its reference as they were, loaded with `load_tools` or sent up front, and refuses a call to it before dispatch (`_without_cooling_tools`, `not_run="cooldown"`): the external service is not called. The refusal is not a failure of the tool: it extends no cooldown and counts for no brake. `available_tools` on the iteration span leaves the tool out. Every other provider gets the tool list without it.
+- **What still resets the cache:**
+    - a group unloaded to fit the provider's tool cap, when it was sent up front or its reference leaves an earlier message;
+    - a cooling tool the model called in `_COOLING_REFUSED_TURNS_MAX` turns in spite of the refusals, which then leaves the request;
+    - every tool cooling at once, and the wind-down, which send no tool at all.
 
 Configuration:
 
