@@ -9,7 +9,7 @@ head`` while an existing install runs this body, and the two must converge.
 locked, and the indexes are created on empty tables in the same transaction.
 
 Revision ID: w7136whcalls1
-Revises: r7067intreads1
+Revises: s7088storedby1
 Create Date: 2026-12-28 13:10:00.000000
 """
 
@@ -21,7 +21,7 @@ from app.core.migration_ddl import set_lock_timeout
 revision: str = "w7136whcalls1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "r7067intreads1"
+down_revision: str | Sequence[str] | None = "s7088storedby1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

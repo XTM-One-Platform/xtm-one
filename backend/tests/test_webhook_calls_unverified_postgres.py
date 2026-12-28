@@ -22,7 +22,7 @@ from app.models.ctem_signal_source import CtemSignalSource
 from app.services import ctem_signal_inbox, webhook_call_store, webhook_deliveries
 from app.services.graph_notification_auth import GRAPH_SUBSCRIPTION_KEY_PREFIX
 from app.services.webhook_call_views import checked_filter
-from tests.inbound_webhook_world import OTHER, SECRET, World, _github, _issue, _listener, _post, _world
+from tests.inbound_webhook_world import OTHER, SECRET, World, _github, _issue, _listener, _oauth_default, _post, _world
 from tests.test_flow_runner_postgres import _seed as seed_flow
 
 pytestmark = pytest.mark.integration
@@ -53,6 +53,9 @@ async def test_an_integration_with_no_secret(monkeypatch: pytest.MonkeyPatch, pr
     async with _world(monkeypatch) as world:
         trigger = {"provider": "github", "event": "issues"} if provider == "github" else {"provider": provider}
         integration, assignment = await _listener(world, provider, "", integration_secret=None, trigger=trigger)
+        if route == "provider":
+            # The shared address is served only while the platform has an OAuth default for the provider.
+            await _oauth_default(world, provider, client_secret="c", webhook_secret=None)
         url = {
             "provider": f"/api/hooks/providers/{provider}",
             "integration": f"/api/hooks/integrations/{integration.id}",
@@ -66,6 +69,21 @@ async def test_an_integration_with_no_secret(monkeypatch: pytest.MonkeyPatch, pr
         await _accepted(world, url, payload, **headers)
         assert world.started == [str(assignment.id)]
         assert [(row[0], row[1], row[3]) for row in await _recorded(world)] == [(route, "unverified", [])]
+
+
+@pytest.mark.asyncio
+async def test_a_call_to_a_shared_address_that_is_not_served_reads_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider without the shared address, one without an OAuth default, and a name the platform does not know."""
+    async with _world(monkeypatch) as world:
+        for provider in ("slack", "github", "not-a-provider"):
+            answer = await _post(world, f"/api/hooks/providers/{provider}", {"n": uuid.uuid4().hex})
+            assert answer.status_code == 404
+        assert world.started == []
+        calls = await webhook_call_store.read_calls(checked_filter(addresses=[world.address]), limit=200)
+        assert {(row["target"], row["verdict"], row["outcome"], row["reason_code"]) for row in calls.rows} == {
+            (target, "refused", "not_processed", "no_receiver") for target in ("provider:slack", "provider:github", "")
+        }
+        assert "not-a-provider" not in json.dumps(calls.rows, default=str)
 
 
 @pytest.mark.asyncio
