@@ -315,13 +315,13 @@ async def test_sync_notion_pages_skips_quarantined_page(monkeypatch):
     )
     # Patch _upsert_document so there's no real DB insertion
     monkeypatch.setattr(
-        "app.services.kb_source_notion._upsert_document",
+        "app.services.kb_sync._upsert_document",
         AsyncMock(return_value=(None, False)),
     )
     # Patch _delete_stale_documents and _recount_kb_stats
-    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
 
     db, kb = _make_db_and_kb()
 
@@ -358,12 +358,12 @@ def _patch_sync_internals(monkeypatch):
         AsyncMock(return_value="test-token"),
     )
     monkeypatch.setattr(
-        "app.services.kb_source_notion._upsert_document",
+        "app.services.kb_sync._upsert_document",
         AsyncMock(return_value=(SimpleNamespace(id=uuid.uuid4()), False)),
     )
-    monkeypatch.setattr("app.services.kb_source_notion._delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr("app.services.kb_source_notion._recount_kb_stats", AsyncMock())
-    monkeypatch.setattr("app.services.kb_source_notion.enqueue_documents", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync._delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr("app.services.kb_sync._recount_kb_stats", AsyncMock())
+    monkeypatch.setattr("app.services.kb_sync.enqueue_documents", AsyncMock())
 
 
 def _make_mixed_request(ok_page_id: str, fail_page_id: str, fail_status: int):
