@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.integrations.providers.shodan import _BASE_URL
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_attack_surface import (
     Observation,
@@ -26,7 +27,6 @@ from app.services.ctem_attack_surface import (
 
 logger = logging.getLogger(__name__)
 
-_SHODAN_URL = "https://api.shodan.io"
 #: Pages read per query (#1498): ``/dns/domain`` answers ``more`` while records remain, the host
 #: search answers ``total`` at 100 matches a page. A pass costs at most
 #: ``_SHODAN_DNS_PAGES + _SHODAN_SEARCH_PAGES`` query credits per owned domain and
@@ -56,7 +56,7 @@ class ShodanSurfaceReader:
         async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
             # 404 expected: Shodan answers it for a domain it holds no DNS data for.
             resp, err = await safe_request(
-                client, "get", f"{_SHODAN_URL}{path}", "Shodan", action, params=query, expected_statuses={404}
+                client, "get", f"{_BASE_URL}{path}", "Shodan", action, params=query, expected_statuses={404}
             )
         if resp is not None and resp.status_code == 404:
             return None  # "No information available for that domain": an empty read, not a failure
@@ -242,3 +242,7 @@ class ShodanSurfaceReader:
                 obs.known_since = _earliest(obs.known_since, match.get("timestamp"))
                 _add_port(obs.ports, port)
                 obs.cert_names = list(dict.fromkeys([*obs.cert_names, *[c for c in cert_names if c]]))
+
+
+#: What the package declares (``surface_read``).
+READER = ShodanSurfaceReader

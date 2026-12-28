@@ -11,6 +11,7 @@ from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.github.code_findings import github_signal_fields
 from app.integrations.providers.gitlab.code_findings import GITLAB
 from app.services import ctem_code_findings as ccf
+from app.services import ctem_scanner_findings
 from app.services import exposure_findings as ef
 from app.services.inventory.connectors import code
 
@@ -160,9 +161,9 @@ def test_a_synced_alert_is_the_same_finding_as_its_webhook_delivery() -> None:
 
 
 def test_the_github_sync_spec_writes_the_layer_only() -> None:
-    spec = ccf.spec_of("github")
+    spec = ccf.specs_of("github")[0]
     assert spec.provider == "github" and spec.layer_only
-    assert ccf.spec_of("defender") is ccf.DEFENDER_TVM and ccf.spec_of("gitlab") is GITLAB
+    assert ctem_scanner_findings.spec_of("defender") is ccf.DEFENDER_TVM and ccf.specs_of("gitlab") == (GITLAB,)
     fields = spec.fields(
         {"kind": "code_scanning", "alert": CODE_ALERT, "repository": {"id": 4242, "full_name": "acme/api"}}
     )

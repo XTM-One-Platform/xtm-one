@@ -7,6 +7,7 @@ joins the baseline silently; a regression or a new classical-only host is a sign
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem_signal_sources import SURFACE_READERS
 from app.services.ctem_surface_crypto import TlsPosture
 from app.services.organization import profile as oc
 
@@ -404,7 +406,8 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
 def test_censys_is_a_supported_reader_and_its_token_carries_the_organization() -> None:
     from app.integrations.providers.censys import censys_params, parse_censys_token
 
-    assert "censys" in surface.SUPPORTED_PROVIDERS and surface._readers()["censys"] is CensysSurfaceReader
+    assert "censys" in surface.SUPPORTED_PROVIDERS
+    assert import_module(SURFACE_READERS["censys"]).READER is CensysSurfaceReader
     assert parse_censys_token("org-1||p|a||t") == ("org-1", "p|a||t")
     assert parse_censys_token("pat") == ("", "pat")
     assert censys_params("org-1") == {"organization_id": "org-1"} and censys_params("") == {}

@@ -39,10 +39,9 @@ OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
 #: Modules that read one source, or hold one reader per source: they may name the sources, never a product.
 SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_aikido_bare_name_repair.py": "repairs the signals Aikido sent",
-    "services/ctem_attack_surface.py": "one reader per attack surface source",
+    "services/ctem_attack_surface.py": "why each connected source it cannot read has no pass",
     "services/ctem_background_passes.py": "the registry of the source passes",
-    "services/ctem_code_findings.py": "one reader per code host",
-    "services/ctem_code_findings_sync.py": "one pass per code host",
+    "services/ctem_code_findings.py": "the spec of Defender's findings",
     "services/ctem_control_source_members.py": "reads Defender's members",
     "services/ctem_crypto_inventory.py": "maps each source's cryptography fields",
     "services/ctem_crypto_sync.py": "reads each source's cryptography",

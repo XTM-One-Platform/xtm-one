@@ -149,3 +149,7 @@ class GtiAsmSurfaceReader:
             for port in ports:
                 if port.key not in {p.key for p in obs.ports}:
                     obs.ports.append(port)
+
+
+#: What the package declares (``surface_read``).
+READER = GtiAsmSurfaceReader

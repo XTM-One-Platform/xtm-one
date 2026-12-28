@@ -52,6 +52,7 @@ GITHUB = FindingSpec(
     source_kind="sync",
     layer_only=True,
     lists=(DEPENDABOT, CODE_SCANNING),
+    scope_of=alert_scope,
 )
 #: #6860: the open secret scanning alerts, recorded as their webhook deliveries are: the same source, path and lens,
 #: so its switch stops both, an alert older than the webhook opens its case and a delivered one no second.
@@ -64,5 +65,6 @@ GITHUB_SECRETS = FindingSpec(
     source_kind="listener",
     source_name=SECRET_SCANNING,
     lists=(SECRET_SCANNING,),
+    scope_of=alert_scope,
     batch_size=100,
 )

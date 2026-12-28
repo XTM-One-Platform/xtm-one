@@ -106,7 +106,8 @@ reopens, once, the cases closed that way before the fix.
 
 ## 2bis. Providers
 
-`READERS` maps an integration provider to its reader; `NOT_SUPPORTED` names the
+Each reader is the `surface.py` of its provider package, declared with
+`register_signal_sources(..., surface_read=...)` (#7208); `NOT_SUPPORTED` names the
 connected providers that cannot fill an observation, with the reason. A
 provider is added only when its API fills the observation from a response
 shape the tests record, never approximated.

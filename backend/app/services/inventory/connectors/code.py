@@ -32,9 +32,11 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +53,9 @@ from app.services.inventory.connectors.reading import (
 )
 from app.services.organization.profile import AssetEntry
 
+if TYPE_CHECKING:
+    from app.services.ctem_code_findings import FindingSpec
+
 logger = logging.getLogger(__name__)
 
 GITHUB = "github"
@@ -59,11 +64,6 @@ SOURCES: tuple[str, ...] = (GITHUB, GITLAB)
 LABELS: dict[str, str] = {GITHUB: "GitHub", GITLAB: "GitLab"}
 
 
-#: The read permissions each source needs, named in the error when the API refuses.
-REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
-    GITHUB: ("repo (or Contents: read and Metadata: read on a fine-grained token)", "read:org"),
-    GITLAB: ("read_api",),
-}
 #: The filters each source supports, in the order the Sources panel shows them.
 FILTERS: dict[str, tuple[str, ...]] = {
     GITHUB: ("organizations", "include_archived", "include_forks", "skip_dependencies"),
@@ -180,7 +180,7 @@ def next_link(link_header: str) -> str | None:
 
 
 def missing_scope_message(source: str, status: int) -> str:
-    scopes = " and ".join(REQUIRED_SCOPES.get(source, ()))
+    scopes = " and ".join(code_host(source).required_scopes)
     return f"{LABELS.get(source, source)} refused the read (HTTP {status}): grant the token {scopes}, then run again"
 
 
@@ -224,20 +224,9 @@ async def access_token(db: Any, user_id: str, source: str) -> tuple[str | None, 
 
 
 def token_api(source: str, token: str) -> tuple[str | None, str, str]:
-    """``(token, api_base, reason)`` of a stored *source* credential (GitLab: ``base_url||secret`` or a bare secret)."""
-    from app.integrations.http import parse_compound_token
-    from app.integrations.providers.github import GITHUB_API
-    from app.integrations.providers.gitlab import gitlab_api_base
-
-    if source == GITHUB:
-        return token, GITHUB_API, ""
-    base_url, secret = parse_compound_token(token, 2, greedy_last=True)
-    if "||" not in token:
-        base_url, secret = "", token
-    api = gitlab_api_base(base_url)
-    if not secret.strip() or api is None:
-        return None, "", no_token_message(source)
-    return secret.strip(), api, ""
+    """``(token, api_base, reason)`` of a stored *source* credential."""
+    secret, api = code_host(source).credential(token)
+    return (secret, api, "") if secret is not None else (None, "", no_token_message(source))
 
 
 # ── Reading (I/O) ─────────────────────────────────────────────────────
@@ -281,13 +270,7 @@ def left_out_kind(raw: dict[str, Any], filters: dict[str, Any]) -> str:
 
 
 def _headers(source: str, token: str) -> dict[str, str]:
-    if source == GITHUB:
-        return {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-    return {"PRIVATE-TOKEN": token, "Accept": "application/json"}
+    return code_host(source).headers(token)
 
 
 #: #5286: what a refused list answers when it was rate limited, after the bounded waits.
@@ -388,8 +371,46 @@ _Listed = tuple[list[dict[str, Any]], bool, str]
 _Dependencies = tuple[list[dict[str, Any]], str, str]
 
 
-#: Why a repository's open alerts were not read whole (#5173): counted on the run, never raised.
-ALERTS_ACCESS_GAP = "alerts_not_readable"
+@dataclass(frozen=True)
+class CodeHost:
+    """How one provider's repositories are read (#7208), declared by its package (``signal_sources``: ``code_host``).
+
+    The two reads of this module (the repository sync and the findings read) are the same for every host; what a
+    host's API answers, its endpoints and its paging parameters are in its package alone.
+    """
+
+    #: The read permissions the token needs, named in the error when the API refuses.
+    required_scopes: tuple[str, ...]
+    #: ``(token, api base)`` of the stored credential; the token ``None`` when it is not usable.
+    credential: Callable[[str], tuple[str | None, str]]
+    headers: Callable[[str], dict[str, str]]
+    #: The host of an API base, the first part of a repository's identity key.
+    host_of: Callable[[str], str]
+    #: ``(client, api, headers, filters, limit)``: the repositories the filters name.
+    list_repositories: Callable[[Any, str, dict[str, str], dict[str, Any], int], Awaitable[_Listed]]
+    #: A repository of the API as an asset row.
+    row: Callable[..., dict[str, Any]]
+    #: ``(client, api, headers, row)``: the dependencies of one repository.
+    dependencies: Callable[[Any, str, dict[str, str], dict[str, Any]], Awaitable[_Dependencies]]
+    #: ``(client, api, headers, row, result)``: the findings of one repository, written on *result*.
+    findings: Callable[[Any, str, dict[str, str], dict[str, Any], CodeFindingsRead], Awaitable[None]]
+    #: The filter naming the owners, their list below the API base and the field that names one.
+    owners_filter: str
+    owners_path: str
+    owners_key: str
+    #: How the findings become signals, one record each (``ctem_code_findings``).
+    specs: tuple[FindingSpec, ...]
+    #: #6860: the signal source the unread secret alerts are told on and the permission they need; ``None``: no such
+    #: list.
+    secrets: tuple[str, str] | None = None
+
+
+def code_host(source: str) -> CodeHost:
+    """The declaration of the code host *source*, from its provider package."""
+    from app.services.ctem_signal_sources import CODE_HOSTS
+
+    host: CodeHost = import_module(CODE_HOSTS[source]).HOST
+    return host
 
 
 async def read_repositories(
@@ -407,29 +428,23 @@ async def read_repositories(
     Every row read carries the run's :func:`observation_date` as ``last_seen`` (#4210).
     """
     from app.core.egress import egress_client
-    from app.integrations.providers.github import code_host as github
-    from app.integrations.providers.gitlab import code_host as gitlab
 
     result = CodeRead()
-    headers = _headers(source, token)
+    source_host = code_host(source)
+    headers = source_host.headers(token)
     own = client is None
     http = client or egress_client(timeout=60)
     try:
         if own:
             http = await http.__aenter__()
-        lister = github._list_github if source == GITHUB else gitlab._list_gitlab
-        raw, cut, err = await lister(http, api, headers, filters, limit)
+        raw, cut, err = await source_host.list_repositories(http, api, headers, filters, limit)
         if err:
             result.error = err
             return result
-        host = github.GITHUB_HOST if source == GITHUB else gitlab.gitlab_host(api)
+        host = source_host.host_of(api)
         seen = observation_date(now)
         for repo in raw:
-            row = (
-                github.github_repo_row(repo, host=host, observed_at=seen)
-                if source == GITHUB
-                else gitlab.gitlab_project_row(repo, host=host, observed_at=seen)
-            )
+            row = source_host.row(repo, host=host, observed_at=seen)
             if not row["external_id"]:
                 continue
             if keep_repository(row, repo, filters):
@@ -444,12 +459,11 @@ async def read_repositories(
         result.total, result.truncated = len(result.rows), cut
         if _flag(filters, "skip_dependencies"):
             return result
-        reader = github._github_dependencies if source == GITHUB else gitlab._gitlab_dependencies
         sem = asyncio.Semaphore(_SBOM_CONCURRENCY)
 
         async def deps_of(row: dict[str, Any]) -> None:
             async with sem:
-                software, unavailable, dep_err = await reader(http, api, headers, row)
+                software, unavailable, dep_err = await source_host.dependencies(http, api, headers, row)
             if dep_err:
                 logger.info("%s dependencies of %s unreadable: %s", LABELS[source], row["external_id"], dep_err)
                 result.software_unread.add(row["external_id"])
@@ -501,62 +515,35 @@ async def read_code_findings(
 ) -> CodeFindingsRead:
     """#5219: the open findings of every repository the integration reaches, with no inventory sync involved.
 
-    GitHub: the open alerts of each list (:func:`_github_alerts`); GitLab: the vulnerabilities
-    of each project's dependency list (GitLab Ultimate). Archived repositories are left out (no open alert is
+    Each host reads its own (:attr:`CodeHost.findings`). Archived repositories are left out (no open alert is
     raised on them); forks are read. A refused listing is the read's error, never an empty read.
     """
     from app.core.egress import egress_client
-    from app.integrations.providers.github import code_host as github
-    from app.integrations.providers.github.code_findings import SECRET_SCANNING
-    from app.integrations.providers.gitlab import code_host as gitlab
 
     result = CodeFindingsRead()
-    headers = _headers(source, token)
+    source_host = code_host(source)
+    headers = source_host.headers(token)
     own = client is None
     http = client or egress_client(timeout=60)
     try:
         if own:
             http = await http.__aenter__()
-        lister = github._list_github if source == GITHUB else gitlab._list_gitlab
-        raw, _cut, err = await lister(http, api, headers, {}, limit)
+        raw, _cut, err = await source_host.list_repositories(http, api, headers, {}, limit)
         if err:
             result.error = err
             return result
-        host = github.GITHUB_HOST if source == GITHUB else gitlab.gitlab_host(api)
+        host = source_host.host_of(api)
         rows = []
         for repo in raw:
-            row = (
-                github.github_repo_row(repo, host=host)
-                if source == GITHUB
-                else gitlab.gitlab_project_row(repo, host=host)
-            )
+            row = source_host.row(repo, host=host)
             if row["external_id"] and not repo.get("archived"):
                 rows.append(row)
         result.repositories = len(rows)
         sem = asyncio.Semaphore(_SBOM_CONCURRENCY)
 
         async def findings_of(row: dict[str, Any]) -> None:
-            if source == GITHUB:
-                async with sem:
-                    found = await github._github_alerts(http, api, headers, row)
-                if found.gaps.pop(SECRET_SCANNING, ""):
-                    result.secrets_unread[row["name"]] = found.reasons[SECRET_SCANNING]
-                if found.gaps:
-                    result.unread[row["name"]] = "; ".join(found.gaps.values())
-                if found.read:
-                    result.findings[row["name"]] = found.alerts
-                    result.scopes[row["name"]] = {f"{row['external_id']}:{kind}" for kind in found.read}
-                return
             async with sem:
-                findings, software, gap = await gitlab._gitlab_findings(http, api, headers, row)
-            key = row["external_id"]
-            if findings is None:
-                # #5286: named by the repository's path (never a GitLab project id), as the run's error shows it.
-                result.unread[row["name"] or key] = gap or ALERTS_ACCESS_GAP
-                return
-            result.findings[key] = findings
-            if software:
-                result.software[key] = software
+                await source_host.findings(http, api, headers, row, result)
 
         await asyncio.gather(*(findings_of(r) for r in rows))
         return result
@@ -576,17 +563,13 @@ async def owner_options(db: Any, user_id: str, source: str) -> list[dict[str, st
     token, api, _reason = await access_token(db, user_id, source)
     if not token:
         return []
-    headers = _headers(source, token)
-    url = (
-        f"{api}/user/orgs?per_page={_PAGE}"
-        if source == GITHUB
-        else f"{api}/groups?per_page={_PAGE}&min_access_level=10"
-    )
+    host = code_host(source)
+    url = f"{api}{host.owners_path}"
     async with egress_client(timeout=30) as http:
-        items, _cut, err = await _paged(http, url, headers, source, 500)
+        items, _cut, err = await _paged(http, url, host.headers(token), source, 500)
     if err:
         raise RuntimeError(err)
-    key = "login" if source == GITHUB else "full_path"
+    key = host.owners_key
     return [
         {
             "value": _text(i.get(key)),
@@ -631,7 +614,7 @@ class _CodeReader(SourceReader):
 
     async def options(self, db: AsyncSession, user_id: str, source: str, section: str) -> FilterOptions:
         """The organizations (GitHub) or groups (GitLab) the account reaches, and the switches."""
-        owners = "organizations" if source == GITHUB else "groups"
+        owners = code_host(source).owners_filter
         switches = {key: [option("true")] for key in ("include_archived", "include_forks", "skip_dependencies")}
         try:
             return FilterOptions(options={owners: await owner_options(db, user_id, source), **switches})

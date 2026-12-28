@@ -12,11 +12,16 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from app.integrations.http import parse_compound_token
+from app.integrations.providers.gitlab import build_gitlab_headers, gitlab_api_base
+from app.integrations.providers.gitlab.code_findings import GITLAB as DEPENDENCIES
 from app.services.inventory.connectors.code import (
     _PAGE,
     GITLAB,
     MAX_DEPENDENCIES,
     SBOM_TIER,
+    CodeFindingsRead,
+    CodeHost,
     _activity_tag,
     _Dependencies,
     _Listed,
@@ -202,13 +207,18 @@ async def _list_gitlab(client: Any, api: str, headers: dict[str, str], filters: 
     return projects[:limit], cut or len(projects) > limit, ""
 
 
+async def _dependency_list(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Listed:
+    """The dependency list of one project (GitLab Ultimate), with the vulnerabilities it carries."""
+    url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
+    return await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
+
+
 async def _gitlab_dependencies(client: Any, api: str, headers: dict[str, str], row: dict[str, Any]) -> _Dependencies:
     """``(software, unavailable_reason, error)`` of one GitLab project (dependency list: GitLab Ultimate).
 
-    #5219: the vulnerabilities the list carries are read by :func:`read_code_findings`, never here.
+    #5219: the vulnerabilities the list carries are read by :func:`_gitlab_findings`, never here.
     """
-    url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
-    deps, _cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
+    deps, _cut, err = await _dependency_list(client, api, headers, row)
     if err and ("HTTP 403" in err or "HTTP 404" in err):
         return [], SBOM_TIER, ""
     if err:
@@ -217,14 +227,48 @@ async def _gitlab_dependencies(client: Any, api: str, headers: dict[str, str], r
 
 
 async def _gitlab_findings(
-    client: Any, api: str, headers: dict[str, str], row: dict[str, Any]
-) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]], str]:
-    """``(findings, software, gap)`` of one GitLab project; findings ``None`` when the list was not read whole."""
-    url = f"{api}/projects/{quote(row['external_id'], safe='')}/dependencies?per_page={_PAGE}"
-    deps, cut, err = await _paged(client, url, headers, GITLAB, MAX_DEPENDENCIES)
+    client: Any, api: str, headers: dict[str, str], row: dict[str, Any], result: CodeFindingsRead
+) -> None:
+    """The vulnerabilities of one project and its dependencies on *result*, under the project id."""
+    key = row["external_id"]
+    deps, cut, err = await _dependency_list(client, api, headers, row)
+    gap = ""
     if err and ("HTTP 403" in err or "HTTP 404" in err):
-        return None, [], SBOM_TIER  # another tier: no dependency list, nothing read, nothing closed
-    if err or cut:
+        gap = SBOM_TIER  # another tier: no dependency list, nothing read, nothing closed
+    elif err or cut:
         # A cut list is not the project's whole list: a vulnerability past the cut never reads as closed.
-        return None, [], (err or "list cut")[:200]
-    return gitlab_dependency_findings(deps, project=row, host=gitlab_host(api)), gitlab_dependency_software(deps), ""
+        gap = (err or "list cut")[:200]
+    if gap:
+        # #5286: named by the repository's path (never a GitLab project id), as the run's error shows it.
+        result.unread[row["name"] or key] = gap
+        return
+    result.findings[key] = gitlab_dependency_findings(deps, project=row, host=gitlab_host(api))
+    software = gitlab_dependency_software(deps)
+    if software:
+        result.software[key] = software
+
+
+def _credential(token: str) -> tuple[str | None, str]:
+    """``(token, api base)`` of a stored credential: ``base_url||secret`` or a bare secret."""
+    base_url, secret = parse_compound_token(token, 2, greedy_last=True)
+    if "||" not in token:
+        base_url, secret = "", token
+    api = gitlab_api_base(base_url)
+    return (secret.strip(), api) if secret.strip() and api is not None else (None, "")
+
+
+#: What the package declares (``code_host``).
+HOST = CodeHost(
+    required_scopes=("read_api",),
+    credential=_credential,
+    headers=build_gitlab_headers,
+    host_of=gitlab_host,
+    list_repositories=_list_gitlab,
+    row=gitlab_project_row,
+    dependencies=_gitlab_dependencies,
+    findings=_gitlab_findings,
+    owners_filter="groups",
+    owners_path=f"/groups?per_page={_PAGE}&min_access_level=10",
+    owners_key="full_path",
+    specs=(DEPENDENCIES,),
+)

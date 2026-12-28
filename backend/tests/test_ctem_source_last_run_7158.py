@@ -29,9 +29,7 @@ from app.services.ctem.sources import schedule
 ORG = uuid.uuid4()
 INTEGRATION = str(uuid.uuid4())
 STARTED = "2026-12-28T09:00:00+00:00"
-GAPS = {
-    "secret_scanning": ctem_code_findings_sync.gap_items({"acme/api": "permission"}, SECRET_SCANNING_PERMISSION)
-}
+GAPS = {"secret_scanning": ctem_code_findings_sync.gap_items({"acme/api": "permission"}, SECRET_SCANNING_PERMISSION)}
 
 
 def _report(gaps: dict[str, Any], *, error: str = "", unused: str = "") -> dict[str, dict[str, Any]]:

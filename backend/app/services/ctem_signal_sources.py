@@ -303,6 +303,11 @@ class _DeclaredView[V](Mapping[str, V]):
         return len(self._table())
 
 
+def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
+    """The providers, by declared order then key (pure)."""
+    return sorted(declared, key=lambda provider: (declared[provider].order, provider))
+
+
 def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Source, ...]]:
     """The sources of each path, by declared order then provider key; a provider keeps the order of its own (pure)."""
     rows = {path: list(_OWN_SOURCES.get(path, ())) for path in PATH_DESCRIPTIONS}
@@ -349,6 +354,14 @@ ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
 #: #7208: the module that reads each provider's webhook deliveries (``services/ctem/sources/deliveries``).
 DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
+)
+#: #7208: the module that reads each provider's outside view (``ctem_attack_surface``), and each code host's
+#: repositories and findings (``inventory/connectors/code``), by declared order then provider key.
+SURFACE_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: declared[p].surface_read for p in _in_order(declared) if declared[p].surface_read}
+)
+CODE_HOSTS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: declared[p].code_host for p in _in_order(declared) if declared[p].code_host}
 )
 
 

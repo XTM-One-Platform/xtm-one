@@ -910,7 +910,7 @@ published advisories only, and `repository_advisory.reported` reaches no assignm
 selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
 
 The open secret scanning alerts are also read daily and recorded as their deliveries are
-(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
+(`GITHUB_SECRETS` of `providers/github/code_findings.py`): same source, path, id and switch, so an alert older
 than the webhook opens its case and a delivered one no second. They are routed in batches of
 100, and a run cut by an error is continued by the next one. A signal an agent recorded under
 another id is not matched to its alert.

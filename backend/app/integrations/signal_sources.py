@@ -62,6 +62,12 @@ class ProviderSignals:
     #: The module that reads the provider's webhook deliveries (#7208): its ``DELIVERIES`` is a
     #: ``services.ctem.sources.deliveries.SourceDeliveries``. Imported at the first delivery.
     deliveries: str = ""
+    #: The module reading the provider's outside view for the attack-surface pass (#7208): its ``READER(credential)``
+    #: is a ``services.ctem_attack_surface.SurfaceReader``. Imported at the first pass.
+    surface_read: str = ""
+    #: The module reading the provider's repositories and their findings (#7208): its ``HOST`` is a
+    #: ``services.inventory.connectors.code.CodeHost``. Imported at the first read.
+    code_host: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -79,6 +85,8 @@ def register_signal_sources(
     pass_read: str = "",
     after_asset_writes: str = "",
     deliveries: str = "",
+    surface_read: str = "",
+    code_host: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
@@ -92,6 +100,8 @@ def register_signal_sources(
         pass_read,
         after_asset_writes,
         deliveries,
+        surface_read,
+        code_host,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

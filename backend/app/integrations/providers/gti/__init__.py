@@ -65,7 +65,7 @@ from .threats import register as register_threats
 logger = logging.getLogger(__name__)
 
 # The attack-surface pass reads it.
-register_signal_sources("gti", *attack_surface_sources(), order=150)
+register_signal_sources("gti", *attack_surface_sources(), order=150, surface_read=f"{__name__}.surface")
 
 __all__ = [
     "GTI_API",

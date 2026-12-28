@@ -11,9 +11,11 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.gti.surface import GtiAsmSurfaceReader
+from app.integrations.providers.shodan import _BASE_URL
 from app.integrations.providers.shodan import surface as shodan_surface
 from app.integrations.providers.shodan.surface import ShodanSurfaceReader
 from app.services import ctem_attack_surface as surface
+from app.services.ctem_signal_sources import SURFACE_READERS
 from app.services.organization import profile as oc
 
 NOW = datetime(2026, 11, 22, 7, 0, tzinfo=UTC)
@@ -406,7 +408,7 @@ def _shodan_http(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[str]:
     calls: list[str] = []
 
     async def _safe_request(client: Any, method: str, url: str, provider: str, action: str, **kw: Any) -> Any:
-        path = url.removeprefix(shodan_surface._SHODAN_URL)
+        path = url.removeprefix(_BASE_URL)
         calls.append(path)
         status, body = answer(path, kw.get("params") or {})
         resp = _Resp(status, body)
@@ -797,8 +799,8 @@ def test_a_repaired_signal_carries_its_dates() -> None:
 
 
 def test_every_connected_provider_is_either_read_or_named_with_its_reason() -> None:
-    assert set(surface._readers()) == set(surface.SUPPORTED_PROVIDERS)
-    assert not set(surface._readers()) & set(surface.NOT_SUPPORTED)
+    assert set(SURFACE_READERS) == set(surface.SUPPORTED_PROVIDERS)
+    assert not set(SURFACE_READERS) & set(surface.NOT_SUPPORTED)
     assert all(reason for reason in surface.NOT_SUPPORTED.values())
 
 

@@ -232,3 +232,7 @@ class CensysSurfaceReader:
             for port in ports:
                 _add_port(obs.ports, port)
             obs.cert_names = list(dict.fromkeys([*obs.cert_names, *[c for c in cert_names if c]]))[:50]
+
+
+#: What the package declares (``surface_read``).
+READER = CensysSurfaceReader

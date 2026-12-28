@@ -47,7 +47,7 @@ _BASE_URL = "https://api.shodan.io"
 _SOURCE = "integration:shodan"
 
 # The attack-surface pass reads it.
-register_signal_sources("shodan", *attack_surface_sources(), order=130)
+register_signal_sources("shodan", *attack_surface_sources(), order=130, surface_read=f"{__name__}.surface")
 
 # Shodan truncates large fields itself; we still cap banner output so a single
 # host with dozens of services can't flood the agent context.

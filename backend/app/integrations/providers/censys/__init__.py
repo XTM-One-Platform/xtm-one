@@ -44,7 +44,7 @@ _MAX_HITS = 25
 _MAX_SERVICES = 30
 
 # The attack-surface pass reads it.
-register_signal_sources("censys", *attack_surface_sources(), order=140)
+register_signal_sources("censys", *attack_surface_sources(), order=140, surface_read=f"{__name__}.surface")
 
 
 def parse_censys_token(token: str) -> tuple[str, str]:
