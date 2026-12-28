@@ -199,9 +199,9 @@ const CHANGE_TITLES = {
 } as const;
 /** @i18n-keys */
 const CHANGE_DESCRIPTIONS = {
-  retire: "The agent no longer receives them. They stay in the list, marked Superseded, and can be restored.",
-  restore: "The agent receives them again. A current entry on the same subject is retired in its place.",
-  delete: "They are removed for good. This action cannot be undone.",
+  retire: "The agent stops receiving what is retired. It stays in the list, marked Superseded, and can be restored.",
+  restore: "The agent receives what is restored again. A current entry on the same subject is retired in its place.",
+  delete: "Deletion is permanent. This action cannot be undone.",
 } as const;
 /** @i18n-keys */
 const CHANGE_LABELS = { retire: "Retire", restore: "Restore", delete: "Delete" } as const;
@@ -607,7 +607,7 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
           variant={change.action === "delete" ? "danger" : "warning"}
           onConfirm={applyChange}
         >
-          <div className="space-y-1">
+          <div className="flex flex-col gap-2">
             <label id={`${reasonId}-label`} htmlFor={reasonId} className="content-base text-default-primary">
               {t_i18n("Reason (optional)")}
             </label>
