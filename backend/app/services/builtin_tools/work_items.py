@@ -991,7 +991,9 @@ def build_work_item_tools(
         run_item_id=run_item_id,
     )
 
-    async def _as_administrator(reason: str, write: Callable[..., Awaitable[dict | None]]) -> dict | None:
+    async def _as_administrator(
+        reason: str, write: Callable[..., Awaitable[dict[str, Any] | None]]
+    ) -> dict[str, Any] | None:
         """*write* on the agent's own tiers, then, when they do not admit it, as the administrator it acts for."""
         from app.services.fleet_oversight import administrator_writer
 

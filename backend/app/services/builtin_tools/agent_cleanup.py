@@ -30,9 +30,9 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-from app.services.memory_cleanup import MEMORY_ACTIONS, MEMORY_CHANGE_MAX_ENTRIES
+from app.services.memory_cleanup import MEMORY_ACTIONS, MEMORY_CHANGE_MAX_ENTRIES, MemoryAction
 from app.tools.effects import Effects
 
 if TYPE_CHECKING:
@@ -192,7 +192,7 @@ def cleanup_specs(turn: OversightTurn | None) -> list[Spec]:
             outcome = await change_memory_entries(
                 db,
                 agent=agent,
-                action=action,
+                action=cast(MemoryAction, action),
                 entry_ids=entry_ids,
                 user=person,
                 dry_run=bool(dry_run),

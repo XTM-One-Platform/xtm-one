@@ -20,7 +20,8 @@ and costs stayed open to them (``dev-docs/ADRs/administrator-oversight.md``).
 
 * **What:** the rows of a FLEET: an unfiled row one of its home members owns
   (a work item: or created, or claimed), and a row filed in its workspace while
-  that workspace is live. A row of no fleet stays private to its owner.
+  that workspace is live. A row of no fleet stays out of an administrator's
+  lists; they open and clean up any agent's work item by id.
 * **Who reads:** an administrator on the REST API, and an agent whose turn or
   run acts for one, unless strict admin access for agent tools or a Platform
   Health turn keeps agents to the person's own tiers.

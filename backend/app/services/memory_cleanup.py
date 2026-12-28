@@ -199,8 +199,8 @@ async def change_memory_entries(
                 .distinct()
             )
         ).all()
-        for user_scope, subject_key in sorted(subjects, key=lambda row: (str(row[0] or ""), row[1])):
-            await _lock_subject(db, str(agent.id), user_scope, subject_key)
+        for user_scope, subject_key in sorted(subjects, key=lambda row: (str(row[0] or ""), str(row[1]))):
+            await _lock_subject(db, str(agent.id), user_scope, str(subject_key))
     rows = await db.execute(query.order_by(AgentMemoryEntry.id).with_for_update())
     found = {row.id: row for row in rows.scalars().all()}
 

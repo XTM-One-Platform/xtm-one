@@ -33,7 +33,7 @@ caller who can manage the agent, in the scopes that caller may read.
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -58,7 +58,11 @@ from app.services.memory_cleanup import (
     change_memory_entries,
     memory_filters,
 )
-from app.services.persistent_memory import memory_content_restricted, memory_full_visibility
+from app.services.persistent_memory import (
+    memory_content_restricted,
+    memory_full_visibility,
+    memory_transfer_visibility,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +135,8 @@ def _memory_scope_filter(agent: Agent, user: User):
       clean up what a run left on any agent (Sam, 28 Dec 2026, #7124). Their
       reads and changes of another person's agent are audited.
 
-    The rule is ``persistent_memory.memory_full_visibility``, which the memory
-    copy of a clone applies too.
+    The rule is ``persistent_memory.memory_full_visibility``. A clone, an export
+    and an import keep the narrower ``memory_transfer_visibility``.
     """
     if memory_full_visibility(agent, user):
         return None
@@ -398,21 +402,24 @@ async def search_agent_memory(
 
 
 def has_full_memory_visibility(agent: Agent, user: User) -> bool:
-    """True when *user* sees every memory entry of *agent*, every user's scope included."""
-    return _memory_scope_filter(agent, user) is None
+    """True when *user* may carry every memory entry of *agent* elsewhere, every user's scope included."""
+    return memory_transfer_visibility(agent, user)
 
 
 def import_scope_error(agent: Agent, user: User, user_ids: set[uuid.UUID]) -> str | None:
     """Why *user* may not write entries scoped to *user_ids* on *agent*, or ``None``.
 
-    The read rule of ``_memory_scope_filter``, applied to a write: a caller
-    with full visibility writes any scope; any other manager writes the
+    The rule of ``memory_transfer_visibility``, applied to a write: a caller
+    it admits writes any scope; any other manager writes the
     agent-level pool and their own scope only.
     """
     if has_full_memory_visibility(agent, user):
         return None
     if user_ids - {user.id}:
-        return "Only the agent's owner or an admin can import entries scoped to another user."
+        return (
+            "Only the agent's owner (or an admin, on a company-managed agent) "
+            "can import entries scoped to another user."
+        )
     return None
 
 
@@ -635,7 +642,7 @@ async def change_agent_memories(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _ai_gate: None = Depends(require_ai_enabled),
-) -> dict:
+) -> dict[str, Any]:
     """Retire, restore or permanently delete chosen memory entries, at most 200 per call.
 
     Requires management permission (``_managed_agent``); an entry outside the

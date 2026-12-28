@@ -160,7 +160,7 @@ class TestMemoryScopeFilter:
         # SQLAlchemy implementation detail.
         assert "agent_memory_entries.user_id =" in str(clause)
 
-    def test_admin_on_another_persons_private_agent_gets_full_visibility(self):
+    def test_admin_on_another_persons_private_agent_gets_full_visibility(self) -> None:
         """An administrator cleans up any agent's memory, audited (#7124)."""
         user = _fake_user(role="admin")
         agent = _fake_agent(owner_id=uuid.uuid4(), is_company_managed=False)
@@ -189,7 +189,12 @@ class TestListEndpointScoping:
         )
         with patch.object(agent_memory_api, "get_user_agent", new=AsyncMock(return_value=agent)):
             await agent_memory_api.list_agent_memories(
-                str(agent.id), None, user=user, db=db, memory_type=None, limit=50
+                str(agent.id),
+                None,  # type: ignore[arg-type]
+                user=user,
+                db=db,  # type: ignore[arg-type]
+                memory_type=None,
+                limit=50,
             )
         return db
 

@@ -1712,6 +1712,15 @@ def memory_full_visibility(agent: Any, user: Any) -> bool:
     return bool(agent.user_id == user.id or user.is_admin)
 
 
+def memory_transfer_visibility(agent: Any, user: Any) -> bool:
+    """Whether *user* carries every pool of *agent*'s memory elsewhere: a clone, an export, an import.
+
+    Narrower than :func:`memory_full_visibility`: an administrator cleans up any
+    agent, but moves other people's entries of a company-managed agent only.
+    """
+    return bool(agent.user_id == user.id or (user.is_admin and agent.is_company_managed))
+
+
 class MemoryCopyRefusedError(PermissionError):
     """The caller may not read the content of the source's memory."""
 
@@ -1731,15 +1740,15 @@ async def copy_agent_memories(
     Each copy keeps its content, ``memory_type``, ``subject_key``, ``source``,
     user scope, dates, embedding and superseded state; a ``superseded_by_id``
     points at the copy of the successor (``None`` when the successor is in a
-    pool *user* does not read). The read rule is the memory API's
-    (:func:`memory_content_restricted`, :func:`memory_full_visibility`):
+    pool *user* does not carry). The rule is
+    :func:`memory_content_restricted` and :func:`memory_transfer_visibility`:
     :class:`MemoryCopyRefusedError` when *user* sees counts only. Answers the
     number of entries copied. Flushes; the caller commits.
     """
     if memory_content_restricted(source, user):
         raise MemoryCopyRefusedError(MEMORY_COPY_REFUSED)
     query = select(AgentMemoryEntry).where(AgentMemoryEntry.agent_id == source.id)
-    if not memory_full_visibility(source, user):
+    if not memory_transfer_visibility(source, user):
         query = query.where(_readable_by(AgentMemoryEntry, user.id))
     rows = (await db.execute(query.order_by(AgentMemoryEntry.created_at, AgentMemoryEntry.id))).scalars().all()
     id_map = {row.id: uuid.uuid4() for row in rows}

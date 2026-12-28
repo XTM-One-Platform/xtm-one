@@ -53,7 +53,13 @@ async def _list(*, company_managed: bool = False, role: str = "user", **params) 
     user, agent = _owner_and_agent(company_managed=company_managed, role=role)
     db = _DB()
     with patch.object(agent_memory_api, "get_user_agent", new=AsyncMock(return_value=agent)):
-        await agent_memory_api.list_agent_memories(str(agent.id), None, user=user, db=db, **params)
+        await agent_memory_api.list_agent_memories(
+            str(agent.id),
+            None,  # type: ignore[arg-type]
+            user=user,
+            db=db,  # type: ignore[arg-type]
+            **params,
+        )
     return db
 
 

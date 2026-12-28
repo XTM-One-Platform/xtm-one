@@ -1021,7 +1021,7 @@ def test_a_refused_semantic_memory_search_still_answers_its_keyword_matches(monk
         agent_memory.search_agent_memory(
             agent_id=str(agent.id),
             response=response,
-            request=None,
+            request=None,  # type: ignore[arg-type]
             query="Samuel",
             user=SimpleNamespace(id=uuid.UUID(HANA), is_admin=False),
             db=_Db(),
