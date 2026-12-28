@@ -1499,7 +1499,10 @@ class ToolDefinition:
     #: after every write that took effect except its own, as it does for a
     #: read, so run, edit, run is never an identical repeat (#175). A resumed
     #: turn's repeat of such a call is probed (``landed_probe``) when it is
-    #: made, never answered from the verdict read at the resume (#6767).
+    #: made, never answered from the verdict read at the resume (#6767). Made
+    #: next to other calls, it is probed once they run beside it: the probe
+    #: waits, bounded, for the writes of its round, as the call itself does
+    #: (#7003).
     recheck_after_write: bool = False
     landed_probe: Callable[[Mapping[str, Any]], Awaitable[str | bool | None]] | None = field(
         default=None, compare=False, repr=False
@@ -1585,6 +1588,9 @@ def call_keeps_cached_reads(definition: ToolDefinition | None, arguments: Mappin
 
 #: Seconds a landed probe may take before the guard holds the repeat back as before.
 LANDED_PROBE_TIMEOUT = 15.0
+#: The same for a tool that checks what other writes change: its probe first waits for the writes of its round
+#: (at most 60 s, ``sandbox_workspace.session.SETTLE_TIMEOUT_SECONDS``).
+RECHECK_PROBE_TIMEOUT = 60.0 + LANDED_PROBE_TIMEOUT
 
 
 async def probe_landed(definition: ToolDefinition | None, arguments: Mapping[str, Any] | None) -> str | bool | None:
@@ -1596,9 +1602,10 @@ async def probe_landed(definition: ToolDefinition | None, arguments: Mapping[str
     """
     if definition is None or definition.landed_probe is None:
         return None
+    timeout = RECHECK_PROBE_TIMEOUT if definition.recheck_after_write else LANDED_PROBE_TIMEOUT
     try:
         verdict = await asyncio.wait_for(
-            definition.landed_probe(arguments if isinstance(arguments, Mapping) else {}), LANDED_PROBE_TIMEOUT
+            definition.landed_probe(arguments if isinstance(arguments, Mapping) else {}), timeout
         )
     except Exception:
         logger.warning("landed_probe of tool '%s' failed; the repeat is held back", definition.name, exc_info=True)
@@ -1707,6 +1714,9 @@ class ToolResult:
         failure_kind: What stopped the call (:class:`FailureKind`), when the
             tool's error carries it: a caller that decides on a retry reads
             it here, never in the words of *content*. ``None``: not known.
+        not_run: Why the call was answered without running, set by the loop
+            alone (``in_flight_landed``, ``in_flight_repeat``): its message
+            carries it as ``ChatMessage.not_run``. Empty: the tool ran.
         attachment_sentence: The sentence of *content*, exactly as written
             there, that says a file of *files* is attached to the result.
             True only while the model is sent the file: the loop cuts it when
@@ -1734,6 +1744,7 @@ class ToolResult:
     agent_tool_scope: str | None = None
     auth_failure_recorded: str = ""
     failure_kind: FailureKind | None = None
+    not_run: str = ""
     attachment_sentence: str = ""
 
 
