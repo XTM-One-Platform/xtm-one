@@ -8673,7 +8673,7 @@
   "Enforced on registration, password changes and local accounts an administrator creates.": "登録、パスワード変更、管理者が作成するローカルアカウントに適用されます。",
   "How long a password reset link stays valid.": "パスワードリセットリンクの有効期間です。",
   "Default lifetime of an invitation link.": "招待リンクのデフォルトの有効期間です。",
-  "Let external MCP clients register themselves with this platform (an unauthenticated endpoint, rate limited). Off, an administrator registers one by hand in MCP clients.": "外部の MCP クライアントがこのプラットフォームに自己登録できるようにします（認証なしのエンドポイント、レート制限あり）。無効の場合は、管理者が「MCP クライアント」で手動登録します。",
+  "Let external MCP clients register themselves with this platform (an unauthenticated endpoint, rate limited). Off, an administrator registers one by hand in MCP clients.": "外部の MCP クライアントがこのプラットフォームに自己登録できるようにします（認証なしのエンドポイント、レート制限あり）。オフの場合は、管理者が「MCP クライアント」で手動登録します。",
   "Let the platform register itself with a remote MCP server; off requires a client ID for every server.": "プラットフォームがリモート MCP サーバーに自己登録できるようにします。オフの場合、サーバーごとにクライアント ID が必要です。",
   "Also refuse token URLs on loopback, link-local, unspecified, reserved or multicast addresses, and any scheme but http(s). Off refuses only cloud metadata addresses, so every token URL that worked before keeps working.": "ループバック、リンクローカル、未指定、予約済み、マルチキャストのアドレス上のトークン URL と、http(s) 以外のスキームも拒否します。オフの場合はクラウドメタデータアドレスのみを拒否するため、これまで動作していたトークン URL はすべて引き続き動作します。",
   "Origins whose OAuth token URL may resolve to a loopback address under the strict checks, for local development only.": "厳格なチェックの下で OAuth トークン URL がループバックアドレスに解決されてもよいオリジンです（ローカル開発専用）。",
@@ -10246,7 +10246,7 @@
   "Require MCP clients to name their server": "MCP クライアントにサーバーの指定を必須にする",
   "Refuse an MCP client that asks for access without naming a server (the resource parameter), and an access given that way before. An older client that does not send it then needs an API key.": "サーバーを指定せずに（resource パラメーターなしで）アクセスを求める MCP クライアントと、以前にその方法で許可されたアクセスを拒否します。このパラメーターを送信しない古いクライアントには API キーが必要になります。",
   "Once a person's password changes or is reset, every MCP client they authorized before must ask for their authorization again. API keys keep working. Off, clients keep their access.": "パスワードが変更またはリセットされると、それ以前に承認した MCP クライアントはすべて、本人の承認を改めて求める必要があります。API キーは引き続き機能します。オフの場合、クライアントはアクセスを維持します。",
-  "Make a registered MCP client ask for authorization again after 90 days, as a client with a metadata document already does. Off, it keeps its access while it renews it at least every 30 days.": "登録済みの MCP クライアントは、メタデータドキュメントを持つクライアントと同様に、90 日後に再度承認を求める必要があります。無効の場合、少なくとも 30 日ごとに更新する限りアクセスを維持します。",
+  "Make a registered MCP client ask for authorization again after 90 days, as a client with a metadata document already does. Off, it keeps its access while it renews it at least every 30 days.": "登録済みの MCP クライアントは、メタデータドキュメントを持つクライアントと同様に、90 日後に再度承認を求める必要があります。オフの場合、少なくとも 30 日ごとに更新する限りアクセスを維持します。",
   "End MCP client access on a password change": "パスワード変更時に MCP クライアントのアクセスを終了",
   "90-day limit for registered MCP clients": "登録済み MCP クライアントの 90 日制限",
   "Let an MCP client sign in with its own HTTPS metadata document instead of registering (claude.ai, Claude Code, VS Code). The platform fetches it from a public address, bounded and cached.": "MCP クライアントが登録の代わりに独自の HTTPS メタデータドキュメントでサインインできるようにします (claude.ai、Claude Code、VS Code)。プラットフォームはそれを公開アドレスから取得し、サイズと時間を制限してキャッシュします。",
@@ -25844,7 +25844,7 @@
   "Copy it from the application, then press Enter to add it.": "アプリケーションからコピーし、Enter キーを押して追加します。",
   "Where people are sent back once they authorized the application, also called callback or redirect URL. It must match exactly what the application sends. For an application on a person's computer, http://localhost without a port accepts any port.": "アプリケーションを承認した後に戻るアドレスです。コールバック URL、リダイレクト URL とも呼ばれます。アプリケーションが送信する値と完全に一致する必要があります。利用者のコンピューター上のアプリケーションでは、ポートなしの http://localhost はすべてのポートを受け入れます。",
   "https://app.example.com/oauth/callback": "https://app.example.com/oauth/callback",
-  "The client was not registered": "クライアントは登録されませんでした",
+  "The client was not registered. Check the name and the redirect URIs, then try again.": "クライアントを登録できませんでした。名前とリダイレクト URI を確認して、もう一度お試しください。",
   "Remove this MCP client": "この MCP クライアントを削除",
   "\"{name}\" can no longer sign anyone in, and the access people gave it ends within an hour. To connect it again, register it again: it gets a new client ID.": "「{name}」ではサインインできなくなり、付与されたアクセスは 1 時間以内に終了します。再び接続するには、もう一度登録してください。新しいクライアント ID が発行されます。",
   "MCP client removed": "MCP クライアントを削除しました",
@@ -25860,5 +25860,7 @@
   "Applications that sign people in over MCP. Register one by hand when it asks for a client ID, even while self-registration is off.": "MCP でサインインするアプリケーションです。クライアント ID を求められた場合は、自己登録が無効でも手動で登録できます。",
   "Search by name, client ID or redirect URI": "名前、クライアント ID、リダイレクト URI で検索",
   "The MCP clients could not be loaded.": "MCP クライアントを読み込めませんでした。",
-  "No MCP client is registered.": "登録されている MCP クライアントはありません。"
+  "No MCP client is registered.": "登録されている MCP クライアントはありません。",
+  "A redirect URI holds {max} characters at most.": "リダイレクト URI は最大 {max} 文字です。",
+  "Remove the MCP client {name}": "MCP クライアント {name} を削除"
 }
