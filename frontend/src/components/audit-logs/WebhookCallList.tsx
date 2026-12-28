@@ -8,7 +8,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
-import { CallCount } from "@/components/audit-logs/CallCount";
+import { CallCount, CallCountText } from "@/components/audit-logs/CallCount";
 import { Badge } from "@/components/ui/badge";
 import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
@@ -59,7 +59,7 @@ import {
 } from "@/lib/webhook-calls";
 
 const STORAGE_KEY = "admin-webhook-calls";
-/** Column widths under `layout="fixed"`: the target takes what is left. */
+/** Column widths under `layout="fixed"`: the target takes what is left, never less than its own floor. */
 const WIDTHS = {
   time: 144,
   address: 136,
@@ -75,6 +75,8 @@ const WIDTHS = {
   count: 96,
   user_agent: 200,
 } as const;
+/** What the default columns leave the target where they are tightest, so they alone never scroll the table. */
+const TARGET_MIN_WIDTH = 120;
 
 type ReachedColumn = keyof typeof WEBHOOK_REACHED_COLUMNS;
 const REACHED_KIND_ORDER = Object.keys(WEBHOOK_REACHED_LABELS);
@@ -194,7 +196,16 @@ function ReachedList({ call }: { call: WebhookCall }) {
             {object.outcome === "not_started" && object.reason_code
               ? webhookLabel(WEBHOOK_REASON_LABELS, object.reason_code, t_i18n)
               : webhookLabel(WEBHOOK_OUTCOME_LABELS, object.outcome, t_i18n)}
-            {!call.id && ` (${t_i18n("{count, plural, one {# call} other {# calls}}", { count: object.calls })})`}
+            {!call.id && (
+              <>
+                {" ("}
+                <CallCountText
+                  value={object.calls}
+                  write={(shown) => t_i18n("{count, plural, one {{shown} call} other {{shown} calls}}", { count: object.calls, shown })}
+                />
+                {")"}
+              </>
+            )}
             {runsOf(call, object).map((run) => (
               <Fragment key={run.id}>
                 {" · "}
@@ -223,7 +234,7 @@ function runsOf(call: WebhookCall, object: WebhookReachedObject): WebhookCallRun
 
 /** One call in full: who sent it, to which URL, why it was accepted or refused, and what it reached. */
 function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClose: () => void }) {
-  const { t_i18n, locale } = useFormatter();
+  const { t_i18n } = useFormatter();
   const deleted = call ? call.runs.length - call.run_links.length : 0;
   const integrations = call && reachedOf(call, WEBHOOK_REACHED_COLUMNS.integration);
   // Shown on the object that started them; the others here: a call recorded before, or one whose list is cut.
@@ -231,7 +242,14 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
   const otherRuns = call?.run_links.filter((run) => !told.has(run.id)) ?? [];
   return (
     <Dialog open={!!call} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto" onOpenAutoFocus={(e) => e.preventDefault()}>
+      <DialogContent
+        className="max-w-2xl max-h-[80vh] overflow-y-auto"
+        // Focus the dialog itself: its first control is a date or a link, whose tooltip would open with it.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="text-base">{t_i18n("Webhook call")}</DialogTitle>
           <DialogDescription>
@@ -290,7 +308,9 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
             {call.id ? (
               call.size !== null && <Fact label={t_i18n("Size")}>{formatBytes(call.size)}</Fact>
             ) : (
-              <Fact label={t_i18n("Calls")}>{exactCount(locale, call.count)}</Fact>
+              <Fact label={t_i18n("Calls")}>
+                <CallCountText value={call.count} />
+              </Fact>
             )}
             {call.reason_code && (
               <div className="col-span-2">
@@ -439,6 +459,7 @@ export function WebhookCallList() {
     {
       key: "target",
       header: "Sent to",
+      minWidth: TARGET_MIN_WIDTH,
       cell: (call) => <TruncatedText text={webhookCallTarget(call, t_i18n)} />,
     },
     {

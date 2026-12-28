@@ -25746,7 +25746,7 @@
   "Sender address": "Sender address",
   "User agent": "User agent",
   "Runs started": "Runs started",
-  "{count, plural, one {# call} other {# calls}}": "{count, plural, one {# call} other {# calls}}",
+  "{count, plural, one {{shown} call} other {{shown} calls}}": "{count, plural, one {{shown} call} other {{shown} calls}}",
   "Reached": "Reached",
   "No agent, assignment or flow": "No agent, assignment or flow",
   "More were reached: {count} are kept for each call.": "More were reached: {count} are kept for each call.",

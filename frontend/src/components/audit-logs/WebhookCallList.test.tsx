@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_AUDIT_LOG_RETENTION_DAYS } from "@/lib/audit-log-retention";
@@ -147,6 +147,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -231,6 +233,61 @@ describe("the webhook calls of the audit logs", () => {
     fireEvent.click(screen.getByTestId("webhook-call-row"));
     expect(screen.getByTestId("webhook-call-reached")).toHaveTextContent("Filtered out (7 calls)");
     expect(screen.getByTestId("webhook-call-detail")).toHaveTextContent("More were reached");
+  });
+
+  it("writes the calls of an hour compact in the dialog, the exact number on keyboard focus", async () => {
+    const hour: WebhookCall = {
+      ...CALL,
+      id: null,
+      runs: [],
+      run_links: [],
+      count: 4394,
+      window_seconds: 3600,
+      reached: { objects: [reached("assignment", "a2", "On closing", { outcome: "filtered", calls: 4394 })], cut: false },
+    };
+    useWebhookCalls.mockReturnValue({ data: { ...DATA, calls: [hour], total: 1 }, isLoading: false, isError: false, refetch: vi.fn() });
+    draw("/logs/webhook-calls");
+    fireEvent.click(screen.getByTestId("webhook-call-row"));
+    const detail = screen.getByTestId("webhook-call-detail");
+    expect(detail).toHaveTextContent("Filtered out (4.4K calls)");
+    expect(detail).not.toHaveTextContent("4,394");
+    const [total, object] = within(detail).getAllByTestId("webhook-call-count");
+    expect(total).toHaveTextContent(/^4\.4K$/);
+    act(() => object.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("4,394 calls");
+  });
+
+  it("moves the focus into the dialog, and back to the row when it closes", async () => {
+    draw("/logs/webhook-calls");
+    const [row] = screen.getAllByTestId("webhook-call-row");
+    row.focus();
+    fireEvent.click(row);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
+  it("keeps room for the target whatever columns are turned on", () => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1492);
+    draw("/logs/webhook-calls");
+    const table = screen.getByRole("table");
+    const spare = () =>
+      parseFloat(table.style.minWidth) -
+      within(table)
+        .getAllByRole("columnheader")
+        .reduce((sum, header) => sum + (parseFloat(header.style.width) || 0), 0);
+    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+    const picker = within(screen.getByRole("group", { name: "Shown columns" }));
+    for (const toggle of picker.getAllByRole("button")) if (toggle.getAttribute("aria-pressed") !== "true") fireEvent.click(toggle);
+    expect(picker.getAllByRole("button").every((toggle) => toggle.getAttribute("aria-pressed") === "true")).toBe(true);
+    expect(within(table).getByRole("columnheader", { name: "Webhook URL" })).toBeInTheDocument();
+    expect(spare()).toBeGreaterThanOrEqual(120);
   });
 
   it("asks for the calls that reached the objects picked in any of its filters", () => {
