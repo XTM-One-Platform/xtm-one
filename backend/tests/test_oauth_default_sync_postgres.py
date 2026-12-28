@@ -211,6 +211,32 @@ async def test_a_new_client_id_asks_for_a_new_sign_in(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_webhook_secret_of_the_default_never_reaches_an_integration(monkeypatch):
+    """It signs the provider's shared address; an integration's addresses check its own secret."""
+    own = encrypt_value(json.dumps({"webhook_secret": "own-hook", "kept": "mine"}))
+    # Equal to the default's: what an integration holds is its own, however it got there.
+    same = encrypt_value(json.dumps({"webhook_secret": "shared-hook"}))
+    async with _platform(
+        monkeypatch,
+        default_extra={"webhook_secret": "shared-hook"},
+        own={"extra_config_enc": own},
+        same={"extra_config_enc": same},
+        none={},
+    ) as (sessions, admin, ids, _backoffs):
+        before = {"own": own, "same": same, "none": None}
+
+        saved = await _save(sessions, admin, client_secret=NEW)
+        assert saved.integrations_updated == 3
+        for name, row_id in ids.items():
+            assert (await _read(sessions, row_id)).extra_config_enc == before[name], name
+
+        saved = await _save(sessions, admin, client_id="next-app", extra_config={"webhook_secret": "next-hook"})
+        assert saved.integrations_to_reauthorize == 3
+        for name, row_id in ids.items():
+            assert (await _read(sessions, row_id)).extra_config_enc == before[name], name
+
+
+@pytest.mark.asyncio
 async def test_a_sign_in_suspended_for_the_old_secret_is_tried_again(monkeypatch):
     refused = {"status": "reauthorize", "status_reason": token_refresh._CLIENT_REJECTED_REASON}
     dead = {"status": "reauthorize", "status_reason": token_refresh._DEAD_GRANT_REASON}

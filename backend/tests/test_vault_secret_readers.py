@@ -59,6 +59,14 @@ STORED_READS: dict[str, str] = {
         "copies an OAuth default's client secret onto an integration (REST and agent builder create and "
         "update) as written: a reference stays a reference, which the integration's readers resolve"
     ),
+    "services/integration_state.py:sync_admin_oauth_app": (
+        "compares an integration's client secret with its OAuth default's, as written, to tell whether to "
+        "rewrite it: a reference stays a reference; never uses it"
+    ),
+    "services/integration_state.py:_follow_copied_extra": (
+        "replaces the extra values copied from the previous OAuth default, as written: a reference stays a "
+        "reference; never uses them"
+    ),
     "services/declared_integrations.py:_write": (
         "compares a declared row's stored credentials and extra config with the deployment's declaration, as "
         "written, to tell whether to rewrite them; never uses them (a stored reference differs, so the declared "

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -227,12 +227,22 @@ class AdminOAuthSync:
     holder_refs: tuple[str, ...] = ()
 
 
-def _readable(ciphertext: str | None) -> str | None:
+def _stored_credential_text(ciphertext: str | None) -> str | None:
     """The stored text (a vault reference stays one), ``None`` when empty or unreadable."""
     try:
         return decrypt_stored_value(ciphertext) if ciphertext else None
     except Exception:
         return None
+
+
+def _without_webhook_secret(app: AdminOAuthApp) -> AdminOAuthApp:
+    """*app* without the secret that signs the provider's shared webhook address.
+
+    An integration's own addresses check the integration's own webhook secret:
+    given the default's, they would refuse genuine deliveries signed otherwise.
+    """
+    extra = {key: value for key, value in (app.extra_config or {}).items() if key != "webhook_secret"}
+    return replace(app, extra_config=extra or None)
 
 
 def _follow_copied_extra(integration: Integration, previous: AdminOAuthApp | None, app: AdminOAuthApp) -> None:
@@ -271,7 +281,8 @@ async def sync_admin_oauth_app(
       sign-in suspended because the old secret was refused is tried again.
     * The client id was changed: the integration moves to the new app. Its
       tokens, and the people's own ones, were issued to the previous app: they
-      are cleared and it waits for a new sign-in.
+      are cleared and it waits for a new sign-in. The default's webhook secret
+      is never given to it.
     * An integration found on a former client id otherwise (one changed before
       this rule) moves only when it holds no working sign-in to lose.
 
@@ -320,9 +331,9 @@ async def sync_admin_oauth_app(
         judged_against = previous.client_id if previous else app.client_id
         if not uses_admin_oauth_app(row.uses_admin_oauth_credentials, row.client_id_enc, judged_against):
             continue
-        client_id = _readable(row.client_id_enc)
+        client_id = _stored_credential_text(row.client_id_enc)
         if client_id == app.client_id:
-            if _readable(row.client_secret_enc) == app.client_secret:
+            if _stored_credential_text(row.client_secret_enc) == app.client_secret:
                 continue
             row.client_secret_enc = encrypt_value(app.client_secret) if app.client_secret else None
             retry_with_new_client_secret(row)
@@ -356,8 +367,9 @@ async def sync_admin_oauth_app(
         if signed_in and not client_id_changed and client_id is not None:
             continue
         replace_oauth_client_id(row, app.client_id)
-        _follow_copied_extra(row, previous, app)
-        put_on_admin_oauth_app(row, app)
+        moved_to = _without_webhook_secret(app)
+        _follow_copied_extra(row, _without_webhook_secret(previous) if previous else None, moved_to)
+        put_on_admin_oauth_app(row, moved_to)
         await delete_user_credentials(db, row.id)
         updated += 1
         to_reauthorize += int(signed_in)
