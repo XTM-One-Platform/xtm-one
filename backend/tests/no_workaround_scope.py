@@ -530,6 +530,8 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
             {"_AUTH_SCHEME_RE", "_REFERENCE_NAME_WORDS", "_SECRET_NAME_WORDS", "_SETTING_NAME_WORDS"}
         ),
         "services/persistent_memory.py": frozenset({"_TRADECRAFT_FORBIDDEN_PATTERNS"}),
+        # The literals and type names of code: a value that is exactly one of them is no secret.
+        "services/pii_redactor.py": frozenset({"NON_SECRET_WORDS"}),
         "services/prompt_guard.py": frozenset({"_PATTERNS"}),
     },
     "a content filter: the words an audience may not put on a public word cloud": {
