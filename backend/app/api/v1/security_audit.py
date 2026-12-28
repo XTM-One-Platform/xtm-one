@@ -4613,6 +4613,72 @@ async def _check_custom_tool_sandbox(findings: list[AuditFinding]) -> None:
         )
 
 
+#: How many stdio servers the finding below names: each one is to be looked at.
+_STDIO_SERVERS_SHOWN = 50
+
+
+async def _check_stdio_mcp_servers(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The stdio MCP servers owned by people who are not administrators, where stdio servers may run.
+
+    A stdio server runs its owner's command on the platform host. None is
+    stopped here: the finding names them for an administrator to look at.
+    """
+    if settings.disable_stdio_mcp_servers:
+        return
+    rows = (
+        await db.execute(
+            select(MCPServer.id, MCPServer.name, MCPServer.is_company_managed, User.email, User.role)
+            .outerjoin(User, User.id == MCPServer.user_id)
+            .where(MCPServer.transport == "stdio")
+            .order_by(MCPServer.name, MCPServer.id)
+        )
+    ).all()
+    if not rows:
+        return
+    # Administrators alone manage a company-managed server, whoever created it.
+    theirs = [
+        f"{row.name} ({row.email}, {row.id})"
+        for row in rows
+        if row.email and row.role != "admin" and not row.is_company_managed
+    ]
+    if not theirs:
+        findings.append(
+            AuditFinding(
+                id="tools.stdio_mcp_servers_of_administrators",
+                category="tools",
+                severity="pass",
+                title="Every stdio MCP server belongs to an administrator",
+                description=f"{len(rows)} stdio MCP server(s) run on the platform host, none owned by anyone else.",
+                control="tools.stdio_mcp_servers_admin_only",
+            )
+        )
+        return
+    admin_only = settings.stdio_mcp_servers_admin_only
+    findings.append(
+        AuditFinding(
+            id="tools.stdio_mcp_servers_of_other_people",
+            category="tools",
+            severity="warning",
+            title=f"{len(theirs)} stdio MCP server(s) are owned by people who are not administrators",
+            description=(
+                "DISABLE_STDIO_MCP_SERVERS is false, so a stdio MCP server runs the command its owner typed on the "
+                "platform host, with what the platform's own process can reach. These keep running: "
+                f"{_names(theirs, limit=_STDIO_SERVERS_SHOWN)}."
+            ),
+            recommendation=(
+                "Look at the command of each one, then delete those nobody needs or make an administrator their owner."
+                + (
+                    ""
+                    if admin_only
+                    else " To let only administrators add or change one, set STDIO_MCP_SERVERS_ADMIN_ONLY=true on the "
+                    "platform and the worker."
+                )
+            ),
+            control="tools.stdio_mcp_servers_admin_only",
+        )
+    )
+
+
 def _reenabled_modules_text(setting: str, modules: frozenset[str], where: str) -> tuple[list[str], str]:
     """The modules *setting* re-enables, and the sentence naming them (and those that stay blocked)."""
     reenabled = sorted(modules - ALWAYS_BLOCKED_MODULES)
@@ -6168,6 +6234,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_shared_personal_credentials(db, findings)
     await _check_restricted_reach_without_account(db, findings)
     await _check_custom_tool_sandbox(findings)
+    await _check_stdio_mcp_servers(db, findings)
     await _check_sandbox_features(findings)
     await _check_tool_call_budget(findings)
     await _check_content_security_policy(findings)

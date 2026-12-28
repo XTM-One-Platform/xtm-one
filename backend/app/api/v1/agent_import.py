@@ -777,7 +777,7 @@ async def create_agent_from_bundle(
         # server by; a missing or null ``ref`` leaves it unnamed.
         srv_ref = _entry_text(srv_data, "ref", "", section="MCP server")
         srv_transport = srv_data.get("transport", "stdio")
-        if refusal := stdio_server_refusal(srv_transport):
+        if refusal := stdio_server_refusal(srv_transport, is_admin=user.is_admin):
             raise HTTPException(status_code=422, detail=f"MCP server: {refusal}")
         srv_url = srv_data.get("url")  # a string or null: the bundle's validation
         # A server the bundle names is one this platform will connect to: the

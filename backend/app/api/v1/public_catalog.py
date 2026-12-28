@@ -1479,7 +1479,7 @@ async def add_catalog_item_to_account(
                             mcp_id_map[str(mid)] = str(srv.id)
                             mcp_id_map[str(srv.id)] = str(srv.id)
                         elif not srv.is_company_managed:
-                            if refusal := stdio_server_refusal(srv.transport):
+                            if refusal := stdio_server_refusal(srv.transport, is_admin=user.is_admin):
                                 raise HTTPException(status_code=422, detail=f"MCP server '{srv.name}': {refusal}")
                             clone_srv = MCPServer(
                                 user_id=user.id,
@@ -1805,7 +1805,7 @@ async def add_catalog_item_to_account(
         source = result.scalar_one_or_none()
         if not source:
             raise HTTPException(status_code=404, detail="MCP server not found in catalog")
-        if refusal := stdio_server_refusal(source.transport):
+        if refusal := stdio_server_refusal(source.transport, is_admin=user.is_admin):
             raise HTTPException(status_code=422, detail=refusal)
 
         clone = MCPServer(
