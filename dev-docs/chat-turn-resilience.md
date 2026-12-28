@@ -202,6 +202,10 @@ logs (WARNING+) were empty.
   or whose next iteration is stripped anyway (the iteration cap, the token
   budget), gets the plain brake. `turn_wound_down` still answers
   `tool_failure_brake`; the rejected-work brake keeps no closing set.
+  A provider's rate limit never feeds this brake (#7036): the tool sits out
+  its cooldown, the model is told to wait or do other work, and after five
+  throttled turns in a row with no success that one tool is withdrawn while
+  the others stay.
 - **P4.2 Turn-budget surfacing.** When a turn crosses ~50% of its wall-clock
   budget, inject a budget-warning nudge (the `_emit_budget_warning` channel
   already exists) so the model starts consolidating instead of exploring.
