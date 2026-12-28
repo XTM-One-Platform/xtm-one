@@ -345,6 +345,8 @@ class InboundNotification:
     #: A lifecycle event (``reauthorizationRequired``, ``subscriptionRemoved``, ``missed``), or None.
     lifecycle_event: str | None
     payload: dict[str, Any]
+    #: What happened, in the platform's own word, when it says so (``created``).
+    event: str = ""
 
 
 class AccountProvider(ABC):

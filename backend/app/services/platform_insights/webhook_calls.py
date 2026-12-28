@@ -34,6 +34,7 @@ from app.services.webhook_call_store import CallsUnavailableError
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
 MAX_SENDERS = 50
+MAX_REACHED = 50
 
 #: The action the read itself is audited under.
 AUDIT_READ_ACTION = "inspect_webhook_calls"
@@ -49,7 +50,9 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
         offset = max(0, int(args.get("offset") or 0))
     except (TypeError, ValueError):
         raise InsightRefusedError("Error: limit and offset must be whole numbers.") from None
-    filters = {name: as_list(args.get(name)) for name in ("provider", "target", "verdict", "outcome", "address")}
+    filters = {
+        name: as_list(args.get(name)) for name in ("provider", "target", "reached", "verdict", "outcome", "address")
+    }
     try:
         wanted = webhook_call_views.checked_filter(
             since=parse_instant(args.get("date_from"), label="date_from"),
@@ -59,6 +62,7 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
             verdicts=filters["verdict"],
             outcomes=filters["outcome"],
             addresses=filters["address"],
+            reached=filters["reached"],
             run_id=str(args.get("run_id") or "").strip(),
             call_id=str(args.get("call_id") or "").strip(),
         )
@@ -82,10 +86,15 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
         ) from None
     rows = result.pop("calls")
     result.pop("targets")
+    # The objects the calls reached, with the ids to filter on: names people chose, served with the calls.
+    reached = result.pop("reached")[:MAX_REACHED]
     caveats = [
         "The counts are per hour and start at counts_since; a row with a count above 1 is one hour of verified "
         "calls that started nothing.",
+        "reached is null on the calls recorded before it was kept: they are never found by the reached filter.",
     ]
+    if len(wanted.reached) > 1:
+        caveats.append("With several objects in reached, the count of an hourly row is the most it can be.")
     if result["left_out"]:
         caveats.append(f"{result['left_out']} calls are counted without a row of their own (past max_rows_per_hour).")
     if result["not_attributed"]:
@@ -102,4 +111,5 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
         "next_offset": next_offset if next_offset < result["total"] else None,
         "caveats": caveats,
         "calls": wrap_untrusted(json.dumps(rows, ensure_ascii=False), "inbound webhook calls"),
+        "reached": wrap_untrusted(json.dumps(reached, ensure_ascii=False), "objects the webhook calls reached"),
     }

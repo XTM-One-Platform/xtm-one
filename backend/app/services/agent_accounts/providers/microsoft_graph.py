@@ -295,6 +295,7 @@ class MicrosoftGraphProvider(AccountProvider):
                     client_state=state,
                     lifecycle_event=lifecycle if isinstance(lifecycle, str) else None,
                     payload={"resource": entry.get("resource"), "changeType": entry.get("changeType")},
+                    event=str(entry.get("changeType") or ""),
                 )
             )
         return out

@@ -769,6 +769,11 @@ async def accept_notifications(
             return []
         webhook_deliveries.note_proof(webhook_deliveries.SUBSCRIPTION)
         kept = await _changes_to_answers_only(db, provider, accepted)
+        for account_id, entry in accepted:
+            webhook_deliveries.note_event(entry.lifecycle_event or entry.event)
+            webhook_deliveries.note_reached(webhook_deliveries.AGENT_ACCOUNT, account_id, webhook_deliveries.NO_MATCH)
+        for account_id, _entry in kept:
+            webhook_deliveries.note_reached(webhook_deliveries.AGENT_ACCOUNT, account_id, webhook_deliveries.HANDLED)
         if not kept:
             webhook_deliveries.note_outcome(webhook_deliveries.NO_MATCH)
         return kept

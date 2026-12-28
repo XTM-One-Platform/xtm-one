@@ -41,6 +41,36 @@ class WebhookCallRun(BaseModel):
     flow_id: str | None
 
 
+class WebhookCallObject(BaseModel):
+    """An integration, agent account, chat bot, agent, assignment, flow, signal source or conversation."""
+
+    #: One of ``webhook_deliveries.REACHED_KINDS``.
+    kind: str
+    id: str
+    #: Its name now, or the one it had at the time of the call once ``deleted``.
+    name: str
+    #: What the page of a signal source is opened by.
+    source_key: str | None
+    deleted: bool
+
+
+class WebhookCallReachedObject(WebhookCallObject):
+    """An object the call reached, with what became of the call there."""
+
+    outcome: str
+    reason_code: str
+    #: The runs it started.
+    runs: list[str]
+    #: How many of the calls counted in the row reached it.
+    calls: int
+
+
+class WebhookCallReached(BaseModel):
+    objects: list[WebhookCallReachedObject]
+    #: More objects were reached than are listed.
+    cut: bool
+
+
 class WebhookCall(BaseModel):
     """One call, or one hour of verified calls that are only counted (``id`` null, ``count`` of them)."""
 
@@ -67,6 +97,12 @@ class WebhookCall(BaseModel):
     #: Every run started; ``run_links`` leaves out those deleted since.
     runs: list[str]
     run_links: list[WebhookCallRun]
+    #: Empty on a counted row, and on a call recorded before they were kept.
+    method: str
+    #: The address called, every query value and secret path part masked.
+    url: str
+    #: Null when it was not recorded.
+    reached: WebhookCallReached | None
     count: int
     window_seconds: int | None
 
@@ -80,6 +116,12 @@ class WebhookCallProvider(BaseModel):
 class WebhookCallTarget(BaseModel):
     target: str
     name: str | None
+    count: int
+
+
+class WebhookCallReachedChoice(WebhookCallObject):
+    """An object calls of the period reached, to filter on (``reached=kind:id``)."""
+
     count: int
 
 
@@ -109,6 +151,7 @@ class WebhookCallsResponse(BaseModel):
     outcomes: dict[str, int]
     providers: list[WebhookCallProvider]
     targets: list[WebhookCallTarget]
+    reached: list[WebhookCallReachedChoice]
     senders: list[WebhookCallSender]
     senders_total: int
     #: Calls with no row of their own: past ``max_rows_per_hour`` of their kind.
@@ -128,6 +171,7 @@ async def list_webhook_calls(
     verdict: str | None = Query(None, description="verified, unverified, refused or url_check, comma-separated"),
     outcome: str | None = Query(None, description="Outcomes, comma-separated"),
     address: str | None = Query(None, description="Sender IP addresses, comma-separated"),
+    reached: str | None = Query(None, description="Objects the call reached (kind:id), comma-separated"),
     search: str | None = Query(None, max_length=45, description="A part of the sender IP address"),
     run_id: str | None = Query(None, description="The call that started this run"),
     call_id: str | None = Query(None, description="One call"),
@@ -147,6 +191,7 @@ async def list_webhook_calls(
             verdicts=filter_values(verdict),
             outcomes=filter_values(outcome),
             addresses=filter_values(address),
+            reached=filter_values(reached),
             address_part=(search or "").strip().lower(),
             run_id=run_id or "",
             call_id=call_id or "",
