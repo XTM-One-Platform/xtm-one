@@ -21,12 +21,21 @@ import { AlertCircle, ArrowLeft, KeyRound, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useVerifyMfa } from "@/hooks/api/useAuthApi";
+import { BackendUnavailableError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
 
 /** The API's answer for a challenge that can no longer complete a sign-in
  *  (expired, already used, or out of codes): only a new sign-in helps. */
 const CLOSED_CHALLENGE_DETAIL = "Invalid or expired verification session";
+
+/** The API's other answers here, word for word: shown in the user's language.
+ *  @i18n-keys */
+const API_MESSAGES = [
+  "Invalid verification code. Please try again.",
+  "Too many requests. Please slow down and try again shortly.",
+  "Invalid credentials",
+] as const;
 
 export function MfaCodeStep({
   mfaToken,
@@ -52,6 +61,15 @@ export function MfaCodeStep({
   const navigate = useNavigate();
   const backToSignIn = onCancel ?? (() => navigate("/login"));
 
+  const errorText = (err: unknown): string => {
+    if (err instanceof BackendUnavailableError) {
+      return t_i18n("The server cannot be reached. Please try again shortly.");
+    }
+    if (!(err instanceof Error)) return t_i18n("Something went wrong");
+    const known = API_MESSAGES.find((message) => message === err.message);
+    return known ? t_i18n(known) : err.message;
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -70,12 +88,11 @@ export function MfaCodeStep({
       await verifyMfa.mutateAsync({ mfa_token: mfaToken, code: trimmed });
       onVerified();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Something went wrong";
-      if (message === CLOSED_CHALLENGE_DETAIL) {
+      if (err instanceof Error && err.message === CLOSED_CHALLENGE_DETAIL) {
         setClosed(true);
         setError(t_i18n("Your verification session has expired. Please sign in again."));
       } else {
-        setError(message);
+        setError(errorText(err));
       }
       setCode("");
     }
@@ -120,7 +137,7 @@ export function MfaCodeStep({
       )}
 
       {error && (
-        <div className="flex items-center gap-2.5 rounded-sm bg-feedback-error-primary/10 px-4 py-3 animate-in fade-in slide-in-from-top-2 duration-300">
+        <div role="alert" className="flex items-center gap-2.5 rounded-sm bg-feedback-error-primary/10 px-4 py-3 animate-in fade-in slide-in-from-top-2 duration-300">
           <AlertCircle className="h-4 w-4 shrink-0 text-feedback-error-primary" />
           <p className="content-base text-feedback-error-primary">{error}</p>
         </div>
@@ -128,7 +145,8 @@ export function MfaCodeStep({
 
       {closed ? (
         // The challenge can no longer sign in: the only way on is a new sign-in.
-        <Button type="button" className="w-full" onClick={backToSignIn}>
+        // It takes the focus the removed code field held.
+        <Button type="button" className="w-full" autoFocus onClick={backToSignIn}>
           {t_i18n("Back to sign in")}
         </Button>
       ) : (
