@@ -26,6 +26,12 @@ export function useSecurityAudit(enabled: boolean) {
   });
 }
 
+/** A finding as the administrator read it when accepting it. */
+export interface ConfirmedFinding {
+  id: string;
+  severity: string;
+}
+
 const dismissalPath = (findingId: string) => `/security-audit/findings/${encodeURIComponent(findingId)}/dismissal`;
 
 /**
@@ -60,6 +66,21 @@ export function useDismissSecurityAuditFinding() {
   return useAuditWrite(({ findingId, reason }: { findingId: string; reason: string | null }) =>
     api.put<SecurityAuditReport>(dismissalPath(findingId), { reason }),
   );
+}
+
+/**
+ * Accept several findings at once, each at the severity it was read at: one
+ * that changed since is left as it is, which the updated report shows.
+ */
+export function useDismissSecurityAuditFindings() {
+  return useAuditWrite((body: { findings: ConfirmedFinding[]; reason: string | null }) =>
+    api.post<SecurityAuditReport>("/security-audit/findings/dismiss", body),
+  );
+}
+
+/** Undo several dismissals at once. Answers the updated report. */
+export function useRestoreSecurityAuditFindings() {
+  return useAuditWrite((ids: string[]) => api.post<SecurityAuditReport>("/security-audit/findings/restore", { ids }));
 }
 
 /** Undo a dismissal: the finding counts again. Answers the updated report. */

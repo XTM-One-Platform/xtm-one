@@ -252,6 +252,25 @@ class FindingDismissalRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=DISMISSAL_REASON_MAX_CHARS)
 
 
+_FindingIdField = Annotated[str, Field(pattern=finding_states.FINDING_ID_PATTERN, max_length=FINDING_ID_MAX_CHARS)]
+# Far above what one run reports; it bounds the writes of one request.
+_BULK_FINDINGS_MAX = 500
+
+
+class ConfirmedFinding(BaseModel):
+    id: _FindingIdField
+    severity: Literal["critical", "warning", "info"]  # as the administrator read it
+
+
+class BulkFindingDismissalRequest(BaseModel):
+    findings: list[ConfirmedFinding] = Field(min_length=1, max_length=_BULK_FINDINGS_MAX)
+    reason: str | None = Field(default=None, max_length=DISMISSAL_REASON_MAX_CHARS)
+
+
+class BulkFindingRestoreRequest(BaseModel):
+    ids: list[_FindingIdField] = Field(min_length=1, max_length=_BULK_FINDINGS_MAX)
+
+
 class SecurityControlStatus(BaseModel):
     id: str
     category: str
@@ -6920,6 +6939,45 @@ async def restore_security_audit_finding(
     await finding_states.persist_reopenings(db, report.findings)
     if not await finding_states.restore_finding(db, admin=admin, finding_id=finding_id, request=request):
         raise HTTPException(status_code=404, detail="This finding is not dismissed")
+    await db.commit()
+    return await _refreshed_report(db, report)
+
+
+@router.post("/findings/dismiss", response_model=SecurityAuditReport)
+async def dismiss_security_audit_findings(
+    body: BulkFindingDismissalRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SecurityAuditReport:
+    """Accept several findings at once, with one reason and one audit log entry each.
+
+    A finding that no longer counts as it was confirmed is left as it is: no
+    longer reported, already dismissed (its reason is kept), or now reported at
+    a higher severity. Answers the updated report, which says which ones hold.
+    """
+    report = await build_security_audit_report(db)
+    counting = [finding for finding in report.findings if finding.dismissed is None]
+    covered = finding_states.findings_as_confirmed(counting, {item.id: item.severity for item in body.findings})
+    await finding_states.persist_reopenings(db, report.findings)
+    for finding in covered:
+        await finding_states.dismiss_finding(db, admin=admin, finding=finding, reason=body.reason, request=request)
+    await db.commit()
+    return await _refreshed_report(db, report)
+
+
+@router.post("/findings/restore", response_model=SecurityAuditReport)
+async def restore_security_audit_findings(
+    body: BulkFindingRestoreRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SecurityAuditReport:
+    """Undo several dismissals at once, one audit log entry each. One already restored is left as it is."""
+    report = await build_security_audit_report(db)
+    await finding_states.persist_reopenings(db, report.findings)
+    for finding_id in sorted(set(body.ids)):
+        await finding_states.restore_finding(db, admin=admin, finding_id=finding_id, request=request)
     await db.commit()
     return await _refreshed_report(db, report)
 

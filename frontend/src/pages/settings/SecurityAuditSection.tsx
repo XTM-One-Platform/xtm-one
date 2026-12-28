@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -62,7 +62,9 @@ import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import {
   useDismissSecurityAuditFinding,
+  useDismissSecurityAuditFindings,
   useRestoreSecurityAuditFinding,
+  useRestoreSecurityAuditFindings,
   useSecurityAudit,
 } from "@/hooks/api/useSecurityAuditApi";
 import { useSecurityOptions } from "@/hooks/api/useSettingsApi";
@@ -87,9 +89,11 @@ import {
   NO_FILTERS,
   canDismiss,
   categoryLabel,
+  confirmedFindings,
   controlCategories,
   controlStateLabel,
   controlStateTone,
+  countDismissed,
   filterControls,
   filterFindings,
   findingKeys,
@@ -347,15 +351,54 @@ function AuditReport({
 
   const dismiss = useDismissSecurityAuditFinding();
   const restore = useRestoreSecurityAuditFinding();
-  const [dismissing, setDismissing] = useState<SecurityAuditFinding | null>(null);
+  const dismissMany = useDismissSecurityAuditFindings();
+  const restoreMany = useRestoreSecurityAuditFindings();
+  // The findings the open dialog asks about: one, or the ones shown for "Dismiss all".
+  const [dismissing, setDismissing] = useState<SecurityAuditFinding[]>([]);
+  // Where the keyboard focus goes once the restore button used has left with its finding.
+  const listsRef = useRef<HTMLDivElement>(null);
+  const focusLost = useRef(false);
+  useEffect(() => {
+    if (!focusLost.current) return;
+    focusLost.current = false;
+    if (document.activeElement === document.body) listsRef.current?.focus({ preventScroll: true });
+  }, [report]);
+
+  const dismissAll = (reason: string) => {
+    const confirmed = confirmedFindings(dismissing);
+    dismissMany.mutate(
+      { findings: confirmed, reason: reason.trim() || null },
+      {
+        onSuccess: (updated) => {
+          setDismissing([]);
+          const done = countDismissed(updated.findings, confirmed.map((finding) => finding.id));
+          const left = confirmed.length - done;
+          toast({
+            variant: left > 0 ? "warning" : "success",
+            title: t_i18n("{count, plural, one {# finding dismissed} other {# findings dismissed}}", { count: done }),
+            description:
+              left > 0
+                ? t_i18n(
+                    "{count, plural, one {# finding changed in the meantime and was not dismissed.} other {# findings changed in the meantime and were not dismissed.}}",
+                    { count: left },
+                  )
+                : undefined,
+          });
+        },
+        onError: (error) =>
+          toast({ variant: "error", title: t_i18n("The findings could not be dismissed"), description: error.message }),
+      },
+    );
+  };
   const confirmDismiss = (reason: string) => {
-    const finding = dismissing;
+    if (dismissing.length > 1) return dismissAll(reason);
+    const finding = dismissing[0];
     if (!finding?.id) return;
     dismiss.mutate(
       { findingId: finding.id, reason: reason.trim() || null },
       {
         onSuccess: () => {
-          setDismissing(null);
+          setDismissing([]);
           toast({ variant: "success", title: t_i18n("Finding dismissed"), description: finding.title });
         },
         onError: (error) =>
@@ -365,10 +408,30 @@ function AuditReport({
   };
   const restoreFinding = (finding: SecurityAuditFinding) => {
     if (!finding.id) return;
+    focusLost.current = true;
     restore.mutate(finding.id, {
       onSuccess: () => toast({ variant: "success", title: t_i18n("Finding restored"), description: finding.title }),
-      onError: (error) =>
-        toast({ variant: "error", title: t_i18n("The finding could not be restored"), description: error.message }),
+      onError: (error) => {
+        focusLost.current = false;
+        toast({ variant: "error", title: t_i18n("The finding could not be restored"), description: error.message });
+      },
+    });
+  };
+  const restoreAll = () => {
+    const ids = [...new Set(dismissed.flatMap((finding) => finding.id ?? []))];
+    focusLost.current = true;
+    restoreMany.mutate(ids, {
+      onSuccess: (updated) =>
+        toast({
+          variant: "success",
+          title: t_i18n("{count, plural, one {# finding restored} other {# findings restored}}", {
+            count: ids.length - countDismissed(updated.findings, ids),
+          }),
+        }),
+      onError: (error) => {
+        focusLost.current = false;
+        toast({ variant: "error", title: t_i18n("The findings could not be restored"), description: error.message });
+      },
     });
   };
 
@@ -397,7 +460,7 @@ function AuditReport({
       {view === "controls" && controls ? (
         <ControlsPanel controls={controls} findings={report.findings} options={options} />
       ) : (
-        <>
+        <div ref={listsRef} tabIndex={-1} role="group" aria-label={t_i18n("Findings")} className="space-y-6 outline-none">
           {findings.length === 0 ? (
             dismissed.length > 0 ? (
               <EmptyState icon={ShieldCheck} title="No finding left to review" description="Every finding this run reports was dismissed." />
@@ -419,6 +482,7 @@ function AuditReport({
                 onFilters={setFilters}
                 focused={focused}
                 options={options}
+                offersDismissAll={findings.filter(canDismiss).length > 1}
                 onDismiss={setDismissing}
               />
             </>
@@ -428,17 +492,20 @@ function AuditReport({
               findings={dismissed}
               focused={focused}
               restoringId={restore.isPending ? restore.variables : null}
+              restoringAll={restoreMany.isPending}
               onRestore={restoreFinding}
+              onRestoreAll={restoreAll}
             />
           )}
-        </>
+        </div>
       )}
-      {dismissing && (
-        <DismissFindingDialog
-          key={dismissing.id}
-          finding={dismissing}
-          pending={dismiss.isPending}
-          onCancel={() => setDismissing(null)}
+      {dismissing.length > 0 && (
+        <DismissFindingsDialog
+          findings={dismissing}
+          filtered={dismissing.length > 1 && hasActiveFilters(filters)}
+          pending={dismiss.isPending || dismissMany.isPending}
+          returnFocusFallback={() => listsRef.current}
+          onCancel={() => setDismissing([])}
           onConfirm={confirmDismiss}
         />
       )}
@@ -855,6 +922,7 @@ function FindingsPanel({
   onFilters,
   focused,
   options,
+  offersDismissAll,
   onDismiss,
 }: {
   total: number;
@@ -869,9 +937,12 @@ function FindingsPanel({
   /** Ids a Security options link asked for (`?finding=`). */
   focused: ReadonlySet<string>;
   options: SecurityOption[] | undefined;
-  onDismiss: (finding: SecurityAuditFinding) => void;
+  /** Whether the report holds several findings to accept, whatever the filters show. */
+  offersDismissAll: boolean;
+  onDismiss: (findings: SecurityAuditFinding[]) => void;
 }) {
   const { t_i18n, locale } = useFormatter();
+  const dismissable = visible.filter(canDismiss);
   const reported = categories.map((summary) => summary.category);
   // A filter kept across a re-run may name a category the new report no longer has.
   if (filters.category !== null && !reported.includes(filters.category)) reported.push(filters.category);
@@ -883,7 +954,7 @@ function FindingsPanel({
       <CardHeader className="gap-4 space-y-0 pb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle className="text-base">{t_i18n("Findings")}</CardTitle>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="content-compact text-default-secondary">{t_i18n("Group by")}</span>
             <div role="group" aria-label={t_i18n("Group findings by")} className="inline-flex items-center gap-1 rounded-sm bg-elevation-hover p-1">
               {(["severity", "category"] as const).map((by) => {
@@ -910,6 +981,20 @@ function FindingsPanel({
                 );
               })}
             </div>
+            {offersDismissAll && dismissable.length > 0 && (
+              <Tip content={t_i18n("Accept the findings shown: they leave the counts and the score, and are never notified.")}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => onDismiss(dismissable)}
+                  data-testid="security-audit-dismiss-all"
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                  {t_i18n("Dismiss all (security findings)")}
+                </Button>
+              </Tip>
+            )}
           </div>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -1002,7 +1087,7 @@ function FindingsPanel({
               groupBy={groupBy}
               focused={focused}
               options={options}
-              onDismiss={onDismiss}
+              onDismiss={(finding) => onDismiss([finding])}
             />
           ))
         )}
@@ -1258,14 +1343,18 @@ function DismissedFindingsPanel({
   findings,
   focused,
   restoringId,
+  restoringAll,
   onRestore,
+  onRestoreAll,
 }: {
   findings: SecurityAuditFinding[];
   /** Ids a Security options link asked for: the list opens on its own when it holds one. */
   focused: ReadonlySet<string>;
   /** The finding whose restore is in flight. */
   restoringId: string | null;
+  restoringAll: boolean;
   onRestore: (finding: SecurityAuditFinding) => void;
+  onRestoreAll: () => void;
 }) {
   const { t_i18n } = useFormatter();
   const listId = useId();
@@ -1277,24 +1366,42 @@ function DismissedFindingsPanel({
   return (
     <Card data-testid="security-audit-dismissed">
       <CardHeader className="space-y-1.5 pb-4">
-        <h3 className="text-base font-semibold leading-none tracking-tight">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={listId}
-            onClick={() => setToggled(!open)}
-            data-testid="security-audit-dismissed-toggle"
-            className="flex w-full items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          >
-            <EyeOff className="h-4 w-4 shrink-0 text-default-secondary" />
-            {t_i18n("Dismissed findings")}
-            <span className="rounded-sm bg-elevation-hover px-1.5 content-compact font-medium tabular-nums">{findings.length}</span>
-            <ChevronDown
-              className={cn("ml-auto h-4 w-4 shrink-0 text-default-secondary transition-transform", open && "rotate-180")}
-              aria-hidden="true"
-            />
-          </button>
-        </h3>
+        <div className="flex items-center gap-3">
+          <h3 className="min-w-0 flex-1 text-base font-semibold leading-none tracking-tight">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={listId}
+              onClick={() => setToggled(!open)}
+              data-testid="security-audit-dismissed-toggle"
+              className="flex w-full items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              <EyeOff className="h-4 w-4 shrink-0 text-default-secondary" />
+              {t_i18n("Dismissed findings")}
+              <span className="rounded-sm bg-elevation-hover px-1.5 content-compact font-medium tabular-nums">{findings.length}</span>
+              <ChevronDown
+                className={cn("ml-auto h-4 w-4 shrink-0 text-default-secondary transition-transform", open && "rotate-180")}
+                aria-hidden="true"
+              />
+            </button>
+          </h3>
+          {open && findings.length > 1 && (
+            <Tip content={t_i18n("Count them again: they return to the findings and the score.")}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={onRestoreAll}
+                disabled={restoringAll || restoringId !== null}
+                aria-busy={restoringAll}
+                data-testid="security-audit-restore-all"
+              >
+                <RotateCcw className={cn("h-3.5 w-3.5", restoringAll && "animate-spin")} />
+                {t_i18n("Restore all")}
+              </Button>
+            </Tip>
+          )}
+        </div>
         <CardDescription>
           {t_i18n(
             "Accepted by an administrator: they are out of the counts and the score, and never notified. A finding reported again at a higher severity reopens.",
@@ -1308,7 +1415,7 @@ function DismissedFindingsPanel({
               key={keys[index]}
               finding={finding}
               focused={!!finding.id && focused.has(finding.id)}
-              restoring={restoringId !== null && finding.id === restoringId}
+              restoring={restoringAll || (restoringId !== null && finding.id === restoringId)}
               onRestore={() => onRestore(finding)}
             />
           ))}
@@ -1381,20 +1488,30 @@ function DismissedFindingItem({
   );
 }
 
-function DismissFindingDialog({
-  finding,
+/** Confirms the dismissal of one finding, or of several with one reason. */
+function DismissFindingsDialog({
+  findings,
+  filtered,
   pending,
+  returnFocusFallback,
   onCancel,
   onConfirm,
 }: {
-  finding: SecurityAuditFinding;
+  findings: SecurityAuditFinding[];
+  /** The search or a filter hides other findings, which stay as they are. */
+  filtered: boolean;
   pending: boolean;
+  returnFocusFallback: () => HTMLElement | null;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
 }) {
   const { t_i18n } = useFormatter();
   const [reason, setReason] = useState("");
   const reasonId = useId();
+  const confirmed = confirmedFindings(findings);
+  const count = confirmed.length;
+  const several = findings.length > 1;
+  const critical = confirmed.filter((finding) => finding.severity === "critical").length;
   return (
     <Dialog
       open
@@ -1402,22 +1519,53 @@ function DismissFindingDialog({
         if (!open && !pending) onCancel();
       }}
     >
-      <DialogContent className="max-w-lg" data-testid="security-audit-dismiss-dialog">
+      <DialogContent
+        className="max-w-lg"
+        data-testid="security-audit-dismiss-dialog"
+        returnFocusFallback={returnFocusFallback}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <EyeOff className="h-4 w-4 text-accent" />
-            {t_i18n("Dismiss this finding?")}
+            {several
+              ? t_i18n("{count, plural, one {Dismiss # finding?} other {Dismiss # findings?}}", { count })
+              : t_i18n("Dismiss this finding?")}
           </DialogTitle>
-          <DialogDescription>{finding.title}</DialogDescription>
+          <DialogDescription data-testid="security-audit-dismiss-subject">
+            {several ? (
+              <>
+                <span className={cn(critical > 0 && "font-medium text-feedback-error-primary")}>
+                  {critical > 0
+                    ? t_i18n("{count, plural, one {# of them is critical.} other {# of them are critical.}}", { count: critical })
+                    : t_i18n("None of them is critical.")}
+                </span>
+                {filtered && <> {t_i18n("Only the findings your filters show are dismissed.")}</>}
+              </>
+            ) : (
+              findings[0].title
+            )}
+          </DialogDescription>
         </DialogHeader>
         <ul className="list-disc space-y-1.5 pl-4 content-compact leading-relaxed text-default-secondary">
-          <li>{t_i18n("It leaves the counts and the score, and the administrators are never notified about it.")}</li>
           <li>
-            {t_i18n(
-              "If a later run reports it at a higher severity, it reopens: it counts again and the administrators are notified once.",
-            )}
+            {several
+              ? t_i18n("They leave the counts and the score, and the administrators are never notified about them.")
+              : t_i18n("It leaves the counts and the score, and the administrators are never notified about it.")}
           </li>
-          <li>{t_i18n("You can restore it at any time. Dismissing and restoring are recorded in the audit log.")}</li>
+          <li>
+            {several
+              ? t_i18n(
+                  "If a later run reports one of them at a higher severity, it reopens: it counts again and the administrators are notified once.",
+                )
+              : t_i18n(
+                  "If a later run reports it at a higher severity, it reopens: it counts again and the administrators are notified once.",
+                )}
+          </li>
+          <li>
+            {several
+              ? t_i18n("You can restore them at any time, one by one or all at once. Each dismissal is recorded in the audit log with the reason.")
+              : t_i18n("You can restore it at any time. Dismissing and restoring are recorded in the audit log.")}
+          </li>
         </ul>
         <div className="space-y-1.5">
           <Label htmlFor={reasonId}>{t_i18n("Reason (optional)")}</Label>
@@ -1425,7 +1573,11 @@ function DismissFindingDialog({
             id={reasonId}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            placeholder={t_i18n("Why is this finding acceptable on this platform?")}
+            placeholder={
+              several
+                ? t_i18n("Why are these findings acceptable on this platform?")
+                : t_i18n("Why is this finding acceptable on this platform?")
+            }
             maxLength={DISMISSAL_REASON_MAX_CHARS}
             data-testid="security-audit-dismiss-reason"
             className="min-h-24 w-full rounded-sm border border-elevation-subtle bg-elevation-default px-3 py-2 content-base outline-none ring-offset-focus placeholder:text-default-secondary focus-visible:ring-2 focus-visible:ring-focus"
@@ -1442,7 +1594,11 @@ function DismissFindingDialog({
             className="bg-accent text-negative-primary hover:bg-accent/90"
             data-testid="security-audit-dismiss-confirm"
           >
-            {pending ? t_i18n("Dismissing...") : t_i18n("Dismiss finding")}
+            {pending
+              ? t_i18n("Dismissing...")
+              : several
+                ? t_i18n("{count, plural, one {Dismiss # finding} other {Dismiss # findings}}", { count })
+                : t_i18n("Dismiss finding")}
           </Button>
         </div>
       </DialogContent>

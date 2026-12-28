@@ -119,6 +119,27 @@ def test_a_finding_is_notified_once_unless_a_dismissal_re_opened():
     assert finding_states.notification_due(FindingState("agents.a", reopened_at=T0)) is True
 
 
+def test_a_bulk_dismissal_covers_only_what_was_confirmed() -> None:
+    findings = [
+        _finding("agents.b", "warning"),
+        _finding("agents.a", "info"),
+        # Reported twice, once above the severity the administrator read.
+        _finding("agents.escalated", "warning"),
+        _finding("agents.escalated", "critical"),
+        _finding("agents.now_passes", "pass"),
+        _finding("agents.not_asked", "warning"),
+    ]
+    confirmed = {
+        "agents.b": "warning",
+        "agents.a": "critical",
+        "agents.escalated": "warning",
+        "agents.now_passes": "warning",
+        "agents.gone": "critical",
+    }
+    covered = finding_states.findings_as_confirmed(findings, confirmed)
+    assert [(finding.id, finding.severity) for finding in covered] == [("agents.a", "info"), ("agents.b", "warning")]
+
+
 async def test_an_unreadable_state_leaves_every_finding_counted(caplog):
     class _NoSavepoints:
         def begin_nested(self):
@@ -359,6 +380,93 @@ async def test_restoring_a_finding_that_is_not_dismissed_is_a_404(api):
         response = await client.delete("/api/v1/security-audit/findings/agents.guardrails_off/dismissal")
     assert response.status_code == 404
     assert api.db.commits == 0
+
+
+async def test_several_findings_are_dismissed_with_one_run_and_one_commit(api: SimpleNamespace) -> None:
+    api.findings.append(_finding("web.remote_images", "info"))
+    async with api.client as client:
+        response = await client.post(
+            "/api/v1/security-audit/findings/dismiss",
+            json={
+                "findings": [
+                    {"id": "web.remote_images", "severity": "info"},
+                    {"id": "agents.guardrails_off", "severity": "critical"},
+                    {"id": "agents.never_reported", "severity": "warning"},
+                ],
+                "reason": "accepted",
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert api.dismissed == [
+        (api.admin.id, "agents.guardrails_off", "critical", "accepted"),
+        (api.admin.id, "web.remote_images", "info", "accepted"),
+    ]
+    assert (api.builds, api.reopenings, api.db.commits) == (1, 1, 1)
+
+
+async def test_a_finding_now_more_severe_than_confirmed_is_not_dismissed(api: SimpleNamespace) -> None:
+    async with api.client as client:
+        response = await client.post(
+            "/api/v1/security-audit/findings/dismiss",
+            json={"findings": [{"id": "agents.guardrails_off", "severity": "warning"}]},
+        )
+    assert response.status_code == 200, response.text
+    assert api.dismissed == []
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("dismiss", {"findings": []}),
+        ("dismiss", {"findings": [{"id": "Agents.guardrails_off", "severity": "critical"}]}),
+        ("dismiss", {"findings": [{"id": "agents.guardrails_off", "severity": "pass"}]}),
+        ("dismiss", {"findings": [{"id": "agents.a", "severity": "info"}] * 501}),
+        ("dismiss", {"findings": [{"id": "agents.a", "severity": "info"}], "reason": "x" * 1001}),
+        ("restore", {"ids": []}),
+        ("restore", {"ids": ["agents"]}),
+        ("restore", {"ids": ["agents.a"] * 501}),
+    ],
+    ids=[
+        "no-finding",
+        "not-an-id",
+        "pass-severity",
+        "too-many",
+        "long-reason",
+        "no-id",
+        "restore-not-an-id",
+        "restore-too-many",
+    ],
+)
+async def test_a_malformed_bulk_request_is_refused(api: SimpleNamespace, path: str, body: dict[str, object]) -> None:
+    async with api.client as client:
+        response = await client.post(f"/api/v1/security-audit/findings/{path}", json=body)
+    assert response.status_code == 422
+    assert api.builds == 0 and api.db.commits == 0
+
+
+async def test_several_findings_are_restored_once_each(api: SimpleNamespace) -> None:
+    # One already restored by someone else does not fail the others.
+    api.restorable = False
+    async with api.client as client:
+        response = await client.post(
+            "/api/v1/security-audit/findings/restore",
+            json={"ids": ["web.remote_images", "agents.guardrails_off", "web.remote_images"]},
+        )
+    assert response.status_code == 200, response.text
+    assert api.restored == ["agents.guardrails_off", "web.remote_images"]
+    assert (api.builds, api.reopenings, api.db.commits) == (1, 1, 1)
+
+
+async def test_only_an_administrator_may_dismiss_or_restore_several(api: SimpleNamespace) -> None:
+    api.admin.is_admin = False
+    async with api.client as client:
+        dismissed = await client.post(
+            "/api/v1/security-audit/findings/dismiss",
+            json={"findings": [{"id": "agents.guardrails_off", "severity": "critical"}]},
+        )
+        restored = await client.post("/api/v1/security-audit/findings/restore", json={"ids": ["agents.guardrails_off"]})
+    assert (dismissed.status_code, restored.status_code) == (403, 403)
+    assert api.dismissed == [] and api.restored == []
 
 
 async def test_only_an_administrator_may_dismiss_or_restore(api):

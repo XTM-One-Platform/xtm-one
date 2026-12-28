@@ -176,6 +176,44 @@ async def test_a_finding_the_audit_does_not_report_is_never_stored() -> None:
     assert state is None and rows == []
 
 
+async def test_several_dismissals_are_audited_one_by_one_and_restored_together() -> None:
+    async with _scratch("security_audit_dismiss_several") as scratch:
+        admin = await _admin(scratch.sessions)
+        async with _client(scratch.sessions, admin) as client:
+            before = (await client.get(AUDIT)).json()
+            shown = {
+                finding_id: finding["severity"]
+                for finding_id, finding in _by_id(before).items()
+                if finding["severity"] in finding_states.DISMISSABLE_SEVERITIES
+            }
+            kept, *others = sorted(shown)
+            await client.put(f"{AUDIT}/findings/{kept}/dismissal", json={"reason": "first"})
+            dismissed = await client.post(
+                f"{AUDIT}/findings/dismiss",
+                json={
+                    "findings": [{"id": finding_id, "severity": severity} for finding_id, severity in shown.items()],
+                    "reason": "  Accepted for the pilot  ",
+                },
+            )
+            restored = await client.post(f"{AUDIT}/findings/restore", json={"ids": list(shown)})
+        kept_rows = await _audit_rows(scratch.sessions, kept)
+        other_rows = {finding_id: await _audit_rows(scratch.sessions, finding_id) for finding_id in others}
+
+    assert len(others) >= 2, "a scratch install reports several findings to review"
+    assert dismissed.status_code == 200, dismissed.text
+    marked = _by_id(dismissed.json())
+    # The dismissal already in force keeps its own reason.
+    assert marked[kept]["dismissed"]["reason"] == "first"
+    assert {marked[finding_id]["dismissed"]["reason"] for finding_id in others} == {"Accepted for the pilot"}
+    summary = dismissed.json()["summary"]
+    assert (summary["critical"], summary["warning"], summary["info"]) == (0, 0, 0)
+
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["summary"] == before["summary"] and restored.json()["dismissed_count"] == 0
+    assert [row.action for row in kept_rows] == ["dismiss", "restore"]
+    assert all([row.action for row in rows] == ["dismiss", "restore"] for rows in other_rows.values())
+
+
 # ---------------------------------------------------------------------------
 # Re-opening
 # ---------------------------------------------------------------------------
