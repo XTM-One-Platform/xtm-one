@@ -16382,7 +16382,7 @@
   "The first part of the Purview address, for example mycompany for mycompany.purview.azure.com. Empty: the Data Map and data catalog tools are not available.": "La première partie de l'adresse Purview, par exemple mycompany pour mycompany.purview.azure.com. Vide : les outils Data Map et catalogue de données ne sont pas disponibles.",
   "Whether the agents post as a person or as a page.": "Si les agents publient en tant que personne ou en tant que page.",
   "Personal account posts as the user who connects {provider}. Page posts as a page or organisation that user manages.": "Compte personnel publie au nom de l'utilisateur qui connecte {provider}. Page publie au nom d'une page ou d'une organisation qu'il gère.",
-  "How long audit log entries are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.": "Durée de conservation des entrées du journal d'audit, en jours. Par exemple, 365 conserve un an. La dernière connexion de chaque utilisateur est conservée au-delà de cette durée : la dernière connexion de la page Utilisateurs et la vérification des comptes inactifs de l'audit de sécurité gardent leurs 30 jours. Vide, la valeur revient à 90 jours.",
+  "How long audit log entries and webhook calls are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.": "Durée de conservation des entrées du journal d'audit et des appels de webhook, en jours. Par exemple, 365 conserve un an. La dernière connexion de chaque utilisateur est conservée au-delà de cette durée : la dernière connexion de la page Utilisateurs et la vérification des comptes inactifs de l'audit de sécurité gardent leurs 30 jours. Vide, la valeur revient à 90 jours.",
   "Enter a number of days from {min} to {max}.": "Saisissez un nombre de jours entre {min} et {max}.",
   "Entry port: a handover from outside the fleet arrives at its orchestrator": "Port d’entrée : un transfert venu d’hors de la flotte arrive à son orchestrateur",
   "Model usage": "Usage des modèles",
@@ -16540,7 +16540,7 @@
   "The address of the Langfuse server. Empty uses {host}.": "L'adresse du serveur Langfuse. Vide, {host} est utilisé.",
   "The Langfuse server the traces are sent to, with its scheme. For example, https://langfuse.example.com for a server you host.": "Le serveur Langfuse qui reçoit les traces, avec son schéma. Par exemple, https://langfuse.example.com pour un serveur que vous hébergez.",
   "What the platform stores of each run, and for how long.": "Ce que la plateforme conserve de chaque exécution, et pendant combien de temps.",
-  "How long the record of user and administrator actions is kept.": "Durée de conservation de l'historique des actions des utilisateurs et des administrateurs.",
+  "How long the record of user and administrator actions and of webhook calls is kept.": "Durée de conservation de l'historique des actions des utilisateurs et des administrateurs, et des appels de webhook.",
   "Sends each model call to a Langfuse server, in addition to the local traces.": "Envoie chaque appel de modèle à un serveur Langfuse, en plus des traces locales.",
   "On: each trace also keeps the prompts, answers, tool arguments and tool results, which the Traces pages show to debug a run. Off: a failed run is harder to debug. The Langfuse export is not affected.": "Activé : chaque trace conserve aussi les prompts, les réponses, les arguments et les résultats des outils, que les pages Traces affichent pour déboguer une exécution. Désactivé : une exécution en échec est plus difficile à déboguer. L'export Langfuse n'est pas concerné.",
   "The public key of the Langfuse project that receives the traces, in that project's API keys settings. It starts with pk-lf-. Empty keeps the key already stored. Only the Langfuse export reads it.": "La clé publique du projet Langfuse qui reçoit les traces, dans les paramètres des clés d'API de ce projet. Elle commence par pk-lf-. Vide, la clé enregistrée est conservée. Seul l'export Langfuse la lit.",
@@ -25705,9 +25705,6 @@
   "The findings of this source never close by themselves: it has no closed state to read.": "Les constats de cette source ne se ferment jamais d'eux-mêmes : elle n'a pas d'état fermé à lire.",
   "{source} deleted the finding: nothing proves it fixed": "{source} a supprimé le constat : aucune correction n'est prouvée",
   "{source} ignored the finding: nothing proves it fixed": "{source} a ignoré le constat : aucune correction n'est prouvée",
-  "Deleted integration": "Intégration supprimée",
-  "Field to fill in:": "Champ à remplir :",
-  "Path to block:": "Chemin à bloquer :",
   "not listed": "non listés",
   "Why some calls are not listed": "Pourquoi certains appels ne sont pas listés",
   "Counted without a row of their own (at most {max} rows of each kind per hour): {count}.": "Comptés sans ligne propre (au plus {max} lignes de chaque type par heure) : {count}.",
@@ -25772,5 +25769,8 @@
   "Not verified": "Non vérifié",
   "Sender": "Expéditeur",
   "Received twice": "Reçu deux fois",
-  "Passed on": "Transmis"
+  "Passed on": "Transmis",
+  "Deleted integration": "Intégration supprimée",
+  "Field to fill in:": "Champ à remplir :",
+  "Path to block:": "Chemin à bloquer :"
 }
