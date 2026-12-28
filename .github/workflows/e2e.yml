@@ -310,24 +310,33 @@ jobs:
         with:
           fallback: ${{ secrets.E2E_ENTERPRISE_LICENSE }}
 
-      # The registry images, pulled apart from `up` so a transient Docker Hub
-      # reset (`read: connection reset by peer` on a blob download) is retried
+      # The registry images, pulled apart from `up` so a transient registry
+      # failure (`read: connection reset by peer` on a blob download) is retried
       # instead of failing the shard before any test runs. Three attempts, 10 s
-      # then 20 s apart; a registry still unreachable after that fails here,
-      # under a step that names it. `platform` and `worker` were built above.
+      # then 20 s apart: two through mirror.gcr.io (Google's Docker Hub cache,
+      # as in ci.yml), the last from Docker Hub itself, so neither registry
+      # alone can fail the shard. The registry that answered is kept for the
+      # rest of the job: under another name, `up` would pull the images again.
+      # `platform` and `worker` were built above.
       - name: Pull service images
         run: |
-          for attempt in 1 2 3; do
+          attempt=0
+          for registry in mirror.gcr.io mirror.gcr.io docker.io; do
+            attempt=$((attempt + 1))
+            export E2E_IMAGE_REGISTRY="$registry"
+            echo "Attempt $attempt of 3, from $registry:"
+            docker compose config --images rustfs postgres redis scripted-llm
             if docker compose pull --quiet --ignore-buildable \
               rustfs postgres redis scripted-llm; then
+              echo "E2E_IMAGE_REGISTRY=$registry" >> "$GITHUB_ENV"
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
-              echo "::warning::docker compose pull failed (attempt $attempt of 3), retrying in $((attempt * 10))s"
+              echo "::warning::docker compose pull from $registry failed (attempt $attempt of 3), retrying in $((attempt * 10))s"
               sleep $((attempt * 10))
             fi
           done
-          echo "::error::docker compose pull failed after 3 attempts"
+          echo "::error::docker compose pull failed after 3 attempts (mirror.gcr.io twice, then docker.io)"
           exit 1
 
       # `scripted-llm` is there because half of A2A is a decision an agent
