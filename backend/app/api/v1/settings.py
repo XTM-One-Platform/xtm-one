@@ -159,6 +159,7 @@ from app.services.builtin_tool_catalog import (
 from app.services.coordination_retention import coordination_retention_days
 from app.services.ctem_verticals import normalize_vertical
 from app.services.handover_types import with_added_handover_targets
+from app.services.integration_notification_auth import mark_oauth_default_changed
 from app.services.kb_helpers import count_provider_failures, enqueue_reembedding, retry_provider_failures_now
 from app.services.llm_provider_deletion import (
     DeletionImpact,
@@ -4797,6 +4798,7 @@ async def upsert_oauth_default(
         )
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
+    await mark_oauth_default_changed(body.provider)
     await forget_refresh_back_offs(sync)
     response = _oauth_default_response(d)
     response.integrations_updated = sync.updated
@@ -4832,6 +4834,7 @@ async def delete_oauth_default(
     await db.delete(d)
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
+    await mark_oauth_default_changed(provider)
 
 
 # ---------------------------------------------------------------------------

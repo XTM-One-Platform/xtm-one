@@ -199,6 +199,7 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
     async def _create_app_secret(**args: Any) -> str:
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
         from app.services.audit import log_audit
+        from app.services.integration_notification_auth import mark_oauth_default_changed
         from app.services.integration_state import forget_refresh_back_offs
 
         app_id = str(args.get("app_id") or "").strip()
@@ -267,6 +268,8 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                     # Nothing stores the new secret: take it back off the app.
                     await minter.remove_secret(token, app, secret.key_id)
                     raise
+                if integration is None:
+                    await mark_oauth_default_changed(provider)
                 if sync is not None:
                     await forget_refresh_back_offs(sync)
                 answer: dict[str, Any] = {
