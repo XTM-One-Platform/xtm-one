@@ -36,6 +36,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import case, select, update
 from sqlalchemy import text as sa_text
@@ -46,6 +47,7 @@ from starlette.responses import Response as StarletteResponse
 
 from app.api.deps import (
     get_current_user,
+    get_current_user_ungated,
     get_db,
     require_admin,
     require_chat_enabled,
@@ -1594,11 +1596,58 @@ async def get_manifest(db: AsyncSession = Depends(get_db)):
     )
 
 
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+async def _is_signed_in(
+    credentials: HTTPAuthorizationCredentials | None, db: AsyncSession, request: Request | None
+) -> bool:
+    """Whether the caller holds a valid credential; a refused one reads as anonymous."""
+    if credentials is None:
+        return False
+    try:
+        await get_current_user_ungated(credentials, db, request)
+    except HTTPException:
+        return False
+    return True
+
+
+def _config_before_sign_in(config: PlatformConfigResponse) -> PlatformConfigResponse:
+    """The config without what the sign-in page does not read.
+
+    Branding, language, the license gate and the feature switches stay; every
+    other field goes back to the value it has on an install without a license.
+    """
+    return config.model_copy(
+        update={
+            "instance_id": "",
+            "platform_version": "",
+            "license_customer": None,
+            "license_type": None,
+            "license_expiration": None,
+            "features": config.features.model_copy(update={"has_ee_platform": False, "active_registration_count": 0}),
+            "integration_status": PlatformIntegrationStatus(),
+            "xtm_license": None,
+            "agentic_quotas": AgenticQuotas(),
+            "agentic_source": "none",
+            "disable_code_interpreter": True,
+            "disable_custom_tools": True,
+            "disable_custom_variables": True,
+        }
+    )
+
+
 @router.get("/config", response_model=PlatformConfigResponse)
-async def get_platform_config(db: AsyncSession = Depends(get_db)):
+async def get_platform_config(
+    db: AsyncSession = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+    request: Request = None,  # type: ignore[assignment]  # FastAPI injects it; direct callers may omit it
+):
     """Return platform mode, branding, license status, and feature flags.
 
     No authentication required — the frontend fetches this on boot before login.
+    With ``platform_config_requires_sign_in``, a caller who is not signed in gets
+    only what the sign-in page reads (:func:`_config_before_sign_in`).
 
     OpenCTI ↔ OpenAEV link (``integration_status``)
     ----------------------------------------------
@@ -1640,6 +1689,13 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
     Copilot mode does not use ``edition``; it relies on the
     ``license_required`` / ``license_valid`` pair instead.
     """
+    config = await _platform_config(db)
+    if settings.platform_config_requires_sign_in and not await _is_signed_in(credentials, db, request):
+        return _config_before_sign_in(config)
+    return config
+
+
+async def _platform_config(db: AsyncSession) -> PlatformConfigResponse:
     ps = await _load_ps(db)
     branding = await get_branding(db)
     integration_status = await _load_integration_status(db)

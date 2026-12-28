@@ -721,6 +721,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         ),
     ),
     SecurityControl(
+        id="access.platform_config_requires_sign_in",
+        title="The platform configuration is short before sign-in",
+        setting="platform_config_requires_sign_in",
+        hardened="true",
+        enforced=_is_true("platform_config_requires_sign_in"),
+        impact=(
+            "A probe or a product that reads the version, the instance ID, the license details or the "
+            "connection status on GET /api/v1/platform/config without signing in gets them empty: it "
+            "has to send an API key. The sign-in page and signed-in people see no change."
+        ),
+    ),
+    SecurityControl(
         id="access.flow_targets_owner_reach_strict",
         title="Flows run only the agents and assignments their owner can see",
         setting="flow_targets_owner_reach_strict",
