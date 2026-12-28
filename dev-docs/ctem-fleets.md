@@ -2319,8 +2319,15 @@ rows left unreviewed after a re-query make the verdict `verdict_scope: partial` 
 rule's hits item open. `record_ctem_signal` (tool or API) refuses a triage that is not partial
 while it or the rule's hits signal names rows not reviewed
 (`ctem_signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
-message). A `pir-desk:` key the gate does
-not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
+message). A signal that names a known host raises the threat's case and lists the host on it,
+whatever its verdict says (#7180), so the desk triages a rule's rows before it records them when
+the gate runs without approval: hosts of benign rows go in the words of the verdict, never under
+those four keys. When the gate waits for a person the hits are recorded first and the case takes
+their priority. The loop puts back a priority its reading contradicts with `update_ctem_case`
+`priority` and a `reason` (`ctem_cases_store.set_priority`): one `note` event, the SLA of that
+priority counted from the change, an open case only. A more urgent signal that joins later raises
+it again, and a case with findings a source still reports is never lowered. A `pir-desk:` key the
+gate does not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
 Cards no desk signal names (filed before the desk recorded signals, or a threat case another
 source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
 about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, else the

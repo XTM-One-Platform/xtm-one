@@ -376,17 +376,22 @@ _DELEGATE_THEN_HAND_OVER = (
 #: #4762: a finished package whose baselines surfaced hits still owes a person a decision:
 #: one needs_human item per rule, with action-only options, never a line in missing_context or
 #: a caveat on a draft card that asks something else.
+#: #7180: a hits signal that names a known host raises the threat's case and lists the host on it, so a desk that
+#: triages by itself does it before it records, and names a benign row's host in the verdict's words only.
 _HITS = (
-    "\nWhen a baseline or hunt query of the package returns hits (any row not explained as benign "
-    "in this run), record them first as evidence on the threat's CTEM case: one record_ctem_signal "
+    "\nWhen a baseline or hunt query of the package returns rows, their triage is the fleet gate "
+    f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run: it says whether you "
+    "triage before you record. A rule's hits are recorded as evidence on the threat's CTEM case: one "
+    "record_ctem_signal "
     "per rule, as for the package above but lens inside and dedupe_key pir-desk:hits: followed by "
     "the rule's OpenCTI id, evidence naming the rule, the hit count, the time window and what was hit "
     "under the keys hostnames, ips, urls and accounts (lists). The signal joins the threat's open "
     "case whether or not those match an asset (accounts and IPs never do); with no open case of the "
     "threat it opens none and waits pir_desk_hits_no_case: the answer's case_id says which. "
-    "Count a case in cases_updated only when that case_id names it. Their triage is the fleet gate "
-    f"{PIR_HUNT_HITS_TRIAGE_GATE}, read in the Fleet autonomy level block of this run. When it runs "
-    "without approval, triage the hits yourself and record the outcome on the case with one more "
+    "Count a case in cases_updated only when that case_id names it. When the gate runs "
+    "without approval, triage a rule's rows yourself before you record any of them. Record its hits signal "
+    "only for the rows about the hunted threat or that you cannot explain, and none when no row is left. "
+    "Record the outcome on the case with one "
     "record_ctem_signal on the same threat, lens inside, dedupe_key pir-desk:hits: followed by the "
     "rule's OpenCTI id and :triage, evidence naming the verdict and the owners asked: no other key form "
     "joins the case. A side finding (a row you judge "
@@ -398,7 +403,9 @@ _HITS = (
     "counts and why it is not benign, and no dedupe_key (pir-desk: keys belong to the threat): it "
     "opens its own case with its own owner and outlives the threat's case. The "
     "triage evidence then lists those subjects under side_findings. Benign rows record nothing "
-    "more. When it waits, "
+    "more: the hosts and IPs they name go in the words of the verdict, never under hostnames, ips, "
+    "urls or accounts, which raise the case and list them as its assets. When it waits, record the rule's "
+    "hits signal first (any row not explained as benign in this run), then "
     "create exactly one work item per rule keyed "
     f"{HITS_PREFIX} followed by the rule's OpenCTI id, owner_agent_id yourself, needs_human true "
     "and a complete ask card: the rule, the hit count and the time window, the hits that matter "

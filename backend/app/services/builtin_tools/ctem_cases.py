@@ -1878,6 +1878,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         decision_item_id: str = "",
         reason_by: str = "",
         cves: list[dict[str, Any]] | None = None,
+        priority: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -2247,6 +2248,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     db, case, title, actor=agent_id, reason=reason, now=datetime.now(UTC)
                 ):
                     unchanged.append("title")
+                if priority:
+                    # #7180: the agent's own judgement of the case, with its reason, whatever its signals gave.
+                    if await store.set_priority(db, case, priority, actor=agent_id, reason=reason):
+                        owner_events.verticals.add(case.vertical)
+                    else:
+                        unchanged.append("priority")
                 # #6263: the analyst's mapped CVEs (validated by the relevance record above) join `cves`.
                 analyst_mapped = (
                     case_loop.cve_mappings(relevance["mapped_cves"], "relevance.mapped_cves")
@@ -2275,7 +2282,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     if mapped and not fixes_written and not {m["cve"] for m in mapped} & set(mapped_written):
                         unchanged.append("cves")
                         unchanged_why["cves"] = "every CVE given is already recorded on the case"
-                if reason.strip() and not state and not title and not request_loop:
+                if reason.strip() and not state and not title and not priority and not request_loop:
                     # #6126: a reason alone is never dropped: it edits an accepted case's reason in the
                     # words of the person reason_by names, or it is listed in unchanged with why.
                     reason_why = await _reason_alone(db, case, rows, reason, reason_by, vertical, agent_id)
@@ -2436,6 +2443,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             # A team owns a case alone (#5271): its group id, the person then null.
                             "owner_group_id": str(gid) if (gid := getattr(case, "owner_group_id", None)) else None,
                             "due_at": due_of(case),
+                            **({"priority": case.severity} if priority else {}),
                             "changed": sorted(
                                 name
                                 for name, value in (
@@ -2458,6 +2466,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
                                     ("title", title),
+                                    ("priority", priority),
                                     ("cves", mapped or None),
                                     # #6126: a reason sent alone, as the accepted reason's edit; one not
                                     # written is in unchanged. A reason sent with a state, a title or a
@@ -5642,6 +5651,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "fixed_version,running_version read on it (else version_basis:inferred); one per device if versions differ",
                     },
                     "cves": {"type": "array", "description": "Advisory CVEs: cve,basis,source,product,fixed_version"},
+                    "priority": {"type": "string", "description": "P1-P3; needs reason"},
                 },
                 "required": ["case_id"],
             },
