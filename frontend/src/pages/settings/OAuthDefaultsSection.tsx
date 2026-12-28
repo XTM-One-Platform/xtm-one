@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { platformOrigin } from "@/lib/base-path";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { IconButton, Spinner } from "@filigran/design-system";
 import {
   Check,
@@ -20,13 +20,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { useToast } from "@/components/ui/toast";
 import { SettingsField, focusFirstInvalidField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useAuthConfig } from "@/hooks/api/useAuthApi";
 import { useProviderCatalog } from "@/hooks/api/useIntegrationApi";
 import { useOAuthDefaults, useUpsertOAuthDefault, useDeleteOAuthDefault } from "@/hooks/api/useSettingsApi";
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
+import { exactCount, formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
 import { oauthDefaultWebhookPath } from "@/lib/slack-events";
+import type { OAuthDefault } from "@/types";
 
 // ---------------------------------------------------------------------------
 // OAuth Defaults Management (admin section)
@@ -46,8 +49,15 @@ const EVENT_HUB_NAMESPACE_PLACEHOLDER = "contoso-security.servicebus.windows.net
 const EVENT_HUB_CONSUMER_GROUP_PLACEHOLDER = "$Default";
 const APP_URL_PLACEHOLDER = "https://flow.example.com";
 
+// Long enough to read how many integrations wait for a new sign-in.
+const REAUTHORIZE_TOAST_MS = 15_000;
+
+// The button that opens a provider's form: Edit once a default is stored, Configure before.
+const openFormButtonId = (provider: string) => `oauth-default-${provider}-open-form`;
+
 export function OAuthDefaultsSection() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
+  const { toast } = useToast();
   const { data: oauthDefaults } = useOAuthDefaults();
   const { data: catalog } = useProviderCatalog("integration");
   const { data: authConfig } = useAuthConfig();
@@ -65,6 +75,8 @@ export function OAuthDefaultsSection() {
   // Set by a refused Save: the empty required fields then show their inline
   // error, and the error clears as soon as the field is filled.
   const [saveAttempted, setSaveAttempted] = useState(false);
+  // The form just closed: its focused button is gone, the focus goes back to the button that opened it.
+  const [returnFocus, setReturnFocus] = useState<{ provider: string; untilStored: boolean } | null>(null);
 
   const baseUrl = authConfig?.base_url || platformOrigin();
 
@@ -80,7 +92,19 @@ export function OAuthDefaultsSection() {
   const clientIdError = saveAttempted && clientIdMissing ? t_i18n("Client ID is required") : undefined;
   const clientSecretError = saveAttempted && clientSecretMissing ? t_i18n("Client Secret is required") : undefined;
 
-  const closeForm = () => {
+  const returnFocusStored = Boolean(oauthDefaults?.some((d) => d.provider === returnFocus?.provider));
+  useEffect(() => {
+    if (!returnFocus) return;
+    // Only a lost focus is moved, never one the person placed elsewhere.
+    if (!document.activeElement || document.activeElement === document.body) {
+      document.getElementById(openFormButtonId(returnFocus.provider))?.focus();
+    }
+    // After a first save, Edit replaces Configure once the list is read again: the focus follows.
+    if (!returnFocus.untilStored || returnFocusStored) setReturnFocus(null);
+  }, [returnFocus, returnFocusStored]);
+
+  const closeForm = (saved = false) => {
+    if (configuring) setReturnFocus({ provider: configuring, untilStored: saved });
     setConfiguring(null);
     setClientId("");
     setClientSecret("");
@@ -88,6 +112,34 @@ export function OAuthDefaultsSection() {
     setRemovedKeys([]);
     setShowSecrets(false);
     setSaveAttempted(false);
+  };
+
+  // What the save did to the integrations already on this app.
+  const reportSaved = (saved: OAuthDefault) => {
+    const toReauthorize = saved.integrations_to_reauthorize ?? 0;
+    const updated = saved.integrations_updated ?? 0;
+    // The sentence with a compact count, and with the exact one when that differs.
+    const counted = (count: number, sentence: (shown: string) => string) => {
+      const shown = formatCount(intl.locale, count);
+      const exact = exactCount(intl.locale, count);
+      return { description: sentence(shown), descriptionTip: shown === exact ? undefined : sentence(exact) };
+    };
+    if (toReauthorize > 0) {
+      toast({
+        title: t_i18n("OAuth defaults saved"),
+        ...counted(toReauthorize, (shown) => t_i18n("{count, plural, one {{shown} integration must sign in again with the new app.} other {{shown} integrations must sign in again with the new app.}}", { count: toReauthorize, shown })),
+        variant: "warning",
+        durationMs: REAUTHORIZE_TOAST_MS,
+      });
+      return;
+    }
+    toast({
+      title: t_i18n("OAuth defaults saved"),
+      ...(updated > 0
+        ? counted(updated, (shown) => t_i18n("{count, plural, one {{shown} integration now uses them.} other {{shown} integrations now use them.}}", { count: updated, shown }))
+        : {}),
+      variant: "success",
+    });
   };
 
   const handleSave = () => {
@@ -111,7 +163,12 @@ export function OAuthDefaultsSection() {
       closeForm();
       return;
     }
-    upsert.mutate({ provider: configuring, ...changes }, { onSuccess: closeForm });
+    upsert.mutate({ provider: configuring, ...changes }, {
+      onSuccess: (saved) => {
+        closeForm(true);
+        reportSaved(saved);
+      },
+    });
   };
 
   // A short translated label, a helper line and an info bubble for every extra
@@ -273,6 +330,7 @@ export function OAuthDefaultsSection() {
   };
 
   const startEditing = (provider: string) => {
+    setReturnFocus(null);
     setConfiguring(provider);
     setSaveAttempted(false);
     setClientId("");
@@ -335,12 +393,13 @@ export function OAuthDefaultsSection() {
                         {t_i18n("Configured")}
                       </Badge>
                       <div className="ml-auto flex items-center gap-1">
-                        <IconButton variant="default" priority="tertiary" aria-label={t_i18n("Edit OAuth defaults")} icon={<Pencil className="h-3 w-3" />} className="h-7 w-7" onClick={() => startEditing(provider.provider)} />
+                        <IconButton id={openFormButtonId(provider.provider)} variant="default" priority="tertiary" aria-label={t_i18n("Edit OAuth defaults")} icon={<Pencil className="h-3 w-3" />} className="h-7 w-7" onClick={() => startEditing(provider.provider)} />
                         <IconButton variant="default" priority="tertiary" aria-label={t_i18n("Remove OAuth defaults")} icon={<Trash2 className="h-3 w-3" />} className="h-7 w-7 text-default-secondary hover:text-feedback-error-primary" onClick={() => remove.mutate(provider.provider)} />
                       </div>
                     </>
                   ) : (
                     <Button
+                      id={openFormButtonId(provider.provider)}
                       variant="secondary"
                       size="sm"
                       className="gap-1.5 content-compact w-full"
@@ -415,7 +474,9 @@ export function OAuthDefaultsSection() {
                         id={`oauth-default-${provider.provider}-client-id`}
                         label={t_i18n("Client ID")}
                         helper={clientIdStored
-                          ? t_i18n("A client ID is stored. Leave empty to keep it.")
+                          ? clientId.trim()
+                            ? t_i18n("A different client ID is another app: the integrations using this default must sign in again.")
+                            : t_i18n("A client ID is stored. Leave empty to keep it.")
                           : t_i18n("The client ID of the OAuth app registered at {provider}.", { provider: provider.name })}
                         info={t_i18n("Found in the app registration at {provider}, often named Client ID, Application ID or App ID. Every user who connects {provider} signs in through this app. When no default is saved, each user registers their own OAuth app.", { provider: provider.name })}
                         error={clientIdError}
@@ -522,7 +583,7 @@ export function OAuthDefaultsSection() {
                     })}
 
                     <div className="flex flex-wrap justify-end gap-2">
-                      <Button variant="secondary" onClick={closeForm} disabled={upsert.isPending}>
+                      <Button variant="secondary" onClick={() => closeForm()} disabled={upsert.isPending}>
                         {t_i18n("Cancel")}
                       </Button>
                       <Button
