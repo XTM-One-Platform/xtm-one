@@ -8,8 +8,8 @@ failure brake reads, and past its own bound withdraws that one tool.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from types import SimpleNamespace
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import pytest
 
@@ -42,7 +42,15 @@ class _LLM(BaseLLMProvider):
         self._batch = batch
         self._stop_after = stop_after
 
-    async def chat(self, messages, tools=None, model=None, **kwargs):
+    async def chat(
+        self,
+        messages: list[ChatMessage],
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[ToolDefinition] | None = None,
+        **kwargs: Any,
+    ) -> ChatResponse:
         names = sorted(t.name for t in tools or [])
         step = len(self.offered)
         self.offered.append(names)
@@ -56,17 +64,27 @@ class _LLM(BaseLLMProvider):
         calls = [ToolCall(id=f"tc-{step}-{i}", name=n, arguments={"q": q}) for i, (n, q) in enumerate(asked)]
         return ChatResponse(content="", model="stub", tool_calls=calls, stop_reason="tool_use")
 
-    async def chat_stream(self, messages, **kwargs):
+    async def chat_stream(
+        self,
+        messages: list[ChatMessage],
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[ToolDefinition] | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[str]:
         yield ""
 
-    async def embed(self, text, model=None):
+    async def embed(self, text: str, model: str | None = None) -> list[float]:
         return [0.0]
 
-    async def list_models(self):
+    async def list_models(self) -> list[str]:
         return []
 
 
-async def _run(batch: Callable[[int], list[str]], *, stop_after: int = 30):
+async def _run(
+    batch: Callable[[int], list[str]], *, stop_after: int = 30
+) -> tuple[_LLM, list[ChatMessage], list[str], ChatResponse]:
     """The loop over *batch*: the model stub, the transcript, the queries run, the response."""
     ran: list[str] = []
 
@@ -106,7 +124,7 @@ def _wind_downs(messages: list[ChatMessage]) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_tool_is_withdrawn_alone_past_the_bound():
+async def test_a_throttled_tool_is_withdrawn_alone_past_the_bound() -> None:
     llm, messages, ran, response = await _run(lambda turn: [f"throttle {turn}"])
 
     assert len(ran) == al._RATE_LIMITED_TURNS_MAX > al._TOOL_FAILURE_BRAKE_THRESHOLD
@@ -124,7 +142,7 @@ async def test_a_throttled_tool_is_withdrawn_alone_past_the_bound():
 
 
 @pytest.mark.asyncio
-async def test_the_same_call_can_be_made_again_after_a_throttle():
+async def test_the_same_call_can_be_made_again_after_a_throttle() -> None:
     """The loop breaker holds no answer for a throttled call, so it never refuses the retry."""
     _, messages, ran, _ = await _run(lambda turn: ["throttle"])
 
@@ -135,7 +153,7 @@ async def test_the_same_call_can_be_made_again_after_a_throttle():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("success_first", [True, False])
-async def test_a_success_in_the_batch_is_progress_whatever_its_place(success_first: bool):
+async def test_a_success_in_the_batch_is_progress_whatever_its_place(success_first: bool) -> None:
     def _batch(turn: int) -> list[str]:
         throttled = [f"throttle {turn}-{i}" for i in range(3)]
         return [f"ok {turn}", *throttled] if success_first else [*throttled, f"ok {turn}"]
@@ -147,7 +165,7 @@ async def test_a_success_in_the_batch_is_progress_whatever_its_place(success_fir
 
 
 @pytest.mark.asyncio
-async def test_throttled_turns_between_real_failures_neither_add_nor_clear():
+async def test_throttled_turns_between_real_failures_neither_add_nor_clear() -> None:
     llm, messages, ran, _ = await _run(lambda turn: [f"{'throttle' if turn % 2 else 'fail'} {turn}"])
 
     failures = [q for q in ran if q.startswith("fail")]
@@ -159,7 +177,7 @@ async def test_throttled_turns_between_real_failures_neither_add_nor_clear():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_first", [True, False])
-async def test_a_turn_with_a_failure_and_a_throttle_is_one_failure(failure_first: bool):
+async def test_a_turn_with_a_failure_and_a_throttle_is_one_failure(failure_first: bool) -> None:
     def _batch(turn: int) -> list[str]:
         batch = [f"fail {turn}", f"throttle {turn}"]
         return batch if failure_first else batch[::-1]
@@ -171,7 +189,7 @@ async def test_a_turn_with_a_failure_and_a_throttle_is_one_failure(failure_first
 
 
 @pytest.mark.asyncio
-async def test_an_error_that_quotes_a_rate_limit_still_brakes():
+async def test_an_error_that_quotes_a_rate_limit_still_brakes() -> None:
     llm, messages, _, _ = await _run(lambda turn: [f"quote {turn}"])
 
     assert len(llm.limited_turns) == al._TOOL_FAILURE_BRAKE_THRESHOLD
@@ -179,7 +197,7 @@ async def test_an_error_that_quotes_a_rate_limit_still_brakes():
 
 
 @pytest.mark.asyncio
-async def test_the_result_names_the_tool_and_what_did_not_run():
+async def test_the_result_names_the_tool_and_what_did_not_run() -> None:
     _, messages, _, response = await _run(lambda turn: [f"throttle {turn}-{i}" for i in range(2)])
 
     (line,) = al.rate_limit_withdrawals(messages)
@@ -190,12 +208,13 @@ async def test_the_result_names_the_tool_and_what_did_not_run():
     assert _inbox_release_reason(response, messages, []) == f"the run was wound down: rate_limited_tool; {line}"
 
 
-def test_a_stop_of_the_whole_turn_is_named_before_a_withdrawn_tool():
+def test_a_stop_of_the_whole_turn_is_named_before_a_withdrawn_tool() -> None:
     messages = [
         ChatMessage(role="system", content="x", wind_down="rate_limited_tool", wind_down_detail="'a' withdrawn"),
         ChatMessage(role="system", content="y", wind_down="tool_failure_brake"),
     ]
-    assert al.turn_wound_down(SimpleNamespace(stop_reason="end_turn"), messages) == "tool_failure_brake"
+    ended = ChatResponse(content="", model="stub", stop_reason="end_turn")
+    assert al.turn_wound_down(ended, messages) == "tool_failure_brake"
     code, detail = unfinished_task_stop("end_turn", messages) or ("", "")
     assert code == "tool_failure_brake" and detail.endswith("; 'a' withdrawn")
 
@@ -213,5 +232,5 @@ def test_a_stop_of_the_whole_turn_is_named_before_a_withdrawn_tool():
         ("Error: the edit does not match the file.\n    12 | raise TooManyRequests('too many requests')", False),
     ],
 )
-def test_a_rate_limit_counts_when_stated_not_when_quoted(content: str, expected: bool):
+def test_a_rate_limit_counts_when_stated_not_when_quoted(content: str, expected: bool) -> None:
     assert is_rate_limit_error(content) is expected

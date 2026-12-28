@@ -4023,7 +4023,7 @@ class _LoopBreaker:
         )
 
     def record_answer(
-        self, tool_name: str, arguments: dict | None, answer: ChatMessage, *, unanswered: bool = False
+        self, tool_name: str, arguments: dict[str, Any] | None, answer: ChatMessage, *, unanswered: bool = False
     ) -> None:
         """Attach the tool message that answered the latest unanswered ask of this call.
 
