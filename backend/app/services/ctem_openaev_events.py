@@ -124,8 +124,9 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
 
     from app.core.config import settings
     from app.integrations.providers.openaev._common import parse_finding
+    from app.integrations.providers.openaev.deliveries import finding_label, finding_meta
     from app.services.ctem_exposure_read import PORT_FINDING_TYPES
-    from app.services.ctem_signal_listeners import FINDING_PROTOCOL, finding_label, finding_meta
+    from app.services.ctem_signal_listeners import FINDING_PROTOCOL
 
     meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
     if not verified or settings.is_copilot_like or event != "finding_created" or not isinstance(meta, dict):

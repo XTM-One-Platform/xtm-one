@@ -15,6 +15,7 @@ from typing import Any, cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_findings as ef
 from tests.test_source_findings_5213 import ORG, _Db, _Result
@@ -70,7 +71,7 @@ async def test_an_opencti_signal_with_no_asset_writes_no_finding(
     object_type: str, data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = _row_of("opencti", object_type)
-    fields = listeners._opencti_signal(row, _opencti_payload(data))
+    fields = opencti.signal(row, _opencti_payload(data))
     assert fields is not None, "the delivery still records its signal"
     assert listeners.finding_asset(fields, row.subject_kind) == ""
     recorded = _Recorded()

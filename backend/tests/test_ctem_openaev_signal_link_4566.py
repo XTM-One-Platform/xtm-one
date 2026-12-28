@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import deliveries as openaev
 from app.services import ctem_openaev_link_repair as repair_mod
 from app.services import ctem_signal_listeners as listeners
 
@@ -41,7 +42,7 @@ def _delivery(event: str, resource_type: str, resource_id: str, platform_url: st
     ],
 )
 def test_the_object_page_is_built_from_the_type_and_id(kind: str, resource_id: str, expected: str) -> None:
-    assert listeners.openaev_object_url(BASE + "/", kind, resource_id) == expected
+    assert openaev.openaev_object_url(BASE + "/", kind, resource_id) == expected
 
 
 @pytest.mark.parametrize(
@@ -55,12 +56,12 @@ def test_the_object_page_is_built_from_the_type_and_id(kind: str, resource_id: s
     ],
 )
 def test_no_page_means_no_link(base: str, kind: str, resource_id: str) -> None:
-    assert listeners.openaev_object_url(base, kind, resource_id) == ""
+    assert openaev.openaev_object_url(base, kind, resource_id) == ""
 
 
 def test_a_link_that_already_names_an_object_is_kept() -> None:
     url = f"{BASE}/admin/simulations/sim-1"
-    assert listeners.openaev_object_url(url, "simulation", "sim-1") == url
+    assert openaev.openaev_object_url(url, "simulation", "sim-1") == url
 
 
 def test_a_live_finding_delivery_links_to_the_finding() -> None:

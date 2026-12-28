@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.models.ctem_case import CtemCase
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_opening as case_opening
@@ -38,7 +39,7 @@ def _delivery(name: str, event: str = "create", message: str = "", **data: Any) 
         "type": "intrusion-set",
         "id": f"intrusion-set--{uuid.uuid4()}",
         "name": name,
-        "extensions": {listeners.OPENCTI_EXTENSION: {"id": INTERNAL}},
+        "extensions": {opencti.OPENCTI_EXTENSION: {"id": INTERNAL}},
         **data,
     }
     return {"type": event, "data": body, "_opencti_event": {"message": message}}
@@ -66,7 +67,7 @@ def _signal_from(fields: dict[str, Any], **kw: Any) -> CtemSignal:
 
 
 def _signal(name: str, **data: Any) -> CtemSignal:
-    fields = listeners._opencti_signal(THREAT_ROW, _delivery(name, **data))
+    fields = opencti.signal(THREAT_ROW, _delivery(name, **data))
     assert fields is not None
     return _signal_from(fields)
 
@@ -120,7 +121,7 @@ def test_an_update_records_what_changed() -> None:
         "`admin` updates `Fancy Panda` - replaces `Russia` in `Country` - adds `Windows` in `Targets`"
         " - removes `T1003` in `Uses`"
     )
-    fields = listeners._opencti_signal(THREAT_ROW, _delivery("Fancy Panda", event="update", message=message))
+    fields = opencti.signal(THREAT_ROW, _delivery("Fancy Panda", event="update", message=message))
     assert fields is not None
     assert fields["evidence"]["changes"] == [
         {"action": "replaces", "field": "Country", "value": "Russia"},
@@ -130,18 +131,18 @@ def test_an_update_records_what_changed() -> None:
 
 
 def test_a_count_only_update_or_a_create_records_no_changes() -> None:
-    update = listeners._opencti_signal(THREAT_ROW, _delivery("X", event="update", message="Update 1 elements"))
-    create = listeners._opencti_signal(THREAT_ROW, _delivery("X", message="replaces `a` in `B`"))
+    update = opencti.signal(THREAT_ROW, _delivery("X", event="update", message="Update 1 elements"))
+    create = opencti.signal(THREAT_ROW, _delivery("X", message="replaces `a` in `B`"))
     assert update is not None and "changes" not in update["evidence"]
     assert create is not None and "changes" not in create["evidence"]
 
 
 def test_changes_are_bounded() -> None:
     message = " - ".join(f"adds `{'v' * 300}{n}` in `F{n}`" for n in range(15))
-    changes = listeners.opencti_changes(message)
-    assert len(changes) == listeners.MAX_CHANGES
-    assert all(len(c["value"]) == listeners.CHANGE_VALUE_MAX for c in changes)
-    assert listeners.opencti_changes(None) == []
+    changes = opencti.opencti_changes(message)
+    assert len(changes) == opencti.MAX_CHANGES
+    assert all(len(c["value"]) == opencti.CHANGE_VALUE_MAX for c in changes)
+    assert opencti.opencti_changes(None) == []
 
 
 def _case(keys: list[str]) -> CtemCase:

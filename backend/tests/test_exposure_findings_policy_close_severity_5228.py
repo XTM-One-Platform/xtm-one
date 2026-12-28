@@ -60,6 +60,7 @@ def test_a_check_id_still_wins_over_the_policy() -> None:
 
 
 def test_wiz_issue_rule_id_reaches_the_evidence() -> None:
+    from app.integrations.providers.wiz import deliveries as wiz
     from app.services import ctem_signal_listeners as listeners
 
     row = next(r for r in listeners.LISTENERS if r.provider == "wiz" and r.source == "configuration")
@@ -72,7 +73,7 @@ def test_wiz_issue_rule_id_reaches_the_evidence() -> None:
         },
         "resource": {"id": "res-1", "name": "prod-store"},
     }
-    found = listeners._wiz_signal(row, payload)
+    found = wiz.signal(row, payload)
     if found is None:  # the payload shape the webhook module reads differs: the key rule is still covered above
         pytest.skip("wiz configuration payload not recognised by this build's webhook parser")
     assert found["evidence"].get("rule_id") == "rule-42"

@@ -67,7 +67,7 @@ def decide(signal: Any, facts: dict[str, Any] | None) -> tuple[str, dict[str, An
     *outcome* is ``unread``, ``exposed`` or ``not_surface``; *label* is the label to write
     (``""`` when the stored one stays).
     """
-    from app.services.ctem_signal_listeners import asset_drift_label, asset_exposure
+    from app.integrations.providers.openaev.deliveries import asset_drift_label, asset_exposure
 
     if not facts:
         return "unread", None, ""
@@ -103,7 +103,8 @@ def _relabel(signal: CtemSignal, exposure: dict[str, Any], label: str, facts: di
     The name, hostname, MACs and external reference (``asset_evidence``) let the declared-host
     sweep match the host on its own name before any shared address.
     """
-    from app.services.ctem_signal_listeners import DISPLAY_LABEL, asset_evidence
+    from app.integrations.providers.openaev.deliveries import asset_evidence
+    from app.services.ctem_signal_listeners import DISPLAY_LABEL
 
     evidence = _evidence(signal)
     if signal.subject_label and "openaev_message" not in evidence:

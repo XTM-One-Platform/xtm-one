@@ -120,11 +120,11 @@ def pir_kind(payload: object) -> str:
 
 def delivered_pir_ids(payload: object) -> list[str]:
     """The PIRs a PIR playbook delivery says the entity is flagged in (ids only; the score is read live)."""
-    from app.services.ctem_signal_listeners import _pir_matches
+    from app.integrations.providers.opencti.deliveries import pir_matches
 
     if not isinstance(payload, Mapping) or not isinstance(payload.get("data"), Mapping):
         return []
-    return [p["pir_id"] for p in _pir_matches(payload["data"], payload)]
+    return [p["pir_id"] for p in pir_matches(payload["data"], payload)]
 
 
 def type_drop_reason(trigger_config: object, payload: object) -> str | None:

@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from app.integrations.providers.wiz_webhooks import TOKEN_HEADER, event_key, is_wiz_delivery
+from app.integrations.providers.wiz.webhooks import TOKEN_HEADER, event_key, is_wiz_delivery
 from app.integrations.webhook_adapter import EventKeyReader, TokenHeader, WebhookAdapter
 
 ADAPTER = WebhookAdapter(

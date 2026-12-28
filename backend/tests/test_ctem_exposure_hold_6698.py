@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import deliveries as openaev
 from app.services import ctem_exposure_hold as hold
 from app.services import ctem_exposure_read as read
 from app.services import ctem_scope_gate as gate
@@ -138,7 +139,7 @@ def test_a_value_that_names_no_port_is_refused(value: Any) -> None:
 
 def test_a_port_finding_keeps_its_host_whatever_follows_the_port() -> None:
     meta = {"finding_type": "portscan", "finding_value": "203.0.113.7:443 (http)", "finding_assets": ["web-1"]}
-    assert listeners.finding_evidence(meta)["ips"] == ["203.0.113.7"]
+    assert openaev.finding_evidence(meta)["ips"] == ["203.0.113.7"]
 
 
 def test_the_protocol_is_the_one_of_the_scan_and_never_guessed() -> None:

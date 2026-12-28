@@ -85,7 +85,8 @@ def relabelled(finding: Any, evidence: dict[str, Any], label: str | None) -> tup
     The facts and asset keys of ``ctem_signal_listeners._openaev_signal``; the label the
     signal carried is kept as ``openaev_message`` when it was OpenAEV's line.
     """
-    from app.services.ctem_signal_listeners import DISPLAY_LABEL, finding_evidence, finding_label, finding_meta
+    from app.integrations.providers.openaev.deliveries import finding_evidence, finding_label, finding_meta
+    from app.services.ctem_signal_listeners import DISPLAY_LABEL
 
     facts = finding_meta(finding)
     merged = dict(evidence)

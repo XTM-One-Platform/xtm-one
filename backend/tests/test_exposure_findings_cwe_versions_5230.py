@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.github import deliveries as github
 from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.integrations.providers.snyk import signals as snyk
-from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_distribution_opencrq as ev
 from app.services import exposure_findings as ef
 from app.services.inventory import outbound_opencrq as out
@@ -182,7 +182,7 @@ def test_snyk_cwes_reach_the_finding() -> None:
 
 def test_code_scanning_rule_tags_reach_the_finding() -> None:
     """(d) GitHub code scanning: the rule's ``external/cwe/cwe-NNN`` tags."""
-    fields = listeners._code_scanning_signal(
+    fields = github.code_scanning_signal(
         {
             "action": "created",
             "alert": {
@@ -208,7 +208,7 @@ def test_code_scanning_rule_tags_reach_the_finding() -> None:
 def test_dependabot_advisory_cwes_reach_the_finding() -> None:
     """(d) Dependabot: the advisory's ``cwes`` list."""
     row = SimpleNamespace(trigger_path="new_vulnerability")
-    fields = listeners._dependabot_signal(
+    fields = github.dependabot_signal(
         row,  # type: ignore[arg-type]
         {
             "action": "created",

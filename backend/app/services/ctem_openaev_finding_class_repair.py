@@ -164,7 +164,7 @@ async def _read_again(row: CtemSignal) -> str:
     if finding is None:
         return "unread"
     finding = await with_inject_source(integration_id, finding)
-    from app.services.ctem_signal_listeners import FINDING_CLASS_KEYS, finding_meta
+    from app.integrations.providers.openaev.deliveries import FINDING_CLASS_KEYS, finding_meta
 
     name, merged = relabelled(finding, evidence, row.subject_label)
     meta = finding_meta(finding)

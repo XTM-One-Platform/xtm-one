@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.integrations.providers.opencti import deliveries as opencti
 from app.services import ctem_primary_assets as pa
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
@@ -31,7 +32,7 @@ def _relationship(version: str, n: int) -> dict[str, Any]:
             "id": f"relationship--{n:08d}",
             "target_ref": "vulnerability--0001",
             "extensions": {
-                listeners.OPENCTI_EXTENSION: {
+                opencti.OPENCTI_EXTENSION: {
                     "id": f"internal-{n}",
                     "source_value": f"google chrome {version}",
                     "target_value": CVE,
@@ -70,10 +71,10 @@ def test_bracketed_versions_are_one_signal() -> None:
     keys: set[str] = set()
     for n, version in enumerate(("14.0.835.156", "78.0.3882.3", "6.0.460.0", "105.0.5176.1")):
         delivery = _relationship("0", n)
-        delivery["data"]["extensions"][listeners.OPENCTI_EXTENSION]["source_value"] = (
+        delivery["data"]["extensions"][opencti.OPENCTI_EXTENSION]["source_value"] = (
             f"google chrome {version} ({version})"
         )
-        fields = listeners._opencti_signal(_row(), delivery)
+        fields = opencti.signal(_row(), delivery)
         assert fields is not None
         assert fields["evidence"]["software"] == ["google chrome"]
         keys.add(fields["dedupe_key"])
@@ -85,9 +86,9 @@ def test_a_delivery_without_the_cve_id_keys_on_the_vulnerability() -> None:
     keys: set[str] = set()
     for n in range(20):
         delivery = _relationship(f"{n}.0.{n}.1", n)
-        del delivery["data"]["extensions"][listeners.OPENCTI_EXTENSION]["target_value"]
+        del delivery["data"]["extensions"][opencti.OPENCTI_EXTENSION]["target_value"]
         delivery["_opencti_event"] = {"message": "creates a relation `has` from `google chrome` to `a vulnerability`"}
-        fields = listeners._opencti_signal(_row(), delivery)
+        fields = opencti.signal(_row(), delivery)
         assert fields is not None
         assert fields["evidence"]["software"] == ["google chrome"]
         assert f"internal-{n}" not in fields["dedupe_key"]
@@ -101,7 +102,7 @@ def test_two_thousand_versions_are_one_signal() -> None:
     versions: list[str] = []
     total: dict[str, Any] = {}
     for n in range(2000):
-        fields = listeners._opencti_signal(_row(), _relationship(f"{n}.0.{n}.1", n))
+        fields = opencti.signal(_row(), _relationship(f"{n}.0.{n}.1", n))
         assert fields is not None
         assert fields["ref"] == CVE
         assert fields["evidence"]["software"] == ["google chrome"]
@@ -121,8 +122,8 @@ def test_a_release_number_stays_in_the_family() -> None:
     keys: set[str] = set()
     for n, name in enumerate(("microsoft sharepoint server 2019", "microsoft sharepoint server 2016")):
         delivery = _relationship("0", n)
-        delivery["data"]["extensions"][listeners.OPENCTI_EXTENSION]["source_value"] = name
-        fields = listeners._opencti_signal(_row(), delivery)
+        delivery["data"]["extensions"][opencti.OPENCTI_EXTENSION]["source_value"] = name
+        fields = opencti.signal(_row(), delivery)
         assert fields is not None
         assert fields["evidence"]["software"] == [name]
         keys.add(fields["dedupe_key"])
@@ -135,17 +136,17 @@ def test_a_release_number_stays_in_the_family() -> None:
 
 def test_another_product_family_is_a_sighting_of_the_same_signal() -> None:
     # #6301: one signal per CVE; the other product joins its ``software`` evidence.
-    chrome = listeners._opencti_signal(_row(), _relationship("4.0.249.14", 1))
+    chrome = opencti.signal(_row(), _relationship("4.0.249.14", 1))
     edge = _relationship("4.0.249.14", 2)
-    edge["data"]["extensions"][listeners.OPENCTI_EXTENSION]["source_value"] = "microsoft edge 120.0"
-    other = listeners._opencti_signal(_row(), edge)
+    edge["data"]["extensions"][opencti.OPENCTI_EXTENSION]["source_value"] = "microsoft edge 120.0"
+    other = opencti.signal(_row(), edge)
     assert chrome and other and chrome["dedupe_key"] == other["dedupe_key"]
     merged = signals.merge_evidence(signals.merge_evidence({}, chrome["evidence"]), other["evidence"])
     assert merged["software"] == ["google chrome", "microsoft edge"]
 
 
 def test_the_same_version_twice_counts_once() -> None:
-    first = listeners._opencti_signal(_row(), _relationship("4.0.249.14", 1))
+    first = opencti.signal(_row(), _relationship("4.0.249.14", 1))
     assert first is not None
     merged = signals.merge_evidence({}, first["evidence"])
     merged = signals.merge_evidence(merged, first["evidence"])

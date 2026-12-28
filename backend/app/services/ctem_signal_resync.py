@@ -472,7 +472,7 @@ def delivery(node: dict[str, Any], *, pir_id: str = "") -> dict[str, Any] | None
     OpenCTI extension and ``xtm_source`` names the playbook, so the listener reads
     the PIR match and computes its relevance floor as live.
     """
-    from app.services.ctem_signal_listeners import OPENCTI_EXTENSION
+    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
 
     entity_type = str(node.get("entity_type") or "")
     if entity_type not in WORLD_TYPES or not node.get("id"):
@@ -759,7 +759,8 @@ async def resync_third_party(
     note: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
     """Path 11: the reports naming a tracked organization's OpenCTI identity, one signal per organization."""
-    from app.services.ctem_signal_listeners import OPENCTI_EXTENSION, note_tracked_organizations
+    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
+    from app.services.ctem_signal_listeners import note_tracked_organizations
     from app.services.organizations import list_organizations
 
     notify = note or note_tracked_organizations
@@ -937,7 +938,7 @@ def finding_delivery(raw: dict[str, Any], base_url: str, source: str = "") -> di
     the row's inject (a Censys or Shodan finding is passive by its source contract).
     """
     from app.integrations.providers.openaev._common import finding_with_source, parse_finding
-    from app.services.ctem_signal_listeners import finding_label, finding_meta
+    from app.integrations.providers.openaev.deliveries import finding_label, finding_meta
 
     finding = parse_finding(raw)
     if finding is None:

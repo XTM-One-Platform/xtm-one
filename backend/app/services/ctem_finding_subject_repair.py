@@ -176,9 +176,9 @@ async def repair_finding_subjects(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Give the OpenAEV finding signals of *organization_id* their asset subject (#4418). The caller commits."""
+    from app.integrations.providers.openaev.deliveries import finding_subject
     from app.services.ctem_case_loop import fix_of
     from app.services.ctem_openaev_finding_relabel import _integration_of
-    from app.services.ctem_signal_listeners import finding_subject
     from app.services.ctem_signals import FINDING_REF_PREFIX, finding_ref_id
 
     out: dict[str, Any] = {

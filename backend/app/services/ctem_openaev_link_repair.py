@@ -47,7 +47,7 @@ def repaired_evidence(evidence: dict[str, Any], external_id: str | None) -> dict
     A stored ``platform_url`` that names no object (the instance base) becomes the object's page,
     or is dropped when the signal's type has no detail route.
     """
-    from app.services.ctem_signal_listeners import openaev_object_url
+    from app.integrations.providers.openaev.deliveries import openaev_object_url
 
     stored = evidence.get("platform_url")
     if not isinstance(stored, str) or not stored.strip():
