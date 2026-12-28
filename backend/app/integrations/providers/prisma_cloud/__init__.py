@@ -91,6 +91,7 @@ register_signal_sources(
         default_on=False,
     ),
     order=120,
+    scheduled_read=f"{__name__}.signals",
 )
 
 _PROVIDER = "Prisma Cloud"

@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.services import ctem_prisma_alerts as prisma
+from app.integrations.providers.prisma_cloud import signals as prisma
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
 from app.services.ctem.sources import schedule

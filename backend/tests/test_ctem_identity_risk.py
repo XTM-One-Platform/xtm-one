@@ -19,10 +19,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.integrations.providers.entra import signals as ctem_identity_risk
 from app.services import (
     ctem_case_loop,
     ctem_code_findings,
-    ctem_identity_risk,
     ctem_scope_gate_store,
     ctem_signals,
     ctem_source_reopen,

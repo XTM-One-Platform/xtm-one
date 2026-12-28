@@ -11,9 +11,9 @@ from typing import Any
 import httpx
 import pytest
 
+from app.integrations.providers.snyk import signals as snyk
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
-from app.services import ctem_snyk_issues as snyk
 from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000cc")

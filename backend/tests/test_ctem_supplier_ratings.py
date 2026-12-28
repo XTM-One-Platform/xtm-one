@@ -19,13 +19,13 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.integrations.providers.securityscorecard import signals as ctem_supplier_ratings
 from app.services import (
     ctem_case_loop,
     ctem_code_findings,
     ctem_scope_gate_store,
     ctem_signals,
     ctem_source_reopen,
-    ctem_supplier_ratings,
 )
 from app.services import ctem_signal_sources as sources
 from app.services.ctem.sources import schedule

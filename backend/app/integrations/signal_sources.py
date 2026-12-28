@@ -50,7 +50,8 @@ class ProviderSignals:
     #: ``read_subject(evidence)`` answers a ``ctem_finding_subject.FindingSubject``. Imported at the first read.
     finding_subject: str = ""
     #: The module reading the provider on the CTEM schedule (#6849): its ``READING`` is a
-    #: ``services.ctem.sources.contract.SourceReading``. Imported at the first pass.
+    #: ``services.ctem.sources.contract.SourceReading``, or its ``SCHEDULE`` a
+    #: ``services.ctem.sources.schedule.ScheduledRead`` (#7208). Imported at the first pass.
     scheduled_read: str = ""
 
 

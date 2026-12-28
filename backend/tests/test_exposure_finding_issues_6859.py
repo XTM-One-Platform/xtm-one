@@ -6,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from app.services import ctem_code_findings, ctem_snyk_issues
+from app.integrations.providers.snyk import signals as snyk
+from app.services import ctem_code_findings
 from app.services import exposure_finding_issues as issues
 from app.services import exposure_findings as ef
 from app.services.ctem_signal_listeners import match
@@ -47,7 +48,7 @@ def _gitlab(vuln: int, severity: str) -> dict[str, Any] | None:
 
 def _snyk(issue_id: str, severity: str, snyk_id: str) -> dict[str, Any] | None:
     finding = {"external_id": f"org:{issue_id}", "package": "lodash", "severity": severity, "snyk_id": snyk_id}
-    return ctem_snyk_issues.issue_signal_fields({**finding, "project_name": "acme/shop:package.json"})
+    return snyk.issue_signal_fields({**finding, "project_name": "acme/shop:package.json"})
 
 
 DEP = {"type": "open_source", "affected_package": "lodash"}

@@ -145,7 +145,7 @@ A plain fact stays a catalog field: `scopes_by_extra_field` (the scopes follow a
 
 What knows a vendor stays in its package, `providers/<provider>/`; `services/ctem/` holds the neutral code and imports no provider (`test_ctem_layout.py`). The package `__init__.py` declares, and nothing shared is edited:
 
-- `signals.py`, the findings read on the CTEM schedule: `register_signal_sources(..., scheduled_read=f"{__name__}.signals")`. Its `READING` is a `SourceReading` (`services/ctem/sources/contract.py`). A platform that runs simulations uses the rule of `services/ctem/sources/simulations.py`.
+- `signals.py`, the findings read on the CTEM schedule: `register_signal_sources(..., scheduled_read=f"{__name__}.signals")`. Its `READING` is a `SourceReading` (`services/ctem/sources/contract.py`): the shared code reads, records and schedules it. A module that records by itself has a `SCHEDULE` instead, a `ScheduledRead` (`services/ctem/sources/schedule.py`), started by a pass of `ctem_background_passes.py` with `reads.start("<provider>")`. A platform that runs simulations uses the rule of `services/ctem/sources/simulations.py`.
 - `retest.py`, the re-test of a finding from its case: `register_validation_platform(ValidationPlatform(..., module=f"{__name__}.retest"))`. Its `RETEST` is a `RetestAdapter` (`services/ctem/validation/contract.py`).
 
 Both go through the client of the agent tools and reuse their queries; a separate query says why. `providers/horizon3/` is the model.

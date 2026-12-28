@@ -493,7 +493,7 @@ source sees and the inventory lacks is no coverage gap; the re-scope resolves an
 open case whose every member is such a signal `not_relevant`
 (`signal_source_not_inventory`) and cancels its open decisions.
 
-Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
+Entra ID Protection risky accounts (#3927 slice 3, `providers/entra/signals.py`): once
 a day, started on the `scanner sync` tick, each connected Entra ID integration
 not taken off the source is read whole: `/identityProtection/riskyUsers`
 (at risk or confirmed compromised) and the open `leakedCredentials` detections
@@ -511,7 +511,7 @@ new, it mirrors no default-on source); never on copilot. Read-only: confirming
 or dismissing a risk stays the agent tools behind a person's decision.
 
 SecurityScorecard ratings of tracked suppliers (#3927 slice 5,
-`ctem_supplier_ratings`): once a day, started on the `scanner sync` tick, each
+`providers/securityscorecard/signals.py`): once a day, started on the `scanner sync` tick, each
 connected SecurityScorecard integration not taken off the source is read whole:
 `/portfolios` and `/portfolios/{id}/companies` (cut past 50 portfolios or 5,000
 companies in one portfolio). A company is matched to a live tracked organization
@@ -543,7 +543,7 @@ gap, logged). It is the source `runzero:sync` of path 7, off by default
 (#2436: new, it mirrors no default-on source); never on copilot. Read-only:
 nothing is written to runZero.
 
-An Okta identity at risk (#3929, `ctem_okta_risk_events`): an hourly
+An Okta identity at risk (#3929, `providers/okta/signals.py`): an hourly
 detached read (background pass `okta risk events`) of each connected Okta
 integration's System Log over the last 24 hours, narrowed to
 `user.risk.detect`, `user.risk.change`,
@@ -559,7 +559,7 @@ source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
 default-on source), one integration taken off it per #2736; never on
 copilot. Read-only: nothing is written to Okta.
 
-A Snyk open issue (#3929, `ctem_snyk_issues`): a detached read every 6 hours
+A Snyk open issue (#3929, `providers/snyk/signals.py`): a detached read every 6 hours
 (background pass `snyk issues`) of each connected Snyk integration: every org
 the token reaches, its projects, and its open, not ignored issues of types
 `package_vulnerability` and `code` (REST `/orgs/{org_id}/issues`). Each issue
@@ -574,7 +574,7 @@ closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
 new, it mirrors no default-on source), one integration taken off it per #2736;
 never on copilot. Read-only: nothing is written to Snyk.
 
-A Prisma Cloud open alert (#3929, `ctem_prisma_alerts`): a detached read every
+A Prisma Cloud open alert (#3929, `providers/prisma_cloud/signals.py`): a detached read every
 6 hours (background pass `prisma cloud alerts`) of each connected Prisma Cloud
 integration: the cloud accounts the key reaches (`GET /cloud/name`), then the
 open alerts of every age (`POST /v2/alert`, time range `to_now` / `EPOCH`) of

@@ -853,11 +853,9 @@ async def _scanner_sync(deadline: float) -> None:
     from app.services import (
         ctem_code_findings_sync,
         ctem_crypto_sync,
-        ctem_identity_risk,
         ctem_scanner_findings,
-        ctem_supplier_ratings,
     )
-    from app.services.ctem.sources import schedule
+    from app.services.ctem.sources import reads
 
     if await _paused():
         return
@@ -871,9 +869,9 @@ async def _scanner_sync(deadline: float) -> None:
     crypto = await ctem_crypto_sync.scheduled_pass(deadline)
     if crypto:
         logger.info("CTEM crypto sync started: %s", crypto)
-    if await schedule.start(ctem_identity_risk.SCHEDULE):
+    if await reads.start("entra"):
         logger.info("CTEM Entra ID Protection sync started")
-    if await schedule.start(ctem_supplier_ratings.SCHEDULE):
+    if await reads.start("securityscorecard"):
         logger.info("CTEM SecurityScorecard sync started")
 
 
@@ -927,34 +925,31 @@ async def _exposure_finding_states(deadline: float) -> None:
 
 async def _okta_risk(_deadline: float) -> None:
     """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
-    from app.services import ctem_okta_risk_events
-    from app.services.ctem.sources import schedule
+    from app.services.ctem.sources import reads
 
     if await _paused():
         return
-    if await schedule.start(ctem_okta_risk_events.SCHEDULE):
+    if await reads.start("okta"):
         logger.info("CTEM Okta risk sync started")
 
 
 async def _snyk_issues(_deadline: float) -> None:
     """#3929: the 6-hourly Snyk open issues read, started detached, off until included."""
-    from app.services import ctem_snyk_issues
-    from app.services.ctem.sources import schedule
+    from app.services.ctem.sources import reads
 
     if await _paused():
         return
-    if await schedule.start(ctem_snyk_issues.SCHEDULE):
+    if await reads.start("snyk"):
         logger.info("CTEM Snyk issues sync started")
 
 
 async def _prisma_alerts(_deadline: float) -> None:
     """#3929: the 6-hourly Prisma Cloud open alerts read, started detached, off until included."""
-    from app.services import ctem_prisma_alerts
-    from app.services.ctem.sources import schedule
+    from app.services.ctem.sources import reads
 
     if await _paused():
         return
-    if await schedule.start(ctem_prisma_alerts.SCHEDULE):
+    if await reads.start("prisma_cloud"):
         logger.info("CTEM Prisma Cloud alerts sync started")
 
 
