@@ -1282,6 +1282,25 @@ def no_configured_video_models(request, monkeypatch):
     monkeypatch.setattr(clips, "configured_models", no_configured_models)
 
 
+@pytest.fixture(autouse=True)
+def profile_browser_reaches_loopback_sites(request, monkeypatch):
+    """The Chromium tests serve their sites on loopback: a profile browser may connect there, for them only.
+
+    Which URL is opened stays each test's own policy double; every other
+    address is judged as in production. ``test_connection_gate`` proves the rule.
+    """
+    if request.node.get_closest_marker("chromium") is None:
+        return
+    from app.services.browser_profiles import browser
+
+    real = browser.address_refusal
+    monkeypatch.setattr(
+        browser,
+        "address_refusal",
+        lambda host, address, policy: None if address.is_loopback else real(host, address, policy),
+    )
+
+
 @pytest.fixture
 def evaluation_enabled(monkeypatch):
     """A deployment with evaluation on: a mode where AI runs and ``ENABLED_FEATURES=EVALUATION``.

@@ -2016,16 +2016,21 @@ async def _apply_group_sharing(
     entity: Any,
     ids: list[str] | None,
     perms: dict[str, str] | None,
+    *,
+    acting_user_id: uuid.UUID,
+    grants_before: Any = None,
 ) -> str | None:
     """Write parsed group-sharing arguments onto *entity*; the refusal, or ``None``.
 
-    Through ``normalize_group_grants``, the REST routes' writer: an
+    Through ``apply_group_share_fields``, the REST routes' writer: an
     added group must exist, a stored one whose group was deleted is dropped,
-    and the groups are locked against a concurrent deletion.
+    and the groups are locked against a concurrent deletion. *acting_user_id*
+    gives no tier above their own, as on the routes.
     """
     from fastapi import HTTPException
 
-    from app.api.v1.helpers import normalize_group_grants
+    from app.api.v1.helpers import apply_group_share_fields
+    from app.services.share_principals import SharingChange
 
     final_ids = ids if ids is not None else [str(g) for g in entity.shared_group_ids or []]
     current = dict(entity.shared_group_permissions or {})
@@ -2038,8 +2043,13 @@ async def _apply_group_sharing(
             )
         current = perms
     try:
-        entity.shared_group_ids, entity.shared_group_permissions = await normalize_group_grants(
-            _db, final_ids, current, existing_ids=entity.shared_group_ids
+        await apply_group_share_fields(
+            _db,
+            entity,
+            SharingChange(shared_group_ids=final_ids, shared_group_permissions=current),
+            partial=True,
+            acting_user_id=acting_user_id,
+            grants_before=grants_before,
         )
     except HTTPException as exc:
         return f"{exc.detail}"
@@ -2104,6 +2114,7 @@ async def _apply_catalog_access(
     shared_group_ids: object,
     shared_group_permissions: object,
     binding_mode: object,
+    acting_user_id: uuid.UUID,
     keep_former_owner_access: object = None,
     after_owner_change: Any = None,
 ) -> tuple[list[str], list[str], str | None]:
@@ -2117,13 +2128,13 @@ async def _apply_catalog_access(
 
     The writes are the REST routes' own: ``apply_owner_transfer`` (admin only,
     the ``transfer_ownership`` audit entry), ``apply_user_share_fields`` and
-    ``normalize_group_grants`` (through ``_apply_group_sharing``). ``binding_mode``
+    ``apply_group_share_fields`` (through ``_apply_group_sharing``). ``binding_mode``
     applies the people and the groups as on ``update_agent``: 'replace' (the
     default), 'add' or 'remove'. A refusal changes nothing: the caller rolls back.
     """
     from fastapi import HTTPException
 
-    from app.api.v1.helpers import apply_owner_transfer, apply_user_share_fields
+    from app.api.v1.helpers import apply_owner_transfer, apply_user_share_fields, share_grants_held
     from app.services.share_principals import (
         MAX_PRINCIPALS_PER_CALL,
         PrincipalIndex,
@@ -2199,6 +2210,7 @@ async def _apply_catalog_access(
                 if keep_former and former_owner_id:
                     lines.append("The former owner keeps manage access.")
 
+    grants_before = share_grants_held(entity)
     # 2. The people.
     if users_given or tier_given:
         if not users_given:
@@ -2280,6 +2292,7 @@ async def _apply_catalog_access(
                         shared_user_permissions=new_tiers or None,
                     ),
                     partial=True,
+                    acting_user_id=acting_user_id,
                 )
             except HTTPException as exc:
                 return updated, lines, f"Cannot share {noun} **{entity.name}**: {exc.detail}"
@@ -2320,7 +2333,9 @@ async def _apply_catalog_access(
             gone = set(group_ids or [])
             final_ids = [g for g in current_ids if g not in gone]
             final_perms = {g: t for g, t in current_perms.items() if g in final_ids}
-        refusal = await _apply_group_sharing(_db, entity, final_ids, final_perms)
+        refusal = await _apply_group_sharing(
+            _db, entity, final_ids, final_perms, acting_user_id=acting_user_id, grants_before=grants_before
+        )
         if refusal:
             return updated, lines, f"Cannot share {noun} **{entity.name}** with groups: {refusal}"
         after = [str(g) for g in entity.shared_group_ids or []]
@@ -7205,6 +7220,7 @@ def build_agent_builder_tool(
                                 shared_user_permissions=_new_tiers or None,
                             ),
                             partial=True,
+                            acting_user_id=uid,
                         )
                     except HTTPException as exc:
                         await _db.rollback()
@@ -10129,6 +10145,7 @@ def build_agent_builder_tool(
                 shared_group_ids=shared_group_ids,
                 shared_group_permissions=shared_group_permissions,
                 binding_mode=binding_mode,
+                acting_user_id=uid,
             )
             if access_err:
                 await _db.rollback()
@@ -10626,6 +10643,7 @@ def build_agent_builder_tool(
                 shared_group_ids=shared_group_ids,
                 shared_group_permissions=shared_group_permissions,
                 binding_mode=binding_mode,
+                acting_user_id=uid,
             )
             if access_err:
                 await _db.rollback()
@@ -11915,6 +11933,7 @@ def build_agent_builder_tool(
                 shared_group_ids=shared_group_ids,
                 shared_group_permissions=shared_group_permissions,
                 binding_mode=binding_mode,
+                acting_user_id=uid,
                 keep_former_owner_access=keep_former_owner_access,
             )
             if access_err:
@@ -13262,7 +13281,7 @@ def build_agent_builder_tool(
             # writes them; the run-time rule that a shared agent only resolves
             # the bindings its user may use is ``integration_tools.resolve_agent_integration_bindings``.
             if sharing_given:
-                share_err = await _apply_group_sharing(_db, integ, share_ids, share_perms)
+                share_err = await _apply_group_sharing(_db, integ, share_ids, share_perms, acting_user_id=uid)
                 if share_err:
                     return share_err
                 updated.append("sharing")
@@ -13293,6 +13312,7 @@ def build_agent_builder_tool(
                 shared_group_ids=None,
                 shared_group_permissions=None,
                 binding_mode=binding_mode,
+                acting_user_id=uid,
                 keep_former_owner_access=keep_former_owner_access,
                 after_owner_change=_integration_owner_moved,
             )

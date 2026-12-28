@@ -282,6 +282,7 @@ export const STATE_REASON = {
     "{count, plural, one {# inventory asset carries this name: it runs a version below the fix} other {# inventory assets carry this name: at least one runs a version below the fix}}",
   silent: "No source has read the device since {date}",
   noSoftware: "The inventory lists no software on this device, so it cannot say whether the product is on it",
+  signalVersion: "A signal of this case reports version {version}, but the inventory does not list this product on the device",
   noSource: "No source reports this product on the device",
   ignored: "{source} ignored the finding: nothing proves it fixed",
   deleted: "{source} deleted the finding: nothing proves it fixed",
@@ -426,6 +427,7 @@ export function stateReason(
       const dropped = droppedBy(row);
       if (dropped) return { key: STATE_REASON[dropped.state], values: { source: source(dropped.provider) } };
       if (!row.in_inventory) return { key: STATE_REASON.notInInventory };
+      if (row.signal_version) return { key: STATE_REASON.signalVersion, values: { version: row.signal_version } };
       if (row.state_at) return { key: STATE_REASON.silent, values: { date: date(row.state_at) } };
       return { key: row.unread_reason === "no_software_listed" ? STATE_REASON.noSoftware : STATE_REASON.noSource };
     }
@@ -454,6 +456,8 @@ export const NO_DATA_SHORT = {
   silent: "Silent (no data reason)",
   // #6772: the inventory holds the device without any software, so a product missing from it proves nothing.
   no_software: "No software listed (no data reason)",
+  // #7056: the case's own signal reports a version the inventory does not list: the two disagree.
+  signal_only: "Signal only (no data reason)",
   no_source: "No source (no data reason)",
   // #6858: its source dropped the finding, nothing else reads the asset.
   ignored: "Ignored at the source (no data reason)",
@@ -466,6 +470,7 @@ export function noDataShort(row: CtemCaseAssetRow): keyof typeof NO_DATA_SHORT |
   const dropped = droppedBy(row);
   if (dropped) return dropped.state;
   if (!row.in_inventory) return "not_in_inventory";
+  if (row.signal_version) return "signal_only";
   if (row.state_at) return "silent";
   return row.unread_reason === "no_software_listed" ? "no_software" : "no_source";
 }

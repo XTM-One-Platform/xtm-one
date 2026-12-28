@@ -296,6 +296,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     # authentication
     "_check_authentication": "authentication",
     "_check_sso": "authentication",
+    "_check_password_reset_without_local_sign_in": "authentication",
     "_check_self_registration": "authentication",
     "_check_mfa": "authentication",
     "_check_sessions": "authentication",
@@ -311,6 +312,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_ownerless_evaluations": "access",
     "_check_global_mcp_key_reach": "access",
     "_check_trigger_integration_delivery": "access",
+    "_check_assignment_unbound_integrations": "access",
     "_check_flow_target_reach": "access",
     "_check_kb_sync_source_integrations": "access",
     "_check_shared_personal_credentials": "access",
@@ -358,6 +360,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_runners": "tools",
     "_check_custom_tool_sandbox": "tools",
     "_check_stdio_mcp_servers": "tools",
+    "_check_user_urls": "tools",
     "_check_sandbox_features": "tools",
     "_node_permission_finding": "tools",
     "_check_tool_call_budget": "tools",

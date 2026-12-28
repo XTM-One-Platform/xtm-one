@@ -1009,6 +1009,43 @@ async def _check_sso(findings: list[AuditFinding], sso: object | None) -> None:
         )
 
 
+async def _check_password_reset_without_local_sign_in(findings: list[AuditFinding], sso: object | None) -> None:
+    """Whether a password reset link signs people in while local sign-in is off."""
+    if sso is UNREADABLE_ROW or stored_value(sso, "sso_config", "local_auth_enabled"):
+        return
+    if settings.password_reset_requires_local_sign_in:
+        findings.append(
+            AuditFinding(
+                id="authentication.password_reset_refused_without_local_sign_in",
+                category="authentication",
+                severity="pass",
+                title="No password is reset while local sign-in is off",
+                description="PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN is true: reset links are neither sent nor accepted.",
+                control="authentication.password_reset_requires_local_sign_in",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="authentication.password_reset_without_local_sign_in",
+            category="authentication",
+            severity="warning",
+            title="A password reset still signs people in while local sign-in is off",
+            description=(
+                "Local Authentication is off, but a password reset link still works and opens a session for an "
+                "account that has a password: that sign-in does not go through the identity provider. Two-factor "
+                "authentication, where the account has it, is still asked."
+            ),
+            recommendation=(
+                "To refuse resets while Local Authentication is off, set PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN=true "
+                "on the platform. Keep one administrator who signs in through SSO first: the bootstrap administrator "
+                "cannot reset its password then either."
+            ),
+            control="authentication.password_reset_requires_local_sign_in",
+        )
+    )
+
+
 async def _check_self_registration(findings: list[AuditFinding], sso: object | None) -> None:
     """Who can create an account from the sign-in page (``auth.register``)."""
     if sso is UNREADABLE_ROW:
@@ -3524,6 +3561,33 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
         )
 
 
+async def _check_assignment_unbound_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The enabled assignments of a shared agent that still use a personal
+    integration of its owner the agent no longer binds."""
+    from app.services.integration_credentials import assignments_using_unbound_integrations
+
+    rows = await assignments_using_unbound_integrations(db)
+    if not rows:
+        return
+    findings.append(
+        AuditFinding(
+            id="access.assignment_integration_not_bound",
+            category="access",
+            severity="warning",
+            title=f"{len(rows)} assignment(s) use an integration their agent no longer binds",
+            description=(
+                "The agent is shared, and its owner removed a personal integration from it. These assignments "
+                "list that integration in their own Integrations setting, and their runs still use it. "
+                f"Assignments: {_listed_triggers(rows)}."
+            ),
+            recommendation=(
+                "Remove the integration from the assignment's Integrations setting, or bind it to the agent again "
+                "if the assignment needs it."
+            ),
+        )
+    )
+
+
 async def _check_flow_target_reach(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The active flows with an agent or Trigger assignment step whose target
     their owner cannot see: it runs all the same unless
@@ -4664,6 +4728,40 @@ async def _check_custom_tool_sandbox(findings: list[AuditFinding]) -> None:
         )
 
 
+async def _check_user_urls(findings: list[AuditFinding]) -> None:
+    """Whether the URLs people and agents give the platform may lead to an internal address."""
+    if settings.user_urls_public_only:
+        findings.append(
+            AuditFinding(
+                id="tools.user_urls_public_only_on",
+                category="tools",
+                severity="pass",
+                title="URLs given to the platform lead to public addresses only",
+                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base, or a skill's URL, that leads to an internal address is refused.",
+                control="tools.user_urls_public_only",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="tools.user_urls_public_only_off",
+            category="tools",
+            severity="warning",
+            title="URLs given to the platform may lead to internal addresses",
+            description=(
+                "USER_URLS_PUBLIC_ONLY is off: anyone who may add a website source to a knowledge base can point it "
+                "at a site of the network the platform runs in, and read its pages there; a skill's URL can redirect "
+                "to one. Cloud metadata addresses are refused."
+            ),
+            recommendation=(
+                "If no website source and no skill needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
+                "worker. Otherwise, limit what the platform can reach on your network."
+            ),
+            control="tools.user_urls_public_only",
+        )
+    )
+
+
 #: How many stdio servers the finding below names: each one is to be looked at.
 _STDIO_SERVERS_SHOWN = 50
 
@@ -5186,18 +5284,20 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
             AuditFinding(
                 id="mcp.dynamic_client_registration_on",
                 category="mcp",
-                severity="info",
+                severity="warning",
                 title=f"MCP clients can register themselves ({registered} registered)",
                 description=(
                     "POST /mcp/oauth/register hands an OAuth client to any caller, without "
-                    "authentication, as the MCP specification requires; it is throttled and capped at "
+                    "authentication, which the MCP specification allows and does not require. It is off by "
+                    "default; on, it is throttled and capped at "
                     f"MCP_DCR_MAX_CLIENTS ({settings.mcp_dcr_max_clients}), and a registered client still "
                     "needs a person to sign in and consent."
                 ),
                 recommendation=(
-                    "If no MCP client signs in with OAuth here, "
+                    "Unless an MCP client that has no client metadata document must sign in with OAuth here, "
                     + where_to_set("mcp_dcr_enabled", "false")
-                    + ": MCP clients then connect with an API key."
+                    + ": clients already registered keep working, and a new one signs in with its metadata "
+                    "document or connects with an API key."
                 ),
                 control="mcp.dynamic_client_registration",
             )
@@ -6249,6 +6349,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_secret_vaults(db, findings)
     await _check_authentication(db, findings, sso_row)
     await _check_sso(findings, sso_row)
+    await _check_password_reset_without_local_sign_in(findings, sso_row)
     await _check_self_registration(findings, sso_row)
     await _check_mfa(db, findings, sso_row)
     await _check_sessions(findings)
@@ -6280,6 +6381,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
     await _check_trigger_integration_delivery(db, findings)
+    await _check_assignment_unbound_integrations(db, findings)
     await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)
     await _check_kb_sync_source_integrations(db, findings)
@@ -6287,6 +6389,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_restricted_reach_without_account(db, findings)
     await _check_custom_tool_sandbox(findings)
     await _check_stdio_mcp_servers(db, findings)
+    await _check_user_urls(findings)
     await _check_sandbox_features(findings)
     await _check_tool_call_budget(findings)
     await _check_content_security_policy(findings)

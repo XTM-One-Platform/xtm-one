@@ -291,16 +291,24 @@ async def assert_integration_additions_allowed(
     user_group_ids: list[str] | None = None,
 ) -> None:
     """Refuse (400) an assignment write that adds an integration ``user`` may
-    not bind to ``agent`` (company-managed agents: company-managed only)."""
+    not bind to ``agent`` (company-managed agents: company-managed only). One
+    the agent binds is accepted, unless its owner withholds it and ``user`` is
+    someone else."""
     if not value:
         return
+    from app.services.integration_credentials import lent_integration_ids
+
+    if agent.is_company_managed or user.id == agent.user_id:
+        agent_bound = integration_binding_ids(agent.integration_bindings)
+    else:
+        agent_bound = sorted(lent_integration_ids(agent))
     if await refused_additions(
         db,
         user=user,
         model=Integration,
         value=integration_binding_ids(value),
         baseline=integration_binding_ids(baseline),
-        agent_bound=integration_binding_ids(agent.integration_bindings),
+        agent_bound=agent_bound,
         company_only=agent.is_company_managed,
         user_group_ids=user_group_ids,
     ):

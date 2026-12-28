@@ -66,6 +66,8 @@ A local account can get a single-use link to choose a new password in two ways:
 
 The link is valid for `PASSWORD_RESET_EXPIRE_HOURS` (24 hours by default) and works once. While the platform is licensed, a user who only signs in through SSO has no local password and gets no reset link: their identity provider manages their password. Without a license such an account may be given one, until the platform is licensed again (see [SSO without a license](#sso-without-a-license)).
 
+Reset links work whether `Local Authentication` is on or off, so an administrator keeps a way back in; the security audit warns while it is off. To refuse them then, set `PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN=true`: no link is sent, and one already sent is refused, the bootstrap administrator's included. Keep an administrator who signs in through SSO first.
+
 Both the reset links and the invitation links go out by email, through the mail server set by the `SMTP_*` variables (see [Configuration](configuration.md#email-smtp)). Without `SMTP_HOSTNAME`:
 
 - a self-service request sends nothing and the platform logs a warning; the person sees the usual confirmation and no email arrives;
@@ -89,6 +91,13 @@ The factor is **XTM One's own**, and it applies whichever way the user signs in 
 Any RFC 6238 authenticator app works, including Google Authenticator, Microsoft Authenticator, KeePassXC, 1Password, Bitwarden, Aegis and FreeOTP. XTM One uses the parameters those apps assume by default (SHA-1, 6 digits, 30-second period), so enrollment is a QR scan with no per-app tuning. The QR is rendered by your own server, so enrollment works on air-gapped deployments — no third-party service is contacted.
 
 Enrollment is two-phase on purpose: scanning the QR is not enough, the user must type a code back to prove the app was enrolled correctly. Until they do, nothing changes about how they sign in — closing the tab halfway cannot lock anyone out.
+
+### The code step
+
+The code step completes one sign-in: another session takes a new sign-in, first factor included. It checks 5 codes at most; past them, or after 5 minutes, the user signs in again. A wrong code before that can be typed again.
+
+!!! note "While Redis cannot be reached"
+    Which code steps completed a sign-in, and how many codes each checked, is kept in Redis. While Redis cannot be reached, sign-in keeps working and these two limits are not applied; a code is still accepted once. With `RATE_LIMIT_FAIL_MODE=closed`, the code step answers `503` instead, as the other sign-in routes do.
 
 ### Recovery codes
 

@@ -53,6 +53,7 @@ from app.api.v1.mcp_oauth import authorize_post
 from app.core import security
 from app.services import mfa
 from tests import app_sources
+from tests.memory_redis_double import MemoryRedis
 
 REDIRECT_URI = "https://app.example.com/callback"
 
@@ -146,6 +147,12 @@ def _patch_common(monkeypatch, *, local_auth_enabled: bool = True) -> list[dict]
     # The two-factor step runs the auth module's own helpers.
     monkeypatch.setattr(auth_api, "enforce_rate_limit", _no_rate_limit)
     monkeypatch.setattr(auth_api, "log_audit", _log_audit)
+    challenge_store = MemoryRedis()
+
+    async def _challenge_redis():
+        return challenge_store
+
+    monkeypatch.setattr(mfa, "redis_client", _challenge_redis)
     return audit_calls
 
 
@@ -691,6 +698,45 @@ async def test_mfa_user_gets_a_code_with_a_recovery_code_spent_once(monkeypatch)
     assert isinstance(replayed, HTMLResponse)
     assert "Invalid verification code" in replayed.body.decode()
     assert len(stored) == 1
+
+
+async def test_a_challenge_grants_one_code_only(monkeypatch):
+    _patch_common(monkeypatch)
+    stored = _capture_stored_codes(monkeypatch)
+    password = "Sup3rSecret1"
+    user, secret = _mfa_user(password)
+    plaintext, user.mfa_recovery_codes = mfa.generate_recovery_codes()
+
+    _html, challenge = await _password_step(user, password)
+    resp = await _call(
+        _StubDB([_make_client()], user=user), mfa_token=challenge, code=_code_for(secret, mfa.current_step())
+    )
+    _return_page(resp)
+    again = await _call(_StubDB([_make_client()], user=user), mfa_token=challenge, code=plaintext[0])
+
+    assert isinstance(again, HTMLResponse)
+    assert "Please sign in again" in again.body.decode()
+    assert len(stored) == 1
+    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == mfa.RECOVERY_CODE_COUNT
+
+
+async def test_a_challenge_takes_a_bounded_number_of_wrong_codes(monkeypatch):
+    _patch_common(monkeypatch)
+    stored = _capture_stored_codes(monkeypatch)
+    password = "Sup3rSecret1"
+    user, secret = _mfa_user(password)
+
+    _html, challenge = await _password_step(user, password)
+    for _ in range(mfa.MFA_CHALLENGE_MAX_ATTEMPTS):
+        refused = await _call(_StubDB([_make_client()], user=user), mfa_token=challenge, code=_a_wrong_code(secret))
+        assert "Invalid verification code" in refused.body.decode()
+    resp = await _call(
+        _StubDB([_make_client()], user=user), mfa_token=challenge, code=_code_for(secret, mfa.current_step())
+    )
+
+    assert isinstance(resp, HTMLResponse)
+    assert "Please sign in again" in resp.body.decode()
+    assert stored == []
 
 
 async def test_the_code_step_spends_the_shared_mfa_verify_budget(monkeypatch):

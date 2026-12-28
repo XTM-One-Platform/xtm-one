@@ -224,7 +224,7 @@ def test_the_database_licence_is_installed_through_the_settings_api_and_read_bac
     seed = _lab_namespace(
         *_LICENCE_NAMES, api=api, env={"LAB_LICENSE_SOURCE": "database", "ENTERPRISE_LICENSE": " pem "}
     )
-    assert seed["seed_database_licence"]("t", base) == {"id": "database", "url": f"{base}/settings/platform"}
+    assert seed["seed_database_licence"]("t", base) == {"id": "database", "url": f"{base}/filigran-experience"}
     assert calls[0] == ("PUT", "/settings/platform", {"enterprise_license": "pem"})
 
     answers[("GET", "/platform/config")] = {"xtm_license": {"license_source": "env_var"}}

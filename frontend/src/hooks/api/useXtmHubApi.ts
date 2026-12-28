@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** This platform's registration with the XTM Hub (its card on Settings > Platform or the Filigran Experience page, see `xtmHubRegistrationPath`; the home dashboard pill). */
+/** This platform's registration with the XTM Hub (its card on the Filigran Experience page, see `xtmHubRegistrationPath`; the home dashboard pill). */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -60,11 +60,6 @@ export function useRegisterXtmHub() {
   );
 }
 
-/** Ask the Hub about the registration now. */
-export function useCheckXtmHubRegistration() {
-  return useRegistrationMutation((_: void) => api.post("/xtm-hub/registration/check", {}));
-}
-
 /**
  * Ask the Hub about the registration once per visit of the card that calls
  * this, the way a page load does.
@@ -103,8 +98,7 @@ export function useXtmHubCheckOnLoad() {
 
 /**
  * Forget the registration locally (`DELETE /xtm-hub/registration`, idempotent). The Filigran Experience card
- * calls it only after the Hub's `unregister` message (`useXtmHubDisconnect`); Settings > Platform calls it
- * for Forget locally and after the Hub's unregister popup.
+ * calls it only after the Hub's `unregister` message (`useXtmHubDisconnect`): there is no local-only way out.
  */
 export function useForgetXtmHubRegistration(callbacks?: RegistrationMutationCallbacks) {
   return useRegistrationMutation((_: void) => api.delete("/xtm-hub/registration"), callbacks);

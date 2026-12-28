@@ -590,6 +590,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="The audit log records each password sign-in (login_method: local).",
     ),
     SecurityControl(
+        id="authentication.password_reset_requires_local_sign_in",
+        title="No password reset while local sign-in is off",
+        setting="password_reset_requires_local_sign_in",
+        hardened="true",
+        enforced=_is_true("password_reset_requires_local_sign_in"),
+        impact=(
+            "While local sign-in is off, Forgot password sends nothing, an administrator cannot issue "
+            "a reset link, and a link already sent is refused, the bootstrap administrator's included. "
+            "Keep an administrator who signs in through SSO."
+        ),
+    ),
+    SecurityControl(
         id="authentication.min_password_length",
         title="Passwords of 12 characters or more",
         setting="min_password_length",
@@ -1304,6 +1316,20 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "transport, command, arguments or environment of one. The saved servers keep running."
         ),
         evidence="The audit names the stdio servers owned by people who are not administrators.",
+    ),
+    SecurityControl(
+        id="tools.user_urls_public_only",
+        title="URLs given to the platform lead to public addresses only",
+        setting="user_urls_public_only",
+        hardened="true",
+        enforced=_is_true("user_urls_public_only"),
+        impact=(
+            "A website source of a knowledge base whose host is, or resolves to, an address that is not "
+            "publicly routable (a private network, the platform's own host) no longer syncs, and a skill "
+            "whose URL leads there is no longer fetched or refreshed; the pages already synced and the "
+            "skill's last content stay. Cloud metadata addresses are refused in both modes."
+        ),
+        evidence="Each refused connection is logged at WARNING with the host and the kind of address.",
     ),
     SecurityControl(
         id="tools.svg_strict_rendering",

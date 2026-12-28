@@ -3584,6 +3584,22 @@ async def mark_software_known(db: AsyncSession, case: Any, answer: dict[str, Any
         row[_SOFTWARE_KNOWN] = None if known is None else str(row.get("asset_id") or "") in known
 
 
+def set_apart_is_whole(answer: Mapping[str, Any]) -> bool:
+    """Whether every read :func:`set_apart_unaffected` rests on was made (#7056, pure); asked before it, on its input.
+
+    An inventory, a gate record, a name lookup or a software list that could not be read sets nobody apart, which the
+    table shows as doubt: a caller that records who is set apart must not take it for "none".
+    """
+    return (
+        answer.get("version_source") == "inventory"
+        and not answer.get(GATE_NOT_READ)
+        and all(
+            (row.get("asset_id") or "resolved" in row) and row.get(_SOFTWARE_KNOWN, True) is not None
+            for row in answer.get("assets") or ()
+        )
+    )
+
+
 def set_apart_unaffected(answer: dict[str, Any], signal_versions: Mapping[str, str] | None = None) -> dict[str, Any]:
     """*answer* (a patch case's :func:`assets_for_case`) with the members no affected product runs on set apart (#4331, pure).
 

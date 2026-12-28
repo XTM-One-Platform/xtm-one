@@ -276,7 +276,8 @@ async def test_an_integration_is_shared_with_one_person_then_unshared(monkeypatc
     _no_read_back(monkeypatch)
     writes: list = []
 
-    async def _write(_db, target, body, *, partial):
+    async def _write(_db, target, body, *, partial, acting_user_id):
+        assert acting_user_id == owner
         writes.append(body)
         target.shared_user_ids = body.shared_user_ids
         target.shared_user_permissions = body.shared_user_permissions

@@ -36,6 +36,7 @@ from app.api.v1 import auth as auth_api
 from app.core.config import settings
 from app.core.database import get_db
 from app.services import mfa
+from tests.memory_redis_double import MemoryRedis
 
 # ---------------------------------------------------------------------------
 # Service: TOTP verification
@@ -471,6 +472,17 @@ def _fake_user(**overrides):
     return SimpleNamespace(**{**defaults, **overrides})
 
 
+def _use_challenge_store(monkeypatch) -> MemoryRedis:
+    """An in-memory Redis behind the spent-challenge store."""
+    store = MemoryRedis()
+
+    async def _redis():
+        return store
+
+    monkeypatch.setattr(mfa, "redis_client", _redis)
+    return store
+
+
 @pytest.fixture
 def client(monkeypatch):
     """A TestClient over the auth router with the ambient services stubbed out."""
@@ -483,6 +495,7 @@ def client(monkeypatch):
 
     monkeypatch.setattr(auth_api, "enforce_rate_limit", _no_rate_limit)
     monkeypatch.setattr(auth_api, "log_audit", _no_audit)
+    _use_challenge_store(monkeypatch)
 
     import app.core.sso_helpers as sso_helpers
 
@@ -686,6 +699,180 @@ def test_mfa_verify_accepts_a_recovery_code_and_burns_it(client):
         json={"mfa_token": mfa.create_challenge_token(user.id), "code": plaintext[0]},
     )
     assert replayed.status_code == 401
+
+
+def test_a_challenge_completes_one_sign_in_only(client):
+    secret = mfa.generate_secret()
+    plaintext, stored = mfa.generate_recovery_codes()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret), mfa_recovery_codes=stored)
+    test_client = _mount(client, user)
+    challenge = mfa.create_challenge_token(user.id)
+
+    first = test_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"mfa_token": challenge, "code": _code_for(secret, mfa.current_step())},
+    )
+    again = test_client.post("/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": plaintext[0]})
+
+    assert first.status_code == 200
+    assert again.status_code == 401
+    assert again.json()["detail"] == "Invalid or expired verification session"
+    # Refused before the code is checked: the recovery code is still unused.
+    assert mfa.count_unused_recovery_codes(user.mfa_recovery_codes) == mfa.RECOVERY_CODE_COUNT
+
+
+def test_a_wrong_code_leaves_the_challenge_usable(client):
+    secret = mfa.generate_secret()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
+    test_client = _mount(client, user)
+    challenge = mfa.create_challenge_token(user.id)
+
+    refused = test_client.post("/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": _a_wrong_code(secret)})
+    accepted = test_client.post(
+        "/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": _code_for(secret, mfa.current_step())}
+    )
+
+    assert refused.status_code == 401
+    assert accepted.status_code == 200
+
+
+def test_a_challenge_completed_while_waiting_for_the_lock_spends_no_code(client, monkeypatch):
+    """The other completion of the challenge held the row lock and finished first."""
+    secret = mfa.generate_secret()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
+    challenge = mfa.create_challenge_token(user.id)
+    lock = auth_api._lock_mfa_state
+
+    async def _lock_after_the_other_completion(db, locked_user):
+        await lock(db, locked_user)
+        await mfa.spend_challenge(mfa.decode_challenge_token(challenge))
+
+    monkeypatch.setattr(auth_api, "_lock_mfa_state", _lock_after_the_other_completion)
+    resp = _mount(client, user).post(
+        "/api/v1/auth/mfa/verify",
+        json={"mfa_token": challenge, "code": _code_for(secret, mfa.current_step())},
+    )
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Invalid or expired verification session"
+    assert user.mfa_last_used_step is None
+
+
+@pytest.mark.parametrize(
+    ("wrong_codes", "status"),
+    [(mfa.MFA_CHALLENGE_MAX_ATTEMPTS - 1, 200), (mfa.MFA_CHALLENGE_MAX_ATTEMPTS, 401)],
+)
+def test_a_challenge_takes_a_bounded_number_of_wrong_codes(client, wrong_codes, status):
+    secret = mfa.generate_secret()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret))
+    test_client = _mount(client, user)
+    challenge = mfa.create_challenge_token(user.id)
+
+    for _ in range(wrong_codes):
+        refused = test_client.post(
+            "/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": _a_wrong_code(secret)}
+        )
+        assert refused.json()["detail"] == "Invalid verification code. Please try again."
+    resp = test_client.post(
+        "/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": _code_for(secret, mfa.current_step())}
+    )
+
+    assert resp.status_code == status
+    if status == 401:
+        assert resp.json()["detail"] == "Invalid or expired verification session"
+        # A new sign-in gets a fresh challenge.
+        fresh = test_client.post(
+            "/api/v1/auth/mfa/verify",
+            json={"mfa_token": mfa.create_challenge_token(user.id), "code": _code_for(secret, mfa.current_step())},
+        )
+        assert fresh.status_code == 200
+
+
+def test_concurrent_attempts_check_no_more_codes_than_a_challenge_allows(client, monkeypatch):
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(mfa.generate_secret()))
+    challenge = mfa.create_challenge_token(user.id)
+    checked = 0
+
+    async def _wrong_code(*_a, **_kw):
+        nonlocal checked
+        checked += 1
+        await asyncio.sleep(0)  # the other attempts run meanwhile
+        raise auth_api.MfaInvalidCodeError()
+
+    monkeypatch.setattr(auth_api, "_verify_second_factor", _wrong_code)
+
+    async def _attempt() -> int:
+        try:
+            await auth_api.complete_mfa_challenge(_FakeDb(user), challenge, "123456", request=None)
+        except HTTPException as exc:
+            return exc.status_code
+        return 200
+
+    async def _all() -> list[int]:
+        return await asyncio.gather(*(_attempt() for _ in range(mfa.MFA_CHALLENGE_MAX_ATTEMPTS + 3)))
+
+    statuses = asyncio.run(_all())
+
+    assert checked == mfa.MFA_CHALLENGE_MAX_ATTEMPTS
+    assert statuses == [401] * (mfa.MFA_CHALLENGE_MAX_ATTEMPTS + 3)
+
+
+def test_each_challenge_of_one_account_completes_once(client):
+    """Two challenges minted for one account in the same second are distinct."""
+    secret = mfa.generate_secret()
+    plaintext, stored = mfa.generate_recovery_codes()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret), mfa_recovery_codes=stored)
+    test_client = _mount(client, user)
+    first, second = mfa.create_challenge_token(user.id), mfa.create_challenge_token(user.id)
+
+    assert mfa.decode_challenge_token(first).jti != mfa.decode_challenge_token(second).jti
+    for challenge, code in ((first, plaintext[0]), (second, plaintext[1])):
+        resp = test_client.post("/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": code})
+        assert resp.status_code == 200
+
+
+def test_a_challenge_minted_without_an_id_completes_once(client):
+    """A challenge issued before the upgrade still completes, once."""
+    secret = mfa.generate_secret()
+    plaintext, stored = mfa.generate_recovery_codes()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret), mfa_recovery_codes=stored)
+    test_client = _mount(client, user)
+    payload = jwt.decode(mfa.create_challenge_token(user.id), settings.secret_key, algorithms=[settings.jwt_algorithm])
+    del payload["jti"]
+    legacy = jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
+
+    first = test_client.post("/api/v1/auth/mfa/verify", json={"mfa_token": legacy, "code": plaintext[0]})
+    again = test_client.post("/api/v1/auth/mfa/verify", json={"mfa_token": legacy, "code": plaintext[1]})
+
+    assert first.status_code == 200
+    assert again.status_code == 401
+
+
+def test_sign_in_keeps_working_while_the_challenge_store_is_down(client, monkeypatch):
+    secret = mfa.generate_secret()
+    plaintext, stored = mfa.generate_recovery_codes()
+    user = _fake_user(mfa_enabled=True, mfa_secret=mfa.encrypt_secret(secret), mfa_recovery_codes=stored)
+    asked = 0
+
+    async def _unreachable():
+        nonlocal asked
+        asked += 1
+        raise ConnectionError("store down")
+
+    monkeypatch.setattr(mfa, "redis_client", _unreachable)
+    test_client = _mount(client, user)
+
+    def _verify(code: str):
+        challenge = mfa.create_challenge_token(user.id)
+        return test_client.post("/api/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": code})
+
+    assert _verify(_code_for(secret, mfa.current_step())).status_code == 200
+    # Asked once per sign-in, so an outage costs one timeout, not four.
+    assert asked == 1
+    assert _verify(_a_wrong_code(secret)).status_code == 401
+    assert _verify(plaintext[0]).status_code == 200
+    # A code is still accepted once.
+    assert _verify(plaintext[0]).status_code == 401
 
 
 def test_mfa_verify_rejects_a_session_token_in_place_of_the_challenge(client):
