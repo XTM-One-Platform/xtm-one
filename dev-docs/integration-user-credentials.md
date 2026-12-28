@@ -339,8 +339,13 @@ the way not to add a third.)
   lends nothing) and `lent_owner_id` (the agent's owner). A lent id is kept for a member who cannot see it when the row is
   still the owner's and not `per_user`; nothing else reads lending, so the
   member's Integrations list, pickers and bindings (`user_visible_filter`) are
-  unchanged. An assignment run drops a withheld binding of the agent for a
-  person who cannot see it (`drop_withheld_bindings`), and a pipeline pin of a
+  unchanged. An assignment run drops a withheld integration for a person who
+  cannot use it by their own rights, inherited from the agent or listed in the
+  assignment's own bindings, still bound to the agent or not
+  (`drop_withheld_bindings`), and only the owner can add a withheld one to an
+  assignment (`assert_integration_additions_allowed`). One merely unbound from
+  the agent keeps working for the assignments that list it; the Security Audit
+  names them (`assignments_using_unbound_integrations`). A pipeline pin of a
   withheld integration follows the chat's rule. Written by
   `checked_integration_withholding` (any id, bound yet or not; whoever may
   edit the agent withholds, only its owner lends a bound one again, and an

@@ -3521,6 +3521,33 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
         )
 
 
+async def _check_assignment_unbound_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The enabled assignments of a shared agent that still use a personal
+    integration of its owner the agent no longer binds."""
+    from app.services.integration_credentials import assignments_using_unbound_integrations
+
+    rows = await assignments_using_unbound_integrations(db)
+    if not rows:
+        return
+    findings.append(
+        AuditFinding(
+            id="access.assignment_integration_not_bound",
+            category="access",
+            severity="warning",
+            title=f"{len(rows)} assignment(s) use an integration their agent no longer binds",
+            description=(
+                "The agent is shared, and its owner removed a personal integration from it. These assignments "
+                "list that integration in their own Integrations setting, and their runs still use it. "
+                f"Assignments: {_listed_triggers(rows)}."
+            ),
+            recommendation=(
+                "Remove the integration from the assignment's Integrations setting, or bind it to the agent again "
+                "if the assignment needs it."
+            ),
+        )
+    )
+
+
 async def _check_flow_target_reach(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The active flows with an agent or Trigger assignment step whose target
     their owner cannot see: it runs all the same unless
@@ -6207,6 +6234,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
     await _check_trigger_integration_delivery(db, findings)
+    await _check_assignment_unbound_integrations(db, findings)
     await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)
     await _check_kb_sync_source_integrations(db, findings)
