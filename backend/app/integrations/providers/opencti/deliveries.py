@@ -454,4 +454,4 @@ def pir_matches(data: Mapping[str, Any], payload: Mapping[str, Any]) -> list[dic
     return sorted(found, key=lambda p: p["pir_id"])
 
 
-DELIVERIES = SourceDeliveries(signal=signal)
+DELIVERIES = SourceDeliveries(signal=signal, delivered_object=lambda payload: payload.get("data"))

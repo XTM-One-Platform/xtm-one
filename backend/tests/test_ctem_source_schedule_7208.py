@@ -156,10 +156,27 @@ def test_every_module_declared_for_deliveries_serves_them() -> None:
     for provider in sources.DELIVERY_READERS:
         declared = deliveries.of(provider)
         assert declared.signal is not None, provider
-        assert (declared.act is None) is (not declared.acts_on), provider
+        assert (declared.act is None) is (not declared.acts_on and declared.acts_when is None), provider
+        assert (declared.reopened_id is None) is (not declared.reopens_on), provider
+        assert not set(declared.acts_on) & set(declared.reopens_on), provider
         assert (declared.complete is None) is (not declared.completes), provider
         assert all(ctem_signal_listeners.records_event(provider, key) for key in declared.acts_on), provider
+        assert all(ctem_signal_listeners.records_event(provider, key) for key in declared.reopens_on), provider
     assert deliveries.of("snyk") == deliveries.SourceDeliveries()
+
+
+def test_a_source_that_words_its_events_acts_and_queues_by_their_form() -> None:
+    """Wiz names a delivery after its rule's trigger: a closing one is known by its ending, any one is queued."""
+    wiz = deliveries.of("wiz")
+    assert wiz.acts("wiz_issue_resolved") and not wiz.acts("wiz_issue_created")
+    assert ctem_signal_listeners.records_event("wiz", "wiz_issue_escalated")
+    assert not ctem_signal_listeners.records_event("wiz", "issue_created")
+    assert not deliveries.SourceDeliveries(acts_on=("closed",)).acts("closed")  # nothing to run
+
+
+def test_only_a_source_xtm_one_writes_to_names_the_delivered_object() -> None:
+    named = {p for p in sources.DELIVERY_READERS if deliveries.of(p).delivered_object is not None}
+    assert named == {"opencti", "openaev"}
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(

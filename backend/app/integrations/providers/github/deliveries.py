@@ -3,7 +3,7 @@
 """The GitHub webhook deliveries as CTEM signals: a Dependabot, secret scanning or code scanning alert, an advisory.
 
 ``ctem_signal_listeners`` holds the table of the events and records; this module reads the payload, and closes what a
-closed Dependabot alert opened (#4207).
+closed alert opened (#2436, #4207).
 """
 
 from __future__ import annotations
@@ -421,9 +421,7 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     return dependabot_signal(row, payload)
 
 
-async def close_dependabot(
-    event_key: str, payload: Mapping[str, Any], integration_id: str | None, _replay: bool = False
-) -> None:
+async def close_dependabot(event_key: str, payload: Mapping[str, Any], integration_id: str | None) -> None:
     """A Dependabot closing delivery (#4207): a person's ``dismissed`` closes; ``fixed`` and ``auto_dismissed`` check.
 
     The version the alert's manifest pins on the default branch is read first
@@ -444,4 +442,23 @@ async def close_dependabot(
         await listeners.contradict_at_source("github", external_id, verdict.note, verdict.facts)
 
 
-DELIVERIES = SourceDeliveries(signal=signal, acts_on=DEPENDABOT_CLOSING_EVENTS, act=close_dependabot)
+async def close_alert(event_key: str, payload: Mapping[str, Any], integration_id: str | None, _replay: bool) -> None:
+    """A closing delivery: a Dependabot alert is checked first; a resolved secret or a fixed code alert (#2436) closes."""
+    if event_key in DEPENDABOT_CLOSING_EVENTS:
+        await close_dependabot(event_key, payload, integration_id)
+    else:
+        await listeners.close_at_source("github", scanning_alert_id(payload))
+
+
+def reopened_id(event_key: str, payload: Mapping[str, Any]) -> str:
+    """The id of the alert a reopening delivery is about (#4363)."""
+    return dependabot_alert_id(payload) if event_key in DEPENDABOT_REOPENING_EVENTS else scanning_alert_id(payload)
+
+
+DELIVERIES = SourceDeliveries(
+    signal=signal,
+    acts_on=(*DEPENDABOT_CLOSING_EVENTS, *SECRET_SCANNING_CLOSING_EVENTS, *CODE_SCANNING_CLOSING_EVENTS),
+    act=close_alert,
+    reopens_on=(*DEPENDABOT_REOPENING_EVENTS, *SCANNING_REOPENING_EVENTS),
+    reopened_id=reopened_id,
+)

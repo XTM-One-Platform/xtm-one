@@ -227,13 +227,15 @@ async def test_the_preflight_names_each_route_and_never_raises(monkeypatch: pyte
 
     monkeypatch.setattr(resync, "visible_integrations", _no_aikido)
 
-    async def _connect(_iid: str) -> Any:
+    async def _connection(_s: Any, _iid: str, _actor: Any) -> Any:
         return "https://aev.example", {}
 
     async def _api(*_a: Any, **_k: Any) -> Any:
         return None, "OpenAEV refused the request (401 Unauthorized)"
 
-    found = await resync.preflight(lambda: _Session(), actor_id="a", connect=_connect, api=_api)
+    monkeypatch.setattr(openaev_resync, "openaev_connection", _connection)
+    monkeypatch.setattr(openaev_resync, "_api", _api)
+    found = await resync.preflight(lambda: _Session(), actor_id="a")
     assert set(found) == {"github", "openaev_findings"}
     assert "token reaches no organization" in found["github"]
     assert "the purge starter's credential" in found["openaev_findings"]

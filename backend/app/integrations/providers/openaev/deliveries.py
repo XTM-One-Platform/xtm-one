@@ -479,4 +479,4 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-DELIVERIES = SourceDeliveries(signal=signal)
+DELIVERIES = SourceDeliveries(signal=signal, delivered_object=lambda payload: payload.get("_openaev_event"))
