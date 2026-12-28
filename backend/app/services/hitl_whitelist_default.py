@@ -137,7 +137,7 @@ _READ_ONLY_TRACES = frozenset(
 # audit trail and an overview, each read for the caller's scope (the platform
 # for an administrator's agent, their own slice otherwise). ``render_chart``
 # validates rows handed to it into a chart block: nothing persisted, no egress.
-# ``query_audit_log`` writes one audit row of its own read, as
+# ``query_audit_log`` and ``query_webhook_calls`` write one audit row of their own read, as
 # ``inspect_agent_traces`` does - platform bookkeeping, not a change.
 # ``get_platform_ai_settings`` reads the AI settings for an admin;
 # its sibling ``update_platform_ai_settings`` is a write and stays gated.
@@ -174,6 +174,7 @@ _READ_ONLY_PLATFORM_INSIGHTS = frozenset(
         "query_platform_frictions",
         "query_platform_metrics",
         "query_platform_objects",
+        "query_webhook_calls",
         "render_chart",
     }
 )

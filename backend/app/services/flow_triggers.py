@@ -650,6 +650,7 @@ async def trigger_flow_from_webhook_outcome(
     retries, worded after the reason.
     """
     from app.services import orchestration_engine as engine
+    from app.services import webhook_deliveries
 
     if _skip_ownerless(flow, "webhook"):
         return WebhookTriggerOutcome(skipped=WEBHOOK_SKIP_OWNERLESS)
@@ -672,19 +673,23 @@ async def trigger_flow_from_webhook_outcome(
         # guard does the same on its skip path).
         await db.commit()
         return WebhookTriggerOutcome(skipped=WEBHOOK_SKIP_ACTIVE_RUN)
+    trigger_context = webhook_deliveries.with_call(
+        {
+            "type": "webhook",
+            "trigger_node_id": node.get("id"),
+            "path": (node.get("config") or {}).get("path"),
+        }
+    )
     run = await create_flow_run(
         db,
         flow,
         trigger_type="webhook",
         trigger_payload={"payload": payload, "headers": headers},
-        trigger_context={
-            "type": "webhook",
-            "trigger_node_id": node.get("id"),
-            "path": (node.get("config") or {}).get("path"),
-        },
+        trigger_context=trigger_context,
         user_id=flow.user_id,
     )
     await db.commit()
+    webhook_deliveries.link_run(trigger_context, run.id)
     await engine.notify_orchestration_wake()
     return WebhookTriggerOutcome(run_id=str(run.id))
 

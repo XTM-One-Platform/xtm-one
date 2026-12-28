@@ -193,7 +193,7 @@ clicking it, or navigate by URL.
 | Run Detail | `/operations/executions/:id` | `useAssignmentRunDetail`, `useDescendantRuns`, `useRespondToHumanInput`, `useDismissRun` |
 | Evaluations (admin) | `/evaluations`, `/evaluations/new`, `/evaluations/:id/:tab?`, `/evaluations/runs/:id`, `/evaluations/:evaluationId/compare` | `useEvaluations`, `useCreateEvaluation`, `useEvaluation`, `useEvaluationRuns`, `useTriggerEvaluation`, `useEvaluationRun`, `useMultipleEvaluationRuns` |
 | Datasets (admin) | `/evaluations/datasets`, `/evaluations/datasets/:id/:tab?` | `useDatasets`, `useCreateDataset`, `useImportDatasetZip`, `useDataset`, `useUpdateDataset`, `useDeleteDataset` |
-| Audit Logs (admin) | `/logs` | `useAuditLogs`, `useAuditLogActions`, `useAuditLogEntityTypes`, `useUsers` |
+| Audit Logs (admin) | `/logs/:tab?` (user actions, `webhook-calls`, `webhook-senders`) | `useAuditLogs`, `useAuditLogActions`, `useAuditLogEntityTypes`, `useUsers`, `useWebhookCalls` |
 | Objects (admin) | `/objects` | `useAdminObjects`, `useUsers` |
 | Intents (controls admin-only) | `/intents` | `useIntents`, `useVerticals`, `useCreateIntent`, `useUpdateIntent`, `useBindIntent` |
 | Observability: Model usage and Outcomes (admin; a group manager reads Model usage; #797 S2 moved the family under its menu entry, no alias of `/analytics`, `/traces`, `/trace-sessions`) | `/observability`, `/observability/outcomes` | `useTraceAnalyticsSummary`, `useTraceAnalyticsCostOverTime`, `useTraceAnalyticsCostByAgent`, `useTraceAnalyticsLatency`, `useTraceAnalyticsErrors` |

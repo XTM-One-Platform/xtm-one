@@ -220,7 +220,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: call instead of 31 full pages, opt-in on the agent, total 523,895 on 28 Dec 2026).
 #: Raised to 525_800 for ``list_mcp_clients``, ``remove_mcp_clients``, ``get_security_options`` and
 #: ``tighten_security_option`` (#7055: platform_insights +1,834, admin only, total 525,729 on 28 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 525_800
+#: Raised to 527_000 for ``query_webhook_calls`` (who called the platform's webhooks: platform_insights +1,164,
+#: admin only, total 526,893 on 28 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 527_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

@@ -469,6 +469,10 @@ ee:
   - backend/app/services/platform_timers.py
   - backend/app/services/integration_event_filters.py
   - backend/app/services/webhook_refusals.py
+  - backend/app/services/webhook_deliveries.py
+  - backend/app/services/webhook_call_views.py
+  - backend/app/api/v1/webhook_calls.py
+  - backend/app/api/webhook_recording.py
   - backend/app/services/event_enrichment*.py
   - backend/app/services/event_run_dedup.py
   - backend/app/services/event_coalescing.py

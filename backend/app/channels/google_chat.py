@@ -42,6 +42,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from app.api.webhook_recording import RecordedRoute
 from app.channels.base import (
     CHANNEL_MAX_CHARS,
     DECRYPT_FAILED_CREDENTIAL,
@@ -59,10 +60,11 @@ from app.channels.base import (
 )
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message, markdown_to_slack
+from app.services import webhook_deliveries
 from app.services.channel_notices import notice, notice_language
 from app.services.vault import reveal_field, reveal_json_field
 
-router = APIRouter()
+router = APIRouter(route_class=RecordedRoute)
 logger = logging.getLogger(__name__)
 
 # Google Chat message character limit
@@ -387,6 +389,7 @@ async def googlechat_webhook(request: Request) -> JSONResponse:
         if not token or not await asyncio.to_thread(_verify_google_chat_jwt, token, project_number):
             logger.warning("Google Chat webhook rejected: invalid bearer JWT")
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNED_TOKEN)
     else:
         warn_unauthenticated_once(
             "google_chat",
@@ -402,6 +405,7 @@ async def googlechat_webhook(request: Request) -> JSONResponse:
         return JSONResponse({"text": ""})
 
     event_type = payload.get("type", "")
+    webhook_deliveries.note_event(event_type)
 
     # Handle bot added/removed events
     if event_type == "ADDED_TO_SPACE":

@@ -55,7 +55,7 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
     HMAC-SHA256 of the raw body with the stored token, then deduplicated per
     event id.
     """
-    from app.services import notion_webhooks
+    from app.services import notion_webhooks, webhook_deliveries
 
     config = delivery.config()
     handshake = notion_webhooks.handshake_token(delivery.payload)
@@ -64,11 +64,13 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
             logger.warning("Notion handshake refused (%s): a verification token is already stored", delivery.context)
             refuse("A Notion verification token is already stored")
         logger.info("Notion subscription handshake stored (%s)", delivery.context)
+        webhook_deliveries.note_url_check()
         return {"status": "ok", "reason": "verification token stored: paste it in Notion's Verify form"}
     signature = delivery.request.headers.get(notion_webhooks.SIGNATURE_HEADER)
     if not notion_webhooks.verify_signature(delivery.body, signature, notion_webhooks.stored_token(config)):
         logger.warning("Notion webhook delivery refused (%s): missing or invalid signature", delivery.context)
         refuse("Missing or invalid Notion signature")
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     return await notion_webhooks.dispatch_delivery(delivery.integration_id, delivery.payload)
 
 

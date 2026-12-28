@@ -291,6 +291,8 @@ class _BatchDecision:
     refused: int
     #: Entries that are neither a lifecycle notification nor a new channel message.
     ignored: int
+    #: Entries among ``accepted`` acted on without a proof (``_notification_verdict``).
+    unverified: int = 0
 
 
 @dataclass(frozen=True)
@@ -359,7 +361,7 @@ def _decide_candidates(
         states[key] = (record, issued, unverifiable)
     accepted: list[dict] = []
     queued_messages: set[tuple[str, ...]] = set()
-    refused = 0
+    refused = unverified = 0
     refused_unverifiable: dict[str, tuple[str, str]] = {}
     for notif, t, c, message in batch.entries:
         key = _subscription_key(t, c)
@@ -378,11 +380,12 @@ def _decide_candidates(
             if message not in queued_messages:
                 queued_messages.add(message)
                 accepted.append(notif)
+                unverified += verdict == "unverified"
             continue
         refused += 1
         if unverifiable:
             refused_unverifiable[key] = (t, c)
-    return _BatchDecision(accepted, refused, batch.ignored), list(refused_unverifiable.values())
+    return _BatchDecision(accepted, refused, batch.ignored, unverified), list(refused_unverifiable.values())
 
 
 def _read_batch(

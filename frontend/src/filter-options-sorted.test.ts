@@ -24,7 +24,7 @@ const SELF = "src/filter-options-sorted.test.ts";
 /** Panels whose content is not a list of options to sort, or a lifecycle scale; each says why. */
 const OWN_ORDER: Record<string, string> = {
   "src/components/ui/filter-pill.tsx": "defines FilterPillPanel itself",
-  "src/components/audit-logs/AuditLogList.tsx": "the panel holds a date range, no option list",
+  "src/components/audit-logs/TimeRangePill.tsx": "the panel holds a date range, no option list",
   "src/components/fleets/FleetMoreFilters.tsx": "its lists are SearchableSelect, sorted by the select",
   "src/pages/VideoStudio.tsx": "a segmented usage switch and a date range, no option list",
   "src/pages/operations/OperationsStatusFilter.tsx": "statuses in the order of a run's life (ordinal)",

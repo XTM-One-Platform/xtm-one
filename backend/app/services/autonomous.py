@@ -3577,6 +3577,9 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
         except Exception as e:
             logger.error("Audit log retention purge error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
+        from app.services import webhook_deliveries
+
+        await webhook_deliveries.purge()
 
 
 async def _run_scheduled_evaluations(db: AsyncSession, *, ai_on: bool) -> int:

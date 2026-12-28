@@ -34,6 +34,7 @@ from app.api.v1.webhooks import (
     oauth_default_secret_owner,
     reveal_webhook_client_secret,
 )
+from app.api.webhook_recording import RecordedEventRoute
 from app.core.database import async_session
 from app.core.egress import egress_client, egress_route
 from app.core.http_body import read_bounded_body
@@ -49,6 +50,7 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.models.oauth_default import OAuthDefault
+from app.services import webhook_deliveries
 from app.services.agentic_gate import refusal_code
 from app.services.assignment_engine import queue_busy_pushed_event, trigger_assignment
 from app.services.assignment_pause import (
@@ -92,7 +94,7 @@ from app.services.trigger_integration_access import (
 
 logger = logging.getLogger(__name__)
 
-notification_router = APIRouter()
+notification_router = APIRouter(route_class=RecordedEventRoute)
 
 
 # Slack caps a message at 40,000 characters and 50 blocks, and even fully
@@ -160,6 +162,7 @@ async def microsoft_graph_notification(request: Request):
     # Subscription validation handshake
     validation = request.query_params.get("validationToken")
     if validation:
+        webhook_deliveries.note_url_check()
         return PlainTextResponse(content=validation, media_type="text/plain")
 
     # Process actual notifications
@@ -185,6 +188,7 @@ async def microsoft_graph_notification(request: Request):
         if assignment_id is not None
     ]
     if not authenticated:
+        webhook_deliveries.note_refused(webhook_deliveries.UNKNOWN_SUBSCRIPTION)
         return {"status": "ok", "processed": 0}
 
     triggered = 0
@@ -246,6 +250,7 @@ async def microsoft_graph_notification(request: Request):
             # subscription whose every event is filtered still reads as
             # notified, never as one that hears nothing.
             await note_notified(redis, wf.id)
+            webhook_deliveries.note_event(event_type)
 
             payload: dict = {
                 "change_type": change_type,
@@ -319,6 +324,7 @@ async def microsoft_graph_notification(request: Request):
             # path - notification or a poll after a lapse - reads it first.
             msg_id = payload.get("message_id") or ""
             if msg_id and not await claim_seen(redis, wf.id, msg_id):
+                webhook_deliveries.note_duplicate()
                 continue
             filter_config = trigger_filter(trigger_config)
             if filter_config:
@@ -438,6 +444,8 @@ async def slack_events_notification(request: Request):
     )
     if not verdict.verified and strict:
         raise HTTPException(status_code=401, detail="Invalid Slack signature")
+    if verdict.verified:
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     if not verdict.accepted:
         body = _unverified_slack_body(body_bytes)
         if body is None or body.get("type") != "url_verification":
@@ -447,6 +455,7 @@ async def slack_events_notification(request: Request):
 
     # URL verification handshake
     if body.get("type") == "url_verification":
+        webhook_deliveries.note_url_check()
         return {"challenge": body.get("challenge", "")}
 
     # Process actual events
@@ -454,6 +463,7 @@ async def slack_events_notification(request: Request):
     if not isinstance(event, dict):
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
     event_type = event.get("type", "")
+    webhook_deliveries.note_event(event_type)
 
     if event_type != "message" or slack_message_skipped(event):
         # Only new messages, by the poller's rule (not bot messages, edits, etc.)
@@ -606,6 +616,7 @@ async def linkedin_social_action_notification(request: Request):
         linkedin_sig = request.headers.get("X-LI-Signature", "")
         if not linkedin_sig or not verify_linkedin_signature(body_bytes, client_secret, linkedin_sig):
             raise HTTPException(status_code=401, detail="Invalid LinkedIn signature")
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
 
     try:
         body = await request.json()
@@ -680,6 +691,7 @@ async def linkedin_social_action_notification(request: Request):
                 if isinstance(action, str)
                 else "linkedin_social_action"
             )
+            webhook_deliveries.note_event(mapped_event)
             organization_entity = notif.get("organizationalEntity", "")
             notification_id = notif.get("notificationId")
             source_post = notif.get("sourcePost", "")

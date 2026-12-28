@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
+from app.api.webhook_recording import RecordedRoute
 from app.channels.base import (
     CHANNEL_MAX_CHARS,
     DECRYPT_FAILED_CREDENTIAL,
@@ -46,6 +47,7 @@ from app.channels.base import (
 from app.channels.router import handle_message
 from app.core.security import verify_slack_signature
 from app.core.utils import format_exception_message, is_graceful_shutdown_cancellation, markdown_to_slack
+from app.services import webhook_deliveries
 from app.services.channel_notices import notice, notice_language
 from app.services.slack_posts import record_slack_post
 from app.services.vault import reveal_field, reveal_json_field
@@ -57,7 +59,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=RecordedRoute)
 
 SLACK_API_BASE = "https://slack.com/api"
 
@@ -625,12 +627,14 @@ async def slack_events(request: Request):
         data = json.loads(body)
     except (json.JSONDecodeError, Exception):
         logger.warning("Slack webhook received invalid JSON payload")
+        webhook_deliveries.note_refused(webhook_deliveries.MALFORMED)
         return {"ok": True}
 
     # Load credentials from DB
     creds = await _get_slack_bot_creds()
     if not creds:
         logger.warning("No slack_bot channel bot configured")
+        webhook_deliveries.note_refused(webhook_deliveries.NO_RECEIVER)
         return {"ok": True}
 
     bot_token, signing_secret = creds
@@ -648,16 +652,19 @@ async def slack_events(request: Request):
     ts = request.headers.get("X-Slack-Request-Timestamp", "")
     if not verify_slack_signature(body, signing_secret, sig, ts):
         raise HTTPException(status_code=401, detail="Invalid Slack signature")
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
 
     # URL verification challenge — answered only AFTER the signature check
     # (Slack signs url_verification requests too); before it, the endpoint
     # would be an unauthenticated reflection oracle.
     if data.get("type") == "url_verification":
+        webhook_deliveries.note_url_check()
         return {"challenge": data["challenge"]}
 
     if data.get("type") == "event_callback":
         event = data.get("event", {})
         event_type = event.get("type", "unknown")
+        webhook_deliveries.note_event(event_type)
 
         if event.get("bot_id") or event.get("subtype") == "bot_message":
             logger.debug("Slack webhook: ignoring bot message (bot_id=%s)", event.get("bot_id"))
@@ -972,6 +979,7 @@ async def _verified_form(request: Request) -> tuple[dict[str, Any] | None, str]:
     ts = request.headers.get("X-Slack-Request-Timestamp", "")
     if not verify_slack_signature(body, signing_secret, sig, ts):
         raise HTTPException(status_code=401, detail="Invalid Slack signature")
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     try:
         raw = parse_qs(body.decode()).get("payload", [""])[0]
         payload = json.loads(raw)

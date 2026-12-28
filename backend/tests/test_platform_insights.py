@@ -31,6 +31,8 @@ TOOLS = {
     "get_platform_release_history",
     "query_ai_adoption",
     "query_audit_log",
+    # Who called the platform's webhooks, administrators only.
+    "query_webhook_calls",
     "get_platform_overview",
     "query_platform_metrics",
     "query_platform_frictions",

@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## Inbound webhook calls are recorded
+
+**No migration. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.
+
+- **Personal data**: a sender address can identify a person. Records are kept 7 days in Redis; set `WEBHOOK_CALLS_RETENTION_DAYS` (1 to 30) to match your data protection policy.
+- **Behind a proxy**: the address is the caller's only when `TRUST_PROXY_HEADERS` is set for that proxy.
+- **Redis memory**: at most `WEBHOOK_CALLS_MAX_RECORDS` records (10,000 by default) of each of four kinds, plus hourly counts.
+
 ## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
 
 **The migration `w7117dcroff1` runs by itself. Action needed only where MCP clients must register themselves.**
