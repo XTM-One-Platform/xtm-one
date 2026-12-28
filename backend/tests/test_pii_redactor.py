@@ -12,11 +12,13 @@ Tests cover:
 
 from __future__ import annotations
 
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from app.integrations.providers.github.write_redaction import SECRET_TYPES
 from app.services.pii_redactor import (
     _RULES,
     ALL_ENTITY_TYPES,
@@ -567,6 +569,142 @@ def test_a_word_that_continues_after_a_quote_is_not_a_whole_value(tail: str) -> 
 
 def test_only_the_assignment_rule_keeps_the_words() -> None:
     assert [rule.entity_type for rule in _RULES if rule.keep_non_secret_words] == ["PASSWORD"]
+
+
+# ---------------------------------------------------------------------------
+# The key in quotes, and a value that starts with Bearer or Token
+# ---------------------------------------------------------------------------
+
+_VALUE = "sunflower-42-river-stone-77"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f'{{"password": "{_VALUE}"}}', '{"password": "[PASSWORD]"}'),
+        (f'{{"access_token": "{_VALUE}"}}', '{"access_token": "[PASSWORD]"}'),
+        (f"{{'client_secret': '{_VALUE}'}}", "{'client_secret': '[PASSWORD]'}"),
+        (f"access_token=Bearer {_VALUE}", "access_token=Bearer [PASSWORD]"),
+        (f"api_key=Token {_VALUE}", "api_key=Token [PASSWORD]"),
+        (f'access_token: "Bearer {_VALUE}"', 'access_token: "Bearer [PASSWORD]"'),
+        (f"Authorization: Bearer {_VALUE}", "Authorization: Bearer [API_KEY]"),
+    ],
+)
+@pytest.mark.parametrize("config", [None, RedactionConfig(enabled_types=SECRET_TYPES)])
+def test_a_value_is_replaced_whatever_the_form_of_its_assignment(
+    text: str, expected: str, config: RedactionConfig | None
+) -> None:
+    result = redact_pii(text, config=config)
+    assert result.redacted_text == expected
+    assert [event.position for event in result.events] == [text.index(_VALUE)]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Compact JSON, several keys on one line.
+        (
+            f'{{"user":"bob","password":"{_VALUE}","api_key":"{_VALUE}","port":8080}}',
+            '{"user":"bob","password":"[PASSWORD]","api_key":"[PASSWORD]","port":8080}',
+        ),
+        # JSON inside a string, one and two levels deep.
+        (f'"{{\\"password\\": \\"{_VALUE}\\"}}"', '"{\\"password\\": \\"[PASSWORD]\\"}"'),
+        (f'{{\\\\\\"secret\\\\\\":\\\\\\"{_VALUE}\\\\\\"}}', '{\\\\\\"secret\\\\\\":\\\\\\"[PASSWORD]\\\\\\"}'),
+        (f'password=\\"{_VALUE}\\"', 'password=\\"[PASSWORD]\\"'),
+        # A quoted key and a scheme, a short value included.
+        (f'{{"access_token": "Bearer {_VALUE}"}}', '{"access_token": "Bearer [PASSWORD]"}'),
+        ('{"api_key": "Token blue42"}', '{"api_key": "Token [PASSWORD]"}'),
+        # A header name as a key, a subscript.
+        (f'{{"X-API-Key": "{_VALUE}"}}', '{"X-API-Key": "[PASSWORD]"}'),
+        (f'config["password"] = "{_VALUE}"', 'config["password"] = "[PASSWORD]"'),
+        # A bare value leaves the punctuation of the object around it.
+        ('{"password":12345678,"port":8080}', '{"password":[PASSWORD],"port":8080}'),
+        ('[{"password":12345678},{"port":8080}]', '[{"password":[PASSWORD]},{"port":8080}]'),
+        ('"password": blue,42', '"password": [PASSWORD]'),
+        # A quoted value on the next line.
+        (f'"password":\n  "{_VALUE}"', '"password":\n  "[PASSWORD]"'),
+        # A word that only starts like a scheme.
+        ("password=Token1234 for the lab", "password=[PASSWORD] for the lab"),
+        ("password=Bearer\nnext line", "password=[PASSWORD]\nnext line"),
+    ],
+)
+def test_a_quoted_key_is_read_like_a_plain_one(text: str, expected: str) -> None:
+    assert redact_pii(text).redacted_text == expected
+
+
+@pytest.mark.parametrize("word", _KEPT_WORDS)
+@pytest.mark.parametrize(
+    "form",
+    [
+        '{{"secret": {word}}}',
+        '{{"secret":{word},"next":1}}',
+        '[{{"secret":{word}}},{{"next":1}}]',
+        '{{"secret":"{word}","next":1}}',
+        "{{'secret': {word}, 'next': 1}}",
+        '{{\\"secret\\":{word},\\"next\\":1}}',
+        '{{\\"secret\\":\\"{word}\\",\\"next\\":1}}',
+        '"{{\\n  \\"secret\\": {word},\\n  \\"next\\": 1\\n}}"',
+        '"{{\\n  \\"secret\\": {word}\\n}}"',
+        '`{{"secret": {word}}}`',
+        '{{\n  "secret": {word}\n}}',
+    ],
+)
+def test_a_kept_word_is_kept_after_a_quoted_key(form: str, word: str) -> None:
+    for value in (word, word.capitalize()):
+        text = form.format(word=value)
+        assert redact_pii(text).redacted_text == text
+
+
+@pytest.mark.parametrize("value", ['true"blue42', "true,blue42", "true1234", "nonesuch"])
+def test_a_longer_bare_value_after_a_quoted_key_is_not_kept(value: str) -> None:
+    assert redact_pii(f'"password": {value}').redacted_text.startswith('"password": [PASSWORD]')
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"password": {"type": "string", "minLength": 12}}',
+        '{"password":{}},{"id":1}',
+        '{"secret":[],"password":"","id":1}',
+        '"password": {type: string}',
+        '{"secret_name": "vault-entry", "password_policy": "strict"}',
+        'The "password" field is required, "secret" is optional.',
+        'if data["password"] == "":',
+        'if kind == "secret":\n    return value',
+        '{"access_token": "[JWT_TOKEN]", "api_key": "Bearer [API_KEY]"}',
+    ],
+)
+def test_a_quoted_key_with_no_value_of_its_own_leaves_the_text_as_it_is(text: str) -> None:
+    result = redact_pii(text)
+    assert result.redacted_text == text
+    assert result.events == []
+
+
+def test_a_more_specific_placeholder_is_kept_after_a_scheme() -> None:
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4"
+    result = redact_pii(f'access_token=Bearer {jwt} {{"access_token": "{jwt}"}}')
+    assert result.redacted_text == 'access_token=Bearer [JWT_TOKEN] {"access_token": "[JWT_TOKEN]"}'
+    assert result.summary == {"JWT_TOKEN": 2}
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ['"secret":"', 'secret="secret=', '"secret":\\', '"secret": Bearer ', "\\", " ", "}", '{"secret":true},', "secret"],
+)
+def test_the_assignment_rule_stays_linear_on_long_text(unit: str) -> None:
+    """16 times the text costs about 16 times the CPU time: a quadratic rule would cost 256 times."""
+    rule = next(rule for rule in _RULES if rule.entity_type == "PASSWORD")
+
+    def seconds(length: int) -> float:
+        text = '"secret":' + unit * (length // len(unit))
+        runs = []
+        for _ in range(3):
+            start = time.process_time()
+            rule.pattern.sub("", text)
+            runs.append(time.process_time() - start)
+        return min(runs)
+
+    assert seconds(320_000) < 100 * max(seconds(20_000), 0.001)
 
 
 # ---------------------------------------------------------------------------
