@@ -248,3 +248,4 @@ def test_the_built_in_orchestrators_say_what_to_do_with_a_named_task(slug: str) 
     assert "still missing or unfinished after that" in persona
     # An incomplete task never shows completed: polling for it would not end.
     assert "until all show" not in persona
+    assert "wave completed" not in persona
