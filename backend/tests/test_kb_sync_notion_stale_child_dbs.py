@@ -306,10 +306,10 @@ async def _run_sync_notion_pages_with_stale(
         patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
         patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
-        patch("app.services.kb_source_notion._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
-        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
-        patch("app.services.kb_source_notion._recount_kb_stats"),
-        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_sync._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
+        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
+        patch("app.services.kb_sync._recount_kb_stats"),
+        patch("app.services.kb_sync.enqueue_documents"),
     ):
         mock_ctx.return_value.__aenter__ = AsyncMock(return_value=client_mock)
         mock_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -466,10 +466,10 @@ async def test_non_404_error_does_not_accumulate_stale_count(caplog):
         patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
         patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
-        patch("app.services.kb_source_notion._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
-        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
-        patch("app.services.kb_source_notion._recount_kb_stats"),
-        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_sync._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
+        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
+        patch("app.services.kb_sync._recount_kb_stats"),
+        patch("app.services.kb_sync.enqueue_documents"),
         patch("app.services.kb_source_notion._query_notion_database_pages", side_effect=_fail_with_500),
     ):
         client_mock = MagicMock()
@@ -529,10 +529,10 @@ async def test_non_404_error_resets_prior_stale_count(caplog):
         patch("app.services.kb_source_notion._get_integration_token", return_value="tok"),
         patch("app.services.kb_sync.httpx.AsyncClient") as mock_ctx,
         patch("app.services.kb_source_notion._fetch_all_blocks", return_value=[_child_db_block()]),
-        patch("app.services.kb_source_notion._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
-        patch("app.services.kb_source_notion._delete_stale_documents", return_value=0),
-        patch("app.services.kb_source_notion._recount_kb_stats"),
-        patch("app.services.kb_source_notion.enqueue_documents"),
+        patch("app.services.kb_sync._upsert_document", return_value=(MagicMock(id="doc-1"), False)),
+        patch("app.services.kb_sync._delete_stale_documents", return_value=0),
+        patch("app.services.kb_sync._recount_kb_stats"),
+        patch("app.services.kb_sync.enqueue_documents"),
         patch("app.services.kb_source_notion._query_notion_database_pages", side_effect=_fail_with_500),
     ):
         client_mock = MagicMock()

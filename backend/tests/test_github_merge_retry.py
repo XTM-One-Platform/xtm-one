@@ -15,6 +15,7 @@ may bypass), and points at update_branch only when it reads behind or dirty.
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -63,7 +64,7 @@ class _GitHub:
 
     def __init__(
         self,
-        merge_answers: list[tuple[int, dict]],
+        merge_answers: list[tuple[int, dict[str, Any] | str]],
         merged_after_put: int | None = None,
         states: list[str] | None = None,
         heads: list[str] | None = None,
@@ -82,6 +83,8 @@ class _GitHub:
         if method == "put" and url.endswith("/merge"):
             self.puts.append(dict(kwargs.get("json") or {}))
             status, body = self.merge_answers.pop(0)
+            if isinstance(body, str):
+                return httpx.Response(status, text=body), f"Error: GitHub API error ({status})"
             resp = _resp(body, status)
             if status >= 400:
                 return resp, f"Error: GitHub API error ({status}): {body.get('message', '')}"
@@ -171,14 +174,95 @@ async def test_gives_up_after_three_attempts_naming_the_final_state():
     assert github.reads >= 1 + 3
 
 
+_IN_PROGRESS = (405, {"message": "Merge already in progress"})
+
+
 @pytest.mark.asyncio
-async def test_a_definite_refusal_is_never_retried():
-    github = _GitHub([(405, {"message": "Pull Request is not mergeable"})])
+async def test_a_merge_still_in_progress_is_named_and_advises_a_later_read() -> None:
+    github = _GitHub([_IN_PROGRESS] * 3)
+
+    result = await _run(github)
+
+    assert len(github.puts) == 3
+    assert [put.get("sha") for put in github.puts] == [None, _HEAD, _HEAD]
+    assert result.startswith("Error: PR #12 in acme/app is NOT merged after 3 attempt(s)")
+    assert 'HTTP 405 "Merge already in progress"' in result
+    assert "not a review or permission refusal" in result
+    assert "in a few minutes" in result
+
+
+@pytest.mark.asyncio
+async def test_a_merge_that_lands_after_in_progress_is_answered_merged() -> None:
+    github = _GitHub([_IN_PROGRESS] * 2, merged_after_put=2)
+
+    result = await _run(github)
+
+    assert len(github.puts) == 2
+    assert result.startswith("PR #12 merged (squash)")
+    assert _MERGED_SHA[:12] in result
+    assert "Merge already in progress" in result
+
+
+@pytest.mark.asyncio
+async def test_a_502_without_json_stays_a_bare_status() -> None:
+    github = _GitHub([(502, "<html><body><h1>502 Bad Gateway</h1></body></html>")] * 3)
+
+    result = await _run(github)
+
+    assert "last answer was HTTP 502, and" in result
+    assert "<" not in result
+    assert "already running" not in result
+
+
+@pytest.mark.asyncio
+async def test_the_last_answer_decides_the_advice() -> None:
+    github = _GitHub([_IN_PROGRESS, _IN_PROGRESS, (502, {"message": "Bad Gateway"})])
+
+    result = await _run(github)
+
+    assert 'HTTP 502 "Bad Gateway"' in result
+    assert "already running" not in result
+
+
+@pytest.mark.asyncio
+async def test_a_long_message_is_cut() -> None:
+    github = _GitHub([(502, {"message": "x" * 5000})] * 3)
+
+    result = await _run(github)
+
+    assert "x" * 200 + "…" in result
+    assert "x" * 201 not in result
+
+
+@pytest.mark.asyncio
+async def test_a_status_check_in_progress_is_not_called_a_running_merge() -> None:
+    github = _GitHub([(405, {"message": 'Required status check "CI" is in progress.'})] * 3)
+
+    result = await _run(github)
+
+    assert 'Required status check "CI" is in progress.' in result
+    assert "already running" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (405, "Pull Request is not mergeable"),
+        (405, "At least 1 approving review is required by reviewers with write access."),
+        (409, "Head branch was modified. Review and try the merge again."),
+        (422, "Validation Failed"),
+    ],
+)
+async def test_a_definite_refusal_is_never_retried(status: int, message: str) -> None:
+    github = _GitHub([(status, {"message": message})])
 
     result = await _run(github)
 
     assert len(github.puts) == 1
-    assert "update_branch" in result
+    assert "NOT merged after" not in result
+    assert "already running" not in result
+    assert ("update_branch" if message == "Pull Request is not mergeable" else message) in result
 
 
 @pytest.mark.asyncio
