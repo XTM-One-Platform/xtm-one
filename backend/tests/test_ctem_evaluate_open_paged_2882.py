@@ -148,7 +148,16 @@ async def test_the_default_page_and_an_empty_selection(world: SimpleNamespace) -
     assert answer["evaluated"] == store.TRIAGE_PAGE and answer["truncated"] is True
     world.rows = []
     empty = await _call(world)
-    assert empty == {"evaluated": 0, "counts": {}, "deferred": 0, "total": 0, "next_cursor": None, "truncated": False}
+    assert empty == {
+        "evaluated": 0,
+        "counts": {},
+        "deferred": 0,
+        "undecided": 0,
+        "undecided_ids": [],
+        "total": 0,
+        "next_cursor": None,
+        "truncated": False,
+    }
 
 
 async def test_a_bad_state_or_cursor_is_refused(world: SimpleNamespace) -> None:

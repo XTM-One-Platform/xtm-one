@@ -1055,8 +1055,9 @@ async def evaluate_ctem_signals(
     """Run the reconcile and scope gate again on the open signals (after a policy change), one page per call.
 
     #2882: each call decides at most ``limit`` rows after ``cursor`` within a deadline, commits
-    them and answers ``evaluated``, ``counts``, ``deferred``, ``total``, ``next_cursor`` and
-    ``truncated``; the caller posts again with ``next_cursor`` until it is null.
+    them and answers ``evaluated``, ``counts``, ``deferred``, ``undecided`` with ``undecided_ids`` (#7021:
+    left as they were, still owed), ``total``, ``next_cursor`` and ``truncated``; the caller posts
+    again with ``next_cursor`` until it is null.
     """
     _require_xtm_one()
     page = body or SignalEvaluatePage()
@@ -1662,13 +1663,18 @@ async def evaluate_ctem_signal(
     admin: User = Depends(require_admin),
 ) -> dict[str, Any]:
     """Run the reconcile and scope gate again on one signal, OpenCRQ risk scenarios read with its
-    recorder's rights (a system signal: the administrator's, #933); 409 once it opened a case."""
+    recorder's rights (a system signal: the administrator's, #933); 409 once it opened a case, 503 with
+    nothing changed when the device's other signals were not all read in time (#7021)."""
     _require_xtm_one()
     row = await signals.get_signal(db, signal_id, organization_id=await _organization_id(db), recorded_by=None)
     if row is None:
         raise HTTPException(status_code=404, detail="No such signal")
     pending = case_loop.PendingEvents()
-    decision = await scope_gate.evaluate_one(db, row, evaluator_id=admin.id, events=pending)
+    try:
+        decision = await scope_gate.evaluate_one(db, row, evaluator_id=admin.id, events=pending)
+    except scope_gate.RelatedReadUnfinishedError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=scope_gate.RELATED_UNREAD_NOTE) from exc
     if decision is None:
         raise HTTPException(status_code=409, detail="This signal opened a case: the case step owns it now")
     await db.commit()
