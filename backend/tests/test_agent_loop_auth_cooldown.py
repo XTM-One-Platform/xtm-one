@@ -250,10 +250,23 @@ _AUTH_FAILURES = {
         ),
     ),
     "loop_wrapped_exception": lambda: _RaisingExecutor(Exception("Unauthorized: token revoked")),
+    "stated_below_the_first_line": _returning(
+        _SafeIntegrationExecutor, "Error: the request failed.\nGitHub API error: 401 Bad credentials"
+    ),
 }
 
 # Genuine non-auth errors that merely QUOTE an auth word: normal handling.
 _NON_AUTH_ERRORS = {
+    # A merge conflict showing the source lines that overlap (#7005).
+    "conflict_shows_a_401_line": _returning(
+        _SafeIntegrationExecutor,
+        "Error: merging 'main' into 'feature' of o/r conflicts, so nothing was merged.\n"
+        '    | raise HTTPException(status_code=401, detail="no")',
+    ),
+    "conflict_on_a_branch_named_unauthorized": _returning(
+        _SafeIntegrationExecutor,
+        "Error: merging 'main' into 'fix/unauthorized-webhooks' of o/r conflicts, so nothing was merged.",
+    ),
     "format_http_error_404_detail_quotes_401": _returning(
         _SafeIntegrationExecutor,
         _http_error(404, {"message": "No comment 401 on this issue"}, "Jira", "get comment"),
