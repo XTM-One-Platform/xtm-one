@@ -36,12 +36,12 @@ import random
 import re
 import time
 import uuid as _uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from sqlalchemy import and_, func, not_, or_, select, text, update
@@ -92,7 +92,6 @@ from app.services import (
     event_batching,
     event_coalescing,
     event_run_dedup,
-    webhook_deliveries,
 )
 from app.services.agent_posts import set_posting_assignment
 from app.services.agentic_executions import (
@@ -180,6 +179,7 @@ if TYPE_CHECKING:
     from app.services.agentic_gate import AgenticVerdict
     from app.services.assignment_activation_check import ActivationCheckOutcome
     from app.services.builtin_tools import ResolvedSkill
+    from app.services.fleet_oversight import OversightTurn
     from app.services.quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -643,7 +643,6 @@ async def _skip_duplicate_event_run(
     from app.services.assignment_helpers import resolve_hide_runs
     from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
 
-    webhook_deliveries.note_duplicate()
     key = trigger_context.get(event_run_dedup.DEDUP_KEY_CONTEXT, "")
     now = datetime.now(UTC)
     run = AssignmentRun(
@@ -4215,6 +4214,19 @@ def _resolve_run_file_owner_id(run: AssignmentRun) -> str | None:
     return str(run.user_id) if run.user_id else None
 
 
+def _run_oversight(run: AssignmentRun, assignment: Assignment | None) -> OversightTurn | None:
+    """What lets the run clean up any agent when it acts for an administrator (#7124).
+
+    ``None`` for a run with no acting person, and for a company-managed run
+    whose person nobody chose: its owner only stands in.
+    """
+    from app.services.fleet_oversight import OversightTurn
+
+    if not run.user_id or (run.is_company_managed and not _run_person_chosen(run, assignment)):
+        return None
+    return OversightTurn(person_id=str(run.user_id), agent_id=str(run.agent_id), run_id=str(run.id))
+
+
 def _run_person_chosen(run: AssignmentRun, assignment: Assignment | None) -> bool:
     """Whether ``run.user_id`` was chosen: its triggering user or the run-as user (#2422).
 
@@ -7107,6 +7119,7 @@ async def execute_assignment_run(
                     getattr(await db.get(_CoordActingUser, effective_user_id), "is_admin", False)
                 )
 
+            _oversight = _run_oversight(run, assignment)
             # --- Work-item queue tools (built-in, opt-in) ---
             if "work_items" in agent_builtin_tool_ids:
                 from app.services.builtin_tools import (
@@ -7132,6 +7145,7 @@ async def execute_assignment_run(
                     # file owner above stays empty for a company-managed run.
                     run_person_id=str(run.user_id) if run.user_id else None,
                     run_person_chosen=_run_person_chosen(run, assignment),
+                    oversight=_oversight,
                 )
                 composite.add_tools(wi_defs, wi_exec)
                 # An administrator's decision delegation offers its answer tool (#2878).
@@ -7155,6 +7169,7 @@ async def execute_assignment_run(
                     agent_name=agent.name,
                     # An agent's run: its one-offs are silent unless they escalate.
                     caller_is_person=False,
+                    oversight=_oversight,
                 )
                 composite.add_tools(_sched_defs, _sched_exec)
 
@@ -7254,6 +7269,7 @@ async def execute_assignment_run(
                             caller_is_admin=_ua_acting_admin,
                             agent_name=agent.name,
                             run_id=str(run.id),
+                            oversight=_oversight,
                         )
                     )
 
@@ -9047,6 +9063,7 @@ async def execute_assignment_run(
                                 str(agent.id),
                                 str(effective_user_id),
                                 run_id=str(run.id),
+                                oversight=_oversight,
                             )
                             if effective_user_id
                             else None
@@ -11011,7 +11028,7 @@ async def trigger_assignment(
     # on): the run is served by the models it names, reopened by its worker.
     from app.llm.provider_access import with_models_pin
 
-    trigger_context = webhook_deliveries.with_call(with_models_pin(trigger_context))
+    trigger_context = with_models_pin(trigger_context)
 
     # Defense-in-depth: reject disabled assignments/agents early
     if not assignment.enabled:
@@ -11222,7 +11239,6 @@ async def trigger_assignment(
             trigger_context=trigger_context,
             extra_delay_seconds=extra_delay_seconds,
         )
-        webhook_deliveries.link_run(trigger_context, run_id)
 
         return run_id
 
@@ -11786,27 +11802,6 @@ async def _drop_delivery_over_quota(
     return True
 
 
-def _linked_to_webhook_call[**P](
-    trigger: Callable[P, Awaitable[QueuedTriggerResult]],
-) -> Callable[P, Awaitable[QueuedTriggerResult]]:
-    """*trigger*, the run it started, queued or joined linked to the webhook call that brought it."""
-
-    @functools.wraps(trigger)
-    async def linked(*args: P.args, **kwargs: P.kwargs) -> QueuedTriggerResult:
-        trigger_context: Any = webhook_deliveries.with_call(
-            cast("dict[str, Any] | None", kwargs.get("trigger_context"))
-        )
-        kwargs["trigger_context"] = trigger_context
-        result = await trigger(*args, **kwargs)
-        # "ok" is linked by ``trigger_assignment``; a duplicate's run only records the refusal.
-        if result.run_id and result.status in ("queued", "coalesced", "steered"):
-            webhook_deliveries.link_run(trigger_context, result.run_id)
-        return result
-
-    return linked
-
-
-@_linked_to_webhook_call
 async def trigger_or_queue_assignment(
     assignment: Assignment,
     agent: Agent,

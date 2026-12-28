@@ -1323,12 +1323,6 @@ class Settings(BaseSettings):
     # lower this for such senders, or (better) have them send an
     # ``Idempotency-Key``. Clamped to ``>= 1`` at use time.
     webhook_dedup_ttl_seconds: int = 300
-    # The record of inbound webhook calls (Audit logs > Webhook calls,
-    # ``services/webhook_call_store.py``) follows the audit log retention. This
-    # ceiling only bounds a flood: how many calls of each kind (refused, accepted
-    # unverified, runs started, other) get a row of their own in one hour, 100 to
-    # 100,000. Every call is counted per hour, past it too.
-    webhook_calls_max_rows_per_hour: int = 10_000
 
     # An OLE2 container with no dedicated extractor (a legacy Word ``.doc``,
     # an Outlook ``.msg``, an ``.xls`` xlrd cannot parse) is decoded as text:
@@ -2988,6 +2982,11 @@ class Settings(BaseSettings):
     # the step runs, the save warns, and the Security Audit lists the flows.
     # Read from the environment only.
     flow_targets_owner_reach_strict: bool = False
+    # Before sign-in, GET /platform/config answers only what the sign-in page
+    # reads: no version, instance id, license details, quotas, connection status
+    # or security switches. False by default: it answers every field to anyone,
+    # and the Security Audit warns. Read from the environment only.
+    platform_config_requires_sign_in: bool = False
     # While local sign-in is off (SSO only), no password is reset by a link: none
     # is sent, by the person or by an administrator, and those already sent are
     # refused. False by default: a reset works whether local sign-in is on or

@@ -5,14 +5,6 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
-## Inbound webhook calls are recorded
-
-**The migration `w7136whcalls1` runs by itself: it creates two empty tables, `webhook_calls` and `webhook_call_counts`. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.
-
-- **Personal data**: a sender address can identify a person. The calls are kept as long as the audit log, 90 days by default: `Audit log retention (days)` in **Settings > Observability** (30 to 3650) applies to both. Set it to match your data protection policy.
-- **Behind a proxy**: the address is the caller's only when `TRUST_PROXY_HEADERS` is set for that proxy.
-- **Database size**: refused and unverified calls, and those that started a run, have a row each; other verified calls are counted per hour. In one hour, at most `WEBHOOK_CALLS_MAX_ROWS_PER_HOUR` calls (10,000 by default) of each of four kinds get a row; the rest is counted.
-
 ## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
 
 **The migration `w7117dcroff1` runs by itself. Action needed only where MCP clients must register themselves.**
@@ -800,7 +792,7 @@ now matches no delivery and is logged, and the others run.
 
 | Finding | Severity | Meaning | What to do |
 |---|---|---|---|
-| `channels.teams_graph_notifications_unverified` | warning | A Teams bot is configured and `/api/channels/teams/graph-notifications` still accepts notifications that do not prove their subscription, as earlier releases did. It counts the monitored channels, those whose subscription uses the derivable clientState, those whose record cannot be read or decrypted and those with no record, and the notifications accepted that way in the last 7 days. | Turn verification on when you are ready (below). |
+| `channels.teams_graph_notifications_unverified` | info | A Teams bot is configured and `/api/channels/teams/graph-notifications` still accepts notifications that do not prove their subscription, as earlier releases did. It counts the monitored channels, those whose subscription uses the derivable clientState, those whose record cannot be read or decrypted and those with no record, and the notifications accepted that way in the last 7 days. | Turn verification on when you are ready (below). |
 | `channels.teams_graph_notifications_verified` | pass | Verification in force. | - |
 
 **To turn verification on:** turn on **Require verified integration notifications** in Settings > Security > Security options, or set `INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION=true` (the variable wins and locks the field). It is one switch for every notification the platform cannot verify: it also refuses the unverified Slack, Microsoft Graph and LinkedIn notifications of integrations (next entry). Every Teams channel notification that does not prove its subscription is then refused, and the next maintenance pass replaces the subscriptions whose clientState is derivable or cannot be decrypted. Microsoft allows one subscription per channel, so each is deleted before its replacement is created: what it was still delivering is accepted for four hours (Graph's retry horizon) and what was posted in between is read back from Graph. If Graph refuses to create a replacement, that channel's follow-ups stop until a later pass creates it, and the log says `Graph subscription creation failed`. Turning the option off restores the default within seconds; a subscription already replaced stays replaced.

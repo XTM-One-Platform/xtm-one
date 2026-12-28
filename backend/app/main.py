@@ -127,6 +127,7 @@ from app.api.v1 import (
     llm_proxy_messages,
     lmstudio,
     login_history,
+    mcp_client_access,
     mcp_endpoint,
     mcp_oauth,
     mcp_platform,
@@ -180,7 +181,6 @@ from app.api.v1 import (
     variables,
     video_public,
     video_studio,
-    webhook_calls,
     webhooks,
     whatsapp_gateway_pairing,
     work_items,
@@ -232,7 +232,6 @@ from app.core.utils import (
 from app.core.worker_exits import register_worker_and_report_lost, unregister_worker
 from app.core.worker_recycle import log_worker_shutdown_summary, recycler, start_recycle_watch
 from app.core.worker_shutdown import background_grace_deadline, install_stop_signal_hook, on_stop
-from app.services import webhook_deliveries
 from app.services.branding import (
     configure_branded_index_html,
     get_branded_index_html,
@@ -2606,8 +2605,6 @@ async def lifespan(app: FastAPI):
     # The CSP violations of the current window, which would otherwise be lost
     # with the process.
     csp_violation_log.flush()
-    # And the webhook calls still queued.
-    await webhook_deliveries.flush()
 
     # uvicorn sends this shutdown right after cancelling the requests its
     # bounded drain left running, without awaiting them. A chat turn cut that
@@ -4647,7 +4644,6 @@ application.include_router(scim.scim_router, prefix="/api/v1/scim/v2", tags=["sc
 application.include_router(scim.tokens_router, prefix="/api/v1/scim/tokens", tags=["scim"])
 application.include_router(insights.router, prefix="/api/v1/insights", tags=["insights"])
 application.include_router(audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"])
-application.include_router(webhook_calls.router, prefix="/api/v1/audit-logs/webhook-calls", tags=["audit-logs"])
 application.include_router(login_history.router, prefix="/api/v1/login-history", tags=["login-history"])
 application.include_router(admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"])
 application.include_router(hooks.router, prefix="/api/v1/hooks", tags=["hooks"])
@@ -4688,6 +4684,7 @@ application.include_router(desktop_login.router, prefix="/api/v1/desktop-login",
 application.include_router(extension.router, prefix="/api/v1/extension", tags=["extension"])
 application.include_router(api_keys.router, prefix="/api/v1/api-keys", tags=["api-keys"])
 application.include_router(api_keys.admin_router, prefix="/api/v1/admin/api-keys", tags=["api-keys"])
+application.include_router(mcp_client_access.router, prefix="/api/v1/mcp-client-access", tags=["mcp-client-access"])
 application.include_router(ai_adoption.router, prefix="/api/v1/ai-adoption", tags=["ai-adoption"])
 application.include_router(ctem_metrics.router, prefix="/api/v1/ctem-metrics", tags=["ctem-metrics"])
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])
