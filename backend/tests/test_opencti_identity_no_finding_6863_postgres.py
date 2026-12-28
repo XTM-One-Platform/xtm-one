@@ -22,12 +22,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.entra import signals as entra_signals
 from app.models.ctem_case import CtemCase
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
 from app.models.organization_profile import OrganizationProfileRecord
-from app.services import ctem_background_passes, ctem_identity_risk
+from app.services import ctem_background_passes
 from app.services import ctem_signal_listeners as listeners
 from app.services import exposure_finding_counts as counts
 from app.services import exposure_findings as ef
@@ -151,8 +152,8 @@ async def test_the_hourly_pass_deletes_the_rows_stored_on_a_subject_and_nothing_
             await _record(session, org, "opencti", on_asset, kind="listener", integration=CTI)
             # An Entra leaked account, through its own mapper: the integration as asset, keyed by the account's own id
             # (#6859), named by its address.
-            account = ctem_identity_risk.RiskyAccount(user_id="u-1", upn=OWNED)
-            spec = ctem_identity_risk.ENTRA_RISK
+            account = entra_signals.RiskyAccount(user_id="u-1", upn=OWNED)
+            spec = entra_signals.ENTRA_RISK
             read, _keys = ef.rows_of_read(
                 {"entra-int": [account.as_record("entra-int")]}, spec.fields, trigger_path=spec.trigger_path
             )

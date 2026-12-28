@@ -19,6 +19,7 @@ from sqlalchemy import delete, event, select, update
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.config import settings
+from app.integrations.providers.entra import signals as ctem_identity_risk
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
@@ -27,7 +28,6 @@ from app.services import ctem_case_issue_fold as fold
 from app.services import ctem_case_loop as loop
 from app.services import (
     ctem_code_findings,
-    ctem_identity_risk,
     ctem_scanner_findings,
     ctem_scope_gate_store,
     ctem_signal_sources,

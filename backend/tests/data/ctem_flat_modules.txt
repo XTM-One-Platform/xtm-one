@@ -117,7 +117,6 @@ ctem_groups.py
 ctem_has_cve_key_repair.py
 ctem_has_lens_repair.py
 ctem_held_close.py
-ctem_identity_risk.py
 ctem_inventory_staleness.py
 ctem_lookup_wait_repair.py
 ctem_loop_measures.py
@@ -132,7 +131,6 @@ ctem_movers.py
 ctem_not_relevant_close.py
 ctem_object_reference_views.py
 ctem_object_references.py
-ctem_okta_risk_events.py
 ctem_old_reading.py
 ctem_open_devices.py
 ctem_openaev_asset_redecide.py
@@ -150,7 +148,6 @@ ctem_posture_inputs.py
 ctem_pqc_compliance.py
 ctem_pqc_readiness.py
 ctem_primary_assets.py
-ctem_prisma_alerts.py
 ctem_product_identity.py
 ctem_program_names.py
 ctem_reachability_control.py
@@ -186,11 +183,9 @@ ctem_signal_source_admission.py
 ctem_signal_source_repair.py
 ctem_signal_sources.py
 ctem_signals.py
-ctem_snyk_issues.py
 ctem_source_reopen.py
 ctem_source_signals.py
 ctem_stale_signal_rescope.py
-ctem_supplier_ratings.py
 ctem_surface_crypto.py
 ctem_sweep_round.py
 ctem_threat_package_live.py

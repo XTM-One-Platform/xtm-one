@@ -68,6 +68,7 @@ register_signal_sources(
     ),
     aliases=("aad",),
     order=160,
+    scheduled_read=f"{__name__}.signals",
 )
 
 __all__ = [

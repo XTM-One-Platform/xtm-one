@@ -66,6 +66,7 @@ register_signal_sources(
         "credential_leak", "sync", "The Okta risk read finds an identity Okta rates at risk", default_on=False
     ),
     order=115,
+    scheduled_read=f"{__name__}.signals",
 )
 
 _PROVIDER = "Okta"

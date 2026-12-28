@@ -65,6 +65,7 @@ def test_the_import_module_has_no_findings_layer_step() -> None:
 #: S3 audit of every endpoint source of the inventory: the findings reader that owns its findings, apart from
 #: any inventory sync, or ``None`` when the source carries no finding (inventory only). runZero's unknown
 #: assets are a drift computed from the inventory itself (``ctem_runzero_unknown_assets``), not a source finding.
+#: A provider's own name: the scheduled read its package declares (#7208).
 FINDINGS_OWNER: dict[str, str | None] = {
     "intune": None,
     "defender": "ctem_scanner_findings",
@@ -79,7 +80,7 @@ FINDINGS_OWNER: dict[str, str | None] = {
     "kubernetes": None,
     "sentinelone": "ctem_scanner_findings",
     "runzero": None,
-    "snyk": "ctem_snyk_issues",
+    "snyk": "snyk",
 }
 
 
@@ -94,7 +95,7 @@ def test_every_endpoint_source_is_audited() -> None:
 def test_each_findings_owner_is_scheduled_apart_from_the_inventory(source: str) -> None:
     owner = FINDINGS_OWNER[source]
     passes = (APP / "services/ctem_background_passes.py").read_text(encoding="utf-8")
-    assert f"{owner}.scheduled_pass" in passes or f"schedule.start({owner}.SCHEDULE)" in passes
+    assert f"{owner}.scheduled_pass" in passes or f'reads.start("{owner}")' in passes
     if owner == "ctem_scanner_findings":
         from app.services import ctem_scanner_findings
 

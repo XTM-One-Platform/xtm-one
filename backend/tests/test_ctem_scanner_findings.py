@@ -120,7 +120,7 @@ def test_the_tenable_sync_source_is_on_path_1_on_by_default_and_bound_when_conne
         # A provider declaring its own scheduled read is read there, not from the inventory sync (#6849).
         if s.kind == "sync" and s.provider not in sources.SCHEDULED_READERS
     } - {"cloudflare", "prisma_cloud"}  # Defender: its own reader since #5219; Cloudflare: the crypto read
-    # (#3976); Prisma Cloud: the workload vulnerability alerts of ctem_prisma_alerts (#3929)
+    # (#3976); Prisma Cloud: the workload vulnerability alerts of its own read (#3929)
 
 
 @pytest.mark.parametrize(("provider", "name"), [("qualys", "Qualys"), ("rapid7", "Rapid7 InsightVM")])

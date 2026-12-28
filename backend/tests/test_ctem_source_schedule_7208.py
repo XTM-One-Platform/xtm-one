@@ -16,13 +16,10 @@ from app.core import database
 from app.core import redis as core_redis
 from app.core.config import settings
 from app.services import (
+    ctem_background_passes,
+    ctem_code_findings_sync,
     ctem_crypto_sync,
-    ctem_identity_risk,
-    ctem_okta_risk_events,
-    ctem_prisma_alerts,
     ctem_scanner_findings,
-    ctem_snyk_issues,
-    ctem_supplier_ratings,
     exposure_findings,
     organizations,
 )
@@ -83,18 +80,10 @@ async def _finish() -> None:
 
 
 def test_every_read_keeps_its_slot_its_cadence_and_its_retry() -> None:
-    singles = (
-        ctem_snyk_issues,
-        ctem_okta_risk_events,
-        ctem_prisma_alerts,
-        ctem_identity_risk,
-        ctem_supplier_ratings,
-    )
     declared = [
-        *(module.SCHEDULE for module in singles),
+        *(reads.declared(provider) for provider in sources.SCHEDULED_READERS),
         *(ctem_scanner_findings.schedule_of(p) for p in ctem_scanner_findings.READERS),
         *(ctem_crypto_sync.schedule_of(p) for p in ctem_crypto_sync.READERS),
-        *(reads.schedule_of(reading) for reading in reads.readings()),
     ]
     scanners = ("tenable", "qualys", "rapid7", "crowdstrike", "sentinelone", "defender")
     assert {r.slot: (r.cadence, r.backoff, r.lease, r.on_demand) for r in declared} == {
@@ -111,6 +100,30 @@ def test_every_read_keeps_its_slot_its_cadence_and_its_retry() -> None:
         **{f"ctem:{p}-findings-sync": (6 * HOUR, None, None, False) for p in ("horizon3", "picus", "attackiq")},
     }
     assert len({r.task for r in declared}) == len(declared), "two reads under one name: one would never start"
+
+
+async def test_every_declared_read_is_started_by_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider that declares a read no pass starts would never be read, and nothing would say so."""
+    started: list[str] = []
+
+    async def _start(read: schedule.ScheduledRead) -> bool:
+        started.append(read.provider)
+        return True
+
+    async def _none(*_args: Any) -> list[str]:
+        return []
+
+    async def _open() -> bool:
+        return False
+
+    monkeypatch.setattr(schedule, "start", _start)
+    monkeypatch.setattr(ctem_background_passes, "_paused", _open)
+    for module in (ctem_scanner_findings, ctem_code_findings_sync, ctem_crypto_sync):
+        monkeypatch.setattr(module, "scheduled_pass", _none)
+    passes = dict(ctem_background_passes.PASSES)
+    for name in ("scanner sync", "okta risk events", "snyk issues", "prisma cloud alerts", "validation platforms"):
+        await passes[name](0.0)
+    assert sorted(started) == sorted(sources.SCHEDULED_READERS)
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(

@@ -52,6 +52,7 @@ register_signal_sources(
         default_on=False,
     ),
     order=180,
+    scheduled_read=f"{__name__}.signals",
 )
 
 SECURITYSCORECARD_API = "https://api.securityscorecard.io"

@@ -148,7 +148,7 @@ def provider_names() -> dict[str, str]:
     from app.services.ctem_signal_sources import SCHEDULED_READERS
 
     catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
-    return PROVIDER_NAMES | {p: str(catalog.get(p, {}).get("name") or p) for p in SCHEDULED_READERS}
+    return {p: str(catalog.get(p, {}).get("name") or p) for p in SCHEDULED_READERS} | PROVIDER_NAMES
 
 
 #: The separator of a source several providers saw in one pass (the attack-surface pass stores

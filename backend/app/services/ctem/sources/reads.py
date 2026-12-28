@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The scheduled reads of the validation platforms: one schedule, one recording, no source named (#6849).
+"""The scheduled reads the providers declare: one schedule, one recording, no source named (#6849, #7208).
 
-A source gives a ``SourceReading`` (``contract``): its provider, its trigger paths, how each kind of finding
-becomes a signal (:class:`~app.services.ctem_code_findings.FindingSpec`) and the read itself. Everything else is here:
-the 6-hour cadence (``schedule``), the integrations taken off a path, the credential of
-each connected integration, and the recording through ``ctem_code_findings.record_findings``.
+The module a provider declares (``register_signal_sources(scheduled_read=...)``) exposes one of two things. A
+``SCHEDULE`` is a ``schedule.ScheduledRead`` that reads and records by itself; the pass of its source starts it by
+provider (:func:`start`). A ``READING`` is a ``SourceReading`` (``contract``): its provider, its trigger paths, how
+each kind of finding becomes a signal (:class:`~app.services.ctem_code_findings.FindingSpec`) and the read itself.
+Everything else about it is here: the 6-hour cadence, the integrations taken off a path, the credential of each
+connected integration, and the recording through ``ctem_code_findings.record_findings``.
 
 What a read says of a finding it no longer sees open is explicit, never deduced from its absence:
 
@@ -35,10 +37,11 @@ CADENCE_SECONDS = 6 * 3600
 
 
 def readings() -> tuple[SourceReading, ...]:
-    """Every source read on this schedule: the ``READING`` of each module a provider declared."""
+    """Every source read and recorded here: the ``READING`` of each declared module that has one."""
     from app.services.ctem_signal_sources import SCHEDULED_READERS
 
-    return tuple(importlib.import_module(module).READING for module in SCHEDULED_READERS.values())
+    modules = (importlib.import_module(module) for module in SCHEDULED_READERS.values())
+    return tuple(module.READING for module in modules if hasattr(module, "READING"))
 
 
 async def _known_ids(db: AsyncSession, organization_id: uuid.UUID, provider: str) -> set[str]:
@@ -135,6 +138,19 @@ def schedule_of(reading: SourceReading) -> schedule.ScheduledRead:
     )
 
 
+def declared(provider: str) -> schedule.ScheduledRead:
+    """The scheduled read *provider* declared: its own ``SCHEDULE``, else the 6-hourly read of its ``READING``."""
+    from app.services.ctem_signal_sources import SCHEDULED_READERS
+
+    module = importlib.import_module(SCHEDULED_READERS[provider])
+    return module.SCHEDULE if hasattr(module, "SCHEDULE") else schedule_of(module.READING)
+
+
+async def start(provider: str) -> bool:
+    """Start the read *provider* declared, detached, when it is due (``schedule.start``); whether it started."""
+    return await schedule.start(declared(provider))
+
+
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
-    """Start, detached, each source that is on, not running and whose slot is free; the providers started."""
+    """Start, detached, each ``READING`` that is on, not running and whose slot is free; the providers started."""
     return [reading.provider for reading in readings() if await schedule.start(schedule_of(reading))]
