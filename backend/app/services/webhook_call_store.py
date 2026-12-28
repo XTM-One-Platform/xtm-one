@@ -90,6 +90,12 @@ NOT_RECORDED = "not_recorded"
 MAX_TARGET_CHOICES = 200
 #: The most objects reached offered as filter choices, of every kind together, the most called first.
 MAX_REACHED_CHOICES = 500
+#: The kinds a filter reads as one, as the page does: a call for an assignment or a flow, an account or a bot.
+_SAME_FILTER = {
+    webhook_deliveries.FLOW: webhook_deliveries.ASSIGNMENT,
+    webhook_deliveries.CHANNEL_BOT: webhook_deliveries.AGENT_ACCOUNT,
+    webhook_deliveries.WEBHOOK_SOURCE: webhook_deliveries.SIGNAL_SOURCE,
+}
 
 _READ_TIMEOUT_SECONDS = 15.0
 _MAX_ADDRESS_CHARS = 64
@@ -297,9 +303,7 @@ async def write(batch: Iterable[Delivery | Late], lost: int, *, timeout: float) 
                     call.runs.append(entry.run_id)
                 call.outcome = STARTED
             for reached in _late_object(entry):
-                webhook_deliveries.reach(
-                    call, reached.kind, reached.id, reached.outcome, run_id=entry.run_id or None
-                )
+                webhook_deliveries.reach(call, reached.kind, reached.id, reached.outcome, run_id=entry.run_id or None)
         else:
             late_entries.append(entry)
 
@@ -410,7 +414,8 @@ class CallFilter:
     def _reached_by_kind(self) -> list[list[str]]:
         kinds: dict[str, list[str]] = {}
         for key in self.reached:
-            kinds.setdefault(key.partition(":")[0], []).append(key)
+            kind = key.partition(":")[0]
+            kinds.setdefault(_SAME_FILTER.get(kind, kind), []).append(key)
         return list(kinds.values())
 
     def by_reached(self) -> list[Any]:

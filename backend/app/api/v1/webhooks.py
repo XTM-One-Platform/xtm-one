@@ -383,6 +383,10 @@ class _AssignmentMatcher:
     # cached routing drops what it filters out before any DB work. Left out of
     # the hash: a dict is not hashable, and the id fields identify the entry.
     payload_filter: dict | None = field(default=None, hash=False)
+    # The integrations its trigger names or its agent is connected to, whatever
+    # app they are on (``_assignment_candidate_ids``): what the record of a call
+    # names when the rule above allows none.
+    connected: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -854,8 +858,15 @@ def _note_receiving_integrations(
     integrations: tuple[tuple[str, frozenset[str] | None], ...],
     installation_id: str | None,
     token_reach: dict[str, bool] | None = None,
+    *,
+    connected: tuple[str, ...] = (),
 ) -> None:
-    """Name on the record of the call those of *integrations* the delivery is for (:func:`_reaches_installation`)."""
+    """Name on the record of the call those of *integrations* the delivery is for (:func:`_reaches_installation`).
+
+    With none on the admin app, the first the assignment is *connected* to: the one its trigger reads.
+    """
+    if not integrations:
+        webhook_deliveries.note_reached(webhook_deliveries.INTEGRATION, next(iter(connected), None))
     recording = [i for i in integrations if installation_id is not None and installation_id in (i[1] or ())]
     # One that records the installation says more than one that records none.
     for integration in recording or integrations:
@@ -1158,7 +1169,7 @@ async def _load_provider_routing(provider: str) -> _ProviderRouting:
                     continue
                 owner_id, bindings = agents.get(wf_agent_id, (None, None))
                 candidates = _assignment_candidate_ids(trigger_config or {}, bindings, provider)
-                pending.append((matcher, candidates, owner_id))
+                pending.append((replace(matcher, connected=candidates), candidates, owner_id))
 
         # Only the integrations on the app this route belongs to:
         # one IN query over every candidate, none without an OAuth default -
@@ -1612,9 +1623,7 @@ async def _assignment_filter_reason(
         )
         if deferred:
             webhook_deliveries.note_outcome(webhook_deliveries.HANDLED)
-            webhook_deliveries.note_reached(
-                webhook_deliveries.ASSIGNMENT, assignment_id, webhook_deliveries.HANDLED
-            )
+            webhook_deliveries.note_reached(webhook_deliveries.ASSIGNMENT, assignment_id, webhook_deliveries.HANDLED)
             # The two further reads may all time out while the provider is
             # slow: the head is watched as well, so its green is never lost.
             await _watch_or_admit(
@@ -1793,7 +1802,7 @@ def _match_provider_assignments(
             )
             if filtered is not None:
                 _note_filtered(filtered, reasons, m.assignment_id, reason)
-                _note_receiving_integrations(m.integrations, installation_id)
+                _note_receiving_integrations(m.integrations, installation_id, connected=m.connected)
             continue
         matched.append(m)
     return matched
@@ -3176,7 +3185,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                 if current is None or not _matcher_admits(current, provider, event_key):
                     continue
                 _note_receiving_integrations(
-                    fresh_integrations.get(m.assignment_id, ()), installation_id, token_reach
+                    fresh_integrations.get(m.assignment_id, ()), installation_id, token_reach, connected=m.connected
                 )
                 # The fresh row's filter too: one edited since the snapshot, and
                 # one naming the ``enriched.`` facts, read now.

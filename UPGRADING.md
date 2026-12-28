@@ -5,6 +5,10 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## Webhook calls say what they reached, and the URL called
+
+**The migration `w7214reached1` runs by itself: it adds columns to `webhook_calls` and `webhook_call_counts`, and an index. No action needed.** Each call recorded from now on names the integration, agent account, agents, assignments or flow it reached, and the URL that was called. The value of every query parameter, and any part of the path that may be a secret, is masked before it is stored. Calls recorded before keep displaying without these facts.
+
 ## Inbound webhook calls are recorded
 
 **The migration `w7136whcalls1` runs by itself: it creates two empty tables, `webhook_calls` and `webhook_call_counts`. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.

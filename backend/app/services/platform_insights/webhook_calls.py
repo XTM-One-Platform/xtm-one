@@ -50,7 +50,9 @@ async def query_webhook_calls(db: AsyncSession, scope: InsightScope, args: dict[
         offset = max(0, int(args.get("offset") or 0))
     except (TypeError, ValueError):
         raise InsightRefusedError("Error: limit and offset must be whole numbers.") from None
-    filters = {name: as_list(args.get(name)) for name in ("provider", "target", "reached", "verdict", "outcome", "address")}
+    filters = {
+        name: as_list(args.get(name)) for name in ("provider", "target", "reached", "verdict", "outcome", "address")
+    }
     try:
         wanted = webhook_call_views.checked_filter(
             since=parse_instant(args.get("date_from"), label="date_from"),

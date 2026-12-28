@@ -11824,9 +11824,7 @@ def _linked_to_webhook_call[**P](
         # "ok" is linked by ``trigger_assignment``; a duplicate's run only records the refusal.
         if result.run_id and result.status in ("queued", "coalesced", "steered"):
             assignment = cast("Assignment", args[0] if args else kwargs["assignment"])
-            webhook_deliveries.link_run(
-                trigger_context, result.run_id, webhook_deliveries.ASSIGNMENT, assignment.id
-            )
+            webhook_deliveries.link_run(trigger_context, result.run_id, webhook_deliveries.ASSIGNMENT, assignment.id)
         return result
 
     return linked

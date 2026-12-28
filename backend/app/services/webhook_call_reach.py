@@ -124,7 +124,9 @@ async def live(db: AsyncSession, keys: Iterable[str]) -> dict[str, dict[str, Any
         model, name = models[kind]
         belongs = _BELONGS_TO.get(kind, ())
         columns = [model.id, getattr(model, name), *(getattr(model, column) for _owner, column in belongs)]
-        for object_id, label, *owner_ids in (await db.execute(select(*columns).where(model.id.in_(wanted[kind])))).all():
+        for object_id, label, *owner_ids in (
+            await db.execute(select(*columns).where(model.id.in_(wanted[kind])))
+        ).all():
             owners = []
             for (owner, _column), owner_id in zip(belongs, owner_ids, strict=True):
                 if owner_id is not None:

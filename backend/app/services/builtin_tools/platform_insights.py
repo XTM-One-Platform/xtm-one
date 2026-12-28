@@ -545,9 +545,9 @@ def build_platform_insights_tools(
             effects=Effects.READ,
             answers_data=True,
             description=(
-                "Who called the platform's webhooks: each inbound call with its sender address, verdict (sender "
-                "verified and how, unverified, refused and why), outcome and the runs it started, newest first, with "
-                "counts per verdict and per sender address. Default: the last 24 hours. Administrators only."
+                "Who called the webhooks and what each call reached, newest first: sender address, verdict and why, "
+                "URL (secrets masked), outcome, and per integration, agent account, agent, assignment or flow its "
+                "outcome and runs, with counts. Default: last 24 hours. Administrators only."
             ),
             input_schema={
                 "type": "object",
@@ -557,6 +557,7 @@ def build_platform_insights_tools(
                     "address": _list_of("Sender IPs."),
                     "provider": _list_of("Provider keys."),
                     "target": _list_of("kind:id, as rows show it."),
+                    "reached": _list_of("kind:id, e.g. agent:UUID."),
                     "run_id": {"type": "string", "description": "The call behind a run."},
                     "call_id": {"type": "string"},
                     "date_from": {"type": "string"},
