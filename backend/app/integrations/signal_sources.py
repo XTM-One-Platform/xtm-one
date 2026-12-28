@@ -62,9 +62,9 @@ class ProviderSignals:
     #: The module that reads the provider's webhook deliveries (#7208): its ``DELIVERIES`` is a
     #: ``services.ctem.sources.deliveries.SourceDeliveries``. Imported at the first delivery.
     deliveries: str = ""
-    #: The module reading the cryptography the provider inventories, once a day (#7208): its
-    #: ``read_crypto(token)`` answers a ``services.ctem_crypto_sync.CryptoRead`` and never raises.
-    crypto_read: str = ""
+    #: The module reading the findings the provider lists per asset it scans (#7208): its ``FINDINGS`` is a
+    #: ``services.ctem.sources.scanner_findings.ScannerReading``. Imported at the first sync.
+    scanner_read: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -82,7 +82,7 @@ def register_signal_sources(
     pass_read: str = "",
     after_asset_writes: str = "",
     deliveries: str = "",
-    crypto_read: str = "",
+    scanner_read: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
@@ -96,7 +96,7 @@ def register_signal_sources(
         pass_read,
         after_asset_writes,
         deliveries,
-        crypto_read,
+        scanner_read,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 
