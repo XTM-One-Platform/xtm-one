@@ -38,7 +38,13 @@ class _Resp:
 
 
 def _contract(command: str, cleanup: str = "") -> dict[str, Any]:
-    payload = {"payload_id": "p", "command_content": command, "payload_cleanup_command": cleanup or None}
+    payload = {
+        "payload_id": "p",
+        "command_content": command,
+        "payload_cleanup_command": cleanup or None,
+        "payload_prerequisites": [],
+        "payload_arguments": [],
+    }
     return {"injector_contract_id": "c", "injector_contract_content": "{}", "injector_contract_payload": payload}
 
 
