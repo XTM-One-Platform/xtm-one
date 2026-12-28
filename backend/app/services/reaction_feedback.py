@@ -45,7 +45,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
@@ -55,10 +55,6 @@ if TYPE_CHECKING:
     from app.services.annotations import AnnotationTarget
 
 logger = logging.getLogger(__name__)
-
-#: Where a rating was given: the web (the thumbs), or the platform a reaction came from.
-Source = Literal["web", "teams_agent_account"]
-SOURCES: tuple[str, ...] = get_args(Source)
 
 #: A reaction rates an answer this long after the answer was posted.
 REACTION_WINDOW = timedelta(days=14)

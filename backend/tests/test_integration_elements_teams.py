@@ -243,8 +243,13 @@ def test_integration_elements_never_answers_401():
     on this endpoint: the trigger editor signed its user out (#11106)."""
     import inspect
     import re
+    from pathlib import Path
 
-    source = inspect.getsource(integration_elements)
+    from app.integrations import connection_adapters
+
     assert integration_elements.INTEGRATION_CREDENTIAL_UNUSABLE_STATUS == 403
-    assert not re.search(r"status_code\s*=\s*401", source)
-    assert "HTTP_401" not in source
+    adapters = sorted(Path(connection_adapters.__path__[0]).glob("*.py"))
+    assert "jira.py" in {path.name for path in adapters}, "the listers moved out of the scan"
+    for source in (inspect.getsource(integration_elements), *(path.read_text(encoding="utf-8") for path in adapters)):
+        assert not re.search(r"status_code\s*=\s*401", source)
+        assert "HTTP_401" not in source

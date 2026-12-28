@@ -10,7 +10,7 @@ External services agents call as tools (OAuth or API key).
 | `http.py` helpers, file delivery, stale references | `dev-docs/reference/backend-integrations-http-and-files.md` |
 | OpenAPI / Swagger integrations, custom bundles, declarative executor | `dev-docs/reference/backend-integrations-openapi-and-bundles.md` |
 | Stored columns, personal OAuth token, per-person credentials, OAuth flow | `dev-docs/reference/backend-integrations-model-and-oauth.md` |
-| Adding a provider, catalog categories, lifecycle hooks, Test Connection | `dev-docs/reference/backend-integrations-adding.md` |
+| Adding a provider, catalog categories, hooks, adapters, Test Connection | `dev-docs/reference/backend-integrations-adding.md` |
 
 ## Rules
 
@@ -25,7 +25,7 @@ External services agents call as tools (OAuth or API key).
 - **Shared caches and limiters**: app tokens via `get_cached_app_token`, OAuth2 grants via `oauth_token_grants.get_grant_token`, rate caps via `get_shared_rate_limiter` keyed on `app_token_cache_key()`, short-lived JWTs via `RefreshableHeaders` + `ensure_fresh_token`.
 - **Files**: a file tool gives links, a download, `ToolResult.files` and a `file_id` pipe; build with `deliver_file()`, read uploads with `read_pipe_file()`, never re-spell either.
 - **`fetch_file` is the ONE download helper**: no second streaming loop, no httpx `follow_redirects` while a non-`Authorization` credential rides the request.
-- **A token goes only to the provider's own host**; a signed or API-handed URL is fetched without it through `social_media.fetch_public_media` (outbound URL policy on every hop).
+- **A token goes only to the provider's own host**; a signed or API-handed URL is fetched without it through `public_media.fetch_public_media` (outbound URL policy on every hop).
 - **A provider reading `persist_file_fn`** is in `integration_tools._PERSIST_FILE_PROVIDERS` / `_PERSIST_FILE_CHANNEL_BOTS` (`test_tool_result_files.py`).
 - **Possible malware**: `deliver_live_artefact()` (sealed `infected` ZIP only, never on `ToolResult.files`), else `live_artefact_links()`.
 - **`wrap_untrusted`** wraps vendor-shaped text only in `supabase`, `crowdstrike_ngsiem`, `xtm_hub`, `opencrq` (`_common._quarantined`) and `untrusted_response` bundle tools, and a file's facts only via `untrusted_file_facts`, never in an answer's open text or error; `notes=` holds only the platform's lines. Uploads name the file by `file_id`, then `uploaded_file_answer`.

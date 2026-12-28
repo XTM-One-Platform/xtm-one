@@ -14,7 +14,7 @@
 """Scoped dispatch of real-time Slack message events to ``new_slack_message`` assignments.
 
 ``POST /api/v1/integrations/notifications/slack`` authenticates a delivery first
-(``integration_notification_auth.check_slack_delivery``): the result is the set of
+(``slack_notification_auth.check_slack_delivery``): the result is the set of
 Slack integrations whose app signed it. This module decides which assignments the
 message may reach and makes sure it runs each of them once:
 
@@ -68,7 +68,6 @@ from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
-from app.services.agent_posts import is_agent_slack_post
 from app.services.agentic_gate import refusal_code
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.assignment_engine import queue_busy_integration_event, trigger_assignment
@@ -81,6 +80,7 @@ from app.services.integration_credentials import (
     oauth_credentials_usable_clause,
 )
 from app.services.slack_conversations import conversation_key as slack_conversation_key
+from app.services.slack_posts import is_agent_slack_post
 from app.services.trigger_integration_access import (
     TriggerIntegrationVisibility,
     assignment_acting_user_id,
@@ -88,6 +88,10 @@ from app.services.trigger_integration_access import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: The provider, and the trigger event a message starts an assignment through.
+PROVIDER = "slack"
+MESSAGE_EVENT = "new_slack_message"
 
 # ---------------------------------------------------------------------------
 # The seen set shared with the event poller
@@ -412,7 +416,7 @@ async def _receiving_integrations(
             await db.execute(
                 select(Integration).where(
                     Integration.id.in_(ids),
-                    Integration.provider == "slack",
+                    Integration.provider == PROVIDER,
                     Integration.status == "connected",
                 )
             )
@@ -448,7 +452,7 @@ async def _receiving_integrations(
 async def _slack_integration_ids(db: AsyncSession, cache: dict[str, list[str]]) -> list[str]:
     """Every Slack integration id, read once per delivery."""
     if "ids" not in cache:
-        rows = await db.execute(select(Integration.id).where(Integration.provider == "slack"))
+        rows = await db.execute(select(Integration.id).where(Integration.provider == PROVIDER))
         cache["ids"] = [str(row[0]) for row in rows.all()]
     return cache["ids"]
 
@@ -504,8 +508,8 @@ async def dispatch_slack_message(
             )
             .scalars()
             .all()
-            if (wf.trigger_config or {}).get("provider") == "slack"
-            and (wf.trigger_config or {}).get("event") == "new_slack_message"
+            if (wf.trigger_config or {}).get("provider") == PROVIDER
+            and (wf.trigger_config or {}).get("event") == MESSAGE_EVENT
         ]
         agent_ids = {wf.agent_id for wf in assignments if wf.agent_id}
         agents = {}
@@ -591,15 +595,15 @@ async def dispatch_slack_message(
                 "channel_id": channel_id,
                 "message_id": ts,
                 "trigger_type": "integration_event",
-                "event": "new_slack_message",
-                "provider": "slack",
+                "event": MESSAGE_EVENT,
+                "provider": PROVIDER,
                 # One turn per conversation: a DM, a channel or a thread.
                 CONVERSATION_KEY_FIELD: slack_conversation_key(channel_id, ts, event.get("thread_ts")),
             }
             trigger_context = {
                 "type": "integration_event",
-                "provider": "slack",
-                "event": "new_slack_message",
+                "provider": PROVIDER,
+                "event": MESSAGE_EVENT,
                 "integration_id": integration_id,
                 "channel_id": channel_id,
                 "message_id": ts,

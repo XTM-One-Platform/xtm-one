@@ -39,10 +39,7 @@ from app.integrations.word_comments import (
     remove_word_comments,
 )
 from app.llm.base import FileRef
-from app.services.agent_posts import (
-    record_teams_channel_post,
-)
-from app.services.teams_chat_posts import record_teams_chat_post
+from app.services.teams_chat_posts import record_teams_channel_post, record_teams_chat_post
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 

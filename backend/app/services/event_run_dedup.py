@@ -64,8 +64,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
+
+from app.integrations.webhook_adapter import webhook_adapter
 
 #: ``trigger_context`` key a run's dedup key is stored under.
 DEDUP_KEY_CONTEXT = "dedup_key"
@@ -138,7 +140,7 @@ def normalize_message_id(value: Any) -> str:
 
 
 def mail_dedup_key(payload: Mapping[str, Any] | None) -> str | None:
-    """The dedup key of a ``new_email`` payload (``event_poller.microsoft_mail_payload``).
+    """The dedup key of a ``new_email`` payload (``graph_event_polls.microsoft_mail_payload``).
 
     The Message-ID when the payload carries one; else the conversation, the
     received instant and the sender, which name one mail of one thread as well
@@ -177,11 +179,19 @@ def calendar_dedup_key(payload: Mapping[str, Any] | None) -> str | None:
     return _bounded(f"calendar:{uid}@{modified}")
 
 
+#: What an event reports -> its dedup key.
+_KEY_OF_KIND: dict[str, Callable[[Mapping[str, Any] | None], str | None]] = {
+    "mail": mail_dedup_key,
+    "calendar": calendar_dedup_key,
+}
+
+
 def event_dedup_key(trigger_context: Mapping[str, Any] | None, payload: Mapping[str, Any] | None) -> str | None:
     """The dedup key of an integration-event delivery, or ``None``.
 
-    Only a Microsoft mail or calendar delivery has one: those are the events
-    one agent receives several times for one occurrence (two mailboxes, a
+    Only an event its provider declares has one (``WebhookAdapter.dedup_kinds``,
+    a mail or a calendar change): those are the events one agent receives
+    several times for one occurrence (two mailboxes, a
     notification and its poll, an attendee's and the organizer's copy). Any
     other event keeps its per-assignment seen set and is not deduplicated
     across assignments; a webhook delivery, a scheduled or a manual run is
@@ -192,11 +202,8 @@ def event_dedup_key(trigger_context: Mapping[str, Any] | None, payload: Mapping[
         return None
     provider = _text(trigger_context.get("provider")).lower()
     event = _text(trigger_context.get("event")).lower()
-    if provider == "microsoft" and event == "new_email":
-        return mail_dedup_key(payload)
-    if provider == "microsoft" and event == "calendar_event_changed":
-        return calendar_dedup_key(payload)
-    return None
+    kind = webhook_adapter(provider).dedup_kinds.get(event)
+    return _KEY_OF_KIND[kind](payload) if kind else None
 
 
 def message_ids_in_text(text: Any) -> list[str]:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -111,13 +112,13 @@ class _Chat:
             monkeypatch.setattr(cards, name, stub)
 
 
-def _integration(answers: dict[str, tuple[bool, str]], seen: list[tuple[Any, str, str, str, dict[str, Any]]]):
-    """The agent's integration tools as a recorder: ``(sender, integration, provider, tool, arguments)``."""
+def _integration(answers: dict[str, tuple[bool, str]], seen: list[tuple[Any, str, str, dict[str, Any]]]) -> Any:
+    """The agent's integration tools as a recorder: ``(sender, integration, tool, arguments)``."""
 
     @asynccontextmanager
-    async def factory(sender: Any, integration: str, provider: str = "microsoft"):
+    async def factory(sender: Any, integration: str) -> AsyncIterator[Any]:
         async def call(tool: str, arguments: dict[str, Any]) -> tuple[bool, str]:
-            seen.append((sender, integration, provider, tool, arguments))
+            seen.append((sender, integration, tool, arguments))
             return answers.get(tool, (False, f"{tool} refused"))
 
         yield call
@@ -297,12 +298,11 @@ async def test_without_the_app_the_user_posts_the_answer_links_and_they_answer_o
     caller = _integration({"send_google_chat_message": (True, f"Message sent to {space}.")}, seen)
     assert await decision_graph_cards.deliver_work_item_cards(caller=caller) == 1
     assert await decision_graph_cards.deliver_work_item_cards(caller=caller) == 0
-    [(sender, integration, provider, tool, arguments)] = seen
-    assert (sender.created_by_agent_id, sender.user_id, integration, provider, tool) == (
+    [(sender, integration, tool, arguments)] = seen
+    assert (sender.created_by_agent_id, sender.user_id, integration, tool) == (
         agent.id,
         alice.id,
         INTEGRATION,
-        "google",
         "send_google_chat_message",
     )
     assert arguments["space_name"] == space

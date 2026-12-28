@@ -200,15 +200,15 @@ def test_golden_dashboard_and_decay_automations_unchanged():
 
 
 def test_the_provisioning_state_keys_are_the_provisioners_own():
-    """Stored in ``trigger_config``: the exact names, one per registered provisioner."""
+    """Stored in ``trigger_config``: the exact names, one per registered provisioner, in no order."""
     from app.services import trigger_provisioning
 
-    assert trigger_provisioning.provisioning_state_keys() == (
-        "opencti_provisioning",
-        "openaev_provisioning",
+    assert sorted(trigger_provisioning.provisioning_state_keys()) == [
         "jira_webhook",
+        "openaev_provisioning",
+        "opencti_provisioning",
         "wordsmith_webhook",
-    )
+    ]
 
 
 def _sql(clause) -> str:

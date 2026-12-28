@@ -20,12 +20,10 @@ import logging
 
 import pytest
 
-from app.api.v1.integration_elements import (
-    HUBSPOT_STANDARD_OBJECT_TYPES,
-    _list_provider_elements,
-)
+from app.api.v1.integration_elements import _list_provider_elements
+from app.integrations.connection_adapters.hubspot import STANDARD_OBJECT_TYPES
 
-_STANDARD_IDS = [obj_id for obj_id, _ in HUBSPOT_STANDARD_OBJECT_TYPES]
+_STANDARD_IDS = [obj_id for obj_id, _ in STANDARD_OBJECT_TYPES]
 
 
 class _FakeResponse:
@@ -162,7 +160,7 @@ async def test_hubspot_degrades_to_standard_on_unauthorized(monkeypatch, caplog)
     _patch_client(monkeypatch)
     _FakeSchemasClient.response = _FakeResponse(is_success=False, payload={}, status_code=403)
 
-    with caplog.at_level(logging.INFO, logger="app.api.v1.integration_elements"):
+    with caplog.at_level(logging.INFO, logger="app.integrations.connection_adapters.hubspot"):
         elements = await _list_provider_elements("hubspot", "crm_object_type", "token")
 
     assert [el["id"] for el in elements] == _STANDARD_IDS
@@ -176,7 +174,7 @@ async def test_hubspot_degrades_to_standard_on_exception(monkeypatch, caplog):
     _patch_client(monkeypatch)
     _FakeSchemasClient.raise_exc = RuntimeError("boom")
 
-    with caplog.at_level(logging.WARNING, logger="app.api.v1.integration_elements"):
+    with caplog.at_level(logging.WARNING, logger="app.integrations.connection_adapters.hubspot"):
         elements = await _list_provider_elements("hubspot", "crm_object_type", "token")
 
     assert [el["id"] for el in elements] == _STANDARD_IDS

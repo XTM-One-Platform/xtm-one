@@ -592,7 +592,7 @@ async def test_the_signature_images_of_a_reply_are_attached_inline_once(monkeypa
         fetched.append(url)
         return FetchedFile(data=b"png", content_type="image/png", filename="")
 
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _fetch)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _fetch)
     draft_url = f"{GRAPH}/me/messages/{DRAFT_ID}"
     provider, fake = _provider(
         monkeypatch,

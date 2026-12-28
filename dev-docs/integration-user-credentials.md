@@ -287,7 +287,7 @@ holds both the OAuth app (client id / secret, token URL, scopes, the tenant in
 - the build's parallel pass `_parallel_refresh_expiring_tokens`, and the
   closures keyed by **integration id** that re-read the row later in the run:
   `_make_refresh_fn` / `_refresh_by_id` (401 retry),
-  `_make_sharepoint_token_fn`, `_make_azure_delegated_token_fn`,
+  `sharepoint_token_fn`, `delegated_token_fn`,
   `_get_extra_config_value`;
 - the sweep: `refresh_expiring_tokens` (selects `Integration` rows by
   `status` / `token_expires_at`) → `_refresh_one_integration` →
@@ -477,7 +477,7 @@ that state; its owner moves it to `per_user` from the card.
 |---|---|
 | `models/integration.py`, `models/integration_user_credential.py`, `models/__init__.py` | column, new model |
 | `services/integration_credentials.py` | `resolve_credential`, `load_credential`, `set_credential_mode`, `prune_orphaned_user_credentials`, new withheld reason |
-| `services/integration_tools.py` | substitution in `_build_integration_tools_inner`; the inline refresh chain and the id-keyed closures (`_make_refresh_fn`, `_make_sharepoint_token_fn`, `_make_azure_delegated_token_fn`, `_get_extra_config_value`) on the token store; `shadow_invisible_bindings` |
+| `services/integration_tools.py` | substitution in `_build_integration_tools_inner`; the inline refresh chain and the id-keyed closures (`_make_refresh_fn`, `sharepoint_token_fn`, `delegated_token_fn`, `_get_extra_config_value`; the two Microsoft ones in `providers/entra_delegated_tokens.py`) on the token store; `shadow_invisible_bindings` |
 | `services/token_refresh.py` | the token store seam: lock, cooldown, re-read, row lock, write, `reauthorize` mark; the sweep selects member credentials |
 | `api/oauth_callbacks.py`, `api/v1/integration_openapi.py` | `store_authorized_tokens`, `apply_oauth_token_expiry`, `mark_authorized`, cooldown reset and the account lookups target the credential being stored; device code and implicit grant |
 | `services/integration_state.py` | a new OAuth app deletes the member credentials |

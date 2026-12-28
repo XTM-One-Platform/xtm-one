@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.channels.profile import channel_profile, channel_profiles
+
 # ── Agent output format instructions ────────────────────────────────
 # These are used when the agent is chatting via web or when no channel
 # context is present.
@@ -50,74 +52,6 @@ OUTPUT_FORMAT_PROMPTS: dict[str, str] = {
     ),
 }
 
-# ── Channel-specific format overrides ───────────────────────────────
-# When the message arrives from an external channel, the format is
-# forced to what the channel natively supports, regardless of the
-# agent's configured output_format.
-CHANNEL_FORMAT_OVERRIDES: dict[str, str] = {
-    "slack": (
-        "You are responding in Slack. Use Slack mrkdwn formatting:\n"
-        "- Bold: *bold* (NOT **bold**)\n"
-        "- Italic: _italic_ (NOT *italic*)\n"
-        "- Strikethrough: ~text~\n"
-        "- Code: `code` for inline, ```code``` for blocks\n"
-        "- Links: <url|display text>\n"
-        "- Lists: use simple bullet points with • or -\n"
-        "- Blockquotes: > text\n"
-        "- No headings (# is not supported in Slack)"
-    ),
-    "teams": (
-        "You are responding in Microsoft Teams. Use standard Markdown:\n"
-        "- Bold: **bold**, Italic: *italic*\n"
-        "- Headings: # ## ###\n"
-        "- Code: `code` for inline, ```code``` for blocks\n"
-        "- Lists: numbered (1. 2. 3.) and bullet (- or *)\n"
-        "- Section labels are bold lines on their own, never list items. "
-        "No nested lists: Teams flattens them.\n"
-        "- Links: [text](url)\n"
-        "- Tables are supported with | pipes"
-    ),
-    "whatsapp": (
-        "You are responding in WhatsApp. Use WhatsApp formatting:\n"
-        "- Bold: *bold*\n"
-        "- Italic: _italic_\n"
-        "- Strikethrough: ~text~\n"
-        "- Monospace: ```text```\n"
-        "- No headings, no links, no complex formatting\n"
-        "- Keep messages concise — WhatsApp is a mobile-first platform\n"
-        "- Use line breaks for readability"
-    ),
-    "telegram": (
-        "You are responding in Telegram. Use Telegram MarkdownV2 formatting:\n"
-        "- Bold: *bold*\n"
-        "- Italic: _italic_\n"
-        "- Underline: __underline__\n"
-        "- Strikethrough: ~text~\n"
-        "- Code: `code` for inline, ```code``` for blocks\n"
-        "- Links: [text](url)\n"
-        "- Keep messages concise"
-    ),
-    "discord": (
-        "You are responding in Discord. Use Discord Markdown:\n"
-        "- Bold: **bold**, Italic: *italic*, Underline: __text__\n"
-        "- Strikethrough: ~~text~~\n"
-        "- Code: `code` for inline, ```language\\ncode``` for blocks\n"
-        "- Headings: # ## ###\n"
-        "- Spoilers: ||text||\n"
-        "- Blockquotes: > text or >>> multi-line\n"
-        "- Keep messages under 2000 characters per message"
-    ),
-    "google_chat": (
-        "You are responding in Google Chat. Use simple formatting:\n"
-        "- Bold: *bold*\n"
-        "- Italic: _italic_\n"
-        "- Strikethrough: ~text~\n"
-        "- Code: `code` for inline, ```code``` for blocks\n"
-        "- Links: [text](url) or raw URLs\n"
-        "- Keep formatting simple — complex Markdown is not fully supported"
-    ),
-}
-
 # ── The markup a stored reply is written in ─────────────────────────
 #: Message metadata naming the markup of a reply written under a channel
 #: override the web does not render as is. Absent: the standard
@@ -125,10 +59,6 @@ CHANNEL_FORMAT_OVERRIDES: dict[str, str] = {
 #: General Assistant's replies, the router's own notices and a wake's
 #: reply are Markdown on Slack too, converted only on their way out.
 CONTENT_FORMAT_META_KEY = "content_format"
-#: Slack's mrkdwn (``CHANNEL_FORMAT_OVERRIDES["slack"]``).
-SLACK_MRKDWN = "slack_mrkdwn"
-
-_OVERRIDE_CONTENT_FORMATS: dict[str, str] = {"slack": SLACK_MRKDWN}
 
 
 def effective_output_contract(
@@ -310,7 +240,8 @@ def override_content_format(channel_platform: str | None) -> str | None:
     shown on the web). Ask it with the ``platform`` of the context the run
     was given: only a run that got the override writes in it.
     """
-    return _OVERRIDE_CONTENT_FORMATS.get(str(channel_platform)) if channel_platform else None
+    profile = channel_profile(channel_platform)
+    return profile.reply_markup if profile else None
 
 
 def read_content_format(meta: object) -> str | None:
@@ -318,7 +249,9 @@ def read_content_format(meta: object) -> str | None:
     if not isinstance(meta, dict):
         return None
     value = meta.get(CONTENT_FORMAT_META_KEY)
-    return value if value in _OVERRIDE_CONTENT_FORMATS.values() else None
+    if value is None:
+        return None
+    return value if any(value == profile.reply_markup for profile in channel_profiles().values()) else None
 
 
 def build_output_format_prompt(
@@ -338,7 +271,9 @@ def build_output_format_prompt(
 
     Returns the prompt section string (may be empty for unknown formats).
     """
-    platform = str(channel_platform) if channel_platform else None
+    # The channel's own markup is forced whatever the agent's output_format.
+    profile = channel_profile(channel_platform)
+    channel_rules = profile.reply_rules if profile else ""
 
     # JSON with schema → always include SAP prompt (even on external channels)
     schema_section = ""
@@ -347,12 +282,12 @@ def build_output_format_prompt(
 
         schema_section = build_schema_prompt(output_schema)
 
-    # Channel override for formatting style (Slack mrkdwn, Teams Markdown, etc.)
-    if platform and platform in CHANNEL_FORMAT_OVERRIDES:
+    # Channel override for formatting style
+    if channel_rules:
         if schema_section:
             # Schema instructions take priority; append channel formatting hints
-            return "\n── Output Format ──\n" + schema_section + "\n\n" + CHANNEL_FORMAT_OVERRIDES[platform]
-        return "\n── Output Format ──\n" + CHANNEL_FORMAT_OVERRIDES[platform]
+            return "\n── Output Format ──\n" + schema_section + "\n\n" + channel_rules
+        return "\n── Output Format ──\n" + channel_rules
 
     # JSON with schema (no channel override)
     if schema_section:

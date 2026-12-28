@@ -430,17 +430,17 @@ async def test_the_integrations_compose_style_is_the_style_of_the_reply(graph, r
 
 
 def test_the_compose_style_is_read_from_the_integration_row(monkeypatch):
-    import app.services.integration_tools as integration_tools
+    from app.integrations.tool_build_adapters import microsoft as microsoft_build
 
-    monkeypatch.setattr(integration_tools, "_decrypt_dict", lambda enc: {"compose_style": f" {enc} "})
-    assert integration_tools._compose_style_of(SimpleNamespace(extra_config_enc="none")) == "none"
-    assert integration_tools._compose_style_of(SimpleNamespace(extra_config_enc=None)) is None
-    assert integration_tools._compose_style_of(None) is None
-    monkeypatch.setattr(integration_tools, "_decrypt_dict", lambda enc: {"compose_style": "  "})
-    assert integration_tools._compose_style_of(SimpleNamespace(extra_config_enc="x")) is None
+    monkeypatch.setattr(microsoft_build, "decrypt_json", lambda enc: {"compose_style": f" {enc} "})
+    assert microsoft_build._compose_style_of(SimpleNamespace(extra_config_enc="none")) == "none"
+    assert microsoft_build._compose_style_of(SimpleNamespace(extra_config_enc=None)) is None
+    assert microsoft_build._compose_style_of(None) is None
+    monkeypatch.setattr(microsoft_build, "decrypt_json", lambda enc: {"compose_style": "  "})
+    assert microsoft_build._compose_style_of(SimpleNamespace(extra_config_enc="x")) is None
 
     def _broken(_enc):
         raise ValueError("rotated key")
 
-    monkeypatch.setattr(integration_tools, "_decrypt_dict", _broken)
-    assert integration_tools._compose_style_of(SimpleNamespace(id="i", extra_config_enc="x")) is None
+    monkeypatch.setattr(microsoft_build, "decrypt_json", _broken)
+    assert microsoft_build._compose_style_of(SimpleNamespace(id="i", extra_config_enc="x")) is None

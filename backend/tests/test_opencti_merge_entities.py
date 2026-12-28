@@ -16,7 +16,7 @@ from app.api.v1.mcp_platform import OPENCTI_MCP_TOOLS
 from app.integrations.providers.opencti import build_tools
 from app.integrations.providers.opencti import knowledge as knowledge_mod
 from app.integrations.providers.opencti._common import _DRAFT_REQUIRED_TOOLS
-from app.services.integration_tools import hitl_history_approves
+from app.services.hitl_consent import hitl_history_approves
 from app.tools.base import HITL_APPROVAL_KEYWORD, CallableToolExecutor, ToolCall
 
 TOKEN = "https://demo.opencti.io||test-token"

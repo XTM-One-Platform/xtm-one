@@ -630,11 +630,11 @@ def test_the_tools_offer_the_escape_and_say_what_the_guard_does(monkeypatch):
     assert "force_duplicate=true" not in bare["send_microsoft_draft"].description, "no scope: no guard, no note"
 
 
-def test_the_integration_tools_hand_the_agent_to_the_microsoft_tools():
-    import inspect
+async def test_the_integration_tools_hand_the_agent_to_the_microsoft_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.tool_build_loop import built_kwargs
 
-    from app.services import integration_tools
-
-    source = inspect.getsource(integration_tools)
-    assert 'if provider == "microsoft" and context.get("agent_id"):' in source
-    assert '_builder_kwargs["agent_id"] = str(context["agent_id"])' in source
+    agent_id = uuid.uuid4()
+    run, _ = await built_kwargs(monkeypatch, "microsoft", agent_id=agent_id)
+    bare, _ = await built_kwargs(monkeypatch, "microsoft")
+    assert run["agent_id"] == str(agent_id)
+    assert "agent_id" not in bare
