@@ -39,7 +39,7 @@ threshold, ``dry_run`` by default (``app.services.storage_purge``).
 And the OAuth defaults of Settings > Integrations > OAuth Defaults: ``list_oauth_defaults``,
 ``upsert_oauth_default`` and ``delete_oauth_default`` call the REST handlers of
 ``/api/v1/settings/oauth-defaults`` themselves (the vault-reference writer
-check, the masked secret extra config kept, the audit row), so an agent and
+check, every field left out kept, the audit row), so an agent and
 the page store a default the same way. Answers carry the route's
 ``has_client_id`` / ``has_client_secret`` booleans, never a value.
 """
@@ -814,16 +814,17 @@ def build_platform_admin_tools(
         try:
             body = OAuthDefaultRequest(
                 provider=str(args.get("provider") or "").strip(),
-                client_id=args.get("client_id") or "",
-                client_secret=args.get("client_secret") or "",
+                client_id=args.get("client_id") or None,
+                client_secret=args.get("client_secret") or None,
                 extra_config=args.get("extra_config") or None,
+                remove_extra_keys=args.get("remove_extra_keys") or [],
             )
         except ValidationError as exc:
             # The validation message never quotes the submitted secret.
             problems = "; ".join(str(error.get("msg")) for error in exc.errors(include_input=False))
             return f"Error: {problems}"
-        if not body.provider or not body.client_id or not body.client_secret:
-            return "Error: provider, client_id and client_secret are required."
+        if not body.provider:
+            return "Error: provider is required."
         try:
             async with database.async_session() as db:
                 user = await _admin(db, user_id)
@@ -1050,11 +1051,11 @@ def build_platform_admin_tools(
             name=UPSERT_OAUTH_DEFAULT,
             effects=Effects.ASKS,
             description=(
-                "Create or replace a provider's admin OAuth default (Settings > Integrations > OAuth Defaults), the app every "
-                "OAuth integration of that provider created without its own client id is put on. client_secret "
-                "may be a vault reference the caller may store. extra_config holds provider settings (e.g. "
-                "tenant_id); a secret key sent as the mask keeps its stored value. Answers the saved row's "
-                "booleans, never a value. Administrators only (403 otherwise), audited."
+                "Create or edit a provider's admin OAuth default (Settings > Integrations > OAuth Defaults), the app of "
+                "its OAuth integrations created without their own client id. A new one needs "
+                "client_id and client_secret; on a stored one, a field left out keeps its value. client_secret "
+                "may be a vault reference. extra_config: provider settings (e.g. tenant_id); remove_extra_keys "
+                "removes stored ones. Never answers a value. Administrators only, audited."
             ),
             input_schema={
                 "type": "object",
@@ -1066,8 +1067,9 @@ def build_platform_admin_tools(
                     "client_id": {"type": "string"},
                     "client_secret": {"type": "string"},
                     "extra_config": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "remove_extra_keys": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["provider", "client_id", "client_secret"],
+                "required": ["provider"],
                 "additionalProperties": False,
             },
         ),

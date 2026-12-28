@@ -244,7 +244,7 @@ the call site.
 - `GET /settings/sso` — get SSO configuration (**Admin**)
 - `PUT /settings/sso` — update SSO configuration (**Admin**)
 - `GET /settings/oauth-defaults` — list OAuth defaults (which providers have one)
-- `POST /settings/oauth-defaults` — create/update OAuth default (**Admin**)
+- `POST /settings/oauth-defaults` — create/update OAuth default (**Admin**); on a stored one, a field left out or blank keeps its value and `remove_extra_keys` removes extra-config values
 - `DELETE /settings/oauth-defaults/{provider}` — delete OAuth default (**Admin**)
 - `GET /settings/langfuse` — get Langfuse config (**Admin**)
 - `PUT /settings/langfuse` — update Langfuse config (**Admin**)
