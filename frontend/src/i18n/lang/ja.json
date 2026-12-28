@@ -15995,6 +15995,8 @@
   "The work item is back with its agent, with your answer.": "作業項目はあなたの回答とともにエージェントに戻りました。",
   "Failed to send the answer": "回答を送信できませんでした",
   "Try again, or reload the item if it changed.": "もう一度お試しください。項目が変更された場合は再読み込みしてください。",
+  "This decision changed": "この判断の内容が変わりました",
+  "More was added to it since you opened it, so your answer was not sent. Read the card again, then answer.": "開いた後に内容が追加されたため、回答は送信されませんでした。カードをもう一度読んでから回答してください。",
   "Or answer in your own words": "または自由に回答する",
   "Only an administrator can answer a company-managed work item.": "会社管理の作業項目に回答できるのは管理者のみです。",
   "Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.": "この決定に回答できるのは、管理者または「CTEM ケースの決定」を含むロールを持つグループのメンバーのみです。",
