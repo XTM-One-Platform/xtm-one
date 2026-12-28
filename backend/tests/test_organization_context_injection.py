@@ -235,6 +235,7 @@ async def test_the_inventory_line_is_the_inventory_groups_never_the_organization
     assert not any(name in block for name in INVENTORY_QUERY_TOOLS)
     assert "Product 0" not in block and "Product 499" not in block, "no row in the prompt"
     line = await inj.inventory_context_for(_NO_DB, agent=agent)
+    bare_groups = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["web"])
     assert line == "Inventory: 10000 assets, 2000 software, 12 asset groups, 7 primary assets. " + (
         f"Query it, never guess it: {', '.join(INVENTORY_QUERY_TOOLS)}."
     )
@@ -242,6 +243,9 @@ async def test_the_inventory_line_is_the_inventory_groups_never_the_organization
     off = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="off", builtin_tool_ids=["inventory"])
     assert await inj.organization_summary_for(_NO_DB, agent=off) == ""
     assert await inj.inventory_context_for(_NO_DB, agent=off) == line
+    # The groups the turn wires, when given, decide: an evaluation variant that removes the group.
+    assert await inj.inventory_context_for(_NO_DB, agent=agent, builtin_tool_ids=["web"]) == ""
+    assert await inj.inventory_context_for(_NO_DB, agent=bare_groups, builtin_tool_ids=["inventory"]) == line
     # Organization context on, no inventory group: the identity block, no inventory line or function.
     bare = SimpleNamespace(id=uuid.uuid4(), organization_context_mode="inherit", builtin_tool_ids=["web"])
     text = await inj.organization_summary_for(_NO_DB, agent=bare)

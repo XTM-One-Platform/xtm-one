@@ -30,8 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent
 from app.models.evaluation import EvaluationRun, EvaluationVariant
-from app.services.evaluation.variants.ops import KIND_LABELS, Change, ChangeRefusedError, check_changes
-from app.services.evaluation.variants.resolve import check_against_agent
+from app.services.evaluation.variants.ops import KIND_LABELS, Change, check_changes
+from app.services.evaluation.variants.resolve import applicable_changes
 from app.services.evaluation.variants.store import list_variants
 
 
@@ -155,14 +155,8 @@ async def import_variants(
             continue
         where = f"Variant '{packaged.name}' of agent '{agent.name}'"
         kept, dropped = travelling_changes(check_changes(packaged.changes, llm_only=llm_only))
-        applying: list[Change] = []
-        for change in kept:
-            try:
-                await check_against_agent(db, agent, [change])
-            except ChangeRefusedError as refused:
-                dropped.append((change, str(refused)))
-                continue
-            applying.append(change)
+        applying, refused = await applicable_changes(db, agent, kept)
+        dropped.extend(refused)
         imported.warnings.extend(
             f"{where}: change '{change.target.key}' was dropped: {reason}" for change, reason in dropped
         )

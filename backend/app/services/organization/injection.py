@@ -376,11 +376,15 @@ async def assignment_run_organization_context(
     return "", await organization_summary_for(db, agent=agent, assignment=assignment)
 
 
-def holds_inventory_tile(agent: object) -> bool:
-    """Whether *agent* is bound to the "Inventory and findings" tile (stored ids are current, #5251 / #5257)."""
+def holds_inventory_tile(agent: object, builtin_tool_ids: object = None) -> bool:
+    """Whether *agent* is bound to the "Inventory and findings" tile (stored ids are current, #5251 / #5257).
+
+    *builtin_tool_ids*, when given, are the groups the turn wires instead of the
+    agent's stored ones (an evaluation variant's removals applied).
+    """
     from app.services.builtin_tools.inventory_tile import INVENTORY_GROUP
 
-    groups = getattr(agent, "builtin_tool_ids", None) if agent is not None else None
+    groups = builtin_tool_ids if builtin_tool_ids is not None else getattr(agent, "builtin_tool_ids", None)
     if not isinstance(groups, (list, tuple, set, frozenset)):
         return False
     return INVENTORY_GROUP in {str(g) for g in groups}
@@ -421,15 +425,16 @@ async def organization_summary_for(
         return ""
 
 
-async def inventory_context_for(db: AsyncSession, *, agent: object = None) -> str:
+async def inventory_context_for(db: AsyncSession, *, agent: object = None, builtin_tool_ids: object = None) -> str:
     """The inventory line of an agent bound to the inventory group, or ``""`` (#5929).
 
     The line names the group's functions (:func:`render_inventory_line`), so only
     an agent that holds them gets it (#5222); it is the group's context, never part
     of the organization context block, and the organization context mode neither
-    adds nor removes it. A failed read never fails the turn.
+    adds nor removes it. A failed read never fails the turn. *builtin_tool_ids*:
+    as :func:`holds_inventory_tile` reads them.
     """
-    if not holds_inventory_tile(agent):
+    if not holds_inventory_tile(agent, builtin_tool_ids):
         return ""
     try:
         from app.services.organization.profile import current_version

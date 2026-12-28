@@ -24,14 +24,18 @@
   home fleet's or the platform's, then the chat floor), a ``pin`` on the
   version the agent runs, a ``remove`` of what the agent does not have;
 - a ``remove`` of what is not the model's choice: a built-in group the turn
-  adds back whatever the agent binds, an integration or a custom tool the
+  adds back from the groups the variant keeps, an integration, a custom tool
+  or a built-in group (by its name, a sub-suite or a function) a step of the
   agent's pipeline names (it runs before and after the model).
+
+The changes of one variant are checked together: removing two groups, one of
+which would add the other back, is one change of the turn.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,12 +67,13 @@ def _bound(ids: list[object] | None) -> set[str]:
 def bound_elements(agent: Agent, kind: str) -> set[str]:
     """What *agent* binds of a removable *kind*, as the target names it.
 
-    An integration provider is bound directly (``integration_bindings``, keyed
-    ``provider`` or ``provider#n``) or as a template each user's own integration fills.
+    An integration provider is bound directly or as a template each user's own
+    integration fills (``agent_integration_providers``).
     """
     if kind == "integration":
-        direct = {str(slot).split("#", 1)[0] for slot in agent.integration_bindings or {}}
-        return direct | _bound(agent.integration_template_bindings)
+        from app.services.agent_accounts.pipeline import agent_integration_providers
+
+        return agent_integration_providers(agent)
     columns = {
         "builtin_tool": agent.builtin_tool_ids,
         "custom_tool": agent.custom_tool_ids,
@@ -177,7 +182,8 @@ def _pipeline_names(agent: Agent, kind: str, element: str) -> bool:
     return False
 
 
-async def _check_removal(db: AsyncSession, agent: Agent, target: Target) -> None:
+async def _check_removal(db: AsyncSession, agent: Agent, target: Target, removed_groups: Collection[str]) -> None:
+    """*removed_groups*: every built-in group the variant removes, *target*'s included."""
     from app.services.builtin_tool_wiring import turn_builtin_keys
 
     kind, element = target.kind, str(target.element_id)
@@ -192,18 +198,26 @@ async def _check_removal(db: AsyncSession, agent: Agent, target: Target) -> None
         raise ChangeRefusedError(
             f"The agent's pipeline runs {label} '{element}' before or after the model: it is not the model's to use"
         )
-    # The turn's own expansion of the other groups (``run_agent_chat``): a group it carries along stays.
+    # The turn's own expansion of the groups the variant keeps (``run_agent_chat``): a group it carries along stays.
     if kind == "builtin_tool":
-        others = [group for group in agent.builtin_tool_ids or () if str(group) != element]
+        others = [group for group in agent.builtin_tool_ids or () if str(group) not in removed_groups]
         added = turn_builtin_keys(others, agent.builtin_allowed_tools, sandbox=bool(agent.is_sandbox))
         if element in added:
             raise ChangeRefusedError(f"The turn adds {label} '{element}' back whatever the agent binds")
 
 
-async def _check(db: AsyncSession, agent: Agent, change: Change) -> None:
+def _removed_groups(changes: Iterable[Change]) -> frozenset[str]:
+    return frozenset(
+        str(change.target.element_id)
+        for change in changes
+        if change.op == "remove" and change.target.kind == "builtin_tool"
+    )
+
+
+async def _check(db: AsyncSession, agent: Agent, change: Change, removed_groups: Collection[str]) -> None:
     kind, element_id = change.target.kind, change.target.element_id
     if change.op == "remove" and kind in REMOVED_ELEMENT_KEYS:
-        return await _check_removal(db, agent, change.target)
+        return await _check_removal(db, agent, change.target, removed_groups)
     if kind == "prompt" and isinstance(element_id, uuid.UUID):
         return await _check_prompt(db, agent, change, element_id)
     if kind == "skill" and isinstance(element_id, uuid.UUID):
@@ -229,13 +243,46 @@ async def _check(db: AsyncSession, agent: Agent, change: Change) -> None:
             )
 
 
-async def check_against_agent(db: AsyncSession, agent: Agent, changes: list[Change]) -> None:
-    """:class:`ChangeRefusedError` naming the first of *changes* no run of *agent* would measure."""
+def _refuse_fast_path(agent: Agent) -> None:
     from app.services.decision_agent import is_decision_agent
 
     if agent.skip_llm or is_decision_agent(agent):
         raise ChangeRefusedError(
             "The agent's turn runs its pipeline without the model, so no variant would change what it answers"
         )
+
+
+async def check_against_agent(db: AsyncSession, agent: Agent, changes: list[Change]) -> None:
+    """:class:`ChangeRefusedError` naming the first of *changes* no run of *agent* would measure."""
+    _refuse_fast_path(agent)
+    removed_groups = _removed_groups(changes)
     for change in changes:
-        await _check(db, agent, change)
+        await _check(db, agent, change, removed_groups)
+
+
+async def applicable_changes(
+    db: AsyncSession, agent: Agent, changes: Sequence[Change]
+) -> tuple[list[Change], list[tuple[Change, str]]]:
+    """*changes* split into those that apply to *agent* and those refused, each with its reason.
+
+    For a variant whose changes may be dropped one by one (a package import):
+    each is checked beside the others kept, again until none is dropped, since
+    a dropped removal may make another one unmeasurable.
+    """
+    try:
+        _refuse_fast_path(agent)
+    except ChangeRefusedError as error:
+        return [], [(change, str(error)) for change in changes]
+    kept, dropped = list(changes), []
+    while True:
+        removed_groups = _removed_groups(kept)
+        refused: list[tuple[Change, str]] = []
+        for change in kept:
+            try:
+                await _check(db, agent, change, removed_groups)
+            except ChangeRefusedError as error:
+                refused.append((change, str(error)))
+        if not refused:
+            return kept, dropped
+        dropped.extend(refused)
+        kept = [change for change in kept if all(change is not other for other, _ in refused)]

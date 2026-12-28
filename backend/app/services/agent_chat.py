@@ -97,7 +97,7 @@ from app.services.budget_policy import (
 )
 from app.services.chat_turn_guard import ApprovalAbandonedError
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
-from app.services.element_scope import agent_run_scope
+from app.services.element_scope import agent_run_scope, scope_without_providers
 from app.services.evaluation.fingerprint import (
     DEGRADED_BUDGET_CUT,
     DEGRADED_KEY,
@@ -1855,11 +1855,9 @@ def bound_messaging_platforms(agent: Agent, removed_providers: Collection[str] =
     one of *removed_providers* (an evaluation variant's). Never a list of providers.
     """
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.services.agent_accounts.pipeline import agent_integration_providers
 
-    bound = {
-        str(provider).split("#", 1)[0]
-        for provider in [*(agent.integration_bindings or {}), *(agent.integration_template_bindings or [])]
-    } - set(removed_providers)
+    bound = agent_integration_providers(agent) - set(removed_providers)
     integrations = {
         PROVIDER_CATALOG[provider].get("messaging_channel") or provider
         for provider in bound
@@ -3203,6 +3201,7 @@ async def run_agent_chat(
     # What the run changes in the agent, read only in evaluation mode. A
     # variant's removed elements leave the lists below before any tool or
     # prompt line is built from them (dev-docs/evaluation-variants.md, 6.3).
+    from app.services.agent_accounts.pipeline import agent_integration_providers
     from app.services.evaluation.overrides import EvaluationOverrides, removed_ids, without
 
     _overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=evaluation_mode)
@@ -3211,6 +3210,8 @@ async def run_agent_chat(
     _agent_custom_tool_ids = without(agent.custom_tool_ids, _overrides.get("removed_custom_tool_ids"))
     _agent_builtin_tool_ids = without(agent.builtin_tool_ids, _overrides.get("removed_builtin_tool_ids"))
     _agent_handover_ids = without(agent.handover_agent_ids, _overrides.get("removed_handover_agent_ids"))
+    # Also kept from the owned-agent path of an agent holding the agent-builder tools.
+    _removed_handover_ids = removed_ids(_overrides.get("removed_handover_agent_ids"))
     _removed_providers = removed_ids(_overrides.get("removed_integration_providers"))
 
     all_kb_ids = list(dict.fromkeys(_agent_kb_ids + user_kb_ids))
@@ -3672,7 +3673,7 @@ async def run_agent_chat(
 
         _organization_summary = await organization_summary_for(db, agent=agent)
         # The inventory line is the inventory group's context, not the organization's (#5929).
-        _inventory_context = await inventory_context_for(db, agent=agent)
+        _inventory_context = await inventory_context_for(db, agent=agent, builtin_tool_ids=_agent_builtin_tool_ids)
         _opening = "\n".join(part for part in (_organization_summary, _inventory_context) if part)
         if _opening:
             system_parts.insert(0, _opening)
@@ -4205,10 +4206,12 @@ async def run_agent_chat(
         # channels, Teams channels, GitHub repos), inject them so the LLM
         # focuses its work on those resources. The run's scope, not only the
         # agent's selection: a delegated run is also bounded by its parent's.
-        if _run_scope.prompt:
+        # Not a removed integration's elements (dev-docs/evaluation-variants.md, 6.3).
+        _scope_prompt = scope_without_providers(_run_scope.prompt, _removed_providers)
+        if _scope_prompt:
             from app.services.builtin_tools import format_element_bindings_prompt
 
-            eb_prompt = format_element_bindings_prompt(_run_scope.prompt)
+            eb_prompt = format_element_bindings_prompt(_scope_prompt)
             if eb_prompt:
                 system_parts.append(eb_prompt)
 
@@ -4862,10 +4865,7 @@ async def run_agent_chat(
             quarantined=bool(_prompt_quarantined or reference_brief or _referenced_conversations),
             builtin_tool_ids=agent_builtin_tool_ids,
             integration_tools=bool(
-                any(
-                    str(provider).split("#", 1)[0] not in _removed_providers
-                    for provider in [*(agent.integration_bindings or {}), *(agent.integration_template_bindings or [])]
-                )
+                agent_integration_providers(agent) - _removed_providers
                 or session_integration_ids
                 or pinned_integrations
                 or (prebuilt_integration_tools and prebuilt_integration_tools[0])
@@ -6202,7 +6202,7 @@ async def run_agent_chat(
         from app.services.builtin_tools import owned_target_resolver as _consult_owned
 
         _owned_consult = (
-            _consult_owned(agent_builtin_tool_ids, user_id)
+            _consult_owned(agent_builtin_tool_ids, user_id, excluded_ids=_removed_handover_ids)
             if "consult" in _offered_types and allow_handover and not is_anonymous_user and delegation_depth == 0
             else None
         )
@@ -6975,7 +6975,9 @@ async def run_agent_chat(
         from app.services.builtin_tools import owned_target_resolver
 
         _owned_resolver = (
-            owned_target_resolver(agent_builtin_tool_ids, user_id) if "delegate" in _offered_types else None
+            owned_target_resolver(agent_builtin_tool_ids, user_id, excluded_ids=_removed_handover_ids)
+            if "delegate" in _offered_types
+            else None
         )
         if (
             (handover_agents or _self_fanout_allowed or _owned_resolver)

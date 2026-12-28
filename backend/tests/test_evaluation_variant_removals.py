@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -225,3 +226,93 @@ async def test_the_ctem_step_reads_the_bindings_without_a_removed_search_engine(
         await agent_chat._load_pipeline_tool_unbound(None, ref, "u", agent, removed_providers=removed)  # type: ignore[arg-type]
 
     assert seen == [True, True, False]
+
+
+@pytest.mark.asyncio
+async def test_a_custom_integration_is_removable_by_its_stored_provider():
+    """A custom integration's provider is stored ``custom:<slug>``; only an integration takes the prefix."""
+    agent = _checked(integration_bindings={"custom:acme-crm": str(OPENCTI)}, integration_template_bindings=None)
+
+    await check_against_agent(None, agent, [check_change("remove", "integration:custom:acme-crm")])  # type: ignore[arg-type]
+    for target in ("integration:custom:", "integration:custom:Acme", "builtin_tool:custom:acme-crm"):
+        with pytest.raises(ChangeRefusedError, match="Unknown target"):
+            check_change("remove", target)
+
+
+@pytest.mark.asyncio
+async def test_groups_a_variant_removes_together_are_checked_together(monkeypatch):
+    """Removing a group the turn would add back from another is accepted when the variant removes that one too."""
+    from app.services.builtin_tools import presentation
+
+    monkeypatch.setattr(presentation, "DECK_COMPANION_TOOL_IDS", ("template_search", "web"))
+    agent = _checked(builtin_tool_ids=["generate_presentation", "web", "cti"])
+    both = [check_change("remove", "builtin_tool:web"), check_change("remove", "builtin_tool:generate_presentation")]
+
+    await check_against_agent(None, agent, both)  # type: ignore[arg-type]
+    with pytest.raises(ChangeRefusedError, match="adds built-in tool group 'web' back"):
+        await check_against_agent(None, agent, both[:1])  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_a_package_import_drops_a_removal_that_a_dropped_one_made_unmeasurable(monkeypatch):
+    """The deck group is the pipeline's step, so its removal is dropped; ``web``, which it adds back, follows."""
+    from app.services.builtin_tools import presentation
+    from app.services.evaluation.variants.resolve import applicable_changes
+
+    monkeypatch.setattr(presentation, "DECK_COMPANION_TOOL_IDS", ("template_search", "web"))
+    agent = _checked(
+        builtin_tool_ids=["generate_presentation", "web"],
+        finalize_tool_ref={"source": "builtin", "tool_name": "generate_presentation"},
+    )
+    web, deck, opencti = (
+        check_change("remove", "builtin_tool:web"),
+        check_change("remove", "builtin_tool:generate_presentation"),
+        check_change("remove", "integration:opencti"),
+    )
+
+    kept, dropped = await applicable_changes(None, agent, [web, deck, opencti])  # type: ignore[arg-type]
+
+    assert kept == [opencti]
+    assert [change for change, _reason in dropped] == [deck, web]
+    assert "adds built-in tool group 'web' back" in dropped[1][1]
+
+
+def test_a_removed_provider_s_elements_leave_the_scope():
+    from app.services.element_scope import scope_without_providers
+
+    scope = {
+        "slack:slack_channel": [{"id": "C1"}],
+        "github:repository": [{"id": "r"}],
+        "custom:acme-crm:account": [{"id": "a"}],
+    }
+
+    assert scope_without_providers(scope, {"slack", "custom:acme-crm"}) == {"github:repository": [{"id": "r"}]}
+    assert scope_without_providers(scope, ()) is scope
+
+
+@pytest.mark.asyncio
+async def test_the_evaluation_s_prebuilt_integration_tools_leave_a_removed_provider_out(monkeypatch):
+    """The evaluation builds its integration tools once per run: without the variant's removed provider."""
+    from app.services import evaluation_engine, integration_tools
+    from app.services.evaluation.overrides import EvaluationOverrides
+
+    resolved = AgentIntegrationBindings(
+        bindings={"opencti": str(OPENCTI), "slack": str(uuid.uuid4())},
+        origins={"opencti": "agent", "slack": "agent"},
+        withheld=[],
+    )
+    built: list[set[str]] = []
+
+    async def _build(_db, bindings, **_kwargs):
+        built.append(set(bindings))
+        return [], None
+
+    monkeypatch.setattr(integration_tools, "resolve_agent_integration_bindings", AsyncMock(return_value=resolved))
+    monkeypatch.setattr(integration_tools, "build_integration_tools", _build)
+    agent = _agent(name="Analyst", user_id=None, is_company_managed=False, integration_element_bindings=None)
+
+    for removed in ([], ["slack"]):
+        overrides = EvaluationOverrides.of({"removed_integration_providers": removed}, evaluation_mode=True)
+        await evaluation_engine._build_evaluation_integration_tools(None, agent, None, overrides)  # type: ignore[arg-type]
+
+    assert built == [{"opencti", "slack"}, {"opencti"}]

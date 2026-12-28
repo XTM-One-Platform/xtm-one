@@ -60,6 +60,11 @@ SCALAR_TARGETS = ("temperature", "reasoning_effort", "max_iterations", "persona"
 UUID_ELEMENT_KINDS = ("prompt", "skill", "custom_tool", "mcp_server", "knowledge_base", "handover")
 NAMED_ELEMENT_KINDS = ("builtin_tool", "integration")
 _ELEMENT_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
+# A custom integration's provider is stored ``custom:<slug>`` (``normalize_custom_provider_slug``).
+_ELEMENT_NAMES = {
+    "builtin_tool": _ELEMENT_NAME,
+    "integration": re.compile(rf"(?:custom:)?{_ELEMENT_NAME.pattern}"),
+}
 # A group target and the element kind of its members: a variant never holds both.
 GROUP_MEMBERS = {"prompts": "prompt", "skills": "skill"}
 # How a message names an element kind.
@@ -158,7 +163,7 @@ def parse_target(raw: str) -> Target:
             return Target(kind, uuid.UUID(element))
         except ValueError:
             pass
-    if sep and kind in NAMED_ELEMENT_KINDS and _ELEMENT_NAME.fullmatch(element):
+    if sep and kind in NAMED_ELEMENT_KINDS and _ELEMENT_NAMES[kind].fullmatch(element):
         return Target(kind, element)
     raise ChangeRefusedError(f"Unknown target '{raw}'")
 
