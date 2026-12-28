@@ -4220,12 +4220,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cron-parser@npm:5.10.7":
-  version: 5.10.7
-  resolution: "cron-parser@npm:5.10.7"
+"cron-parser@npm:5.12.0":
+  version: 5.12.0
+  resolution: "cron-parser@npm:5.12.0"
   dependencies:
     luxon: "npm:^3.7.2"
-  checksum: 10c0/a83f4993c1cba0c64b67bf467da6c28314f4517f63b547254b7af2c009436b9cb667531104ed041f1ddb0467509b43c52d404e3eb42a07e2b1ef9f5eec9af14d
+  checksum: 10c0/022c58abc4ec7f95a8cab539dcc530e92a63961031aa8afc8ede6643ec9f0aa45e5eeeb62ea05b95d54532ea177dc97d29da990f54d85a5f85e440707c0fc01c
   languageName: node
   linkType: hard
 
@@ -8467,7 +8467,7 @@ __metadata:
     class-variance-authority: "npm:0.7.1"
     clsx: "npm:2.1.1"
     country-flag-icons: "npm:1.6.20"
-    cron-parser: "npm:5.10.7"
+    cron-parser: "npm:5.12.0"
     cronstrue: "npm:3.68.0"
     d3-geo: "npm:3.1.2"
     dagre: "npm:0.8.5"
