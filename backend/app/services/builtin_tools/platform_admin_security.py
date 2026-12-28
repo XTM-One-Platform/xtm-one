@@ -287,7 +287,7 @@ def build_platform_admin_security_tools(user_id: str) -> tuple[list[Any], dict[s
             name=LIST_MCP_CLIENTS,
             effects=Effects.READ,
             description=(
-                "The OAuth clients registered on this platform, newest first: name, URIs, kind (self_registered, "
+                "This platform's OAuth clients, newest first: name, URIs, kind (self_registered, "
                 "admin_registered, a2a_partner, product_sign_in), last_authorization (null: none in the audit log, kept "
                 "audit_log_retention_days). Never a secret. Admins only."
             ),
