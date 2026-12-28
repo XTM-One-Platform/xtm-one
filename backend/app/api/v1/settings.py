@@ -4721,8 +4721,19 @@ async def upsert_oauth_default(
 
     The client secret may be a vault reference, which the caller must be
     allowed to store; the signature gates and the OAuth flows resolve it.
+
+    The integrations on this app take the saved credentials in the same
+    transaction (``integration_state.sync_admin_oauth_app``): a new secret
+    keeps their sign-ins, a new client id is another app they must sign in to
+    again. The answer counts both.
     """
     from app.api.v1.schemas.vault_references import require_vault_writer
+    from app.services.integration_state import (
+        AdminOAuthSync,
+        admin_oauth_app,
+        forget_refresh_back_offs,
+        sync_admin_oauth_app,
+    )
 
     client_id = body.client_id if body.client_id and body.client_id.strip() else None
     client_secret = body.client_secret if body.client_secret and body.client_secret.strip() else None
@@ -4735,6 +4746,8 @@ async def upsert_oauth_default(
     # Locked: the fields left out are read, then written back with the others.
     result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == body.provider).with_for_update())
     d = result.scalar_one_or_none()
+    replaces_app = client_id is not None or client_secret is not None
+    previous_app = await admin_oauth_app(db, body.provider) if d is not None and replaces_app else None
     stored_extra = _stored_oauth_default_extra(d)
     kept_extra = {key: value for key, value in stored_extra.items() if key not in removed_keys}
     extra_config = {**kept_extra, **submitted_extra}
@@ -4762,6 +4775,7 @@ async def upsert_oauth_default(
         d.extra_config_enc = encrypt_value(json.dumps(extra_config)) if extra_config else None
 
     await db.flush()
+    sync = await sync_admin_oauth_app(db, body.provider, previous=previous_app) if replaces_app else AdminOAuthSync()
     if changed or removed:
         await log_audit(
             db,
@@ -4776,12 +4790,18 @@ async def upsert_oauth_default(
                 # Names only, never a value.
                 "changed_fields": changed,
                 "removed_fields": removed,
+                "integrations_updated": sync.updated,
+                "integrations_to_reauthorize": sync.to_reauthorize,
             },
             request=request,
         )
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
-    return _oauth_default_response(d)
+    await forget_refresh_back_offs(sync)
+    response = _oauth_default_response(d)
+    response.integrations_updated = sync.updated
+    response.integrations_to_reauthorize = sync.to_reauthorize
+    return response
 
 
 @router.delete("/oauth-defaults/{provider}", status_code=status.HTTP_204_NO_CONTENT)

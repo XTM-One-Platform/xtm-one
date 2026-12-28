@@ -22,8 +22,9 @@ defaults tools of :mod:`.platform_admin`:
   mode of a provider that declares an
   :class:`~app.integrations.app_secrets.AppSecretMinter` - never a user's
   portal token. The secret is written straight into its target, a provider's
-  admin OAuth default or an integration row, and never returned: the answer
-  carries the key id, the expiry and the target's booleans.
+  admin OAuth default (whose integrations then take it) or an integration row,
+  and never returned: the answer carries the key id, the expiry and the
+  target's booleans.
 * ``apply_oauth_default_to_integration`` puts an OAuth integration on its
   provider's admin OAuth default (``integration_state.put_on_admin_oauth_app``,
   the create path's rule), so a person has one Authorize click left, and reads
@@ -38,13 +39,16 @@ from the integration seam (invariant 18).
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core import database
 from app.core.utils import format_exception_message, safe_uuid
 from app.tools.effects import Effects
 
 from ._shared import logger
+
+if TYPE_CHECKING:
+    from app.services.integration_state import AdminOAuthSync
 
 CREATE_INTEGRATION_APP_SECRET = "create_integration_app_secret"  # noqa: S105 - a tool name, not a secret
 APPLY_OAUTH_DEFAULT_TO_INTEGRATION = "apply_oauth_default_to_integration"
@@ -148,13 +152,15 @@ async def _load_integration(db: Any, integration_id: str) -> tuple[Any | None, s
     return row, None
 
 
-async def _store_secret(db: Any, *, app_id: str, value: str, provider: str, integration: Any | None) -> dict[str, Any]:
-    """Write *value* as the client secret of the target; the target's readback."""
+async def _store_secret(
+    db: Any, *, app_id: str, value: str, provider: str, integration: Any | None
+) -> tuple[dict[str, Any], AdminOAuthSync | None]:
+    """Write *value* as the client secret of the target: its readback, and what a default's integrations took."""
     from sqlalchemy import select
 
     from app.core.security import encrypt_value
     from app.models.oauth_default import OAuthDefault
-    from app.services.integration_state import replace_oauth_client_id
+    from app.services.integration_state import admin_oauth_app, replace_oauth_client_id, sync_admin_oauth_app
 
     if integration is not None:
         # The secret belongs to this app: a row on another app moves to it
@@ -164,8 +170,11 @@ async def _store_secret(db: Any, *, app_id: str, value: str, provider: str, inte
         if integration.auth_type == "oauth" and integration.status != "connected":
             integration.status = "configured"
         await db.flush()
-        return {"integration": _row_readback(integration)}
-    default = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider))).scalar_one_or_none()
+        return {"integration": _row_readback(integration)}, None
+    default = (
+        await db.execute(select(OAuthDefault).where(OAuthDefault.provider == provider).with_for_update())
+    ).scalar_one_or_none()
+    previous = await admin_oauth_app(db, provider) if default is not None else None
     if default is None:
         default = OAuthDefault(
             provider=provider, client_id_enc=encrypt_value(app_id), client_secret_enc=encrypt_value(value)
@@ -175,7 +184,12 @@ async def _store_secret(db: Any, *, app_id: str, value: str, provider: str, inte
         default.client_id_enc = encrypt_value(app_id)
         default.client_secret_enc = encrypt_value(value)
     await db.flush()
-    return {"oauth_default": _default_readback(default)}
+    sync = await sync_admin_oauth_app(db, provider, previous=previous)
+    readback = _default_readback(default) | {
+        "integrations_updated": sync.updated,
+        "integrations_to_reauthorize": sync.to_reauthorize,
+    }
+    return {"oauth_default": readback}, sync
 
 
 def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict[str, Any]]:
@@ -185,6 +199,7 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
     async def _create_app_secret(**args: Any) -> str:
         from app.api.v1.integration_catalog import PROVIDER_CATALOG
         from app.services.audit import log_audit
+        from app.services.integration_state import forget_refresh_back_offs
 
         app_id = str(args.get("app_id") or "").strip()
         object_id = str(args.get("object_id") or "").strip()
@@ -228,7 +243,7 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                 if problem or secret is None:
                     return problem or "Error: no client secret was added."
                 try:
-                    target = await _store_secret(
+                    target, sync = await _store_secret(
                         db, app_id=app.app_id, value=secret.value, provider=provider, integration=integration
                     )
                     await log_audit(
@@ -252,6 +267,8 @@ def build_platform_admin_credential_tools(user_id: str) -> tuple[list[Any], dict
                     # Nothing stores the new secret: take it back off the app.
                     await minter.remove_secret(token, app, secret.key_id)
                     raise
+                if sync is not None:
+                    await forget_refresh_back_offs(sync)
                 answer: dict[str, Any] = {
                     "platform": platform_label(),
                     "identity_provider": minter.display_name,

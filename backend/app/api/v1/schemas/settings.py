@@ -1009,6 +1009,11 @@ class OAuthDefaultResponse(BaseModel):
     # names only, never a value, so the form can say which fields are set.
     stored_extra_keys: list[str] = Field(default_factory=list)
     stored_secret_keys: list[str] = Field(default_factory=list)
+    # What a save did to the integrations on this app: how many took its
+    # credentials, and how many of those must sign in again because the client
+    # ID changed. None when listing.
+    integrations_updated: int | None = None
+    integrations_to_reauthorize: int | None = None
     created_at: str
     updated_at: str
 
