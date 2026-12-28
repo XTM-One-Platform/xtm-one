@@ -58,8 +58,7 @@ Rate limits: Wiz enforces per-service-account rate limits (guideline: stay
 under ~3 requests/second) and returns HTTP 429 when exceeded - requests ride
 the shared ``safe_request`` retry with decorrelated jitter.
 
-Exports ``resolve_api_endpoint()`` and ``validate_connection()`` shared with
-the connectivity test.
+Exports ``validate_connection()``, shared with the connectivity test.
 """
 
 from __future__ import annotations
@@ -75,19 +74,25 @@ from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.http import (
-    app_token_cache_key,
     format_entity_list,
     format_pagination_hint,
-    get_cached_app_token,
     parse_compound_token,
-    safe_request,
-    set_cached_app_token,
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
-from .client import VULN_FINDINGS_QUERY, request_access_token, resolve_api_endpoint
+from .client import (
+    LABEL,
+    VULN_FINDINGS_QUERY,
+    bearer_token,
+    build_wiz_headers,
+    graphql_url,
+    post,
+    request_access_token,
+    resolve_api_endpoint,
+    split_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +135,6 @@ register_signal_sources(
     pass_read=f"{__name__}.signals",
 )
 
-_PROVIDER = "Wiz"
 _SOURCE = "integration:wiz"
 _DEFAULT_TIMEOUT = 60
 
@@ -601,12 +605,9 @@ async def validate_connection(api_endpoint_url: str, client_id: str, client_secr
     try:
         async with egress_client(timeout=20) as client:
             resp = await client.post(
-                f"{endpoint}/graphql",
+                graphql_url(endpoint),
                 json={"query": "query { __typename }"},
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/json",
-                },
+                headers=build_wiz_headers(token),
             )
             if not resp.is_success:
                 return False, (
@@ -776,9 +777,7 @@ def build_tools(
     compound token so a misconfiguration surfaces as a clear call-time error
     instead of the tools silently disappearing (mirrors cybersixgill / picus).
     """
-    raw_endpoint, client_id, client_secret = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
-    api_endpoint = resolve_api_endpoint(raw_endpoint)
-    cache_key = app_token_cache_key("wiz", api_endpoint, client_id, client_secret)
+    api_endpoint, client_id, client_secret = split_token(token)
 
     def _creds_error() -> str | None:
         if not (api_endpoint and client_id and client_secret):
@@ -789,15 +788,6 @@ def build_tools(
                 "in extra config, and the client secret in the API Key field."
             )
         return None
-
-    async def _token() -> str | None:
-        cached = get_cached_app_token(cache_key)
-        if cached:
-            return cached
-        access, ttl = await request_access_token(client_id, client_secret)
-        if access:
-            set_cached_app_token(cache_key, access, ttl)
-        return access
 
     async def _gql(
         query: str,
@@ -815,24 +805,11 @@ def build_tools(
         creds_err = _creds_error()
         if creds_err:
             return {}, creds_err
-        access = await _token()
+        access = await bearer_token(api_endpoint, client_id, client_secret)
         if not access:
             return {}, _AUTH_ERROR
-        headers = {
-            "Authorization": f"Bearer {access}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
         async with egress_client(timeout=timeout) as client:
-            resp, err = await safe_request(
-                client,
-                "post",
-                f"{api_endpoint}/graphql",
-                _PROVIDER,
-                action,
-                headers=headers,
-                json={"query": query, "variables": variables},
-            )
+            resp, err = await post(client, api_endpoint, access, query, variables, action, accept="application/json")
             if err:
                 return {}, err
             try:
@@ -844,20 +821,20 @@ def build_tools(
                     resp.status_code,
                 )
                 return {}, (
-                    f"Error: {_PROVIDER} returned a non-JSON response for "
+                    f"Error: {LABEL} returned a non-JSON response for "
                     f"'{action}'. Check that the API endpoint URL points at "
                     "the tenant GraphQL API (https://api.REGION.app.wiz.io)."
                 )
             gql_err = _graphql_errors(body)
             if gql_err:
-                return {}, (f"Error: {_PROVIDER} rejected the request to {action}: {gql_err}")
+                return {}, (f"Error: {LABEL} rejected the request to {action}: {gql_err}")
             data = body.get("data") if isinstance(body, dict) else None
             if not isinstance(data, dict):
                 # A JSON body without a GraphQL ``data`` envelope (and no
                 # ``errors``) is a misconfigured endpoint or an intercepting
                 # proxy - surface it instead of returning empty results.
                 return {}, (
-                    f"Error: {_PROVIDER} returned an unexpected response for "
+                    f"Error: {LABEL} returned an unexpected response for "
                     f"'{action}' (no GraphQL data envelope). Check that the "
                     "API endpoint URL points at the tenant GraphQL API "
                     "(https://api.REGION.app.wiz.io)."

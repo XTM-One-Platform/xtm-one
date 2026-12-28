@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Wiz client: the tenant endpoint, the login and the GraphQL session, for the agent tools, the inventory and the signals."""
+"""The Wiz client: the endpoint, the login, one GraphQL call and its cursor, for the tools, the inventory and the signals.
+
+:class:`_Graph` is the session of the background reads (the inventory, the signals); an agent tool makes one call and
+keeps its own words for an error.
+"""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -164,6 +169,67 @@ async def request_access_token(client_id: str, client_secret: str) -> tuple[str 
     return None, 0
 
 
+def split_token(token: str) -> tuple[str, str, str]:
+    """The API endpoint, the client id and the client secret of ``api_endpoint_url||client_id||client_secret``."""
+    endpoint, client_id, client_secret = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
+    return resolve_api_endpoint(endpoint), client_id, client_secret
+
+
+async def bearer_token(endpoint: str, client_id: str, client_secret: str) -> str | None:
+    """The bearer token of a service account, from the shared cache while it lives, else a new one."""
+    key = app_token_cache_key("wiz", endpoint, client_id, client_secret)
+    cached = get_cached_app_token(key)
+    if cached:
+        return cached
+    access, ttl = await request_access_token(client_id, client_secret)
+    if access:
+        set_cached_app_token(key, access, ttl)
+    return access
+
+
+def graphql_url(endpoint: str) -> str:
+    """The one URL of the API: every call is a POST to it."""
+    return f"{endpoint}/graphql"
+
+
+def build_wiz_headers(bearer: str) -> dict[str, str]:
+    """The one header builder, shared with the connectivity test."""
+    return {"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"}
+
+
+async def post(
+    client: httpx.AsyncClient,
+    endpoint: str,
+    bearer: str,
+    query: str,
+    variables: dict[str, Any],
+    action: str,
+    *,
+    accept: str = "",
+    retry: bool = False,
+    refusals: bool = False,
+) -> tuple[httpx.Response | None, str | None]:
+    """One GraphQL call: ``(response, error)``; its body is the caller's to check.
+
+    *accept*: the ``Accept`` header, none by default. *retry*: a transient 5xx is retried, for a query alone (a
+    mutation may have landed). *refusals*: a 401 or 403 is answered as a response, for the caller to word.
+    """
+    kwargs: dict[str, Any] = {"headers": build_wiz_headers(bearer)}
+    if accept:
+        kwargs["headers"]["Accept"] = accept
+    if retry:
+        kwargs["retry_statuses"] = TRANSIENT_RETRY_STATUSES
+    if refusals:
+        kwargs["expected_statuses"] = {401, 403}
+    body = {"query": query, "variables": variables}
+    return await safe_request(client, "post", graphql_url(endpoint), LABEL, action, json=body, **kwargs)
+
+
+def next_cursor(page_info: Mapping[str, Any]) -> Any:
+    """The cursor of the page after the one whose ``pageInfo`` this is, ``None`` on the last."""
+    return page_info.get("endCursor") if page_info.get("hasNextPage") else None
+
+
 def missing_scope_message(status: int) -> str:
     return f"{LABEL} refused the read (HTTP {status}): the connected integration needs {REQUIRED_SCOPES}"
 
@@ -172,10 +238,7 @@ class _Graph:
     """One Wiz GraphQL session: the tenant endpoint, the bearer token and the client (a test passes its own)."""
 
     def __init__(self, token: str, client: Any = None) -> None:
-        endpoint, self.client_id, self.client_secret = (
-            part.strip() for part in parse_compound_token(token, 3, greedy_last=True)
-        )
-        self.endpoint = resolve_api_endpoint(endpoint)
+        self.endpoint, self.client_id, self.client_secret = split_token(token)
         self._given = client
         self._own: Any = None
         self.client: Any = None
@@ -197,17 +260,8 @@ class _Graph:
             await self._own.__aexit__(*exc)
 
     async def _bearer(self) -> str:
-        if self.bearer:
-            return self.bearer
-        key = app_token_cache_key("wiz", self.endpoint, self.client_id, self.client_secret)
-        cached = get_cached_app_token(key)
-        if cached:
-            self.bearer = cached
-            return cached
-        access, ttl = await request_access_token(self.client_id, self.client_secret)
-        if access:
-            set_cached_app_token(key, access, ttl)
-            self.bearer = access
+        if not self.bearer:
+            self.bearer = await bearer_token(self.endpoint, self.client_id, self.client_secret) or ""
         return self.bearer
 
     async def query(self, query: str, variables: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -217,16 +271,8 @@ class _Graph:
             return {}, f"{LABEL}: authentication failed, check the service account client id and secret"
         # The shared retry: a 429 (about 3 requests per second per service account) and a
         # 502/503/504 are retried with jitter; a GraphQL query is a read, safe to repeat.
-        resp, err = await safe_request(
-            self.client,
-            "post",
-            f"{self.endpoint}/graphql",
-            LABEL,
-            "read the Wiz inventory",
-            json={"query": query, "variables": variables},
-            headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"},
-            expected_statuses={401, 403},
-            retry_statuses=TRANSIENT_RETRY_STATUSES,
+        resp, err = await post(
+            self.client, self.endpoint, bearer, query, variables, "read the Wiz inventory", retry=True, refusals=True
         )
         if resp is not None and resp.status_code in (401, 403):
             return {}, missing_scope_message(resp.status_code)
@@ -247,3 +293,16 @@ class _Graph:
         if not isinstance(data, dict):
             return {}, f"{WIZ}: no GraphQL data in the answer"
         return data, ""
+
+    async def page(
+        self, query: str, variables: dict[str, Any], field: str, after: str | None
+    ) -> tuple[dict[str, Any], str | None, str]:
+        """The page of the connection *field* that follows the cursor *after* (``None``: the first).
+
+        ``(connection, next cursor, "")``, the cursor ``None`` on the last page, or ``({}, None, the error)``.
+        """
+        data, err = await self.query(query, {**variables, "after": after} if after else variables)
+        if err:
+            return {}, None, err
+        connection = data.get(field) or {}
+        return connection, next_cursor(connection.get("pageInfo") or {}), ""

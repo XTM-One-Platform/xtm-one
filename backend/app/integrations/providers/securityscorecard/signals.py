@@ -39,6 +39,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
 
+from . import client as scorecard
+
 logger = logging.getLogger(__name__)
 
 PROVIDER = "securityscorecard"
@@ -54,7 +56,6 @@ SCORE_DROP = 7
 #: Portfolios read at most, and companies per portfolio: past either the read is cut (and closes nothing).
 MAX_PORTFOLIOS = 50
 MAX_COMPANIES = 5000
-_PORTFOLIO_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _NAME_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -250,23 +251,10 @@ async def _read(get_json: GetJson, path: str, action: str) -> list[Mapping[str, 
 
 def _http_get(token: str) -> GetJson:
     from app.core.egress import egress_client
-    from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-
-    from .client import SECURITYSCORECARD_API, build_securityscorecard_headers
-
-    headers = build_securityscorecard_headers(token)
 
     async def _get(path: str, action: str) -> tuple[dict[str, Any] | None, str | None]:
         async with egress_client(timeout=30) as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{SECURITYSCORECARD_API}{path}",
-                "SecurityScorecard",
-                action,
-                headers=headers,
-                retry_statuses=TRANSIENT_RETRY_STATUSES,
-            )
+            resp, err = await scorecard.get(client, token, path, action)
         if err or resp is None:
             return None, err or f"SecurityScorecard: {action} unread"
         try:
@@ -285,15 +273,15 @@ async def read_securityscorecard(
     result = RatingsRead()
     try:
         get = get_json or _http_get(token)
-        portfolios = await _read(get, "/portfolios", "list portfolios")
+        portfolios = await _read(get, scorecard.PORTFOLIOS, "list portfolios")
         if len(portfolios) > MAX_PORTFOLIOS:
             raise _CutReadError(f"SecurityScorecard: portfolios cut at {MAX_PORTFOLIOS}")
         companies: list[tuple[str, Mapping[str, Any]]] = []
         for portfolio in portfolios:
             pid = _text(portfolio.get("id"))
-            if not _PORTFOLIO_ID_RE.fullmatch(pid):
+            if not scorecard.PORTFOLIO_ID_RE.fullmatch(pid):
                 continue
-            rows = await _read(get, f"/portfolios/{pid}/companies", f"list the companies of portfolio {pid}")
+            rows = await _read(get, scorecard.portfolio_companies(pid), f"list the companies of portfolio {pid}")
             if len(rows) > MAX_COMPANIES:
                 raise _CutReadError(f"SecurityScorecard: portfolio {pid} cut at {MAX_COMPANIES} companies")
             name = _text(portfolio.get("name")) or pid
@@ -334,29 +322,19 @@ BACKOFF_SECONDS = 3600
 
 async def sync_securityscorecard(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected SecurityScorecard integration not taken off the source and record its ratings."""
-    from app.models.integration import Integration
     from app.services import ctem_code_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
-    connected = await platform_connected_ids(db, (PROVIDER,))
-    if not connected.get(PROVIDER):
-        return counts
-    tracked = await tracked_organizations(db)
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(PROVIDER) or set()):
-        if integration_excluded(taken_off, PROVIDER, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
-        if not token:
+    tracked: dict[str, TrackedOrganization] | None = None
+    async for source in connected.walk(db, PROVIDER, organization_id):
+        integration_id = source.integration_id
+        if not source.token:
             counts["failed"] += 1
             continue
-        read = await read_securityscorecard(str(token).strip(), tracked)
+        if tracked is None:
+            tracked = await tracked_organizations(db)
+        read = await read_securityscorecard(source.token, tracked)
         if read.error:
             logger.info("CTEM SecurityScorecard sync unread on %s: %s", integration_id, read.error)
             counts["failed"] += 1

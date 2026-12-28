@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_provider_tools
@@ -78,7 +79,7 @@ class _Router:
 
 
 def _build(monkeypatch, router: _Router, token: str = _TOKEN) -> CallableToolExecutor:
-    monkeypatch.setattr(runzero, "safe_request", router)
+    monkeypatch.setattr(client, "safe_request", router)
     executor = CallableToolExecutor()
     runzero.build_tools(token, executor)
     return executor
@@ -150,6 +151,19 @@ def test_the_console_url_defaults_and_drops_any_path(raw, expected):
 
 def test_the_headers_carry_the_bearer():
     assert client.build_runzero_headers("t")["Authorization"] == "Bearer t"
+
+
+async def test_a_call_retries_and_answers_a_refusal_only_when_its_caller_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    router = _Router()
+    monkeypatch.setattr(client, "safe_request", router)
+    api = client.api_root("")
+    async with httpx.AsyncClient() as http:
+        await client.call(http, api, "t", "get", client.ASSETS_EXPORT, "read", params={"fields": "id"}, refusals=True)
+        await client.call(http, api, "t", "get", client.SOFTWARE_EXPORT, "read", retry=True)
+    inventory, tool = router.calls
+    assert inventory["url"] == "https://console.runzero.com/api/v1.0/export/org/assets.json"
+    assert inventory["expected_statuses"] == {401, 403} and "retry_statuses" not in inventory
+    assert tool["retry_statuses"] == {502, 503, 504} and "expected_statuses" not in tool
 
 
 # --- Auth ----------------------------------------------------------------------
