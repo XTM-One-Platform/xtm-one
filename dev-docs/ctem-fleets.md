@@ -1057,7 +1057,7 @@ disable or delete, state in `trigger_config.openaev_provisioning`):
   secret: the state is `error`, nothing is wired unauthenticated.
 - One LIVE trigger per event, named
   `XTM One - <fleet> - <purpose> - Trigger - <event>`; the receiver keys the
-  delivery on the last segment (a trigger of the former rule still reads) (`integrations/webhook_adapters/openaev.normalize`)
+  delivery on the last segment (a trigger of the former rule still reads) (`_normalize_openaev_payload`)
   and records `_openaev_event` (event, operation, resource type and id,
   message, platform URL).
 - Expectation results have no notification resource in OpenAEV
@@ -2213,6 +2213,14 @@ team can act on. Module `app/agents/opencti_pir_desk.py`.
 | `opencti-detection-rule-converter` (connected) | Detections of the hunt package | exempt (utility) |
 | `indicator-decay-guardian`, `indicator-decay-judge` (connected) | Stale indicator re-check | `indicator_decay_reviewed` (judge) |
 | `opencti-assistant`, `opencti-entity-insights`, `opencti-dashboard-creator` (connected) | Chat, context, dashboards | exempt |
+
+Exposure (#5379, #7052): the triage analyst and the landscape reporter hold the
+same read-only inventory functions (`INVENTORY_READ_TOOLS`) and the same rule: no
+match in a filled inventory is written "not found in the inventory", never "not
+exposed", and only an empty or unreadable inventory leaves exposure unknown. The
+reporter checks it before it ranks, in the weekly answer and in the half-year
+landscape. Both are product mechanics, so a stored agent receives them at the
+first boot of the release and keeps its customer layer (#914).
 
 Automations (all opt-in, off): `PIR match created` (provisioned OpenCTI
 trigger: create of Report or Vulnerability with
