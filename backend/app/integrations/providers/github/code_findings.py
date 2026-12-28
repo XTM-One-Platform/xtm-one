@@ -28,17 +28,18 @@ def alert_scope(external_id: str) -> str:
 def github_signal_fields(finding: Mapping[str, Any]) -> dict[str, Any] | None:
     """#5173: one open GitHub alert the asset sync read (``{kind, alert, repository}``), mapped by the webhook
     listener's own builders, so a synced alert and a delivered one are the same finding (pure)."""
+    from app.integrations.providers.github import deliveries
     from app.services import ctem_signal_listeners as listeners
 
     payload = {"action": "open", "alert": finding.get("alert") or {}, "repository": finding.get("repository") or {}}
     kind = finding.get("kind")
     if kind == CODE_SCANNING:
-        return listeners._code_scanning_signal(payload)
+        return deliveries.code_scanning_signal(payload)
     if kind == SECRET_SCANNING:
-        return listeners._secret_scanning_signal(payload)
+        return deliveries.secret_scanning_signal(payload)
     if kind == DEPENDABOT:
         row = next(r for r in listeners.LISTENERS if r.provider == "github" and r.trigger_path == "code_flaw")
-        return listeners._dependabot_signal(row, payload)
+        return deliveries.dependabot_signal(row, payload)
     raise ValueError(f"unknown GitHub alert kind: {kind!r}")
 
 

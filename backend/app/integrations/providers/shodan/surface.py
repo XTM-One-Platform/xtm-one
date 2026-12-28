@@ -10,9 +10,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.integrations.providers.shodan.crypto import from_shodan
 from app.integrations.providers.shodan import _BASE_URL
-from app.services import ctem_surface_crypto as crypto
+from app.integrations.providers.shodan.crypto import from_shodan
 from app.services.ctem_attack_surface import (
     Observation,
     Port,
