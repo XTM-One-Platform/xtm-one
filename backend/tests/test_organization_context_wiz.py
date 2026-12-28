@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
+from app.integrations.providers.wiz import client as wiz_client
 from app.services.inventory import platform_import as imp
 from app.services.inventory.asset_identity import BUILTIN_SOURCE_CLASSES
 from app.services.inventory.asset_store import ENDPOINT_SOFTWARE_FORMATS
@@ -71,7 +72,7 @@ def _bearer(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _token(self: Any) -> str:
         return "bearer"
 
-    monkeypatch.setattr(wiz._Graph, "_bearer", _token)
+    monkeypatch.setattr(wiz_client._Graph, "_bearer", _token)
 
 
 def _graph(*entities: dict[str, Any], total: int | None = None, next_cursor: str = "") -> httpx.Response:

@@ -13,6 +13,7 @@ import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_provider_tools
 from app.integrations.providers import runzero
+from app.integrations.providers.runzero import client
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -144,11 +145,11 @@ def test_the_catalog_entry_asks_for_the_token_and_an_optional_console_url():
     ],
 )
 def test_the_console_url_defaults_and_drops_any_path(raw, expected):
-    assert runzero.runzero_base_url(raw) == expected
+    assert client.runzero_base_url(raw) == expected
 
 
 def test_the_headers_carry_the_bearer():
-    assert runzero.build_runzero_headers("t")["Authorization"] == "Bearer t"
+    assert client.build_runzero_headers("t")["Authorization"] == "Bearer t"
 
 
 # --- Auth ----------------------------------------------------------------------

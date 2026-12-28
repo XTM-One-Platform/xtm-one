@@ -38,13 +38,15 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 from app.core.egress import egress_client
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
+
+from .client import build_runzero_headers, runzero_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -63,39 +65,12 @@ register_signal_sources(
 
 _PROVIDER = "runZero"
 _SOURCE = "integration:runzero"
-DEFAULT_BASE_URL = "https://console.runzero.com"
 _API_PATH = "/api/v1.0"
 _DEFAULT_TIMEOUT = 60
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
 
 TASK_STATUSES = ("processed", "failed", "stopped", "active", "new", "waiting")
-
-
-def runzero_base_url(base_url: str) -> str:
-    """The console host with no path: empty gives ``https://console.runzero.com``.
-
-    Shared by the tools and the connectivity test. An ``http://`` URL keeps its
-    scheme so the call fails visibly instead of being upgraded silently.
-    """
-    raw = (base_url or "").strip()
-    if not raw:
-        return DEFAULT_BASE_URL
-    if "://" not in raw:
-        raw = f"https://{raw}"
-    parsed = urlparse(raw)
-    if not parsed.netloc:
-        return DEFAULT_BASE_URL
-    return f"{parsed.scheme}://{parsed.netloc}"
-
-
-def build_runzero_headers(api_token: str) -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    return {
-        "Authorization": f"Bearer {api_token}",
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-    }
 
 
 def _seg(value: Any) -> str:

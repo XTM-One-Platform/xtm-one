@@ -37,7 +37,7 @@ from app.integrations.providers.greynoise import (
 )
 from app.integrations.providers.microsoft import GRAPH_API
 from app.integrations.providers.notion import NOTION_API, NOTION_VERSION
-from app.integrations.providers.securityscorecard import (
+from app.integrations.providers.securityscorecard.client import (
     SECURITYSCORECARD_API,
     build_securityscorecard_headers,
 )
@@ -560,7 +560,7 @@ async def test_provider_connectivity(
             build_snyk_headers(token or "", json_api=True),
         )
     elif provider == "runzero":
-        from app.integrations.providers.runzero import build_runzero_headers, runzero_base_url
+        from app.integrations.providers.runzero.client import build_runzero_headers, runzero_base_url
 
         # The organization the token belongs to: proves the token and the console URL.
         checks["runzero"] = (

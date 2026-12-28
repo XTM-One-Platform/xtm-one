@@ -261,7 +261,8 @@ async def read_alerts(token: str, paths: tuple[str, ...], *, client: Any = None)
     """The open alerts of *paths* the integration reaches (``api_url||access_key_id||secret_key``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import TRANSIENT_RETRY_STATUSES, parse_compound_token, safe_request
-    from app.integrations.providers.prisma_cloud import build_prisma_headers, prisma_api_url, request_prisma_token
+
+    from .client import build_prisma_headers, prisma_api_url, request_prisma_token
 
     result = PrismaRead()
     raw_url, access_key_id, secret_key = (p.strip() for p in parse_compound_token(token or "", 3, greedy_last=True))

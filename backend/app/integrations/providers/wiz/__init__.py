@@ -87,6 +87,8 @@ from app.integrations.signal_sources import SignalSource, register_signal_source
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
+from .client import VULN_FINDINGS_QUERY, request_access_token, resolve_api_endpoint
+
 logger = logging.getLogger(__name__)
 
 # signals.py reads the resolved findings too.
@@ -131,15 +133,6 @@ register_signal_sources(
 _PROVIDER = "Wiz"
 _SOURCE = "integration:wiz"
 _DEFAULT_TIMEOUT = 60
-
-# Wiz tenants authenticate against one of two identity providers. Cognito is
-# the current default for commercial tenants; Auth0 is the legacy IdP. Each
-# has its own token endpoint AND audience value, so the exchange tries them
-# in order until one succeeds.
-_TOKEN_ENDPOINTS: tuple[tuple[str, str], ...] = (
-    ("https://auth.app.wiz.io/oauth/token", "wiz-api"),
-    ("https://auth.wiz.io/oauth/token", "beyond-api"),
-)
 
 _AUTH_ERROR = (
     "Error: Failed to authenticate with Wiz. Check that the service account "
@@ -309,46 +302,6 @@ query CopilotPosture {
     first: 1
     filterBy: { hasCisaKevExploit: true }
   ) { totalCount }
-}
-"""
-
-_VULN_FINDINGS_QUERY = """
-query CopilotVulnerabilityFindings(
-  $first: Int
-  $after: String
-  $filterBy: VulnerabilityFindingFilters
-) {
-  vulnerabilityFindings(first: $first, after: $after, filterBy: $filterBy) {
-    nodes {
-      id
-      name
-      CVEDescription
-      CVSSSeverity
-      vendorSeverity
-      score
-      exploitabilityScore
-      hasExploit
-      hasCisaKevExploit
-      status
-      detectionMethod
-      detailedName
-      version
-      fixedVersion
-      firstDetectedAt
-      lastDetectedAt
-      vulnerableAsset {
-        ... on VulnerableAssetBase {
-          id
-          type
-          name
-          cloudPlatform
-          subscriptionExternalId
-          region
-        }
-      }
-    }
-    pageInfo { hasNextPage endCursor }
-  }
 }
 """
 
@@ -613,98 +566,6 @@ _CONFIG_RESULTS: frozenset[str] = frozenset({"PASS", "FAIL", "ERROR", "NOT_ASSES
 _FINDING_STATUSES: frozenset[str] = frozenset({"OPEN", "IN_PROGRESS", "RESOLVED", "REJECTED"})
 
 
-# ---------------------------------------------------------------------------
-# API endpoint + auth helpers (shared with the connectivity test)
-# ---------------------------------------------------------------------------
-
-
-def resolve_api_endpoint(api_endpoint_url: str) -> str:
-    """Normalise a tenant-specific Wiz API endpoint URL.
-
-    Accepts the value shown in the Wiz portal under Profile > User Settings >
-    API Endpoint URL (``https://api.REGION.app.wiz.io``). A trailing
-    ``/graphql`` path or slash is stripped (the GraphQL path is appended at
-    request time), a raw ``http://`` URL is upgraded to ``https://`` (requests
-    carry the bearer token and must never travel in cleartext), and a bare
-    host gains the scheme. There is NO default - the endpoint is
-    tenant-specific, so an empty value stays empty and surfaces a clear
-    call-time configuration error.
-    """
-    value = (api_endpoint_url or "").strip()
-    if not value:
-        return ""
-    lowered = value.lower()
-    if lowered.startswith("http://"):
-        logger.warning(
-            "Wiz API endpoint URL was supplied over http://; upgrading to "
-            "https:// so the bearer token is not sent in cleartext."
-        )
-        value = "https://" + value[len("http://") :]
-    elif not lowered.startswith("https://"):
-        value = "https://" + value
-    value = value.rstrip("/")
-    if value.lower().endswith("/graphql"):
-        value = value[: -len("/graphql")]
-    return value.rstrip("/")
-
-
-async def _request_access_token(client_id: str, client_secret: str) -> tuple[str | None, int]:
-    """Exchange service-account credentials for a short-lived bearer token.
-
-    Tries the Cognito token endpoint (audience ``wiz-api``) first and falls
-    back to the legacy Auth0 endpoint (audience ``beyond-api``). Returns
-    ``(access_token, expires_in_seconds)`` on success, or ``(None, 0)`` on
-    failure. The token endpoints take no prior authentication.
-    """
-    if not (client_id and client_secret):
-        return None, 0
-    last_error = ""
-    for token_url, audience in _TOKEN_ENDPOINTS:
-        try:
-            async with egress_client(timeout=20) as client:
-                resp = await client.post(
-                    token_url,
-                    data={
-                        "grant_type": "client_credentials",
-                        "client_id": client_id,
-                        "client_secret": client_secret,
-                        "audience": audience,
-                    },
-                    headers={
-                        "Content-Type": "application/x-www-form-urlencoded",
-                        "Accept": "application/json",
-                    },
-                )
-                if resp.is_success:
-                    try:
-                        data = resp.json()
-                    except ValueError:
-                        logger.warning(
-                            "Wiz token response was not valid JSON (status %s)",
-                            resp.status_code,
-                        )
-                        continue
-                    if not isinstance(data, dict):
-                        continue
-                    token = data.get("access_token")
-                    if not token or not isinstance(token, str):
-                        logger.warning("Wiz token response contained no token")
-                        continue
-                    # ``expires_in`` is in seconds when present (Wiz tokens
-                    # live ~24 h). Default to a conservative 50 minutes so a
-                    # token is never cached past its true lifetime; the shared
-                    # cache applies its own expiry skew.
-                    expires_in = data.get("expires_in")
-                    ttl = expires_in if isinstance(expires_in, int) and expires_in > 0 else 3000
-                    return token, ttl
-                last_error = f"{resp.status_code}: {resp.text[:200]}"
-        except httpx.HTTPError as exc:
-            last_error = format_exception_message(exc)
-    if last_error:
-        logger.warning("Wiz token request failed (%s)", last_error)
-    return None, 0
-
-
 async def validate_connection(api_endpoint_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Verify Wiz credentials and the tenant API endpoint.
 
@@ -731,7 +592,7 @@ async def validate_connection(api_endpoint_url: str, client_id: str, client_secr
             "(e.g. https://api.us1.app.wiz.io - shown in the Wiz portal under "
             "Profile > User Settings)."
         )
-    token, _ = await _request_access_token(client_id, client_secret)
+    token, _ = await request_access_token(client_id, client_secret)
     if not token:
         return False, (
             "Authentication failed - could not obtain a Wiz access token. "
@@ -933,7 +794,7 @@ def build_tools(
         cached = get_cached_app_token(cache_key)
         if cached:
             return cached
-        access, ttl = await _request_access_token(client_id, client_secret)
+        access, ttl = await request_access_token(client_id, client_secret)
         if access:
             set_cached_app_token(cache_key, access, ttl)
         return access
@@ -1331,7 +1192,7 @@ def build_tools(
         }
         if after:
             variables["after"] = after
-        data, err = await _gql(_VULN_FINDINGS_QUERY, variables, "list vulnerability findings")
+        data, err = await _gql(VULN_FINDINGS_QUERY, variables, "list vulnerability findings")
         if err:
             return err
         conn = data.get("vulnerabilityFindings") or {}
