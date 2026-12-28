@@ -354,6 +354,10 @@ DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
 SCANNER_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.scanner_read for p, signals in declared.items() if signals.scanner_read}
 )
+#: #7208: the module that reads the devices failing a control (``ctem_control_source_members``).
+CONTROL_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.control_members for p, signals in declared.items() if signals.control_members}
+)
 
 
 def attack_surface_providers() -> tuple[str, ...]:

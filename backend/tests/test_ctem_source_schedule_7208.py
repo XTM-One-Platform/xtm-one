@@ -10,6 +10,7 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -167,6 +168,34 @@ def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> Non
     assert exchanged == {"defender"}, "every other credential is read with as stored"
     for provider in sources.SCANNER_READERS:
         assert ctem_scanner_findings.spec_of(provider).provider == provider
+
+
+async def test_a_control_is_read_with_the_bearer_of_each_connected_integration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The case side reaches the source through the registry: its exchange, then its read; an intake off is skipped."""
+    from app.services import ctem_control_source_members as members
+    from app.services import integration_tools
+
+    assert set(sources.CONTROL_READERS) == {"defender"}
+    module = importlib.import_module(sources.CONTROL_READERS["defender"])
+    first, off = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
+    asked: list[tuple[str, ...]] = []
+
+    async def _exchange(token: str, integration_id: str) -> tuple[str | None, str]:
+        asked.append((token, integration_id))
+        return "bearer", ""
+
+    async def _devices(bearer: str, kind: str, value: str) -> members.SourceRead:
+        asked.append((bearer, kind, value))
+        return members.SourceRead(devices=["mac-1"])
+
+    monkeypatch.setattr(module, "CONTROL", members.ControlReading(read=_devices, exchange=_exchange))
+    monkeypatch.setattr(sources, "platform_connected_ids", AsyncMock(return_value={"defender": {first, off}}))
+    monkeypatch.setattr(exposure_findings, "intake_states", AsyncMock(return_value={off: False}))
+    monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value=" stored "))
+    monkeypatch.setattr(members, "_CACHE", {})
+    db = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(user_id=None)))
+    assert await members.failing_devices(db, "restore_control:control/scid-5091") == ["mac-1"]  # type: ignore[arg-type]
+    assert asked == [("stored", first), ("bearer", "scid", "scid-5091")]
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(

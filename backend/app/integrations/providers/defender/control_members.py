@@ -15,8 +15,9 @@ import re
 import time
 from typing import Any
 
+from app.integrations.providers.defender.findings import exchange_token
 from app.services import ctem_control_source_members as members
-from app.services.ctem_control_source_members import HEALTH_STATUS, SCID, SOURCE_LABEL, SourceRead
+from app.services.ctem_control_source_members import HEALTH_STATUS, SCID, SOURCE_LABEL, ControlReading, SourceRead
 
 logger = logging.getLogger(__name__)
 
@@ -278,3 +279,6 @@ async def _configuration_export(http: Any, headers: dict[str, str], scid: str) -
                 return SourceRead(error=refused_message(status, EXPORT_PERMISSION))
         return SourceRead(error=f"{SOURCE_LABEL}: the configuration export failed ({text_[:200]})")
     return SourceRead(devices=devices, name=name)
+
+
+CONTROL = ControlReading(read=read_defender, exchange=exchange_token)

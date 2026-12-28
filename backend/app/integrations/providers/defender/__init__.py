@@ -100,6 +100,7 @@ register_signal_sources(
     # Its evidence names the device by its name, its machine id and its directory id (#6306).
     one_device_events=("defender_device_vulnerability",),
     scanner_read=f"{__name__}.findings",
+    control_members=f"{__name__}.control_members",
 )
 
 _PROVIDER = "Microsoft Defender"

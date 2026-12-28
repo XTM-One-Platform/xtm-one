@@ -65,6 +65,9 @@ class ProviderSignals:
     #: The module reading the findings the provider lists per asset it scans (#7208): its ``FINDINGS`` is a
     #: ``services.ctem.sources.scanner_findings.ScannerReading``. Imported at the first sync.
     scanner_read: str = ""
+    #: The module reading the devices that fail a control (#7208): its ``CONTROL`` is a
+    #: ``services.ctem_control_source_members.ControlReading``. Imported at the first control case that asks.
+    control_members: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -83,6 +86,7 @@ def register_signal_sources(
     after_asset_writes: str = "",
     deliveries: str = "",
     scanner_read: str = "",
+    control_members: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
@@ -97,6 +101,7 @@ def register_signal_sources(
         after_asset_writes,
         deliveries,
         scanner_read,
+        control_members,
     )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 

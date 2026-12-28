@@ -12,6 +12,7 @@ assessment, the machines in that health state) and each is recorded as a member.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 import uuid
@@ -202,7 +203,7 @@ async def test_a_slow_read_carries_over_to_the_next_sweep(monkeypatch: pytest.Mo
         return _answer(["mac-1", "mac-2"])
 
     monkeypatch.setattr(source, "_bearers", bearers)
-    monkeypatch.setattr(control_members, "read_defender", read)
+    monkeypatch.setattr(control_members, "CONTROL", dataclasses.replace(control_members.CONTROL, read=read))
     monkeypatch.setattr(source, "SWEEP_WAIT_SECONDS", 0.01)
     first = await source.read_source(None, SCID_KEY, now=0.0)  # type: ignore[arg-type]
     assert first is not None and first.pending and not first.read
@@ -234,7 +235,7 @@ async def test_failing_devices_is_cached_and_a_failure_is_retried_later(monkeypa
         return _answer(["mac-1"]) if len(calls) > 1 else source.SourceRead(error="defender: HTTP 500")
 
     monkeypatch.setattr(source, "_bearers", bearers)
-    monkeypatch.setattr(control_members, "read_defender", read)
+    monkeypatch.setattr(control_members, "CONTROL", dataclasses.replace(control_members.CONTROL, read=read))
     assert await source.failing_devices(None, SCID_KEY, now=0.0) == []  # type: ignore[arg-type]
     assert await source.failing_devices(None, SCID_KEY, now=1.0) == []  # type: ignore[arg-type]
     assert len(calls) == 1

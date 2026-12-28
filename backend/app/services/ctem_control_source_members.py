@@ -34,9 +34,11 @@ read (:func:`within_threshold`).
 from __future__ import annotations
 
 import asyncio
+import importlib
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -105,6 +107,26 @@ class SourceRead:
     def listed(self) -> int:
         """How many devices the source lists, the ones left out included (#6852)."""
         return len(self.devices) + len(self.left_out)
+
+
+@dataclass(frozen=True)
+class ControlReading:
+    """How a source lists the devices failing a control: the ``CONTROL`` of the module its provider declares."""
+
+    #: ``(bearer, kind, value)`` of :func:`source_control` -> what the source reports. Never raises.
+    read: Callable[[str, str, str], Awaitable[SourceRead]]
+    #: The exchange of the stored credential for the bearer it reads with: ``(bearer, reason)``.
+    exchange: Callable[[str, str], Awaitable[tuple[str | None, str]]]
+
+
+def _reading() -> ControlReading:
+    """How :data:`PROVIDER` is read, from the module it declares (``control_members``)."""
+    from app.services.ctem_signal_sources import CONTROL_READERS
+
+    reading = importlib.import_module(CONTROL_READERS[PROVIDER]).CONTROL
+    if not isinstance(reading, ControlReading):
+        raise TypeError(f"{PROVIDER}: CONTROL is no ControlReading")
+    return reading
 
 
 _CACHE: dict[str, tuple[float, SourceRead]] = {}
@@ -198,8 +220,8 @@ async def _bearers(db: AsyncSession) -> list[str]:
     from app.services import exposure_findings
     from app.services.ctem_signal_sources import platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.inventory.connectors.microsoft import mde_token
 
+    exchange = _reading().exchange
     out: list[str] = []
     connected = await platform_connected_ids(db, (PROVIDER,))
     # #4642: an integration whose intake is off is never read.
@@ -214,7 +236,7 @@ async def _bearers(db: AsyncSession) -> list[str]:
         token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
         if not token:
             continue
-        bearer, _reason = await mde_token(str(token).strip(), integration_id)
+        bearer, _reason = await exchange(str(token).strip(), integration_id)
         if bearer:
             out.append(bearer)
     return out
@@ -263,12 +285,11 @@ async def read_source(db: AsyncSession, key: str, *, now: float | None = None) -
 
 async def _read_all(bearers: list[str], found: tuple[str, str]) -> SourceRead:
     """The first readable answer across the Defender integrations, else the last error. Never raises."""
-    from app.integrations.providers.defender.control_members import read_defender
-
+    read = _reading().read
     answer = SourceRead(error=f"no {SOURCE_LABEL} integration is connected with its intake on")
     for bearer in bearers:
         try:
-            answer = await asyncio.wait_for(read_defender(bearer, *found), READ_TIMEOUT_SECONDS)
+            answer = await asyncio.wait_for(read(bearer, *found), READ_TIMEOUT_SECONDS)
         except TimeoutError:
             answer = SourceRead(error=f"{SOURCE_LABEL}: the read took longer than {int(READ_TIMEOUT_SECONDS)} s")
         except Exception as exc:
