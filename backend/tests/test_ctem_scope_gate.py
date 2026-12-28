@@ -14,6 +14,7 @@ import pytest
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 from app.services.organization import profile as oc
+from tests.ctem_related import echo
 
 TODAY = date(2026, 11, 21)
 
@@ -76,8 +77,8 @@ def test_in_scope_at_or_above_the_threshold_opens_a_case_with_its_severity_and_s
 
 
 def test_two_lenses_raise_the_confidence_and_a_proof_makes_it_high():
-    related = [gate.RelatedSignal(id="s2", lens="inside", source_provider="openaev")]
-    two = gate.decide(_profile(), _facts(), related=related, today=TODAY)
+    facts = _facts(new_port="443/tcp")
+    two = gate.decide(_profile(), facts, related=[echo(facts)], today=TODAY)
     assert two.record["reconcile"]["confidence"] == "medium" and two.severity == "P1"
     proven = gate.decide(_profile(), _facts(path="proven_exploitable", lens="inside"), today=TODAY)
     assert proven.record["reconcile"]["confidence"] == "high" and proven.record["reconcile"]["proven"] is True
@@ -138,8 +139,8 @@ def test_an_unresolved_subject_is_to_validate():
 
 
 def test_a_contradicted_signal_is_discarded():
-    related = [gate.RelatedSignal(id="s9", lens="inside", source_provider="openaev", verdict="not_exposed")]
-    decision = gate.decide(_profile(), _facts(), related=related, today=TODAY)
+    facts = _facts(new_port="443/tcp")
+    decision = gate.decide(_profile(), facts, related=[echo(facts, "s9", verdict="not_exposed")], today=TODAY)
     assert decision.outcome == "discarded" and "s9" in decision.reason
     own = gate.decide(_profile(), _facts(verdict="false_positive"), today=TODAY)
     assert own.outcome == "discarded"
@@ -361,12 +362,14 @@ def test_risk_scenarios_add_criticality_and_can_be_required():
 
 def test_every_outcome_carries_a_reason_code_the_frontend_translates():
     # #851 UX round 2 B4: the loop UI reads reason_code and reason_params, never the English line.
-    related = [gate.RelatedSignal(id="s9", lens="inside", source_provider="openaev", verdict="not_exposed")]
+    port = _facts(new_port="443/tcp")
     cases = {
         "in_scope": gate.decide(_profile(), _facts(), today=TODAY),
         "below_scope_threshold": gate.decide(_profile(), _facts(ref="printer-3"), today=TODAY),
         "subject_unresolved": gate.decide(_profile(), _facts(ref="unknown.example.net"), today=TODAY),
-        "contradicted_by_signals": gate.decide(_profile(), _facts(), related=related, today=TODAY),
+        "contradicted_by_signals": gate.decide(
+            _profile(), port, related=[echo(port, "s9", verdict="not_exposed")], today=TODAY
+        ),
         "contradicted_by_evidence": gate.decide(_profile(), _facts(verdict="false_positive"), today=TODAY),
         "internet_exposure_required": gate.decide(
             _profile(internet_exposure_required=True), _facts(lens="inside", ref="db-1"), today=TODAY
@@ -436,6 +439,8 @@ def test_the_decision_record_lists_every_input():
         "verdict",
         "cves",
         "related_signals",
+        "context_signals",
+        "context_signals_total",
     }
     assert set(record["reconcile"]) >= {
         "keys",

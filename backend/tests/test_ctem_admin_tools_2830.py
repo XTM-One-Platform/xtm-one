@@ -422,7 +422,7 @@ def test_the_reason_code_is_read_as_text_from_the_decision() -> None:
     from sqlalchemy.dialects import postgresql
 
     dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
-    compiled = str(signals._reason_code_column().compile(dialect=dialect))
+    compiled = str(signals.reason_code_column().compile(dialect=dialect))
     # #6880: the kept column, the decision record for a row whose keys are not filled yet.
     assert "ELSE ctem_signals.reason_code" in compiled and "->>" in compiled and "decision" in compiled
 

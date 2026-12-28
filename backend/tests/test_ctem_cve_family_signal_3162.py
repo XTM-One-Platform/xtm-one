@@ -218,9 +218,12 @@ def test_decision_record_stays_small() -> None:
         }
         for n in range(173)
     ]
+    kept = [r.id for r in related[: gate.RELATED_SIGNALS_KEPT]]
     inputs = {
-        "related_signals": [r.id for r in related[: gate.RELATED_SIGNALS_KEPT]],
+        "related_signals": kept,
         "related_signals_total": len(related),
+        "context_signals": kept,
+        "context_signals_total": len(related),
     }
     record = {"inputs": inputs, "reconcile": {"primary_assets": gate._kept_hops(hops), "primary_assets_total": 173}}
     assert len(json.dumps(record)) < 5000

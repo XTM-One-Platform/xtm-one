@@ -15,11 +15,14 @@ from typing import Any
 
 from app.services import ctem_scope_gate as gate
 from app.services.organization import profile as oc
+from tests.ctem_related import echo
 
 TODAY = date(2026, 12, 8)
 
-#: Two lenses (outside, then inside): medium confidence, so a critical scope is 5 points, P1.
-RELATED = [gate.RelatedSignal(id="s2", lens="inside", source_provider="openaev")]
+
+def _decide(facts: gate.SignalFacts) -> gate.Decision:
+    """Two lenses on one finding (outside, then inside): medium confidence, so a critical scope is 5 points, P1."""
+    return gate.decide(_profile(), facts, related=[echo(facts)], today=TODAY)
 
 
 def _profile() -> oc.OrganizationProfile:
@@ -40,6 +43,7 @@ def _drift(path: str = "surface_drift", detail: str = "new_host", **evidence: An
         "ips": ["203.0.113.7"],
         "baseline": "absent",
         "detail": detail,
+        "source_finding_id": "tenant-7:new_host",
     }
     return gate.SignalFacts(
         trigger_path=path,
@@ -52,7 +56,7 @@ def _drift(path: str = "surface_drift", detail: str = "new_host", **evidence: An
 
 
 def test_a_new_host_with_no_port_and_an_inferred_critical_link_is_capped_at_p3():
-    decision = gate.decide(_profile(), _drift(ports=[]), related=RELATED, today=TODAY)
+    decision = _decide(_drift(ports=[]))
     assert decision.outcome == "case"
     assert decision.record["scope"]["criticality"] == "critical"
     assert decision.record["scope"]["primary_asset_basis"] == "inferred"
@@ -64,27 +68,27 @@ def test_a_new_host_with_no_port_and_an_inferred_critical_link_is_capped_at_p3()
 
 
 def test_the_same_host_answering_on_a_port_keeps_the_table():
-    decision = gate.decide(_profile(), _drift(ports=["443/tcp"]), related=RELATED, today=TODAY)
+    decision = _decide(_drift(ports=["443/tcp"]))
     assert decision.severity == "P1" and decision.record["sla_hours"] == 24
     assert "severity_capped_by" not in decision.record
 
 
 def test_a_new_port_finding_keeps_the_table():
     facts = _drift(path="new_exposure", detail="port:8443/tcp", ports=[], new_port="8443/tcp")
-    decision = gate.decide(_profile(), facts, related=RELATED, today=TODAY)
+    decision = _decide(facts)
     assert decision.severity == "P1" and "severity_capped_by" not in decision.record
 
 
 def test_a_named_cve_or_service_is_an_exposure():
-    cve = gate.decide(_profile(), _drift(ports=[], cves=["CVE-2026-1234"]), related=RELATED, today=TODAY)
+    cve = _decide(_drift(ports=[], cves=["CVE-2026-1234"]))
     assert "severity_capped_by" not in cve.record
-    service = gate.decide(_profile(), _drift(ports=[], services=["ssh"]), related=RELATED, today=TODAY)
+    service = _decide(_drift(ports=[], services=["ssh"]))
     assert service.severity == "P1" and "severity_capped_by" not in service.record
 
 
 def test_evidence_that_records_no_ports_is_not_read_as_no_exposure():
     """A manual signal that never listed ports keeps the table: only a recorded empty list caps."""
-    decision = gate.decide(_profile(), _drift(), related=RELATED, today=TODAY)
+    decision = _decide(_drift())
     assert decision.severity == "P1" and "severity_capped_by" not in decision.record
 
 
