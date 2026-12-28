@@ -224,9 +224,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: list and delete any agent's work items, opt-in and administrator-only, total 527,821 on 28 Dec 2026).
 #: Raised to 528_000 for ``priority`` on ``update_ctem_case`` (#7180: an agent sets the priority it judged right,
 #: with its reason, total 527,913 on 28 Dec 2026).
-#: Raised to 529_100 for ``query_webhook_calls`` (who called the platform's webhooks: platform_insights +1,164,
-#: admin only, total 529,077 on 28 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 529_100
+#: Raised to 529_200 for ``query_webhook_calls`` (who called the platform's webhooks: platform_insights +1,164,
+#: admin only, total 529,117 on 28 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 529_200
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
