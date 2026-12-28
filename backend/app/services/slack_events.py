@@ -588,7 +588,8 @@ async def dispatch_slack_message(
             if claim is False:
                 # Already triggered for this message: by the poller, an earlier
                 # delivery, a Slack retry or another integration of a shared channel.
-                webhook_deliveries.note_duplicate()
+                webhook_deliveries.note_reached(webhook_deliveries.INTEGRATION, integration_id)
+                webhook_deliveries.note_duplicate(wf.id)
                 continue
 
             payload = {

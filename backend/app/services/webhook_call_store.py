@@ -22,6 +22,9 @@
   verified call that matched nothing, was filtered or came twice, and a URL
   check, are kept by their count alone.
 
+Both say what the calls reached (``webhook_call_reach``), named in the same
+write; when the names cannot be read the calls are stored without them.
+
 Both follow the audit log's retention (``platform_settings.audit_log_retention_days``)
 and its hourly purge (``audit_retention.purge_expired_webhook_calls``). A ceiling
 bounds a flood: ``WEBHOOK_CALLS_MAX_ROWS_PER_HOUR`` rows of each kind in one hour.
@@ -31,24 +34,39 @@ What is past it is counted, so the page says how many calls have no row.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Text, distinct, func, literal, literal_column, null, select, text, union_all
-from sqlalchemy.dialects.postgresql import ARRAY, UUID, insert
+from sqlalchemy import (
+    BigInteger,
+    Text,
+    cast,
+    distinct,
+    func,
+    literal,
+    literal_column,
+    null,
+    select,
+    text,
+    tuple_,
+    union_all,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.webhook_call import WebhookCall, WebhookCallCount
-from app.services import webhook_deliveries
+from app.services import webhook_call_reach, webhook_deliveries
 from app.services.audit_retention import audit_log_retention_days
 from app.services.webhook_deliveries import (
     COUNTED_ONLY,
+    HANDLED,
     MAX_RUNS_PER_CALL,
     OUTCOMES,
     REFUSED,
@@ -56,8 +74,11 @@ from app.services.webhook_deliveries import (
     UNVERIFIED,
     VERDICTS,
     Delivery,
-    LateRun,
+    Late,
+    Reached,
 )
+
+logger = logging.getLogger(__name__)
 
 #: The distinct (outcome, provider, target, address) counted in one hour and verdict; past it, the outcome alone.
 MAX_COUNTERS_PER_HOUR = 500
@@ -67,6 +88,8 @@ OTHER_ADDRESSES = "*"
 NOT_RECORDED = "not_recorded"
 #: The most targets offered as filter choices, the most called first.
 MAX_TARGET_CHOICES = 200
+#: The most objects reached offered as filter choices, of every kind together, the most called first.
+MAX_REACHED_CHOICES = 500
 
 _READ_TIMEOUT_SECONDS = 15.0
 _MAX_ADDRESS_CHARS = 64
@@ -113,6 +136,16 @@ def _key(call: Delivery | WebhookCall) -> _Key:
     )
 
 
+@dataclass(frozen=True)
+class _Change:
+    """What a stored call says before and after something late joined it."""
+
+    old: _Key
+    new: _Key
+    reached_before: dict[str, Any] | None
+    reached: dict[str, Any] | None
+
+
 class _Counts:
     """What a batch adds to the counts, within the counters each hour may hold."""
 
@@ -120,6 +153,8 @@ class _Counts:
         self._names: dict[tuple[datetime, str], set[_Key]] = {}
         self._rows: Counter[tuple[datetime, str | None]] = Counter()
         self.added: dict[_Key, list[int]] = {}
+        #: What the calls of each count reached, to merge into what it already says.
+        self.reached: dict[_Key, list[dict[str, Any]]] = {}
         for *key, kept in stored:
             hour, verdict, outcome, _provider, _target, address = key
             if address != OTHER_ADDRESSES and verdict != NOT_RECORDED:
@@ -140,24 +175,37 @@ class _Counts:
         total[0] += calls
         total[1] += kept
 
-    def call(self, key: _Key, ceiling: int) -> bool:
-        """Count one call; whether it gets a row."""
+    def _tell(self, key: _Key, reached: Mapping[str, Any] | None, calls: int) -> None:
+        tally = webhook_call_reach.counted(reached, calls)
+        if tally is None:
+            return
+        if key[-1] == OTHER_ADDRESSES:
+            # Many targets counted together: none is named, and the count says its list is not whole.
+            tally = {"objects": [], "cut": True}
+        self.reached.setdefault(key, []).append(tally)
+
+    def call(self, key: _Key, ceiling: int, reached: Mapping[str, Any] | None = None) -> bool:
+        """Count one call and what it reached; whether it gets a row."""
         group = (key[0], kind_of(key[1], key[2]))
         kept = group[1] is not None and self._rows[group] < ceiling
         self._rows[group] += kept
-        self._add(self._place(key), 1, int(kept))
+        placed = self._place(key)
+        self._add(placed, 1, int(kept))
+        self._tell(placed, reached, 1)
         return kept
 
-    def move(self, old: _Key, new: _Key) -> None:
-        """A call that has a row changed outcome."""
-        self._add(self._place(old), -1, -1)
-        self._add(self._place(new), 1, 1)
+    def move(self, change: _Change) -> None:
+        """A call that has a row changed outcome, or reached one more object."""
+        for key, reached, calls in ((change.old, change.reached_before, -1), (change.new, change.reached, 1)):
+            placed = self._place(key)
+            self._add(placed, calls, calls)
+            self._tell(placed, reached, calls)
 
     def lost(self, calls: int) -> None:
         self._add((_hour(datetime.now(UTC)), NOT_RECORDED, "", "", "", ""), calls, 0)
 
 
-def _row(call: Delivery) -> dict[str, Any]:
+def _row(call: Delivery, reached: dict[str, Any] | None) -> dict[str, Any]:
     _hour_of, verdict, outcome, provider, target, address = _key(call)
     return {
         "id": uuid.UUID(call.id),
@@ -175,82 +223,145 @@ def _row(call: Delivery) -> dict[str, Any]:
         "reason": call.reason,
         "outcome": outcome,
         "runs": [run_id for value in call.runs if (run_id := safe_uuid(value)) is not None],
+        "method": call.method,
+        "url": call.url,
+        "reached": reached,
+        "reached_keys": webhook_call_reach.keys_of(reached),
     }
 
 
-async def _join_run(db: AsyncSession, late: LateRun) -> tuple[_Key, _Key] | None:
-    """Add a run to the row of its call; the count to move when that changes its outcome. Raises ``LookupError``."""
+async def _named(db: AsyncSession, groups: list[tuple[Collection[Reached], bool]]) -> list[dict[str, Any] | None]:
+    """What each call reached, named; ``None`` for all when the names cannot be read: the calls are stored anyway."""
+    try:
+        async with db.begin_nested():
+            return [*await webhook_call_reach.named(db, groups)]
+    except Exception as exc:
+        logger.warning("What webhook calls reached is not recorded: %s", format_exception_message(exc))
+        return [None] * len(groups)
+
+
+def _late_object(late: Late) -> list[Reached]:
+    object_id = safe_uuid(late.object_id)
+    if object_id is None:
+        return []
+    runs = [late.run_id] if late.run_id else []
+    return [Reached(late.kind, str(object_id), STARTED if runs else HANDLED, runs=runs)]
+
+
+async def _join(db: AsyncSession, late: Late) -> _Change | None:
+    """Add a run or an object to the row of its call; what to change in the counts. Raises ``LookupError``."""
     call_id, run_id = safe_uuid(late.call_id), safe_uuid(late.run_id)
     call = await db.get(WebhookCall, call_id) if call_id else None
-    if call is None or run_id is None:
+    if call is None:
         raise LookupError(late.call_id)
-    old = _key(call)
-    if run_id not in call.runs and len(call.runs) < MAX_RUNS_PER_CALL:
-        call.runs = [*call.runs, run_id]
-    call.outcome = STARTED
+    old, before = _key(call), call.reached
+    if run_id is not None:
+        if run_id not in call.runs and len(call.runs) < MAX_RUNS_PER_CALL:
+            call.runs = [*call.runs, run_id]
+        call.outcome = STARTED
+    objects = _late_object(late)
+    if objects:
+        (joined,) = await _named(db, [(objects, False)])
+        if joined is not None:
+            call.reached = webhook_call_reach.merged(before, joined)
+            call.reached_keys = webhook_call_reach.keys_of(call.reached)
     await db.flush()
-    new = _key(call)
-    return (old, new) if old != new else None
+    change = _Change(old, _key(call), before, call.reached)
+    return None if change.old == change.new and change.reached_before == change.reached else change
 
 
-async def write(batch: Iterable[Delivery | LateRun], lost: int, *, timeout: float) -> list[LateRun]:
-    """Store *batch* and the number *lost* in one transaction; the late runs whose call has no row."""
+async def _tallies(db: AsyncSession, counts: _Counts) -> dict[_Key, dict[str, Any] | None]:
+    """What each count added to says once this batch is merged into it."""
+    count = WebhookCallCount
+    columns = (count.hour, count.verdict, count.outcome, count.provider, count.target, count.address)
+    told = list(counts.reached)
+    if not told:
+        return {}
+    stored = await db.execute(select(*columns, count.reached).where(tuple_(*columns).in_(told)))
+    known: dict[_Key, dict[str, Any] | None] = {(*key,): reached for *key, reached in stored.all()}  # type: ignore[misc]
+    return {key: webhook_call_reach.merged(known.get(key), *added) for key, added in counts.reached.items()}
+
+
+async def write(batch: Iterable[Delivery | Late], lost: int, *, timeout: float) -> list[Late]:
+    """Store *batch* and the number *lost* in one transaction; what came late for a call that has no row."""
     from app.core.database import async_session
 
     calls: dict[str, Delivery] = {}
-    late_runs: list[LateRun] = []
+    late_entries: list[Late] = []
     for entry in batch:
         if isinstance(entry, Delivery):
             calls[entry.id] = entry
         elif (call := calls.get(entry.call_id)) is not None:
-            if entry.run_id not in call.runs and len(call.runs) < MAX_RUNS_PER_CALL:
-                call.runs.append(entry.run_id)
-            call.outcome = STARTED
+            if entry.run_id:
+                if entry.run_id not in call.runs and len(call.runs) < MAX_RUNS_PER_CALL:
+                    call.runs.append(entry.run_id)
+                call.outcome = STARTED
+            for reached in _late_object(entry):
+                webhook_deliveries.reach(
+                    call, reached.kind, reached.id, reached.outcome, run_id=entry.run_id or None
+                )
         else:
-            late_runs.append(entry)
+            late_entries.append(entry)
 
-    orphans: list[LateRun] = []
+    orphans: list[Late] = []
     async with async_session() as db:
         await db.execute(_TIMEOUTS, {"ms": str(int(timeout * 1000))})
         await db.execute(_WRITE_LOCK)
-        moves = []
-        for late in late_runs:
+        changes = []
+        for late in late_entries:
             try:
-                move = await _join_run(db, late)
+                change = await _join(db, late)
             except LookupError:
                 orphans.append(late)
                 continue
-            if move is not None:
-                moves.append(move)
+            if change is not None:
+                changes.append(change)
+        named = await _named(db, [(call.reached.values(), call.reached_cut) for call in calls.values()])
+        reached_by = dict(zip(calls, named, strict=True))
 
         count = WebhookCallCount
-        hours = {_hour(call.at) for call in calls.values()} | {old[0] for old, _new in moves}
+        hours = {_hour(call.at) for call in calls.values()} | {change.old[0] for change in changes}
         stored = await db.execute(
             select(
                 count.hour, count.verdict, count.outcome, count.provider, count.target, count.address, count.kept
             ).where(count.hour.in_(hours))
         )
         counts = _Counts(stored.all())
-        for old, new in moves:
-            counts.move(old, new)
+        for change in changes:
+            counts.move(change)
         ceiling = max_rows_per_hour()
-        rows = [_row(call) for call in calls.values() if counts.call(_key(call), ceiling)]
+        rows = [
+            _row(call, reached_by[call.id])
+            for call in calls.values()
+            if counts.call(_key(call), ceiling, reached_by[call.id])
+        ]
         if lost:
             counts.lost(lost)
         if rows:
             await db.execute(insert(WebhookCall), rows)
         if counts.added:
             names = ("hour", "verdict", "outcome", "provider", "target", "address")
+            tallies = await _tallies(db, counts)
             upsert = insert(WebhookCallCount).values(
                 [
-                    {**dict(zip(names, key, strict=True)), "calls": added, "kept": kept}
+                    {
+                        **dict(zip(names, key, strict=True)),
+                        "calls": added,
+                        "kept": kept,
+                        "reached": tallies.get(key),
+                    }
                     for key, (added, kept) in counts.added.items()
                 ]
             )
             await db.execute(
                 upsert.on_conflict_do_update(
                     index_elements=names,
-                    set_={"calls": count.calls + upsert.excluded.calls, "kept": count.kept + upsert.excluded.kept},
+                    set_={
+                        "calls": count.calls + upsert.excluded.calls,
+                        "kept": count.kept + upsert.excluded.kept,
+                        # Merged above under the write lock; nothing told leaves what is stored.
+                        "reached": func.coalesce(upsert.excluded.reached, count.reached),
+                    },
                 )
             )
         await db.commit()
@@ -279,6 +390,8 @@ class CallFilter:
     verdicts: tuple[str, ...] = ()
     outcomes: tuple[str, ...] = ()
     addresses: tuple[str, ...] = ()
+    #: ``kind:id`` of objects the call reached: any of those of a kind, and one of each kind named.
+    reached: tuple[str, ...] = ()
     #: A part of the sender address, as typed in a search box.
     address_part: str = ""
     run_id: str = ""
@@ -292,7 +405,37 @@ class CallFilter:
     @property
     def names_a_sender(self) -> bool:
         """Whether a filter asks what the calls counted together no longer say."""
-        return bool(self.providers or self.targets or self.addresses or self.address_part)
+        return bool(self.providers or self.targets or self.addresses or self.address_part or self.reached)
+
+    def _reached_by_kind(self) -> list[list[str]]:
+        kinds: dict[str, list[str]] = {}
+        for key in self.reached:
+            kinds.setdefault(key.partition(":")[0], []).append(key)
+        return list(kinds.values())
+
+    def by_reached(self) -> list[Any]:
+        """The calls that reached the objects asked for."""
+        return [WebhookCall.reached_keys.overlap(keys) for keys in self._reached_by_kind()]
+
+    def counted_calls(self) -> Any:
+        """How many calls of an hourly count the filter keeps.
+
+        Exact for one object. An hour does not say which calls reached two
+        objects at once: with several, it is the most it can be.
+        """
+        count = WebhookCallCount
+        tallies = []
+        for keys in self._reached_by_kind():
+            entry = func.jsonb_array_elements(count.reached["objects"]).table_valued("value").render_derived()
+            value = cast(entry.c.value, JSONB)
+            tallies.append(
+                select(func.coalesce(func.sum(cast(value["calls"].astext, BigInteger)), 0))
+                .select_from(entry)
+                .where((value["kind"].astext + ":" + value["id"].astext).in_(keys))
+                .correlate(count)
+                .scalar_subquery()
+            )
+        return func.least(count.calls, *tallies) if tallies else count.calls
 
     def by_verdict(self, table: Any) -> list[Any]:
         wanted = ((table.verdict, self.verdicts), (table.outcome, self.outcomes))
@@ -326,6 +469,8 @@ class Calls:
     #: Per provider and per target, for the choices of a filter.
     providers: dict[str, int]
     targets: dict[str, int]
+    #: Per object reached (``kind:id``), with the name it was recorded under.
+    reached: dict[str, tuple[str, int]]
     senders: list[dict[str, Any]]
     #: Every sender address of the period, those past the limit of ``senders`` included.
     senders_total: int
@@ -381,7 +526,8 @@ async def _read(
 
     call, count = WebhookCall, WebhookCallCount
     of_calls: list[Any] = [call.received_at >= since, call.received_at <= until]
-    of_calls += wanted.by_verdict(call) + wanted.by_sender(call)
+    of_calls += wanted.by_verdict(call) + wanted.by_sender(call) + wanted.by_reached()
+    counted_calls = wanted.counted_calls()
     if wanted.call_id:
         of_calls.append(call.id == uuid.UUID(wanted.call_id))
     if wanted.run_id:
@@ -390,12 +536,16 @@ async def _read(
     of_hours = [count.hour >= _hour(since), count.hour <= until]
     of_counts = [*of_hours, count.verdict.in_(VERDICTS), count.calls > 0, *wanted.by_verdict(count)]
     placed = [*of_counts, *wanted.by_sender(count)]
+    if wanted.reached:
+        placed.append(counted_calls > 0)
     only_counted = [*placed, count.verdict.not_in((REFUSED, UNVERIFIED)), count.outcome.in_(COUNTED_ONLY)]
 
     total = int(await db.scalar(select(func.count()).select_from(call).where(*of_calls)) or 0)
     if not wanted.names_a_call:
         total += int(await db.scalar(select(func.count()).select_from(count).where(*only_counted)) or 0)
-    page = _page(of_calls, None if wanted.names_a_call else only_counted, limit, offset, sort, descending)
+    page = _page(
+        of_calls, None if wanted.names_a_call else only_counted, counted_calls, limit, offset, sort, descending
+    )
     rows = [_shown(row) for row in (await db.execute(page)).mappings()]
     lost = await db.scalar(select(func.sum(count.calls)).where(*of_hours, count.verdict == NOT_RECORDED))
     facts: dict[str, Any] = {
@@ -410,16 +560,18 @@ async def _read(
     if wanted.names_a_call:
         return Calls(**facts, **_named_counts(rows))
 
-    calls = func.sum(count.calls)
+    calls = func.sum(counted_calls)
+    # Those of the hour without a row, and no more of them than the filter keeps.
+    rowless = func.sum(func.least(counted_calls, count.calls - count.kept))
     verdicts: Counter[str] = Counter()
     outcomes: Counter[str] = Counter()
     left_out = 0
-    per_verdict = select(count.verdict, count.outcome, calls, func.sum(count.kept)).where(*placed)
-    for verdict, outcome, counted, kept in await db.execute(per_verdict.group_by(count.verdict, count.outcome)):
+    per_verdict = select(count.verdict, count.outcome, calls, rowless).where(*placed)
+    for verdict, outcome, counted, without_row in await db.execute(per_verdict.group_by(count.verdict, count.outcome)):
         verdicts[verdict] += int(counted)
         outcomes[outcome] += int(counted)
         if kind_of(verdict, outcome) is not None:
-            left_out += int(counted - kept)
+            left_out += int(without_row)
 
     async def _most_called(column: Any, most: int | None) -> dict[str, int]:
         query = select(column, calls).where(*placed, column != "").group_by(column)
@@ -432,7 +584,7 @@ async def _read(
     ranked = await db.execute(by_sender.group_by(count.address).order_by(calls.desc(), count.address).limit(senders))
     not_attributed = None
     if wanted.names_a_sender:
-        together = select(calls).where(*of_counts, count.address == OTHER_ADDRESSES)
+        together = select(func.sum(count.calls)).where(*of_counts, count.address == OTHER_ADDRESSES)
         not_attributed = await db.scalar(together)
     return Calls(
         **facts,
@@ -440,6 +592,7 @@ async def _read(
         outcomes={outcome: outcomes[outcome] for outcome in OUTCOMES if outcomes[outcome]},
         providers=await _most_called(count.provider, None),
         targets=await _most_called(count.target, MAX_TARGET_CHOICES),
+        reached=await _most_reached(db, placed),
         senders=[
             _sender(address, int(sent), {name: int(value or 0) for name, value in zip(VERDICTS, per, strict=True)})
             for address, sent, *per in ranked
@@ -450,8 +603,33 @@ async def _read(
     )
 
 
+async def _most_reached(db: AsyncSession, placed: list[Any]) -> dict[str, tuple[str, int]]:
+    """The objects the calls reached, the most called first."""
+    count = WebhookCallCount
+    entry = func.jsonb_array_elements(count.reached["objects"]).table_valued("value").render_derived().lateral()
+    value = cast(entry.c.value, JSONB)
+    key = (value["kind"].astext + ":" + value["id"].astext).label("key")
+    calls = func.sum(cast(value["calls"].astext, BigInteger)).label("calls")
+    query = (
+        select(key, func.max(value["name"].astext), calls)
+        .select_from(count)
+        .join(entry, literal(True))
+        .where(*placed)
+        .group_by(key)
+        .order_by(calls.desc(), key)
+        .limit(MAX_REACHED_CHOICES)
+    )
+    return {str(name): (str(label or ""), int(value)) for name, label, value in await db.execute(query)}
+
+
 def _page(
-    of_calls: list[Any], only_counted: list[Any] | None, limit: int, offset: int, sort: str, descending: bool
+    of_calls: list[Any],
+    only_counted: list[Any] | None,
+    counted_calls: Any,
+    limit: int,
+    offset: int,
+    sort: str,
+    descending: bool,
 ) -> Any:
     """One page of the calls and of the hours that are only counted, in one order.
 
@@ -491,6 +669,9 @@ def _page(
                 call.reason,
                 call.outcome,
                 call.runs,
+                call.method,
+                call.url,
+                call.reached,
                 literal_column("1::bigint").label("count"),
             ).where(*of_calls)
         )
@@ -515,7 +696,10 @@ def _page(
                     nothing.label("reason"),
                     count.outcome,
                     literal_column("'{}'::uuid[]", ARRAY(UUID(as_uuid=True))).label("runs"),
-                    count.calls.label("count"),
+                    nothing.label("method"),
+                    nothing.label("url"),
+                    count.reached,
+                    counted_calls.label("count"),
                 ).where(*only_counted)
             )
         )
@@ -562,6 +746,7 @@ def _named_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "outcomes": dict(outcomes),
         "providers": {},
         "targets": {},
+        "reached": {},
         "senders": [
             _sender(address, counter.total(), {verdict: counter[verdict] for verdict in VERDICTS})
             for address, counter in by_address.items()

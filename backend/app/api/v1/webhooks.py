@@ -850,6 +850,19 @@ def _reaches_installation(
     )
 
 
+def _note_receiving_integrations(
+    integrations: tuple[tuple[str, frozenset[str] | None], ...],
+    installation_id: str | None,
+    token_reach: dict[str, bool] | None = None,
+) -> None:
+    """Name on the record of the call those of *integrations* the delivery is for (:func:`_reaches_installation`)."""
+    recording = [i for i in integrations if installation_id is not None and installation_id in (i[1] or ())]
+    # One that records the installation says more than one that records none.
+    for integration in recording or integrations:
+        if _reaches_installation((integration,), installation_id, token_reach):
+            webhook_deliveries.note_reached(webhook_deliveries.INTEGRATION, integration[0])
+
+
 def _token_row_columns() -> tuple:
     """What the token check reads of an integration: its token and what fingerprints it."""
     return (
@@ -1599,6 +1612,9 @@ async def _assignment_filter_reason(
         )
         if deferred:
             webhook_deliveries.note_outcome(webhook_deliveries.HANDLED)
+            webhook_deliveries.note_reached(
+                webhook_deliveries.ASSIGNMENT, assignment_id, webhook_deliveries.HANDLED
+            )
             # The two further reads may all time out while the provider is
             # slow: the head is watched as well, so its green is never lost.
             await _watch_or_admit(
@@ -1777,6 +1793,7 @@ def _match_provider_assignments(
             )
             if filtered is not None:
                 _note_filtered(filtered, reasons, m.assignment_id, reason)
+                _note_receiving_integrations(m.integrations, installation_id)
             continue
         matched.append(m)
     return matched
@@ -3158,6 +3175,9 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
                 current = _assignment_matcher(provider, wf.id, wf.agent_id, wf.trigger_type, wf.trigger_config)
                 if current is None or not _matcher_admits(current, provider, event_key):
                     continue
+                _note_receiving_integrations(
+                    fresh_integrations.get(m.assignment_id, ()), installation_id, token_reach
+                )
                 # The fresh row's filter too: one edited since the snapshot, and
                 # one naming the ``enriched.`` facts, read now.
                 if current.trigger_type == "integration_event":

@@ -644,7 +644,7 @@ async def _skip_duplicate_event_run(
     from app.services.assignment_helpers import resolve_hide_runs
     from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
 
-    webhook_deliveries.note_duplicate()
+    webhook_deliveries.note_duplicate(assignment.id)
     key = trigger_context.get(event_run_dedup.DEDUP_KEY_CONTEXT, "")
     now = datetime.now(UTC)
     run = AssignmentRun(
@@ -11032,6 +11032,7 @@ async def trigger_assignment(
     from app.llm.provider_access import with_models_pin
 
     trigger_context = webhook_deliveries.with_call(with_models_pin(trigger_context))
+    webhook_deliveries.note_assignment(assignment, trigger_context, webhook_deliveries.RUNS_OFF)
 
     # Defense-in-depth: reject disabled assignments/agents early
     if not assignment.enabled:
@@ -11059,6 +11060,8 @@ async def trigger_assignment(
         # a busy assignment, and counted as a filtered event.
         if triggered_by_user_id is None and await _drop_delivery_over_quota(db, assignment, agent, trigger_context):
             return None
+        # From here on only a run already active holds it back.
+        webhook_deliveries.note_assignment(assignment, trigger_context, webhook_deliveries.RUNS_BUSY)
 
         delivery = assignment_dispatch.is_delivery(trigger_context)
         if delivery:
@@ -11242,7 +11245,7 @@ async def trigger_assignment(
             trigger_context=trigger_context,
             extra_delay_seconds=extra_delay_seconds,
         )
-        webhook_deliveries.link_run(trigger_context, run_id)
+        webhook_deliveries.link_run(trigger_context, run_id, webhook_deliveries.ASSIGNMENT, assignment.id)
 
         return run_id
 
@@ -11820,7 +11823,10 @@ def _linked_to_webhook_call[**P](
         result = await trigger(*args, **kwargs)
         # "ok" is linked by ``trigger_assignment``; a duplicate's run only records the refusal.
         if result.run_id and result.status in ("queued", "coalesced", "steered"):
-            webhook_deliveries.link_run(trigger_context, result.run_id)
+            assignment = cast("Assignment", args[0] if args else kwargs["assignment"])
+            webhook_deliveries.link_run(
+                trigger_context, result.run_id, webhook_deliveries.ASSIGNMENT, assignment.id
+            )
         return result
 
     return linked
