@@ -29,6 +29,7 @@ from app.api.v1 import api_keys as api_keys_module
 from app.api.v1 import auth as auth_module
 from app.api.v1 import settings as settings_module
 from app.services import mfa
+from tests.memory_redis_double import MemoryRedis
 
 
 class _Result:
@@ -129,6 +130,12 @@ def _user(**overrides):
 def _quiet_auth(monkeypatch):
     monkeypatch.setattr(auth_module, "log_audit", _record_audit)
     monkeypatch.setattr(auth_module, "enforce_rate_limit", _noop)
+    challenge_store = MemoryRedis()
+
+    async def _challenge_redis():
+        return challenge_store
+
+    monkeypatch.setattr(mfa, "redis_client", _challenge_redis)
 
 
 # -- /auth/mfa/* ----------------------------------------------------------------

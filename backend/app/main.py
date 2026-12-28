@@ -400,62 +400,52 @@ async def _wait_for_startup() -> bool:
     return _startup_done.is_set()
 
 
+async def _refresh_running_build() -> None:
+    """Keep this worker's build seen, whoever runs the tick (#4253): the release event waits until no
+    process of an older build answers."""
+    from app.services.platform_builds import refresh_running_build_if_due
+
+    try:
+        await refresh_running_build_if_due()
+    except Exception as e:
+        logger.error("Running build refresh error: %s", format_exception_message(e), exc_info=True)
+
+
 async def _autonomous_loop() -> None:
     """Background loop that runs the assignment scheduler.
 
-    Uses a Redis lock so that the tick executes at most once per ~60s
-    across ALL uvicorn workers and replicas.  The lock is deliberately
-    NOT released after the tick: it expires via its 55s TTL, so the key
-    doubles as a "tick already ran in this window" marker.  Releasing
-    it early (the previous compare-and-delete design) only prevented
-    *overlapping* ticks — a typical tick finishes in well under a
-    second, so every other worker's loop still won the lock inside the
-    same 60s window and the full tick body ran once per worker per
-    minute fleet-wide (N workers x M pods), multiplying per-tick log
-    warnings and integration event polling.
+    One tick per minute across ALL uvicorn workers and replicas
+    (``services/scheduler_window.py``): the first worker to claim the open
+    window runs its tick, and every loop sleeps until the next window opens,
+    however long its own tick ran (#7089). A worker whose tick ran past the
+    next opening tries the window open by then at once.
 
-    A tick that overruns the 55s TTL simply loses the lock to expiry and
-    the next worker may start a fresh tick alongside it. Its sweeps are
+    Ticks of two windows may therefore overlap across workers. The sweeps are
     idempotent, except a per-user fan-out still in progress, which a
     per-assignment claim keeps to one tick (``_fanout_claim``).
 
-    A tick that RAISES also keeps the window marker: the failed window
-    is not retried by another worker (deliberate — every sweep inside
-    the tick already has its own try/except, so an exception here is an
-    infrastructure-level failure that an immediate retry from a sibling
-    worker would only multiply).  The error is logged below and the
-    next window's winner runs a fresh tick, so a persistent failure
-    surfaces as one ``Assignment scheduler error`` log line per ~60s
-    window rather than silence.
+    A tick that RAISES keeps its window: it is not retried by another worker
+    (deliberate — every sweep inside the tick already has its own try/except,
+    so an exception here is an infrastructure-level failure that an immediate
+    retry from a sibling worker would only multiply).  The error is logged
+    below and the next window's winner runs a fresh tick, so a persistent
+    failure surfaces as one ``Assignment scheduler error`` log line per window
+    rather than silence.
     """
     from app.core.redis import redis_client
+    from app.services import scheduler_window
     from app.services.autonomous import run_autonomous_tick
-    from app.services.platform_builds import refresh_running_build_if_due
 
+    clock = scheduler_window.SchedulerClock()
+    own_moment = scheduler_window.own_moment()
+    await _refresh_running_build()
     while True:
-        # Every worker keeps its own build seen, whoever wins the tick lock (#4253): the release event waits
-        # until no process of an older build answers.
-        try:
-            await refresh_running_build_if_due()
-        except Exception as e:
-            logger.error("Running build refresh error: %s", format_exception_message(e), exc_info=True)
+        window = clock.window()
         try:
             redis = await redis_client()
-            # Acquire the window lock (55s TTL < 60s sleep, so each
-            # worker's next attempt lands after expiry).  Only the first
-            # worker to wake after expiry wins; losers skip the window.
-            # redis-py type stubs currently expose set() as Awaitable[bool] | bool
-            # even on the asyncio client (see redis-py issue #3920).
-            acquired = await cast(
-                Awaitable[bool],
-                redis.set(
-                    "copilot:scheduler_tick_lock",
-                    "1",
-                    nx=True,
-                    ex=55,
-                ),
-            )
-            if acquired:
+            await clock.sync(redis)
+            window = clock.window()
+            if await scheduler_window.claim_window(redis, clock, window):
                 executed = await run_autonomous_tick()
                 if executed:
                     logger.info(
@@ -468,7 +458,11 @@ async def _autonomous_loop() -> None:
                 format_exception_message(e),
                 exc_info=True,
             )
-        await asyncio.sleep(60)
+        # Every worker wakes when a window opens: what each of them does on the
+        # database waits for the worker's own moment.
+        await clock.sleep_until(window, own_moment)
+        await _refresh_running_build()
+        await clock.sleep_until(window + 1)
 
 
 async def _a2a_client_sweep_loop() -> None:

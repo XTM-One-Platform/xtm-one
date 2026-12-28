@@ -437,18 +437,6 @@ def test_one_commit_is_one_build_whatever_the_version_string() -> None:
     assert _same_build("1.2.3", "", "1.2.3", "abc1234def5678")
 
 
-def test_every_scheduler_loop_refreshes_its_build_before_the_tick_lock() -> None:
-    """#4253: the tick lock rotates which worker runs the tick, so the build refresh runs in every worker's loop,
-    before the lock, or a serving process of an older build reads as gone and the release fires early."""
-    import inspect
-
-    from app import main
-
-    source = inspect.getsource(main._autonomous_loop)
-    assert "refresh_running_build_if_due()" in source
-    assert source.index("refresh_running_build_if_due()") < source.index("copilot:scheduler_tick_lock")
-
-
 def test_the_saq_worker_keeps_its_build_seen_without_claiming(monkeypatch: pytest.MonkeyPatch) -> None:
     """#4664: the SAQ worker serves tool calls but runs no scheduler loop; it starts its own refresh loop at startup
     and that loop refreshes every TOUCH_INTERVAL_SECONDS with ``claim=False`` (a web process claims the release)."""
