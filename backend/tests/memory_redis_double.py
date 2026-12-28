@@ -92,6 +92,9 @@ class MemoryRedis:
     async def expire(self, key, _seconds):
         return key in self.data
 
+    async def ttl(self, key):
+        return -1 if key in self.data else -2
+
     async def incr(self, key):
         self.data[key] = str(int(self.data.get(key) or 0) + 1)
         self.written.add(key)
@@ -103,8 +106,26 @@ class MemoryRedis:
 
 async def run_user_memory_script(redis, script, keys_and_args) -> int:
     """A ``user_memory`` Lua script over a double's ``get`` / ``set`` / ``delete``."""
-    from app.services.user_memory import _RELEASE_LEASE_SCRIPT, _SETTLE_COUNTER_SCRIPT, _WRITE_ENTRIES_SCRIPT
+    from app.services.user_memory import (
+        _CARRY_VISITOR_SCRIPT,
+        _RELEASE_LEASE_SCRIPT,
+        _SETTLE_COUNTER_SCRIPT,
+        _WRITE_ENTRIES_SCRIPT,
+    )
 
+    if script == _CARRY_VISITOR_SCRIPT:
+        keys, args = keys_and_args[:6], keys_and_args[6:]
+        if await redis.exists(*keys):
+            return 0
+        if args[0]:
+            await redis.set(keys[4], args[0], ex=int(args[1]))
+        if args[2]:
+            await redis.set(keys[2], args[2], ex=int(args[3]))
+        if args[6:]:
+            for raw in reversed(args[6:]):
+                await redis.lpush(keys[1], raw)
+            await redis.set(keys[3], args[4], ex=int(args[5]))
+        return 1
     if script == _WRITE_ENTRIES_SCRIPT:
         return await write_entries(redis, keys_and_args)
     if script == _RELEASE_LEASE_SCRIPT:
