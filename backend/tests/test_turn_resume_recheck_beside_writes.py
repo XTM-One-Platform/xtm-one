@@ -244,9 +244,18 @@ async def test_a_write_past_the_bound_of_the_wait_never_vouches_for_the_saved_re
     turn.commit_seconds = 1.0
     await turn.before(CHECK)
     await turn.before(FREE)
-    [check, free] = await turn.loop([CHECK, FREE], [CHECK, FREE, COMMIT])
+    done: list[dict[str, Any]] = []
+
+    async def on_event(event: dict[str, Any]) -> None:
+        if event.get("status") == "tool_done" and event.get("tool") == "sandbox_run_command":
+            done.append(event)
+
+    [check, free] = await turn.loop([CHECK, FREE], [CHECK, FREE, COMMIT], on_event=on_event)
     assert check.not_run is None and "read old" in check.content, check.content
     assert free.not_run == "in_flight_repeat" and "Not run" in free.content
+    # Held back at dispatch, it is reported as the refusal it is, as when the guard answers it before the round.
+    assert free.is_error and not check.is_error
+    assert {"Not run" in e["tool_output_full"]: e["success"] for e in done} == {True: False, False: True}
     assert turn.runs == 3
 
 

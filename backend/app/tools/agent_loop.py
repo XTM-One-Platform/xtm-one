@@ -12040,7 +12040,9 @@ async def run_agent_loop(
             content = in_flight_landed_answer(repeat.earlier, landed, reworded=repeat.reworded)
             return ToolResult(tool_call_id=tc.id, content=content, no_op=True, not_run="in_flight_landed")
         content = in_flight_repeat_refusal(repeat.earlier)
-        return ToolResult(tool_call_id=tc.id, content=content, no_op=True, not_run="in_flight_repeat")
+        return ToolResult(
+            tool_call_id=tc.id, content=content, is_error=True, refused=True, no_op=True, not_run="in_flight_repeat"
+        )
 
     async def _unrun_deferred(tc: ToolCall) -> ToolResult | None:
         """The same for a repeat the guard left to dispatch, once; ``None`` for every other call."""
@@ -16977,7 +16979,6 @@ async def run_agent_loop(
 
             async def _answer_in_flight(tc: ToolCall, answer: ToolResult) -> None:
                 """Give *tc* its answer in place of a run (:func:`_in_flight_answer`)."""
-                landed = answer.not_run == "in_flight_landed"
                 messages.append(
                     LLMMessage(
                         role="tool",
@@ -16985,17 +16986,20 @@ async def run_agent_loop(
                         tool_call_id=tc.id,
                         name=tc.name,
                         not_run=answer.not_run,
+                        is_error=answer.is_error,
                     )
                 )
                 _record_breaker_answer(tc)
-                _track_tool_result(tc.name, is_error=not landed, result_content=answer.content, refused=not landed)
+                _track_tool_result(
+                    tc.name, is_error=answer.is_error, result_content=answer.content, refused=answer.refused
+                )
                 await _emit(
                     on_event,
                     {
                         "status": "tool_done",
                         **_tool_timing(report_tool_durations, 0),
                         "tool": tc.name,
-                        "success": landed,
+                        "success": not answer.is_error,
                         "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
                         "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                         "tool_output": answer.content,
