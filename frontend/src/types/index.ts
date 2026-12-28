@@ -2984,6 +2984,8 @@ export interface Assignment {
   activation_prompt: string | null;
   /** Tool-check gate evaluated before the gate prompt; null = none. */
   activation_check?: ActivationCheck | null;
+  /** The check's tools not declared to answer data: it may never be evaluated. Empty on lists. */
+  activation_check_text_tools?: string[];
   prompt: string;
   delay: string | null;
   tool_sources: string[] | null;

@@ -13153,6 +13153,8 @@
   "Tool check": "Tool check",
   "Runs when: {condition}": "Runs when: {condition}",
   "Called by the platform with no model call, before the gate prompt. A run whose check fails is skipped with no tokens spent.": "Called by the platform with no model call, before the gate prompt. A run whose check fails is skipped with no tokens spent.",
+  "This check may never be evaluated": "This check may never be evaluated",
+  "May answer plain text only: {tools}. The check is then not evaluated and every run starts. Use a tool that answers data, or a gate prompt.": "May answer plain text only: {tools}. The check is then not evaluated and every run starts. Use a tool that answers data, or a gate prompt.",
   "Read-only tool, e.g. list_work_items": "Read-only tool, e.g. list_work_items",
   "Tool arguments (JSON)": "Tool arguments (JSON)",
   "Runs when the result is not empty": "Runs when the result is not empty",

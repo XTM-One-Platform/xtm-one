@@ -4787,8 +4787,12 @@ def build_agent_builder_tool(
                 from app.services.integration_status import gate_check_integration_warning
 
                 _gate_warning = await gate_check_integration_warning(_db, check_value) if check_value else None
+                # So is one on a tool that answers plain text: it would never be evaluated (#7083).
+                from app.services.assignment_activation_check import text_only_warning
+
+                _gate_warnings = [w for w in (_gate_warning, text_only_warning(check_value)) if w]
                 return (
-                    (f"{_gate_warning}\n" if _gate_warning else "")
+                    "".join(f"{w}\n" for w in _gate_warnings)
                     + f"Assignment **{name}** added to agent **{agent.name}** successfully!\n"
                     f"  • ID: `{wf.id}`\n"
                     f"  • Trigger: {trigger_type}\n"
@@ -8172,7 +8176,11 @@ def build_agent_builder_tool(
                 from app.services.integration_status import gate_check_integration_warning
 
                 _gate_warning = await gate_check_integration_warning(_db, check_value) if check_value else None
-                updated.append("activation_check (tool gate)" + (f". {_gate_warning}" if _gate_warning else ""))
+                # So is one on a tool that answers plain text: it would never be evaluated (#7083).
+                from app.services.assignment_activation_check import text_only_warning
+
+                _gate_warnings = [w for w in (_gate_warning, text_only_warning(check_value)) if w]
+                updated.append("activation_check (tool gate)" + "".join(f". {w}" for w in _gate_warnings))
             if (description or "").strip():
                 assignment.description = None if description.strip().lower() == "none" else description.strip()
                 updated.append("description")
