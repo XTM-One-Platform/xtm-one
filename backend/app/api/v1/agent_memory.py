@@ -268,7 +268,8 @@ async def list_agent_memories(
 
     result = await db.execute(query)
     entries = result.scalars().all()
-    if entries and await audit_memory_read(db, user=user, agent=agent, count=len(entries), request=request):
+    if entries:
+        await audit_memory_read(db, user=user, agent=agent, count=len(entries), request=request)
         await db.commit()
     return {
         "entries": [_to_response(e, restricted=restricted) for e in entries],
@@ -391,7 +392,8 @@ async def search_agent_memory(
             r["match_type"] = "semantic"
 
     shown = merged[:limit]
-    if shown and await audit_memory_read(db, user=user, agent=agent, count=len(shown), request=request):
+    if shown:
+        await audit_memory_read(db, user=user, agent=agent, count=len(shown), request=request)
         await db.commit()
     return shown
 
