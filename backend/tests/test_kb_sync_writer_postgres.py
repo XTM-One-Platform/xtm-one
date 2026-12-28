@@ -241,9 +241,7 @@ async def test_an_item_that_fails_on_a_transient_error_keeps_its_document(monkey
         first = await source.run(monkeypatch, scratch.sessions, world, items)
         before = await _documents(scratch.sessions, world[1])
         # "charlie" left the source for good: the run that cannot read "bravo" still removes it.
-        second = await source.run(
-            monkeypatch, scratch.sessions, world, {"alpha": items["alpha"], "bravo": broken}
-        )
+        second = await source.run(monkeypatch, scratch.sessions, world, {"alpha": items["alpha"], "bravo": broken})
         after = await _documents(scratch.sessions, world[1])
 
     assert set(first) == set(before)
@@ -533,3 +531,43 @@ async def test_every_transaction_of_a_sync_runs_with_the_raised_statement_timeou
 
     # alpha, bravo, bravo again, the sweep.
     assert seen == ["30min"] * 4
+
+
+# ── The website crawl ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("aborted", [False, True])
+@pytest.mark.asyncio
+async def test_a_crawl_keeps_the_page_it_could_not_fetch(monkeypatch, aborted):
+    """One page that fails, or a crawl given up on a site that stopped answering."""
+    site = "https://docs.example.com"
+    pages = [f"{site}/{name}" for name in ("alpha", "bravo", "charlie")]
+    links = [pages]
+    unavailable: set[str] = set()
+
+    async def _fetch(_client, url, **_kwargs):
+        if url in unavailable:
+            return None, False, True
+        html = "".join(f'<a href="{link}">page</a>' for link in links[0]) if url == site else "<p>page</p>"
+        headers = {"content-type": "text/html"}
+        return httpx.Response(200, request=httpx.Request("GET", url), headers=headers, text=html), False, False
+
+    monkeypatch.setattr(kb_sync.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_fetch_with_retry", _fetch)
+    monkeypatch.setattr("app.services.web_fetch.extract_from_html", lambda _html, url: (f"{url}: {_BODY}", {}))
+    if aborted:
+        monkeypatch.setattr(kb_sync, "_WEBSITE_CONSECUTIVE_TRANSIENT_ABORT", 1)
+    async with _scratch() as scratch:
+        _user, kb, source = await _seed(scratch.sessions, "website")
+
+        async def _crawl() -> set[str]:
+            async with scratch.sessions() as db:
+                loaded = await db.get(KnowledgeBase, kb.id)
+                await kb_sync.sync_website(db, loaded, site, max_depth=1, sync_source_id=str(source.id))
+            return {content.split(": ")[0] for content in (await _documents(scratch.sessions, kb)).values()}
+
+        assert await _crawl() == {site, *pages}
+        # The site no longer links to "charlie", and "alpha" does not answer.
+        links[0] = pages[:2]
+        unavailable.add(pages[0])
+        assert await _crawl() == {site, *pages[:2]}

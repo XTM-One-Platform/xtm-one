@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app.services import kb_sync
+from app.services import kb_source_notion, kb_sync
 from app.services.kb_source_notion import (
     _NotionRequestController,
     _query_notion_database_pages,
@@ -433,8 +433,6 @@ _STALE_PAGE_ID_2 = "2d68fce1-7f2a-8198-ac5a-dd44f2f6c804"
 
 
 def _patch_sync_helpers(monkeypatch) -> None:
-    from app.services import kb_source_notion
-
     monkeypatch.setattr(kb_source_notion.httpx, "AsyncClient", _FailingNotionPageClient)
     monkeypatch.setattr(kb_source_notion, "_get_integration_token", AsyncMock(return_value="token"))
     monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
@@ -446,8 +444,6 @@ def _patch_sync_helpers(monkeypatch) -> None:
 @pytest.mark.parametrize("status_code", [400, 404, 410])
 async def test_sync_notion_pages_raises_on_explicit_stale_page(monkeypatch, status_code):
     """Explicit page sources must propagate permanent page errors to scheduler retry logic."""
-    from app.services import kb_source_notion
-
     _patch_sync_helpers(monkeypatch)
     monkeypatch.setattr(_FailingNotionPageClient, "failures", {_STALE_PAGE_ID: status_code})
 
@@ -476,8 +472,6 @@ async def test_sync_notion_pages_raises_on_explicit_transient_failure(monkeypatc
     outage and record the run as a success. The transient error is re-raised
     (unchanged) so the scheduler retries with backoff instead of quarantining.
     """
-    from app.services import kb_source_notion
-
     _patch_sync_helpers(monkeypatch)
     monkeypatch.setattr(
         _FailingNotionPageClient,
@@ -505,8 +499,6 @@ async def test_sync_notion_pages_prefers_permanent_error_on_mixed_failures(monke
     """When explicit pages fail with a mix of transient and permanent errors
     and nothing syncs, the permanent error wins so the scheduler's perm-fail
     quarantine budget accumulates instead of endlessly retrying."""
-    from app.services import kb_source_notion
-
     _patch_sync_helpers(monkeypatch)
     monkeypatch.setattr(
         _FailingNotionPageClient,
