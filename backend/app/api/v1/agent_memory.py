@@ -32,8 +32,8 @@ caller who can manage the agent, in the scopes that caller may read.
 
 import logging
 import uuid
-from datetime import datetime
-from typing import Annotated, Literal
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -52,7 +52,17 @@ from app.models.agent import Agent
 from app.models.agent_memory_entry import AgentMemoryEntry
 from app.models.user import User
 from app.services.audit import log_audit
-from app.services.persistent_memory import memory_content_restricted, memory_full_visibility
+from app.services.memory_cleanup import (
+    MEMORY_CHANGE_MAX_ENTRIES,
+    audit_memory_read,
+    change_memory_entries,
+    memory_filters,
+)
+from app.services.persistent_memory import (
+    memory_content_restricted,
+    memory_full_visibility,
+    memory_transfer_visibility,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +76,15 @@ router = APIRouter()
 
 class UpdateMemoryRequest(BaseModel):
     content: str
+
+
+class ChangeMemoryRequest(BaseModel):
+    """Retire, restore or delete chosen entries of one agent."""
+
+    action: Literal["retire", "restore", "delete"]
+    entry_ids: list[str] = Field(min_length=1, max_length=MEMORY_CHANGE_MAX_ENTRIES)
+    reason: str | None = Field(default=None, max_length=500)
+    dry_run: bool = False
 
 
 class ImportMemoryEntry(BaseModel):
@@ -112,16 +131,12 @@ def _memory_scope_filter(agent: Agent, user: User):
 
     - the user **owns** the agent (private agents accumulate memory for the
       owner; group-shared private agents still belong to the owner), or
-    - the user is an **admin** and the agent is **company-managed** (admins
-      are the designated curators of company-managed agent memory).
+    - the user is an **admin**, on any agent, private ones included: they
+      clean up what a run left on any agent (Sam, 28 Dec 2026, #7124). Their
+      reads and changes of another person's agent are audited.
 
-    Conservative choice: for group-shared *private* agents, admins who do
-    not own the agent get the same scoping as regular group members — admin
-    role does not imply access to another user's personal memory on an
-    agent the admin does not manage.
-
-    The rule is ``persistent_memory.memory_full_visibility``, which the memory
-    copy of a clone applies too.
+    The rule is ``persistent_memory.memory_full_visibility``. A clone, an export
+    and an import keep the narrower ``memory_transfer_visibility``.
     """
     if memory_full_visibility(agent, user):
         return None
@@ -147,6 +162,11 @@ async def _managed_agent(db: AsyncSession, user: User, agent_id: str) -> Agent:
     if not can_manage(user, agent, user_group_ids):
         raise HTTPException(status_code=403, detail=_NOT_A_MANAGER)
     return agent
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """A query date as the column compares it: UTC when it names no zone."""
+    return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
 def _to_response(entry: AgentMemoryEntry, *, restricted: bool = False) -> dict:
@@ -175,6 +195,7 @@ def _to_response(entry: AgentMemoryEntry, *, restricted: bool = False) -> dict:
 @router.get("/{agent_id}/memory")
 async def list_agent_memories(
     agent_id: str,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     memory_type: Annotated[list[str] | None, Query(description="One or several types (repeated)")] = None,
@@ -190,6 +211,8 @@ async def list_agent_memories(
     direction: Annotated[
         Literal["asc", "desc"], Query(description="Order direction; newest first breaks ties")
     ] = "desc",
+    created_from: Annotated[datetime | None, Query(description="Created at or after (ISO 8601)")] = None,
+    created_to: Annotated[datetime | None, Query(description="Created before (ISO 8601)")] = None,
 ):
     """List persistent memory entries for an agent.
 
@@ -208,6 +231,7 @@ async def list_agent_memories(
     The Memory tab's data table pages, filters (type, source, state), searches
     (``q``, a text match that reaches no provider) and sorts through this route.
     ``q`` reads the content, so it is refused where the content is redacted.
+    An administrator's read of another person's agent is audited.
     """
     agent = await get_user_agent(db, user.id, agent_id, is_admin=user.is_admin)
     restricted = _is_memory_restricted(agent, user)
@@ -218,26 +242,14 @@ async def list_agent_memories(
         base_filter.append(scope_filter)
     if memory_type:
         base_filter.append(AgentMemoryEntry.memory_type.in_(memory_type))
-    if source:
-        base_filter.append(AgentMemoryEntry.source.in_(source))
-    if state == "current":
-        base_filter.append(AgentMemoryEntry.superseded_at.is_(None))
-    elif state == "superseded":
-        base_filter.append(AgentMemoryEntry.superseded_at.is_not(None))
-    words = (q or "").strip()
-    if words:
-        if restricted:
-            raise HTTPException(
-                status_code=403,
-                detail="Memory search is restricted to administrators for company-managed agents.",
-            )
-        pattern = f"%{words}%"
-        base_filter.append(
-            or_(
-                AgentMemoryEntry.content.ilike(pattern),
-                AgentMemoryEntry.subject_key.ilike(pattern),
-            )
+    if restricted and (q or "").strip():
+        raise HTTPException(
+            status_code=403,
+            detail="Memory search is restricted to administrators for company-managed agents.",
         )
+    base_filter += memory_filters(
+        created_from=_utc(created_from), created_to=_utc(created_to), source=source, state=state, search=q
+    )
 
     # Total count (before limit)
     count_result = await db.execute(select(func.count()).select_from(AgentMemoryEntry).where(*base_filter))
@@ -256,6 +268,9 @@ async def list_agent_memories(
 
     result = await db.execute(query)
     entries = result.scalars().all()
+    if entries:
+        await audit_memory_read(db, user=user, agent=agent, count=len(entries), request=request)
+        await db.commit()
     return {
         "entries": [_to_response(e, restricted=restricted) for e in entries],
         "total_count": total_count,
@@ -275,6 +290,7 @@ SEMANTIC_SEARCH_UNAVAILABLE_HEADER = "X-Semantic-Search-Unavailable"
 async def search_agent_memory(
     agent_id: str,
     response: Response,
+    request: Request,
     query: str = Query(..., min_length=1),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -375,7 +391,11 @@ async def search_agent_memory(
         if "match_type" not in r:
             r["match_type"] = "semantic"
 
-    return merged[:limit]
+    shown = merged[:limit]
+    if shown:
+        await audit_memory_read(db, user=user, agent=agent, count=len(shown), request=request)
+        await db.commit()
+    return shown
 
 
 # ---------------------------------------------------------------------------
@@ -384,15 +404,15 @@ async def search_agent_memory(
 
 
 def has_full_memory_visibility(agent: Agent, user: User) -> bool:
-    """True when *user* sees every memory entry of *agent*, every user's scope included."""
-    return _memory_scope_filter(agent, user) is None
+    """True when *user* may carry every memory entry of *agent* elsewhere, every user's scope included."""
+    return memory_transfer_visibility(agent, user)
 
 
 def import_scope_error(agent: Agent, user: User, user_ids: set[uuid.UUID]) -> str | None:
     """Why *user* may not write entries scoped to *user_ids* on *agent*, or ``None``.
 
-    The read rule of ``_memory_scope_filter``, applied to a write: a caller
-    with full visibility writes any scope; any other manager writes the
+    The rule of ``memory_transfer_visibility``, applied to a write: a caller
+    it admits writes any scope; any other manager writes the
     agent-level pool and their own scope only.
     """
     if has_full_memory_visibility(agent, user):
@@ -614,6 +634,46 @@ async def delete_memory_entry(
     )
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
+
+
+@router.post("/{agent_id}/memory/change")
+async def change_agent_memories(
+    agent_id: str,
+    body: ChangeMemoryRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+) -> dict[str, Any]:
+    """Retire, restore or permanently delete chosen memory entries, at most 200 per call.
+
+    Requires management permission (``_managed_agent``); an entry outside the
+    caller's memory scope reads as unknown. Restoring an entry on a subject
+    retires the current one in the same transaction. Each entry left as it was
+    is named with the reason, and each change has its audit row. ``dry_run``
+    writes nothing.
+    """
+    agent = await _managed_agent(db, user, agent_id)
+    outcome = await change_memory_entries(
+        db,
+        agent=agent,
+        action=body.action,
+        entry_ids=body.entry_ids,
+        user=user,
+        scope=_memory_scope_filter(agent, user),
+        dry_run=body.dry_run,
+        reason=body.reason,
+        request=request,
+    )
+    # Commit before answering: the get_db teardown only commits after the response is sent.
+    await db.commit()
+    return {
+        "action": body.action,
+        "dry_run": body.dry_run,
+        "changed": outcome.changed,
+        "unchanged": outcome.unchanged,
+        "retired_by_restore": outcome.retired_by_restore,
+    }
 
 
 @router.get("/{agent_id}/memory/health")

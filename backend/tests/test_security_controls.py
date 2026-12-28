@@ -312,6 +312,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_ownerless_evaluations": "access",
     "_check_global_mcp_key_reach": "access",
     "_check_trigger_integration_delivery": "access",
+    "_check_platform_config_before_sign_in": "access",
     "_check_assignment_unbound_integrations": "access",
     "_check_flow_target_reach": "access",
     "_check_kb_sync_source_integrations": "access",
@@ -342,6 +343,8 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_integration_notifications": "integrations",
     "_check_unscoped_admin_app_deliveries": "integrations",
     "_check_provider_webhook_verification": "integrations",
+    "_check_integration_webhooks": "integrations",
+    "_check_graph_subscription_records": "integrations",
     # agents
     "_check_agents": "agents",
     "_check_agent_output_schemas": "agents",
@@ -352,9 +355,11 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_tool_approvals": "agents",
     # assignments
     "_check_assignments": "assignments",
+    "_check_flow_webhooks": "assignments",
     "_check_event_matching": "assignments",
     # channels
     "_check_channel_bots": "channels",
+    "_check_channel_bot_webhooks": "channels",
     "_check_teams_graph_notifications": "channels",
     # tools
     "_check_runners": "tools",

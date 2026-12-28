@@ -17,9 +17,11 @@ import { isPublicVideoPath } from "@/lib/public-video";
 import { APP_LOCKED_EVENT, appLockCode, isAppLockEnded } from "@/lib/app-lock";
 import { parseRetryAfterSeconds } from "@/lib/retry-after";
 import {
+  SESSION_END_REASON_KEY,
   SESSION_RETURN_PATH_KEY,
   sessionEndReason,
   sessionEndedLoginPath,
+  storedSessionEndReason,
   type SessionEndReason,
 } from "@/lib/session";
 import type { DesktopSession } from "@/types";
@@ -75,6 +77,9 @@ function writeStoredSession(session: DesktopSession) {
   }
 }
 
+/** Dispatched on `window` when this tab signs in, signs out or changes session. */
+export const SESSION_CHANGED_EVENT = "xtm:session-changed";
+
 /**
  * Every change of the session goes through here: inside XTM One Desktop the
  * shell keeps the session as it now stands, since the webview's own
@@ -82,6 +87,7 @@ function writeStoredSession(session: DesktopSession) {
  */
 function changeSession(change: () => void) {
   change();
+  window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
   if (desktopSupports(DESKTOP_FEATURE_SESSION)) storeDesktopSession(storedSession());
 }
 
@@ -106,6 +112,7 @@ export function setToken(token: string) {
 }
 
 function clearToken() {
+  localStorage.removeItem(SESSION_END_REASON_KEY);
   changeSession(() => localStorage.removeItem(TOKEN_KEY));
 }
 
@@ -138,32 +145,86 @@ export function stopImpersonation() {
   });
 }
 
-/** Clear all tokens including impersonation backup (used on full logout). */
-export function clearAllTokens() {
+/**
+ * Clear all tokens including impersonation backup (used on full logout). The
+ * reason is left first: the other tabs read it when they see the token go.
+ */
+export function clearAllTokens(reason: SessionEndReason = "signed_out") {
+  localStorage.setItem(SESSION_END_REASON_KEY, reason);
   changeSession(() => writeStoredSession({ token: null, admin_token: null }));
+}
+
+/**
+ * End the stored session on the server - an impersonation with the
+ * administrator's session it was started from. Not waited for, and sent even as
+ * the page closes: signing out of this browser never depends on the answer.
+ */
+export function endServerSession(): void {
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY) ?? getToken();
+  if (!token) return;
+  fetch(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true,
+  }).catch(() => undefined);
 }
 
 /** One-shot latch: the requests and streams refused at once sign out once. */
 let sessionEndIssued = false;
 
 /**
- * The session ended: idle too long, or past its absolute lifetime.
+ * The session ended: idle too long, past its absolute lifetime, or signed out
+ * in another tab.
  * Sign out - an impersonation ends with the administrator's session it was
  * started from - and open the sign-in page saying why, remembering the page to
  * come back to. No identity provider is opened on our own: with SSO, the person
  * chooses to sign in again, so an unattended browser is not signed back in.
+ *
+ * *endedToken*: the session that was refused. When this browser holds another
+ * one by now (signed in again in another tab), that one is kept and the page
+ * loads again with it.
  */
-export function endSession(reason: SessionEndReason): void {
+export function endSession(reason: SessionEndReason, endedToken: string | null = getToken()): void {
   if (sessionEndIssued) return;
   sessionEndIssued = true;
-  try {
-    const { search, hash } = window.location;
-    sessionStorage.setItem(SESSION_RETURN_PATH_KEY, `${stripBasePath(window.location.pathname)}${search}${hash}`);
-  } catch {
-    // Storage disabled: the person lands on the home page after signing in.
+  const stored = getToken();
+  if (stored && endedToken && stored !== endedToken) {
+    window.location.reload();
+    return;
   }
-  clearAllTokens();
+  if (reason !== "signed_out") {
+    try {
+      const { search, hash } = window.location;
+      sessionStorage.setItem(SESSION_RETURN_PATH_KEY, `${stripBasePath(window.location.pathname)}${search}${hash}`);
+    } catch {
+      // Storage disabled: the person lands on the home page after signing in.
+    }
+  }
+  clearAllTokens(reason);
   window.location.href = withBasePath(sessionEndedLoginPath(reason));
+}
+
+/** Whether a signed-in page is shown: a request it sends without a token means the session is gone. */
+let signedInPage = false;
+
+/**
+ * While a signed-in page is shown, follow the session this browser stores: once
+ * another tab ends it, this one opens the sign-in page too, for the same
+ * reason. A token replaced by another (impersonation, a new sign-in) ends
+ * nothing. Returns what stops following.
+ */
+export function followStoredSession(): () => void {
+  const onStorage = (event: StorageEvent) => {
+    // A null key is the whole storage cleared.
+    if ((event.key !== null && event.key !== TOKEN_KEY) || getToken()) return;
+    endSession(storedSessionEndReason(localStorage.getItem(SESSION_END_REASON_KEY)));
+  };
+  signedInPage = true;
+  window.addEventListener("storage", onStorage);
+  return () => {
+    signedInPage = false;
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 /** Fetch wrapper that translates direct network errors (backend completely
@@ -284,7 +345,7 @@ async function throwForErrorResponse(response: Response, token: string | null): 
       // Too many wrong PINs on the companion ended this session.
       const ended = isAppLockEnded(body?.detail) ? "pin" : sessionEndReason(body?.detail);
       if (ended) {
-        endSession(ended);
+        endSession(ended, token);
         throw Object.assign(
           new Error(typeof body?.detail?.message === "string" ? body.detail.message : "Session expired"),
           { status: 401 },
@@ -299,6 +360,11 @@ async function throwForErrorResponse(response: Response, token: string | null): 
       }
       clearToken();
       window.location.href = withBasePath("/login");
+      throw Object.assign(new Error("Unauthorized"), { status: 401 });
+    }
+    if (signedInPage && !getToken()) {
+      // Another tab ended the session before this request left.
+      endSession(storedSessionEndReason(localStorage.getItem(SESSION_END_REASON_KEY)));
       throw Object.assign(new Error("Unauthorized"), { status: 401 });
     }
     const error = await response.json().catch(() => ({ detail: "Invalid credentials" }));

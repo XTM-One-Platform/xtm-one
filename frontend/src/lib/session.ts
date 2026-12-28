@@ -20,8 +20,11 @@
 
 import { XTM_HUB_CONNECT_PATH } from "./xtm-hub.ts";
 
-/** `pin`: the companion's PIN was entered wrong too many times (`lib/app-lock.ts`). */
-export type SessionEndReason = "idle" | "lifetime" | "pin";
+/**
+ * `pin`: the companion's PIN was entered wrong too many times (`lib/app-lock.ts`).
+ * `signed_out`: the person signed out, in another tab for the one told so.
+ */
+export type SessionEndReason = "idle" | "lifetime" | "signed_out" | "pin";
 
 /** The `code` of a 401 whose session ended (`SESSION_EXPIRED_CODE`). */
 export const SESSION_EXPIRED_CODE = "session_expired";
@@ -32,9 +35,12 @@ export const SESSION_ENDED_PARAM = "session_ended";
 /** Where the page a session ended on is kept, to land there again after the sign-in. */
 export const SESSION_RETURN_PATH_KEY = "session_return_path";
 
+/** Where a tab that ends the session leaves why, for the other tabs of this browser (local storage). */
+export const SESSION_END_REASON_KEY = "session_end_reason";
+
 /** A reason the session-expiry signals carry (`pin` comes from the PIN lock, never from them). */
 function asReason(value: unknown): SessionEndReason | null {
-  return value === "idle" || value === "lifetime" ? value : null;
+  return value === "idle" || value === "lifetime" || value === "signed_out" ? value : null;
 }
 
 /** The reason of a 401 `detail` that says the session ended, else `null` (any other 401). */
@@ -49,6 +55,11 @@ export function namedSessionEndReason(reason: unknown): SessionEndReason {
   return asReason(reason) ?? "lifetime";
 }
 
+/** The reason another tab left under {@link SESSION_END_REASON_KEY}: a sign-out when it left none. */
+export function storedSessionEndReason(value: string | null): SessionEndReason {
+  return value === "pin" ? "pin" : (asReason(value) ?? "signed_out");
+}
+
 /** The reason an activity stream's `session_expired` event carries. */
 export function streamSessionEndReason(data: string): SessionEndReason {
   try {
@@ -58,14 +69,16 @@ export function streamSessionEndReason(data: string): SessionEndReason {
   }
 }
 
-/** The sign-in page, told why the session ended (a router path). */
+/** The sign-in page, told why the session ended (a router path); a sign-out needs no explanation. */
 export function sessionEndedLoginPath(reason: SessionEndReason): string {
+  if (reason === "signed_out") return "/login";
   return `/login?${SESSION_ENDED_PARAM}=${reason}`;
 }
 
 /** The reason the sign-in page was opened with, else `null`. */
 export function readSessionEndedParam(search: string): SessionEndReason | null {
   const value = new URLSearchParams(search).get(SESSION_ENDED_PARAM);
+  if (value === "signed_out") return null;
   return value === "pin" ? "pin" : asReason(value);
 }
 

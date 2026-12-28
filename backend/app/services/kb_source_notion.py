@@ -32,14 +32,13 @@ from app.integrations.providers.notion import (
 )
 from app.models.knowledge_base import KBSyncSource, KnowledgeBase
 from app.services import kb_source_notion_pages as notion_pages
-from app.services.kb_helpers import enqueue_documents
 from app.services.kb_source_reader import KBSource, KBSyncTotalFailureError, SyncRequest, SyncResult
 from app.services.kb_sync import (
-    _delete_stale_documents,
+    SyncWriter,
     _get_integration_token,
+    _is_permanent_http_status,
     _parse_retry_after_seconds,
-    _recount_kb_stats,
-    _upsert_document,
+    is_gone,
 )
 
 
@@ -645,6 +644,20 @@ async def _query_notion_database_pages(
     return page_ids
 
 
+def _notion_item(page: str) -> str:
+    """The page a page id or a page URL names: the 32 hex digits both end with.
+
+    A page's URL starts with its title, so it changes when the page is renamed.
+    """
+    path = page.split("?", 1)[0].split("#", 1)[0]
+    found = re.search(r"[0-9a-f]{32}$", path.replace("-", "").lower())
+    return found.group() if found else page
+
+
+def _may_succeed_next_time(exc: Exception) -> bool:
+    return not (isinstance(exc, httpx.HTTPStatusError) and _is_permanent_http_status(exc.response.status_code))
+
+
 def _extract_notion_id(raw: str) -> str:
     """Normalize a Notion page **or database** identifier.
 
@@ -806,6 +819,7 @@ async def sync_notion_pages(
     recursive: bool = False,
     integration_id: str | None = None,
     sync_source_id: str | None = None,
+    statement_timeout_secs: int | None = None,
     stale_child_dbs: dict | None = None,
     stale_child_databases: dict[str, int] | None = None,
     skip_page_ids: frozenset[str] | None = None,
@@ -830,6 +844,14 @@ async def sync_notion_pages(
     ``stale_child_dbs`` tracking state is persisted
     (:func:`_persist_stale_child_dbs`).  The direct API endpoint omits it:
     its import owns only the unowned Notion documents.
+
+    ``statement_timeout_secs``: the raised ``statement_timeout`` of each
+    transaction of the sync; None keeps the pool's.
+
+    The document of a page that could not be read is kept, unless Notion
+    answered that the page itself is gone (404 / 410). In a recursive sync, a
+    page or a child database that failed in a way that may pass also hides the
+    pages under it, so that run deletes nothing.
 
     ``stale_child_dbs`` is an optional mutable dict that tracks consecutive
     404 failures for each child-database block discovered during a recursive
@@ -898,8 +920,17 @@ async def sync_notion_pages(
         "Content-Type": "application/json",
     }
 
-    all_doc_ids: set[str] = set()  # All docs seen in this sync
-    embed_doc_ids: list[str] = []  # Docs that need (re-)embedding
+    writer = SyncWriter(
+        db,
+        kb,
+        "notion",
+        item_label="Notion page",
+        sync_source_id=sync_source_id,
+        statement_timeout_secs=statement_timeout_secs,
+        item_of=_notion_item,
+    )
+    # Pages may exist that this run never heard of: nothing can be called stale.
+    pages_hidden = False
     page_errors: list[tuple[str, str]] = []  # (page_id, error_msg) for failed pages
     # Child DBs that already returned 404 during THIS run: re-encounters are
     # skipped without a new API call (the same stale child database can be
@@ -1273,32 +1304,17 @@ async def sync_notion_pages(
                                             child_db_id,
                                             kb.name,
                                         )
+                                        # Until it is quarantined: from then on
+                                        # its pages are swept as before.
+                                        failures = (stale_child_databases or {}).get(child_db_id, 0)
+                                        if failures < _NOTION_STALE_CHILD_DB_THRESHOLD:
+                                            pages_hidden = True
 
                 content = f"# {title}\n\n{_notion_blocks_to_markdown(blocks)}"
                 page_url = page_data.get(
                     "url",
                     f"https://notion.so/{current_page_id.replace('-', '')}",
                 )
-
-                async with db.begin_nested():
-                    doc, needs_embed = await _upsert_document(
-                        db,
-                        kb,
-                        f"{title}.md",
-                        content,
-                        "notion",
-                        source_url=page_url,
-                        sync_source_id=sync_source_id,
-                    )
-                # Record the doc only AFTER the savepoint released
-                # successfully — if the release itself fails (late flush
-                # error, disconnect), control jumps to the per-page except
-                # below, and recording the id of a rolled-back upsert would
-                # make _delete_stale_documents treat live documents as stale.
-                if doc:
-                    all_doc_ids.add(str(doc.id))
-                    if needs_embed:
-                        embed_doc_ids.append(str(doc.id))
 
             except Exception as e:
                 # Collect pages that return a permanent "not found" status
@@ -1310,13 +1326,13 @@ async def sync_notion_pages(
                 # block-children request (deleted/inaccessible child block)
                 # says nothing about the page itself and must not push a
                 # live page toward quarantine.
-                if (
-                    _not_found_pages_out is not None
-                    and isinstance(e, httpx.HTTPStatusError)
-                    and e.response.status_code in (404, 410)
-                    and current_page_id in str(e.request.url)
-                ):
-                    _not_found_pages_out.append(current_page_id)
+                if isinstance(e, httpx.HTTPStatusError) and is_gone(e) and current_page_id in str(e.request.url):
+                    if _not_found_pages_out is not None:
+                        _not_found_pages_out.append(current_page_id)
+                else:
+                    writer.unread(current_page_id)
+                    if recursive and _may_succeed_next_time(e):
+                        pages_hidden = True
                 err_msg = format_exception_message(e)
                 logger.warning("Failed to sync Notion page %s: %s", current_page_id, err_msg)
                 page_errors.append((current_page_id, err_msg))
@@ -1329,6 +1345,18 @@ async def sync_notion_pages(
                         e, page_id=current_page_id
                     ):
                         first_permanent_page_error = e
+                continue
+
+            await writer.add(current_page_id, f"{title}.md", content, source_url=page_url)
+
+        await writer.flush()
+        for failed_page_id, save_error in writer.save_errors:
+            page_error = (failed_page_id, format_exception_message(save_error))
+            page_errors.append(page_error)
+            if _error_collector is not None:
+                _error_collector.append(page_error)
+            if failed_page_id in explicit_requested_page_ids and first_explicit_page_error is None:
+                first_explicit_page_error = save_error
 
         # Explicit page modes (page_id / page_ids) with NOTHING synced must
         # fail hard instead of falling through to the stale-delete + commit
@@ -1339,7 +1367,7 @@ async def sync_notion_pages(
         # sees it and the perm-fail quarantine budget accumulates; otherwise
         # re-raise the first transient failure so the scheduler retries with
         # backoff and existing documents survive the outage.
-        if explicit_requested_page_ids and not all_doc_ids and first_explicit_page_error is not None:
+        if explicit_requested_page_ids and not writer.synced_ids and first_explicit_page_error is not None:
             raise first_permanent_page_error or first_explicit_page_error
 
     # Skip the stale-document sweep only on a TOTAL FAILURE (page-level
@@ -1349,11 +1377,7 @@ async def sync_notion_pages(
     # A clean run that legitimately yields zero pages (empty
     # database, no search results) still sweeps, preserving the
     # full-refresh contract.
-    if page_errors and not all_doc_ids:
-        deleted = 0
-    else:
-        deleted = await _delete_stale_documents(db, kb, "notion", all_doc_ids, sync_source_id=sync_source_id)
-    await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
+    total_failure = bool(page_errors) and not writer.synced_ids
     # Persist the updated per-child-DB 404 tracking state so the stale-skip
     # logic (and the one-time threshold warning) survive across sync cycles.
     # Only done when a sync_source_id is provided (scheduled syncs); the
@@ -1362,10 +1386,9 @@ async def sync_notion_pages(
     # config before writing.
     if sync_source_id and stale_child_dbs is not None:
         await _persist_stale_child_dbs(db, sync_source_id, stale_child_dbs)
-    await db.commit()
-    await enqueue_documents(embed_doc_ids)
+    deleted = await writer.finish(sweep=not (total_failure or pages_hidden))
 
-    if page_errors and not all_doc_ids:
+    if total_failure:
         # Total failure: every page in the queue failed.  Raise so the
         # scheduler's failure-count and quarantine logic can detect
         # permanently broken page references and eventually disable the
@@ -1383,8 +1406,8 @@ async def sync_notion_pages(
     logger.info(
         "Notion sync for KB '%s': %d page(s) synced, %d new/updated, %d removed",
         kb.name,
-        len(all_doc_ids),
-        len(embed_doc_ids),
+        len(writer.synced_ids),
+        len(writer.changed_ids),
         deleted,
     )
 
@@ -1402,7 +1425,7 @@ async def sync_notion_pages(
             failed_ids_preview,
         )
 
-    return list(all_doc_ids)
+    return list(writer.synced_ids)
 
 
 class NotionSource(KBSource):
@@ -1445,6 +1468,7 @@ class NotionSource(KBSource):
             recursive=recursive,
             integration_id=request.integration_id,
             sync_source_id=source_id,
+            statement_timeout_secs=request.statement_timeout_secs,
             stale_child_dbs=stale_child_dbs,
             stale_child_databases=failures,
             skip_page_ids=notion_pages.pages_to_skip(config, source_id=source_id),

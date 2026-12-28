@@ -91,4 +91,5 @@ ADAPTER = ChannelProfile(
     redirecting_endpoints=("https://chat.googleapis.com/v1/media/",),
     bot_form=_BOT_FORM,
     bot_form_rank=5,
+    webhook_check_field="project_number",
 )

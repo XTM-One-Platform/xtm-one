@@ -38,9 +38,10 @@ import logging
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.a2a.partner_scope import PartnerPrincipal
+from app.services.run_window import RunWindow, count_runs_by_status, status_counts_line
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,7 @@ async def list_owner_runs(
     *,
     agent_id: uuid.UUID | None = None,
     status: str = "",
+    window: RunWindow = RunWindow(),
     limit: int = 20,
     offset: int = 0,
 ) -> str:
@@ -132,8 +134,9 @@ async def list_owner_runs(
         query = query.where(AssignmentRun.agent_id == agent_id)
     if status:
         query = query.where(AssignmentRun.status == status)
+    query = query.where(*window.clauses())
     async with database.async_session() as db:
-        total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+        counts = await count_runs_by_status(db, query)
         rows = (
             (
                 await db.execute(
@@ -149,12 +152,16 @@ async def list_owner_runs(
             if agent_ids
             else {}
         )
+    total = sum(counts.values())
     if not total:
-        return "No runs readable with the owner's read scope.\n" + running_build_line()
+        return f"No runs readable with the owner's read scope{window.label}.{window.note_line}\n" + running_build_line()
     if not rows:
         return f"No runs on this page (offset {offset} of {total} total). Use a smaller offset."
     first, last = offset + 1, offset + len(rows)
-    parts = [f"Found {total} run(s) with the owner's read scope, showing {first}-{last}, most recent first:\n"]
+    parts = [
+        f"Found {total} run(s) with the owner's read scope{window.label}, showing {first}-{last}, most recent first:\n"
+        f"{status_counts_line(counts)}{window.note_line}\n"
+    ]
     for run in rows:
         line = (
             f"• `{run.id}` — **{names.get(run.agent_id, 'Unknown agent')}** | Status: {run.status} | "

@@ -25,6 +25,7 @@ import {
   sessionEndedLoginPath,
   sessionTiming,
   signedInUrlSwitchesSession,
+  storedSessionEndReason,
   streamSessionEndReason,
   timerDelay,
 } from "./session.ts";
@@ -65,6 +66,20 @@ test("the sign-in page is told why, and reads only the reasons there are", () =>
   assert.equal(readSessionEndedParam("?session_ended=idle"), "idle");
   assert.equal(readSessionEndedParam("?session_ended=toString"), null);
   assert.equal(readSessionEndedParam(""), null);
+});
+
+test("a sign-out is told apart, and the sign-in page has nothing to explain", () => {
+  assert.equal(sessionEndReason({ code: "session_expired", reason: "signed_out" }), "signed_out");
+  assert.equal(streamSessionEndReason('{"reason": "signed_out"}'), "signed_out");
+  assert.equal(sessionEndedLoginPath("signed_out"), "/login");
+  assert.equal(readSessionEndedParam("?session_ended=signed_out"), null);
+});
+
+test("the reason another tab left is read, a sign-out when it left none", () => {
+  assert.equal(storedSessionEndReason("idle"), "idle");
+  assert.equal(storedSessionEndReason("pin"), "pin");
+  assert.equal(storedSessionEndReason(null), "signed_out");
+  assert.equal(storedSessionEndReason("other"), "signed_out");
 });
 
 test("only a path on this origin is a page to come back to", () => {

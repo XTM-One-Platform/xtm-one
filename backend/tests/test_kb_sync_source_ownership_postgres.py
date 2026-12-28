@@ -52,7 +52,7 @@ def _scratch():
 @pytest.fixture(autouse=True)
 def _no_queue(monkeypatch):
     """The embedding queue and the job cancellation are other services."""
-    monkeypatch.setattr(kb_source_notion, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
     monkeypatch.setattr(kb_helpers, "cancel_document_processing_jobs", AsyncMock(return_value=0))
     monkeypatch.setattr(kb_source_notion, "_get_integration_token", AsyncMock(return_value="test-token"))
 
@@ -275,10 +275,10 @@ async def test_an_unowned_document_of_another_page_is_not_claimed_by_its_title()
             await db.commit()
         rounds = []
         for _ in range(2):
-            kb_source_notion.enqueue_documents.reset_mock()
+            kb_sync.enqueue_documents.reset_mock()
             [doc_a] = await _sync_notion(scratch.sessions, world, world.source_a, page_a, "Runbook", "page A, " + _BODY)
             [doc_b] = await _sync_notion(scratch.sessions, world, world.source_b, page_b, "Runbook", "page B, " + _BODY)
-            rounds.append(([call.args[0] for call in kb_source_notion.enqueue_documents.await_args_list], doc_a, doc_b))
+            rounds.append(([call.args[0] for call in kb_sync.enqueue_documents.await_args_list], doc_a, doc_b))
         docs = await _documents(scratch.sessions, world.kb.id)
 
     legacy_id = str(legacy_b.id)

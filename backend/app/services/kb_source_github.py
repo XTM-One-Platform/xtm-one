@@ -19,23 +19,18 @@ import uuid
 from typing import Any, ClassVar
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.providers.github import GITHUB_API
 from app.integrations.providers.github.repository_names import normalize_github_repo as _normalize_github_repo
-from app.models.knowledge_base import KBSyncSource, KnowledgeBase, KnowledgeDocument
-from app.services.kb_helpers import enqueue_documents
+from app.models.knowledge_base import KBSyncSource, KnowledgeBase
 from app.services.kb_source_reader import KBSource, SyncRequest, SyncResult
 from app.services.kb_sync import (
-    _apply_sync_statement_timeout,
-    _delete_stale_documents,
+    SyncWriter,
     _fetch_with_retry,
     _get_integration_token,
-    _recount_kb_stats,
-    _upsert_document,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,12 +148,9 @@ async def sync_github_repo(
             persisted back to the source config so the next sync uses it
             directly instead of re-resolving every time.
         statement_timeout_secs: The elevated per-transaction
-            ``statement_timeout`` the scheduler applied to this sync session
-            (see :func:`_apply_sync_statement_timeout`).  Only used to
-            RE-apply the timeout after a session-recovery rollback in the
-            per-file loop — the ``SET LOCAL`` override dies with the
-            rolled-back transaction.  ``None`` (manual API path) keeps the
-            pool default.
+            ``statement_timeout`` each transaction of the sync runs with (see
+            :func:`~app.services.kb_sync._apply_sync_statement_timeout`).
+            ``None`` (manual API path) keeps the pool default.
 
     Returns list of all synced document IDs.
     """
@@ -183,9 +175,14 @@ async def sync_github_repo(
             "Accept": "application/vnd.github.v3+json",
         }
 
-    all_doc_ids: set[str] = set()
-    embed_doc_ids: list[str] = []
-    session_recovered = False
+    writer = SyncWriter(
+        db,
+        kb,
+        "github",
+        item_label="GitHub file",
+        sync_source_id=source_id,
+        statement_timeout_secs=statement_timeout_secs,
+    )
 
     supported_exts = {
         ".md",
@@ -296,12 +293,10 @@ async def sync_github_repo(
             api_path or "(root)",
         )
 
-        # Fetch content for every matching file.
-        # Use savepoints so a single-file failure doesn't roll back the
-        # whole transaction (which would expire all ORM objects and cause
-        # MissingGreenlet / xd2s errors on subsequent iterations).
+        # Fetch content for every matching file: one that fails is skipped.
         for item in files:
             fpath = item["path"]
+            github_url = f"https://github.com/{repo}/blob/{branch}/{fpath}"
             try:
                 if public:
                     # Use raw.githubusercontent.com (no API rate limit)
@@ -317,6 +312,7 @@ async def sync_github_repo(
                 # backoff; permanent 4xx and exhausted retries both come back
                 # as ``resp is None`` (the helper already logged the reason),
                 # so the file is skipped without failing the whole sync.
+                permanent_statuses: list[int] = []
                 file_resp, is_permanent, _throttled = await _fetch_with_retry(
                     client,
                     file_url,
@@ -324,6 +320,7 @@ async def sync_github_repo(
                     base_delay=_GITHUB_FILE_RETRY_BASE_DELAY,
                     headers=file_headers,
                     log_label="GitHub sync",
+                    permanent_statuses=permanent_statuses,
                 )
                 if file_resp is None:
                     # Permanent 4xx are skipped without retrying, so the two
@@ -334,119 +331,32 @@ async def sync_github_repo(
                         fpath,
                         ("permanent fetch failure" if is_permanent else "fetch failed after retries"),
                     )
+                    if permanent_statuses not in ([404], [410]):
+                        writer.unread(github_url, filename=fpath)
                     continue
                 content = file_resp.text
                 await asyncio.sleep(_GITHUB_FILE_FETCH_DELAY)
 
-                github_url = f"https://github.com/{repo}/blob/{branch}/{fpath}"
-                async with db.begin_nested():
-                    doc, needs_embed = await _upsert_document(
-                        db,
-                        kb,
-                        fpath,
-                        content,
-                        "github",
-                        source_url=github_url,
-                        sync_source_id=source_id,
-                    )
-                    if doc:
-                        all_doc_ids.add(str(doc.id))
-                        if needs_embed:
-                            embed_doc_ids.append(str(doc.id))
-
             except Exception as e:
                 logger.warning("Failed to sync GitHub file %s: %s", fpath, format_exception_message(e))
-                # The begin_nested() savepoint should have rolled back cleanly,
-                # but if the savepoint rollback itself failed (e.g. the DB
-                # connection was lost mid-write), the outer transaction is left
-                # in a deactivated "aborted" state.  Every subsequent file would
-                # then immediately fail with the unhelpful cascade error
-                # "Can't reconnect until invalid transaction is rolled back"
-                # (SQLAlchemy PendingRollbackError), masking the original error
-                # and causing the whole sync run to time out.
-                # In that state the server-side transaction is already gone, so
-                # a full rollback() loses no recoverable work — it only resets
-                # the Python-side session so the remaining files can sync (the
-                # rolled-back files are re-upserted on the next sync run via
-                # their content_hash mismatch).  In the common case where the
-                # savepoint recovered cleanly the session is still active, so
-                # the rollback is skipped and the accumulated (uncommitted)
-                # progress from earlier files is preserved.
-                if not db.sync_session.is_active:
-                    try:
-                        await db.rollback()
-                        session_recovered = True
-                        # The rollback discarded the uncommitted upserts of the
-                        # earlier files in this batch — drop their pending
-                        # embedding ids so enqueue_documents() doesn't enqueue
-                        # rows that no longer exist (new docs) or were never
-                        # updated (rolled-back updates).  all_doc_ids is
-                        # intentionally kept: for updated docs the pre-existing
-                        # row survives the rollback and its id must stay in the
-                        # keep-set so _delete_stale_documents doesn't remove it
-                        # (ids of rolled-back NEW docs are harmless there — the
-                        # keep-set only protects rows that exist).
-                        embed_doc_ids.clear()
-                        # rollback() ended the transaction, which also reset
-                        # the transaction-scoped (SET LOCAL) statement_timeout
-                        # the scheduler raised for this sync session — re-apply
-                        # it so the remaining large-content upserts and the
-                        # final stale-delete don't get cancelled at the 30s
-                        # pool default.  No-op on the manual API path
-                        # (statement_timeout_secs is None there).
-                        await _apply_sync_statement_timeout(db, statement_timeout_secs)
-                        # rollback() also expired every ORM instance in the
-                        # session (unconditionally — expire_on_commit only
-                        # affects commit), so the kb.id / kb.name reads on the
-                        # remaining iterations would raise MissingGreenlet on
-                        # the async driver.  Eagerly refresh `kb` to make it
-                        # usable again.
-                        await db.refresh(kb)
-                    except Exception as recovery_exc:
-                        # Best-effort: a second failure here means the
-                        # connection is truly gone; subsequent files (and the
-                        # final commit) will surface their own errors.
-                        logger.warning(
-                            "GitHub sync: failed to recover DB session after per-file error on %s: %s",
-                            fpath,
-                            format_exception_message(recovery_exc),
-                        )
+                writer.unread(github_url, filename=fpath)
+                continue
+
+            await writer.add(fpath, fpath, content, source_url=github_url)
 
     # Remove docs that no longer exist in the repo
-    deleted = await _delete_stale_documents(db, kb, "github", all_doc_ids, sync_source_id=source_id)
-    if session_recovered and all_doc_ids:
-        # A mid-loop recovery rollback discarded the uncommitted upserts of
-        # the files processed before the failure.  Ids of rolled-back NEW
-        # docs still sit in all_doc_ids — kept there on purpose, because the
-        # stale-delete keep-set above must protect the surviving rows of
-        # rolled-back UPDATED docs — but they must not leak into the returned
-        # document ids (SyncResponse.document_ids) or inflate the
-        # documents_synced / last_sync_documents counts.  After the
-        # stale-delete, the GitHub docs remaining in the DB are exactly the
-        # persisted members of all_doc_ids, so one id query re-grounds the
-        # returned set (rebinding, not in-place, so the keep-set passed to
-        # _delete_stale_documents is unaffected).
-        persisted_result = await db.execute(
-            select(KnowledgeDocument.id).where(
-                KnowledgeDocument.knowledge_base_id == kb.id,
-                KnowledgeDocument.source_type == "github",
-            )
-        )
-        all_doc_ids = all_doc_ids & {str(did) for did in persisted_result.scalars()}
-    await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
-    await db.commit()
-    await enqueue_documents(embed_doc_ids)
+    deleted = await writer.finish()
 
     if deleted:
         logger.info("GitHub sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
     logger.info(
         "GitHub sync for KB '%s': %d total files, %d new/updated, %d removed",
         kb.name,
-        len(all_doc_ids),
-        len(embed_doc_ids),
+        len(writer.synced_ids),
+        len(writer.changed_ids),
         deleted,
     )
-    return list(all_doc_ids)
+    return list(writer.synced_ids)
 
 
 class GitHubSource(KBSource):

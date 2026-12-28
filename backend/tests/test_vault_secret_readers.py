@@ -150,6 +150,7 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "api/v1/nova_rules.py:update_nova_models": _PENDING_EXTRA_CONFIG,
     "api/v1/platform.py:register_platform": _PENDING_EXTRA_CONFIG,
     "api/v1/settings.py:_stored_oauth_default_extra": _PENDING_EXTRA_CONFIG,
+    "api/v1/security_audit.py:_check_integration_webhooks._sort_out": _PENDING_EXTRA_CONFIG,
     "api/v1/users.py:_user_integration_item": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_admin_app_integrations": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_handle_assignment_webhook_batch": _PENDING_EXTRA_CONFIG,

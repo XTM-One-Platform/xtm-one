@@ -672,15 +672,17 @@ class _AuditDb:
 
 
 @pytest.mark.asyncio
-async def test_audit_warns_on_secretless_webhook_assignments():
+async def test_audit_reports_secretless_webhook_assignments_as_info():
     findings: list[security_audit.AuditFinding] = []
     await security_audit._check_assignments(_AuditDb(3, 2), findings)
 
-    warning = next(f for f in findings if f.severity == "warning" and "without a webhook secret" in f.title)
-    assert warning.title.startswith("2 ")
-    assert "WEBHOOK_REQUIRE_SECRET" in (warning.recommendation or "")
+    secretless = next(f for f in findings if f.id == "assignments.webhook_without_secret")
+    # The address of an assignment holds a long random id: reported, never a warning.
+    assert secretless.severity == "info"
+    assert secretless.title.startswith("2 ")
+    assert "WEBHOOK_REQUIRE_SECRET" in (secretless.recommendation or "")
     # The generic exposure info finding is still present alongside it.
-    assert any(f.severity == "info" for f in findings)
+    assert any(f.severity == "info" for f in findings if f is not secretless)
 
 
 @pytest.mark.asyncio
@@ -688,6 +690,7 @@ async def test_audit_passes_when_all_webhook_assignments_have_secrets():
     findings: list[security_audit.AuditFinding] = []
     await security_audit._check_assignments(_AuditDb(2, 0), findings)
 
+    assert "assignments.webhook_without_secret" not in {f.id for f in findings}
     assert not [f for f in findings if f.severity == "warning"]
     assert any(f.severity == "pass" and "webhook secret" in f.title.lower() for f in findings)
 

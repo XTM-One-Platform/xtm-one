@@ -66,6 +66,7 @@ from app.llm.base import (
     StreamUsageSink,
     gateway_error_envelope,
     provider_max_tools,
+    provider_takes_tool_references,
     usage_of_legs,
     usage_sink_of,
 )
@@ -2481,6 +2482,9 @@ class FailoverLLMProvider(BaseLLMProvider):
 
     async def max_tools_for(self, model: str | None) -> int:
         return await provider_max_tools(self.primary, self._routed_model(model) or model)
+
+    async def takes_tool_references(self, model: str | None) -> bool:
+        return await provider_takes_tool_references(self.primary, self._routed_model(model) or model)
 
     def _routed_model(self, model: str | None) -> str | None:
         """The decline fallback this wrapper already sent *model*'s calls to."""

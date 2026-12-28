@@ -79,6 +79,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.user import User
+    from app.services.company_managed_writes import CompanyManagedWriter
 
 logger = logging.getLogger(__name__)
 
@@ -1034,6 +1035,13 @@ AUTHORITY_OWNER = "owner"
 AUTHORITY_PERSON = "person"
 AUTHORITY_HANDOVER = "handover"
 AUTHORITY_LEFTOVER = "leftover"
+AUTHORITY_ADMINISTRATOR = "administrator"
+#: Why an agent that did not schedule an action may cancel it, as its result says.
+_ACTING_REASONS = {
+    AUTHORITY_HANDOVER: "it hands work to the agent that scheduled it",
+    AUTHORITY_LEFTOVER: "the action was a blocked or missed leftover",
+    AUTHORITY_ADMINISTRATOR: "it acts for an administrator",
+}
 #: The handover types that make an agent answerable for its target's work: it
 #: hands the work over (``delegate``) or the conversation (``transfer``).
 _RESPONSIBLE_HANDOVER_TYPES = frozenset({"delegate", "transfer"})
@@ -1062,10 +1070,13 @@ def change_authority(
     acting_handover_ids: Any = None,
     acting_handover_types: Any = None,
     now: datetime | None = None,
+    administrator: bool = False,
 ) -> str | None:
     """Why the caller may cancel or reschedule *item*, ``None`` when it may not.
 
-    The caller acts for the item's person (the queries pin ``user_id``). The
+    *administrator*: an administrator cancels any person's action, in person or
+    through the agent whose turn acts for them (#7124); the cancel alone passes it.
+    Otherwise the caller acts for the item's person (the queries pin ``user_id``). The
     person (no acting agent) and the agent that scheduled it always may. Another
     agent of the person may when it hands work to the scheduling agent
     (``delegate`` or ``transfer``: an orchestrator tidying its desk's actions),
@@ -1074,6 +1085,8 @@ def change_authority(
     passes no handover when the one to the item's agent is deprecated
     (``fleets.deprecated_handover_ids``); the exposure rule does not apply.
     """
+    if administrator:
+        return AUTHORITY_ADMINISTRATOR
     if acting_agent_id is None:
         return AUTHORITY_PERSON
     if item.owner_agent_id == acting_agent_id:
@@ -1140,13 +1153,35 @@ async def _locked_changeable_item(
 
 
 def _acting_details(agent_uuid: uuid.UUID | None, authority: str, agent_name: str | None) -> dict:
-    if authority not in (AUTHORITY_HANDOVER, AUTHORITY_LEFTOVER):
+    if agent_uuid is None or authority not in _ACTING_REASONS:
         return {}
     return {
         "acting_agent_id": str(agent_uuid),
         "acting_agent_name": agent_name,
         "authority": authority,
     }
+
+
+async def _locked_item_of_anyone(
+    db: Any, item_id: str, administrator: CompanyManagedWriter
+) -> tuple[WorkItem | None, str | None, str | None]:
+    """Any person's scheduled item, locked for *administrator*, with the acting agent's name."""
+    from app.models.agent import Agent
+
+    wid = safe_uuid(item_id)
+    if wid is None or administrator.administrator_id is None:
+        return None, None, None
+    item = (
+        await db.execute(
+            select(WorkItem).where(WorkItem.id == wid, WorkItem.action_mode.is_not(None)).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        return None, None, None
+    name = None
+    if administrator.agent_id is not None:
+        name = (await db.execute(select(Agent.name).where(Agent.id == administrator.agent_id))).scalar_one_or_none()
+    return item, change_authority(item, acting_agent_id=administrator.agent_id, administrator=True), name
 
 
 async def _locked_owned_item(
@@ -1203,13 +1238,20 @@ def _refuse_when_settled(item: WorkItem, verb: str) -> None:
 
 
 async def cancel_scheduled_work_item(
-    item_id: str, *, user_id: str, agent_id: str | None = None, via: str = "agent"
+    item_id: str,
+    *,
+    user_id: str,
+    agent_id: str | None = None,
+    via: str = "agent",
+    administrator: CompanyManagedWriter | None = None,
 ) -> dict | None:
     """Cancel a scheduled (or blocked / missed) item before it runs: no run is created.
 
     *agent_id* is the calling agent (``None`` for the person): the scheduling
     agent, or another agent of the person :func:`change_authority` allows, whose
     name and reason are written on the item and in the audit row.
+    *administrator* (``fleet_oversight``) reaches an item none of them does, whoever
+    it belongs to: the cancel is refused unless its audit row is written with it.
     """
     from app.core.database import async_session
 
@@ -1221,6 +1263,8 @@ async def cancel_scheduled_work_item(
         return None
     async with async_session() as db:
         item, authority, agent_name = await _locked_changeable_item(db, item_id, uid, agent_uuid, across_persons=True)
+        if item is None and administrator is not None:
+            item, authority, agent_name = await _locked_item_of_anyone(db, item_id, administrator)
         if item is None or authority is None:
             return None
         _refuse_when_settled(item, "cancelled")
@@ -1230,30 +1274,44 @@ async def cancel_scheduled_work_item(
         item.status = "cancelled"
         item.result = f"Cancelled on {now:%Y-%m-%d %H:%M} UTC, before it ran."
         if acting:
-            reason = (
-                "it hands work to the agent that scheduled it"
-                if authority == AUTHORITY_HANDOVER
-                else "the action was a blocked or missed leftover"
-            )
-            item.result = (
-                f"Cancelled on {now:%Y-%m-%d %H:%M} UTC by {agent_name or 'another agent'} ({reason}), before it ran."
-            )
+            by = f"{agent_name or 'another agent'} ({_ACTING_REASONS[authority]})"
+            item.result = f"Cancelled on {now:%Y-%m-%d %H:%M} UTC by {by}, before it ran."
+        elif authority == AUTHORITY_ADMINISTRATOR:
+            item.result = f"Cancelled on {now:%Y-%m-%d %H:%M} UTC by an administrator, before it ran."
         item.claimed_by_agent_id = None
         item.claimed_at = None
         item.last_activity_at = now
-        await _audit(
-            db,
-            uid,
-            action="cancel",
-            item=item,
-            summary=f"Cancelled the scheduled work item '{item.title}'",
-            details={
-                "via": via,
-                "previous_status": previous,
-                "due_at": _iso(item.due_at),
-                **acting,
-            },
-        )
+        if (
+            authority == AUTHORITY_ADMINISTRATOR
+            and administrator is not None
+            and item.user_id != administrator.administrator_id
+        ):
+            from app.services.fleet_oversight import audit_oversight_write
+
+            await audit_oversight_write(
+                db,
+                administrator,
+                action="cancel",
+                entity_type="work_item",
+                entity_id=item.id,
+                entity_name=item.title,
+                owner_id=item.user_id,
+                summary=f"Administrator cancel of the scheduled work item '{item.title}'",
+            )
+        else:
+            await _audit(
+                db,
+                uid,
+                action="cancel",
+                item=item,
+                summary=f"Cancelled the scheduled work item '{item.title}'",
+                details={
+                    "via": via,
+                    "previous_status": previous,
+                    "due_at": _iso(item.due_at),
+                    **acting,
+                },
+            )
         await db.commit()
         await db.refresh(item)
         serialized = serialize(item)

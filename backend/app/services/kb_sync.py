@@ -20,9 +20,13 @@ helpers below.
 Sync strategy (full-refresh):
   1. Fetch ALL files/pages from the external source
   2. Upsert documents: update if content changed, insert if new
-  3. Delete stale documents that no longer exist in the source
-  4. Enqueue changed/new documents for embedding
+  3. Enqueue changed/new documents for embedding
+  4. Delete stale documents that no longer exist in the source, never the
+     document of an item the source could not serve
   5. Recount kb.document_count from the DB
+
+:class:`SyncWriter` does 2 to 5 for every source read through an API; the
+website crawl commits page by page in its own sessions.
 """
 
 import asyncio
@@ -34,7 +38,8 @@ import re
 import secrets
 import uuid
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -42,6 +47,7 @@ import httpx
 from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import session_needs_rollback
 from app.core.egress import EgressRoute
 from app.core.pinned_transport import is_policy_refusal
 from app.core.security import decrypt_value
@@ -690,12 +696,15 @@ async def _delete_stale_documents(
     seen_doc_ids: set[str],
     *,
     sync_source_id: uuid.UUID | str | None = None,
+    keep: Callable[[str | None, str], bool] | None = None,
 ) -> int:
     """Delete documents from a source that were not seen in the latest sync.
 
     Only the documents the sync owns are candidates
     (:func:`owned_sync_documents`): another source's documents of the same
-    type are never this sync's to delete.
+    type are never this sync's to delete. *keep*, given a document's source
+    URL and filename, says which unseen ones stay: those of an item the sync
+    failed to read, which may still exist.
 
     Two-phase, so the queued jobs are cancelled once for the whole stale set
     rather than once per delete batch:
@@ -721,19 +730,24 @@ async def _delete_stale_documents(
     offset = 0
     while True:
         result = await db.execute(
-            select(KnowledgeDocument.id)
+            select(KnowledgeDocument.id, KnowledgeDocument.source_url, KnowledgeDocument.filename)
             .where(
                 KnowledgeDocument.knowledge_base_id == kb.id,
                 owned_sync_documents(source_type, sync_source_id),
             )
+            .order_by(KnowledgeDocument.id)
             .limit(_STALE_DOC_BATCH)
             .offset(offset)
         )
-        batch_ids = result.scalars().all()
-        if not batch_ids:
+        batch = result.all()
+        if not batch:
             break
-        stale_ids.extend(did for did in batch_ids if str(did) not in seen_doc_ids)
-        if len(batch_ids) < _STALE_DOC_BATCH:
+        stale_ids.extend(
+            did
+            for did, source_url, filename in batch
+            if str(did) not in seen_doc_ids and not (keep is not None and keep(source_url, filename))
+        )
+        if len(batch) < _STALE_DOC_BATCH:
             break
         offset += _STALE_DOC_BATCH
 
@@ -792,6 +806,214 @@ async def _recount_kb_stats(db: AsyncSession, kb: KnowledgeBase, *, content_chan
         await bump_kb_revision(db, kb.id)
 
 
+@dataclass(frozen=True, slots=True)
+class _PendingDocument:
+    """One item a source read, waiting for its batch to be saved."""
+
+    name: str
+    filename: str
+    content: str
+    source_url: str | None
+    extraction_warning: str | None
+
+
+#: A batch is saved once it holds this many documents or characters: a lost
+#: connection costs one batch, which is kept in memory until it is committed.
+_SYNC_BATCH_DOCUMENTS = 25
+_SYNC_BATCH_CHARS = 5_000_000
+
+
+def is_gone(exc: BaseException) -> bool:
+    """Whether the source answered that the item itself no longer exists (404 / 410)."""
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410)
+
+
+class SyncWriter:
+    """Saves what one sync of a source read, and removes what the source no longer holds.
+
+    The source reads its items and hands each one to :meth:`add`, or names the
+    ones it could not read to :meth:`unread`; :meth:`finish` ends the run.
+
+    * **Batches.** Documents are saved and committed in batches, and each batch
+      is queued for embedding once committed: a run that stops later keeps them.
+    * **One lost connection.** The batch being saved is saved again on a new
+      connection. A second loss in the run is raised, and nothing is swept.
+    * **The sweep** (:func:`_delete_stale_documents`) leaves alone the document
+      of an item that could not be read or saved: a rate limit or a timeout
+      says nothing about whether the item still exists.
+
+    Call :meth:`add` outside the ``except`` that isolates one item: what it
+    raises ends the run. An item that fails to save on its own does not raise,
+    it is listed in ``save_errors``.
+    """
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        kb: KnowledgeBase,
+        source_type: str,
+        *,
+        item_label: str,
+        sync_source_id: uuid.UUID | str | None = None,
+        statement_timeout_secs: int | None = None,
+        item_of: Callable[[str], str] = str,
+    ) -> None:
+        """*item_of* maps a document's URL, and what :meth:`unread` is given, to
+        the item they name, for a source whose URLs change while the item stays."""
+        self._db = db
+        self._kb = kb
+        self._source_type = source_type
+        self._item_label = item_label
+        self._sync_source_id = sync_source_id
+        self._statement_timeout_secs = statement_timeout_secs
+        self._item_of = item_of
+        self._pending: list[_PendingDocument] = []
+        self._pending_chars = 0
+        self._unread_items: set[str] = set()
+        self._unread_filenames: set[str] = set()
+        self._connection_lost = False
+        #: Changed in an attempt whose commit may have gone through before the connection was lost.
+        self._maybe_committed: set[str] = set()
+        #: Every document this run saw, committed.
+        self.synced_ids: set[str] = set()
+        #: The new and changed ones, already queued for embedding.
+        self.changed_ids: list[str] = []
+        #: ``(name, error)`` of each item that could not be saved.
+        self.save_errors: list[tuple[str, Exception]] = []
+
+    def unread(self, item: str | None, *, filename: str | None = None) -> None:
+        """Keep the document of an item the source still lists but did not serve."""
+        if item:
+            self._unread_items.add(self._item_of(item))
+        if filename:
+            self._unread_filenames.add(filename)
+
+    async def add(
+        self,
+        name: str,
+        filename: str,
+        content: str,
+        *,
+        source_url: str | None = None,
+        extraction_warning: str | None = None,
+    ) -> None:
+        """Save one item with its batch. *name* is what the log and ``save_errors`` call it."""
+        self._pending.append(_PendingDocument(name, filename, content, source_url, extraction_warning))
+        self._pending_chars += len(content)
+        if len(self._pending) >= _SYNC_BATCH_DOCUMENTS or self._pending_chars >= _SYNC_BATCH_CHARS:
+            await self.flush()
+
+    async def flush(self) -> None:
+        """Save, commit and queue for embedding the documents waiting."""
+        if not self._pending:
+            return
+        seen, changed, errors = await self._committed(self._save_pending)
+        self._pending = []
+        self._pending_chars = 0
+        self._maybe_committed.clear()
+        self.synced_ids |= seen
+        self.changed_ids.extend(changed)
+        for item, exc in errors:
+            logger.warning("Failed to sync %s %s: %s", self._item_label, item.name, format_exception_message(exc))
+            self.save_errors.append((item.name, exc))
+            self.unread(item.source_url, filename=item.filename)
+        await enqueue_documents(changed)
+
+    async def finish(self, *, sweep: bool = True) -> int:
+        """Save what is waiting, delete the stale documents unless *sweep* is false; how many were."""
+        await self.flush()
+
+        async def _close() -> int:
+            deleted = 0
+            if sweep:
+                deleted = await _delete_stale_documents(
+                    self._db,
+                    self._kb,
+                    self._source_type,
+                    self.synced_ids,
+                    sync_source_id=self._sync_source_id,
+                    keep=self._is_unread,
+                )
+            # Each batch moved the revision as it committed: this transaction only deletes.
+            await _recount_kb_stats(self._db, self._kb, content_changed=bool(deleted))
+            return deleted
+
+        return await self._committed(_close)
+
+    def _is_unread(self, source_url: str | None, filename: str) -> bool:
+        return filename in self._unread_filenames or (
+            bool(source_url) and self._item_of(str(source_url)) in self._unread_items
+        )
+
+    async def _save_pending(self) -> tuple[set[str], list[str], list[tuple[_PendingDocument, Exception]]]:
+        seen: set[str] = set()
+        changed: list[str] = []
+        errors: list[tuple[_PendingDocument, Exception]] = []
+        for item in self._pending:
+            try:
+                async with self._db.begin_nested():
+                    doc, needs_embed = await _upsert_document(
+                        self._db,
+                        self._kb,
+                        item.filename,
+                        item.content,
+                        self._source_type,
+                        source_url=item.source_url,
+                        sync_source_id=self._sync_source_id,
+                        extraction_warning=item.extraction_warning,
+                    )
+            except Exception as exc:
+                if self._session_lost(exc):
+                    raise
+                errors.append((item, exc))
+                continue
+            # Counted once the savepoint is released: a failed release rolls the document back.
+            if doc:
+                doc_id = str(doc.id)
+                seen.add(doc_id)
+                if (needs_embed or doc_id in self._maybe_committed) and doc_id not in changed:
+                    changed.append(doc_id)
+        self._maybe_committed.update(changed)
+        if changed:
+            await _recount_kb_stats(self._db, self._kb, content_changed=True)
+        return seen, changed, errors
+
+    def _session_lost(self, exc: Exception) -> bool:
+        """Whether the session refuses every statement until it is rolled back.
+
+        Its state is read too: a savepoint whose own rollback failed leaves the
+        session unusable whatever the error says.
+        """
+        session = getattr(self._db, "sync_session", None)
+        return session_needs_rollback(exc) or not getattr(session, "is_active", True)
+
+    async def _committed[T](self, work: Callable[[], Awaitable[T]]) -> T:
+        """``await work()`` and commit; once more on a new connection when this one is lost."""
+        try:
+            return await self._commit_once(work)
+        except Exception as exc:
+            if self._connection_lost or not self._session_lost(exc):
+                raise
+            self._connection_lost = True
+            logger.warning(
+                "KB sync (%s): database connection lost, saving the current batch again: %s",
+                self._source_type,
+                format_exception_message(exc),
+            )
+        await self._db.rollback()
+        # The rollback expired every loaded row, and an async session cannot
+        # reload one on attribute access.
+        await self._db.refresh(self._kb)
+        return await self._commit_once(work)
+
+    async def _commit_once[T](self, work: Callable[[], Awaitable[T]]) -> T:
+        # The raised timeout ends with each transaction.
+        await _apply_sync_statement_timeout(self._db, self._statement_timeout_secs)
+        result = await work()
+        await self._db.commit()
+        return result
+
+
 def _parse_retry_after_seconds(retry_after: str | None) -> float:
     """Parse HTTP Retry-After header value into seconds."""
     if not retry_after:
@@ -844,6 +1066,7 @@ async def _fetch_with_retry(
     base_delay: float = _WEBSITE_RETRY_BASE_DELAY,
     headers: dict | None = None,
     log_label: str = "Website sync",
+    permanent_statuses: list[int] | None = None,
 ) -> tuple[httpx.Response | None, bool, bool]:
     """Fetch a URL with exponential backoff + jitter on transient failures.
 
@@ -851,6 +1074,8 @@ async def _fetch_with_retry(
     authenticated callers (GitHub file fetches) can reuse the same
     transient-retry policy as the website crawler. ``log_label`` prefixes the
     log lines so a GitHub retry doesn't masquerade as a website crawl.
+    ``permanent_statuses`` (when provided) receives the status of a permanent
+    HTTP failure, for a caller that treats "gone" apart from "refused".
 
     Returns ``(response, is_permanent_failure, observed_transient)``:
 
@@ -892,6 +1117,8 @@ async def _fetch_with_retry(
             status = resp.status_code
 
             if _is_permanent_http_status(status):
+                if permanent_statuses is not None:
+                    permanent_statuses.append(status)
                 logger.warning(
                     "%s: permanent failure fetching %s (status %d)",
                     log_label,
@@ -1081,6 +1308,8 @@ async def sync_website(
     visited: set[str] = set()
     all_doc_ids: set[str] = set()
     embed_doc_ids: list[str] = []
+    #: Pages that may still exist: a transient failure or an aborted crawl.
+    unread_urls: set[str] = set()
     bfs_queue: deque[tuple[str, int]] = deque([(start_url, 0)])
 
     skip_exts = frozenset(
@@ -1149,6 +1378,7 @@ async def sync_website(
                     consecutive_transient_failures,
                     request_delay,
                 )
+                unread_urls.update(queued_url for queued_url, _ in bfs_queue)
                 break
 
             current_url, depth = bfs_queue.popleft()
@@ -1168,6 +1398,7 @@ async def sync_website(
                     consecutive_transient_failures += 1
                     total_transient_failures += 1
                     transient_signal_observed = True
+                    unread_urls.add(current_url)
                     consecutive_permanent_failures = 0
                     # Back off the whole crawl so we stop tripping the limiter.
                     request_delay = min(
@@ -1249,6 +1480,7 @@ async def sync_website(
                                 await bump_kb_revision(page_db, kb.id)
                         await page_db.commit()
                 except Exception as e:
+                    unread_urls.add(current_url)
                     logger.warning(
                         "Failed to sync website page %s: %s",
                         current_url,
@@ -1376,6 +1608,7 @@ async def sync_website(
                 "website",
                 all_doc_ids,
                 sync_source_id=sync_source_id,
+                keep=lambda source_url, _filename: source_url in unread_urls,
             )
             # Each changed page moved the revision as it committed; this
             # transaction only deletes.

@@ -22,6 +22,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from app.core.db_availability import database_error_answer
 from app.core.failures import FailureKind, kind_of, noting_failures, quoted_kind
 from app.tools.effects import ToolEffects
 
@@ -3326,7 +3327,8 @@ class CallableToolExecutor:
             raise  # Let HITL signal propagate to the assignment engine
         except Exception as exc:
             logger.exception("Tool %s execution failed", call.name)
-            return ToolResult(tool_call_id=call.id, content=str(exc), is_error=True, failure_kind=kind_of(exc))
+            content = database_error_answer(exc) or str(exc)
+            return ToolResult(tool_call_id=call.id, content=content, is_error=True, failure_kind=kind_of(exc))
 
 
 # ---------------------------------------------------------------------------

@@ -814,6 +814,9 @@ class AnthropicProvider(BaseLLMProvider):
             http_client=anthropic_http_client(),
         )
 
+    async def takes_tool_references(self, model: str | None) -> bool:
+        return tool_references.route_takes_references("anthropic", model or self.default_model)
+
     # ------------------------------------------------------------------
     # Message building (shared by chat, chat_stream_with_tools)
     # ------------------------------------------------------------------

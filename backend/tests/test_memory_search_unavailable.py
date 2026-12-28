@@ -38,6 +38,9 @@ class _Db:
     def __init__(self, rows=()) -> None:
         self.rows = list(rows)
 
+    async def commit(self) -> None:
+        """The route commits the audit row of an administrator's read before it answers."""
+
     async def __aenter__(self):
         return self
 
@@ -114,6 +117,7 @@ async def test_the_endpoint_returns_the_text_matches_and_says_so(monkeypatch):
     results = await agent_memory.search_agent_memory(
         agent_id=AGENT_ID,
         response=response,
+        request=None,  # type: ignore[arg-type]
         query="Samuel",
         user=SimpleNamespace(id=uuid.UUID(USER_ID), is_admin=False),
         db=_Db([(hit, False)]),

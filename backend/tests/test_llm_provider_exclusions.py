@@ -1012,6 +1012,9 @@ def test_a_refused_semantic_memory_search_still_answers_its_keyword_matches(monk
             # The text search reads each entry with whether it still holds.
             return _Rows([(hit, False)])
 
+        async def commit(self) -> None:
+            """The route commits the audit row of an administrator's read before it answers."""
+
     monkeypatch.setattr(agent_memory, "get_user_agent", _agent)
     monkeypatch.setattr(agent_memory, "_is_memory_restricted", lambda *_args: False)
     monkeypatch.setattr(persistent_memory, "search_agent_memories", _refused)
@@ -1021,6 +1024,7 @@ def test_a_refused_semantic_memory_search_still_answers_its_keyword_matches(monk
         agent_memory.search_agent_memory(
             agent_id=str(agent.id),
             response=response,
+            request=None,  # type: ignore[arg-type]
             query="Samuel",
             user=SimpleNamespace(id=uuid.UUID(HANA), is_admin=False),
             db=_Db(),

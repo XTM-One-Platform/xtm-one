@@ -36,6 +36,7 @@ from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.llm.provider_access import bind_acting_user
 from app.models.user import User
 from app.services.api_key_access import ApiKeySurface, looks_like_api_key, resolve_api_key
+from app.services.mcp_client_access import GRANTED_AT_CLAIM, access_ended, record_use
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,9 @@ async def try_oauth_token(
     the 2026-07-28 revision MUST send the ``resource`` parameter, and the
     server MUST check the token was issued for it, so only a client of
     a handshake-era revision keeps the old acceptance.
+
+    A token of a client whose access the person ended since is refused
+    (``services/mcp_client_access.py``).
     """
     try:
         payload = jwt.decode(
@@ -137,6 +141,11 @@ async def try_oauth_token(
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         return None
+    client_id = payload.get("client_id")
+    if client_id:
+        if await access_ended(str(user_id), client_id, payload.get(GRANTED_AT_CLAIM) or payload.get("iat")):
+            return None
+        await record_use(str(user_id), client_id)
     return user
 
 

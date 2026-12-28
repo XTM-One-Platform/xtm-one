@@ -2,8 +2,8 @@
 
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { API_BASE } from "@/lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { API_BASE, SESSION_CHANGED_EVENT, getToken } from "@/lib/api";
 import { withBasePath } from "@/lib/base-path";
 import { buildCssVarsBlock } from "@/lib/color-utils";
 import { useColorMode } from "@/hooks/useColorMode";
@@ -198,8 +198,15 @@ const PlatformContext = createContext<PlatformConfig | null>(null);
 /** How often the platform config is asked again while the app has none yet (ms). */
 const PLATFORM_CONFIG_BOOT_POLL_MS = 3_000;
 
+/* The session goes along when there is one: a deployment may answer the whole
+   config to signed-in people only (`PLATFORM_CONFIG_REQUIRES_SIGN_IN`). The
+   server reads a refused session as none, so this never fails for it. */
 async function fetchPlatformConfig(): Promise<PlatformConfig> {
-  const res = await fetch(`${API_BASE}/platform/config`);
+  const token = getToken();
+  const res = await fetch(
+    `${API_BASE}/platform/config`,
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
   if (!res.ok) throw new Error("Failed to fetch platform config");
   return res.json();
 }
@@ -246,6 +253,13 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
     refetchInterval: (query) => (query.state.data === undefined ? PLATFORM_CONFIG_BOOT_POLL_MS : false),
     throwOnError: false,
   });
+
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const refetch = () => void queryClient.invalidateQueries({ queryKey: ["platform-config"] });
+    window.addEventListener(SESSION_CHANGED_EVENT, refetch);
+    return () => window.removeEventListener(SESSION_CHANGED_EVENT, refetch);
+  }, [queryClient]);
 
   // Only <html data-theme> cannot be expressed declaratively — React cannot
   // target the root <html> element from within the component tree.
