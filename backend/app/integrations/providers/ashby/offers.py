@@ -52,6 +52,9 @@ OFFER_STATUSES = [
 ACCEPTANCE_STATUSES = ["Accepted", "Declined", "Pending", "Created", "Cancelled"]
 APPROVAL_STATUSES = ["Approved", "WaitingOnApprovals", "Declined"]
 _OFFER_ACTIONS = ["set_status", "set_decided_at", "start_approval", "update"]
+#: ``full`` renders everything Ashby returns; ``status`` leaves out the terms
+#: (salary, custom fields, files) an agent checking statuses and dates never needs.
+OFFER_DETAILS = ["full", "status"]
 
 
 def _enum_list(value: str, allowed: list[str], name: str) -> tuple[list[str], str | None]:
@@ -64,7 +67,30 @@ def _enum_list(value: str, allowed: list[str], name: str) -> tuple[list[str], st
     return picked, None
 
 
-def fmt_offer(o: dict[str, Any], applications: dict[str, dict[str, Any]]) -> str:
+def _offer_details(value: str) -> tuple[str, str | None]:
+    picked = (value or "").strip().lower() or "full"
+    if picked not in OFFER_DETAILS:
+        return "", f"Error: details must be one of {', '.join(OFFER_DETAILS)}."
+    return picked, None
+
+
+def _decided_within(o: dict[str, Any], after: int | None, before: int | None) -> bool:
+    """Whether the offer was decided in ``[after, before)``; an undecided offer never was."""
+    decided, _ = to_epoch_ms(o.get("decidedAt"), "decidedAt")
+    if decided is None:
+        return False
+    return (after is None or decided >= after) and (before is None or decided < before)
+
+
+def _version_line(version: dict[str, Any]) -> str:
+    return (
+        f"    Earlier version (ID: {version.get('id', '?')}): created {ts(version.get('createdAt')) or '?'} | "
+        f"start date {version.get('startDate') or 'not set'} | approval {version.get('approvalStatus') or 'not set'}"
+    )
+
+
+def fmt_offer(o: dict[str, Any], applications: dict[str, dict[str, Any]], *, details: str = "full") -> str:
+    full = details == "full"
     lines = [
         f"**Offer** (ID: {o.get('id', '?')}) - Status: {o.get('offerStatus') or '?'} | "
         f"Acceptance: {o.get('acceptanceStatus') or '?'}"
@@ -84,25 +110,27 @@ def fmt_offer(o: dict[str, Any], applications: dict[str, dict[str, Any]]) -> str
         facts = []
         if version.get("startDate"):
             facts.append(f"start date {version['startDate']}")
-        if version.get("salary"):
+        if full and version.get("salary"):
             facts.append(f"salary {money(version['salary'])}")
         if version.get("approvalStatus"):
             facts.append(f"approval {version['approvalStatus']}")
-        if version.get("openingId"):
+        if full and version.get("openingId"):
             facts.append(f"opening {version['openingId']}")
         lines.append(f"  Latest version (ID: {version.get('id', '?')}): " + (" | ".join(facts) or "no terms set"))
-        if version.get("author"):
-            lines.append(f"    Author: {user_label(version['author'])} | Created: {ts(version.get('createdAt'))}")
-        lines.extend(custom_field_lines(version.get("customFields"), prefix="    "))
-        files = file_handle_list(version.get("fileHandles"))
-        if files:
-            lines.append(f"    Files: {files}")
+        if full:
+            if version.get("author"):
+                lines.append(f"    Author: {user_label(version['author'])} | Created: {ts(version.get('createdAt'))}")
+            lines.extend(custom_field_lines(version.get("customFields"), prefix="    "))
+            files = file_handle_list(version.get("fileHandles"))
+            if files:
+                lines.append(f"    Files: {files}")
     versions = [v for v in o.get("versions") or [] if isinstance(v, dict)]
     meta = [f"Versions: {len(versions)}"] if versions else []
     if o.get("decidedAt"):
         meta.append(f"Decided: {ts(o['decidedAt'])}")
     if meta:
         lines.append("  " + " | ".join(meta))
+    lines.extend(_version_line(v) for v in versions if v.get("id") != version.get("id"))
     return "\n".join(lines)
 
 
@@ -115,7 +143,13 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
         created_after: str = "",
         limit: int = DEFAULT_PAGE,
         cursor: str = "",
+        details: str = "full",
+        decided_after: str = "",
+        decided_before: str = "",
     ) -> str:
+        details, err = _offer_details(details)
+        if err:
+            return err
         body: dict[str, Any] = {}
         set_if(body, "applicationId", application_id)
         for key, value, allowed, name in (
@@ -132,18 +166,38 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
         if err:
             return err
         set_if(body, "createdAfter", ms)
+        after, err = to_epoch_ms(decided_after, "decided_after")
+        if err:
+            return err
+        before, err = to_epoch_ms(decided_before, "decided_before")
+        if err:
+            return err
         async with ctx.client() as client:
             page, err = await ctx.page(client, "offer.list", body, limit=clamp(limit), cursor=cursor)
-            if err:
-                return err
+            if err or page is None:
+                return err or "Error: Ashby returned no offer list."
+            footer = page_footer(page, noun="offer")
+            if after is not None or before is not None:
+                # Ashby filters offers on their creation time only.
+                read = len(page.items)
+                page.items = [o for o in page.items if _decided_within(o, after, before)]
+                footer = (
+                    f"\n[Left out {read - len(page.items)} of the {read} offers read on this page: not decided in "
+                    f"this period. {'More pages remain.' if page.next_cursor else 'No more pages.'}]"
+                ) + footer
             applications = await ctx.applications(client, (o.get("applicationId") for o in page.items))
         if not page.items:
-            return "No offers match." + page_footer(page, noun="offer")
+            return "No offers match." + footer
         lines = [f"Found {len(page.items)} offer{'s' if len(page.items) != 1 else ''}:"]
-        lines.extend(fmt_offer(o, applications) for o in page.items)
-        return "\n".join(lines) + page_footer(page, noun="offer")
+        lines.extend(fmt_offer(o, applications, details=details) for o in page.items)
+        return "\n".join(lines) + footer
 
-    async def get_ashby_offer(offer_id: str, include_signed_documents: bool = False) -> str:
+    async def get_ashby_offer(offer_id: str, include_signed_documents: bool = False, details: str = "full") -> str:
+        details, err = _offer_details(details)
+        if err:
+            return err
+        if include_signed_documents and details != "full":
+            return "Error: include_signed_documents needs details='full'; details='status' never returns files."
         body: dict[str, Any] = {"offerId": offer_id, "excludeFormDefinition": True}
         if include_signed_documents:
             body["expand"] = {"individualSignedPacketDocuments": True}
@@ -154,7 +208,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
             if not isinstance(offer, dict) or not offer.get("id"):
                 return f"Error: Ashby returned no offer for {offer_id}."
             applications = await ctx.applications(client, [offer.get("applicationId")])
-        return fmt_offer(offer, applications)
+        return fmt_offer(offer, applications, details=details)
 
     async def start_ashby_offer(application_id: str) -> str:
         async with ctx.client() as client:
@@ -264,12 +318,20 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
 
     offer_id = id_schema("offer")
     statuses = "comma separated"
+    details_schema = {
+        "type": "string",
+        "enum": OFFER_DETAILS,
+        "description": "status: ids, statuses, candidate, job, start and decision dates only, never salary, "
+        "custom fields or files; use it unless the terms are needed",
+        "default": "full",
+    }
     return [
         definition(
             "list_ashby_offers",
             "List Ashby offers with their offer and acceptance status, candidate, job, and "
-            "latest version (start date, salary, approval status, author, files). Filter by "
-            "application, offer status, acceptance status, approval status, creation time.",
+            "latest version (start date, salary, approval status, author, files), then one line per "
+            "earlier version. Filter by application, offer status, acceptance status, approval "
+            "status, creation time, decision time.",
             {
                 "application_id": id_schema("application", "only this application's offers"),
                 "offer_status": {"type": "string", "description": f"{statuses}: {', '.join(OFFER_STATUSES)}"},
@@ -278,6 +340,15 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
                 "created_after": {"type": "string", "description": f"Created at or after: {SINCE}"},
                 "limit": limit_schema(),
                 "cursor": CURSOR_SCHEMA,
+                "details": details_schema,
+                "decided_after": {
+                    "type": "string",
+                    "description": f"Decided at or after, applied to the page read: {SINCE}",
+                },
+                "decided_before": {
+                    "type": "string",
+                    "description": "Decided before (excluded), applied to the page read: same formats",
+                },
             },
             [],
             0,
@@ -286,7 +357,8 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
         definition(
             "get_ashby_offer",
             "Get one Ashby offer: status, acceptance, decision date, candidate and job, and its "
-            "latest version (start date, salary, approval status, opening, custom fields, files).",
+            "latest version (start date, salary, approval status, opening, custom fields, files), "
+            "then one line per earlier version.",
             {
                 "offer_id": offer_id,
                 "include_signed_documents": {
@@ -294,6 +366,7 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
                     "description": "List each signed packet document",
                     "default": False,
                 },
+                "details": details_schema,
             },
             ["offer_id"],
             0,
