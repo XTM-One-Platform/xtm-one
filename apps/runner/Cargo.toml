@@ -120,7 +120,7 @@ xcap = { version = "0.4", optional = true }
 # NOT implement is `fast_text`, so `Keyboard::text` falls back to one XTEST
 # round trip per character (with enigo's 12 ms same-keycode delay) instead of
 # libxdo's batched C loop - slower on a long `type` action, same result.
-enigo = { version = "0.3", optional = true, default-features = false, features = [
+enigo = { version = "0.6", optional = true, default-features = false, features = [
     "x11rb",
 ] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
