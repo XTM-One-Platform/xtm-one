@@ -42,6 +42,7 @@ SCHEMES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("token alias", {"X-Webhook-Secret": "wrong"}, "Invalid webhook token"),
     ("openaev", {"X-OpenAEV-Token": "wrong"}, "Invalid OpenAEV webhook token"),
     ("wiz", {"X-Wiz-Webhook-Token": "wrong"}, "Invalid Wiz webhook token"),
+    ("nodezero", {"X-NodeZero-Webhook-Token": "wrong"}, "Invalid NodeZero webhook token"),
     ("generic", {"X-Signature": "00"}, "Invalid webhook signature"),
 )
 
@@ -93,7 +94,7 @@ def test_the_first_scheme_answers_on_the_url_of_an_assignment_too() -> None:
         assert _refusal(_assignment, {**second, **first}) == detail, (detail, other)
 
 
-@pytest.mark.parametrize("scheme", ["linkedin", "hubspot", "perk", "aikido", "spendesk", "openaev", "wiz"])
+@pytest.mark.parametrize("scheme", ["linkedin", "hubspot", "perk", "aikido", "spendesk", "openaev", "wiz", "nodezero"])
 def test_the_url_of_an_assignment_reads_no_other_providers_credential(scheme: str) -> None:
     headers = next(h for name, h, _ in SCHEMES if name == scheme)
     assert _refusal(_assignment, headers).startswith("Missing webhook signature: send the assignment's secret")
@@ -105,7 +106,10 @@ def test_an_unsigned_delivery_is_refused() -> None:
     assert _refusal(_integration, {"Learnworlds-Webhook-Signature": SECRET}) == "Missing webhook signature"
 
 
-@pytest.mark.parametrize("header", ["X-Webhook-Token", "X-Webhook-Secret", "X-OpenAEV-Token", "X-Wiz-Webhook-Token"])
+@pytest.mark.parametrize(
+    "header",
+    ["X-Webhook-Token", "X-Webhook-Secret", "X-OpenAEV-Token", "X-Wiz-Webhook-Token", "X-NodeZero-Webhook-Token"],
+)
 def test_the_secret_itself_authenticates_in_each_token_header(header: str) -> None:
     _integration(_request({header: SECRET}))
 
@@ -114,6 +118,7 @@ _AIKIDO = {"X-Aikido-Webhook-Signature": "00"}
 _LEARNWORLDS = {"Learnworlds-Webhook-Signature": "v1=00"}
 _SPENDESK = {"x-spendesk-webhook-signature": "00"}
 _WIZ = {"X-Wiz-Webhook-Token": "t"}
+_NODEZERO = {"X-NodeZero-Webhook-Token": "t"}
 _RYDOO_BODY = {"eventType": "ExpenseApproved", "expenseId": "1", "companyId": "2"}
 _WORKRAMP_BODY = {"eventType": "assignmentCompleted.guide", "timestamp": 1, "user": {"id": "1"}}
 _LEARNWORLDS_BODY = {"type": "enrolledFreeCourse", "school_id": "s", "data": {}}
@@ -157,6 +162,8 @@ EVENT_KEYS: tuple[tuple[dict[str, str], dict[str, Any], str | None, str], ...] =
     (_SPENDESK, _SPENDESK_BODY, "payables_created", "payables_created"),
     (_SPENDESK, {"type": "other"}, "other", ""),
     (_WIZ, _WIZ_BODY, "wiz_issue_created", "wiz_issue_created"),
+    (_NODEZERO, {"is_test": False}, "nodezero_tripwire_alert", "nodezero_tripwire_alert"),
+    (_NODEZERO, {"type": "x"}, "nodezero_tripwire_unlabelled", "nodezero_tripwire_unlabelled"),
     ({}, {"type": "create", "action": "x"}, "create", "x"),
     ({}, {"action": "x"}, "x", "x"),
     ({}, {}, "unknown", ""),
@@ -168,6 +175,13 @@ EVENT_KEYS: tuple[tuple[dict[str, str], dict[str, Any], str | None, str], ...] =
     ({}, {"_opencti_event": {"event_type": "update"}, **_RYDOO_BODY}, "rydoo_expense_approved", "update"),
     (_AIKIDO, {"event_type": "a.b", **_RYDOO_BODY}, "a_b", "a_b"),
     (_WIZ, {**_WIZ_BODY, **_RYDOO_BODY}, "rydoo_expense_approved", "rydoo_expense_approved"),
+    ({**_NODEZERO, **_WIZ}, _WIZ_BODY, "wiz_issue_created", "wiz_issue_created"),
+    (
+        {**_NODEZERO, "X-GitHub-Event": "issues"},
+        {"action": "closed", "is_test": True},
+        "issues.closed",
+        "nodezero_tripwire_test",
+    ),
 )
 
 
@@ -224,6 +238,7 @@ def test_the_headers_a_stored_run_never_carries() -> None:
         "x-hubspot-signature-v3",
         "x-li-signature",
         "x-openaev-token",
+        "x-nodezero-webhook-token",
         "x-opencti-token",
         "x-signature",
         "x-slack-signature",

@@ -119,7 +119,7 @@ ADAPTER = WebhookAdapter(
     ),
     direct_event_key=EventKeyReader(claims=lambda headers, _payload: _names_event(headers), read=_direct_event_key),
     names_event=_names_event,
-    # GitHub's own redelivery of a payload carries a fresh id: it is meant to run again.
+    # One id per event, kept on a redelivery.
     delivery_header="X-GitHub-Delivery",
     installations=InstallationRules(
         recorded=_recorded_installations,
