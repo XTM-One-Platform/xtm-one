@@ -1179,6 +1179,8 @@
   "What this list holds": "What this list holds",
   "Authorized applications": "Authorized applications",
   "Access ended": "Access ended",
+  "This access had already ended": "This access had already ended",
+  "The access could not be ended. Try again.": "The access could not be ended. Try again.",
   "End access": "End access",
   "\"{name}\" is signed out at once and must ask for your authorization to connect again. Your other applications, sessions and API keys keep working.": "\"{name}\" is signed out at once and must ask for your authorization to connect again. Your other applications, sessions and API keys keep working.",
   "End this access": "End this access",
