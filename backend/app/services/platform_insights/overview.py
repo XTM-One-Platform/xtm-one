@@ -24,7 +24,7 @@ deployed build, the feature flags on, trace retention, the freshness of the
 daily aggregation) are what the settings pages show. Outside the administrator
 scope every count is of the caller's own objects, and the people and groups of
 the platform are left out. The instance identity (Instance ID, display name, URL)
-is answered to every caller: GET /platform/config already serves it.
+is answered to every caller: GET /platform/config serves it to any signed-in one.
 """
 
 from __future__ import annotations
@@ -218,7 +218,7 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
         "as_of": now.isoformat(),
         # Who this platform is: the Instance ID of Settings > Parameters (PLATFORM_ID when forced),
         # the resolved display name and the public URL, so an agent can name its own instance.
-        # The id and the name are already public on GET /platform/config.
+        # Any signed-in caller reads the id and the name on GET /platform/config.
         "instance": {
             "instance_id": str(platform_settings.id),
             "platform_name": get_cached_branding().name,

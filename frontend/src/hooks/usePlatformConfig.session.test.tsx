@@ -1,5 +1,5 @@
-// The platform config is asked with the session, and again when it changes: a
-// deployment may answer the whole config to signed-in people only.
+// The platform config is asked with the session, and again when it changes: the
+// server answers the whole config to signed-in people only.
 
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

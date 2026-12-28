@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## Before sign-in, the platform configuration answers only what the sign-in page needs
+
+**No migration. Action needed only if a monitor or a script reads `GET /api/v1/platform/config` without signing in.**
+
+- **What changes**: without a valid session or API key, this address answers the branding, the language, the license gate and the feature switches. The version, the instance ID, the license details, the quotas, the connection status of OpenCTI and OpenAEV and the `disable_*` switches come back empty or at their default. The answer keeps the same fields.
+- **Action**: a monitor that reads the version or the connection status from this address needs an API key, sent as `Authorization: Bearer <key>`. Until then it reads an empty version and `not_registered`.
+- **What keeps working**: the sign-in page keeps its branding, and signed-in people see no change. A probe that only checks that the platform is up uses `/api/health` or `/api/health/ready`, which need no key.
+
 ## The shared webhook address serves GitHub and LinkedIn with an OAuth default only
 
 **No migration. Action needed only if you configured `/api/hooks/providers/<provider>` by hand.**
