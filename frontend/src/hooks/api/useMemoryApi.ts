@@ -45,7 +45,7 @@ export interface MemoryListParams {
 export type MemoryChangeAction = "retire" | "restore" | "delete";
 
 /** The answer of `POST /agents/{id}/memory/change`: each id left as it was is named with why. */
-export interface MemoryChangeResult {
+interface MemoryChangeResult {
   action: MemoryChangeAction;
   dry_run: boolean;
   changed: string[];

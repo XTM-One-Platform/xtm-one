@@ -192,25 +192,25 @@ const typeLabelOf = (type: string) => MEMORY_TYPE_CONFIG[type]?.label ?? type;
 const sourceLabelOf = (source: string) => MEMORY_SOURCE_LABELS[source]?.label ?? source;
 
 /** What each bulk change asks before it runs. @i18n-keys */
-const CHANGE_TITLES: Record<MemoryChangeAction, string> = {
+const CHANGE_TITLES = {
   retire: "Retire {count, plural, one {# memory entry} other {# memory entries}}?",
   restore: "Restore {count, plural, one {# memory entry} other {# memory entries}}?",
   delete: "Delete {count, plural, one {# memory entry} other {# memory entries}}?",
-};
+} as const;
 /** @i18n-keys */
-const CHANGE_DESCRIPTIONS: Record<MemoryChangeAction, string> = {
+const CHANGE_DESCRIPTIONS = {
   retire: "The agent no longer receives them. They stay in the list, marked Superseded, and can be restored.",
   restore: "The agent receives them again. A current entry on the same subject is retired in its place.",
   delete: "They are removed for good. This action cannot be undone.",
-};
+} as const;
 /** @i18n-keys */
-const CHANGE_LABELS: Record<MemoryChangeAction, string> = { retire: "Retire", restore: "Restore", delete: "Delete" };
+const CHANGE_LABELS = { retire: "Retire", restore: "Restore", delete: "Delete" } as const;
 /** @i18n-keys */
-const CHANGE_DONE: Record<MemoryChangeAction, string> = {
+const CHANGE_DONE = {
   retire: "{count, plural, one {# memory entry retired} other {# memory entries retired}}",
   restore: "{count, plural, one {# memory entry restored} other {# memory entries restored}}",
   delete: "{count, plural, one {# memory entry deleted} other {# memory entries deleted}}",
-};
+} as const;
 
 /** The first line of a memory, without its markdown marks: what the one-line cell shows. */
 function firstLine(content: string): string {
@@ -608,13 +608,14 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
           onConfirm={applyChange}
         >
           <div className="space-y-1">
-            <label htmlFor={reasonId} className="content-base text-default-primary">
+            <label id={`${reasonId}-label`} htmlFor={reasonId} className="content-base text-default-primary">
               {t_i18n("Reason (optional)")}
             </label>
             <Input
               id={reasonId}
               value={reason}
               maxLength={500}
+              aria-labelledby={`${reasonId}-label`}
               aria-describedby={`${reasonId}-help`}
               placeholder={t_i18n("Left by an unwanted run")}
               onChange={(e) => setReason(e.target.value)}
