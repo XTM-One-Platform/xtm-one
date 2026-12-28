@@ -86,7 +86,7 @@ from app.core.turn_writer import bound as turn_writer_bound
 from app.core.turn_writer import ensure_single_writer, superseded_reason, superseded_write_refusal
 from app.core.utils import format_exception_message
 from app.llm.attribution import record_model_downgrade
-from app.llm.base import ModelDeclinedError, StreamUsageSink, message_payload_chars
+from app.llm.base import ModelDeclinedError, StreamUsageSink, message_payload_chars, provider_takes_tool_references
 from app.llm.base import provider_max_tools as _max_tools_of
 from app.llm.cut_answers import answer_was_cut, chat_retrying_a_cut
 from app.services import schema_guard
@@ -1363,7 +1363,7 @@ _LEAKED_TOOL_CALL_NUDGE = (
 # the steer, then ends the turn with a TEXT-ONLY answer whose closing PROMISES
 # to resume the pre-steer task. The loop's text-only exit then ends the turn:
 # the promise is the last message and the original task is silently abandoned.
-# When the run was steered, tools are still offered and budget remains, the
+# When a person steered the run, tools are still offered and budget remains, the
 # run's own model is asked one short question about that closing
 # (:func:`_closing_announces_work`), in whatever language it was written, and
 # a closing that announces work is re-prompted ONCE: either do the remaining
@@ -2554,15 +2554,25 @@ class SteeringMessage:
     message instead of being blocked until the turn ends.
     ``files`` holds ``app.llm.base.FileRef`` objects (typed loosely to
     avoid a circular import at module load).
+
+    ``from_person`` is declared by whoever queues the item: false for a text
+    no person wrote (the notice of a finished background task, an agent's note
+    on a held work item). A plain string is a person's message.
     """
 
     text: str
     files: list[Any] | None = None
+    from_person: bool = True
 
 
 def steering_text(item: str | SteeringMessage) -> str:
     """Return the plain text of a steering queue item (str or rich)."""
     return item.text if isinstance(item, SteeringMessage) else item
+
+
+def steering_from_person(item: str | SteeringMessage) -> bool:
+    """Whether a person wrote a steering queue item, as its producer declared it."""
+    return item.from_person if isinstance(item, SteeringMessage) else True
 
 
 def drain_steering_queue(
@@ -4570,8 +4580,8 @@ _RATE_LIMIT_NUDGE = (
     "[SYSTEM — rate limit] The provider of '{tool_name}' refused it for its rate "
     "limit in {count} turns in a row. The arguments are not the cause: do not change "
     "them to get past it. Wait as long as the error says, or do the work that does "
-    "not need this tool first, then make the same call again. The tool is not "
-    "offered while it cools down."
+    "not need this tool first, then make the same call again. The tool cannot be "
+    "called while it cools down."
 )
 _RATE_LIMIT_WITHDRAWAL_NUDGE = (
     "[SYSTEM — rate limit, tool withdrawn] {detail}. Your other tools stay "
@@ -4579,6 +4589,27 @@ _RATE_LIMIT_WITHDRAWAL_NUDGE = (
     "name the tool, say that its provider's rate limit withdrew it, and list what "
     "did not run so that it can be run again later."
 )
+
+# Why a tool is cooling, as the refusal of a call to it says it (#7108).
+_COOLING_UNAUTHORIZED = "its last call was refused for authentication or permission"
+_COOLING_RATE_LIMITED = "its provider is limiting the rate of its calls"
+_COOLING_FAILED = "its last calls failed"
+# Turns that call a cooling tool kept in the request, and are refused, before it
+# leaves the request: a model that ignores the refusal does not spend the run on it.
+_COOLING_REFUSED_TURNS_MAX = 3
+_COOLING_AFTER_LOAD = "Not callable for now, a call to one of them is refused while it cools down: {names}."
+
+
+def _format_cooling_refusal(tool_name: str, reason: str, cooldown_end: int, iteration: int) -> str:
+    """The answer to a call to a tool that is still cooling: why, and until when."""
+    if cooldown_end >= _WITHDRAWN_FOR_THE_RUN:
+        until = "It is withdrawn for the rest of this run"
+    else:
+        until = f"It can be called again in {cooldown_end - iteration} step(s)"
+    return (
+        f"'{tool_name}' was NOT executed: {reason}. {until}. Do not call it before then: "
+        "do the work that does not need it, or say in your answer what is missing."
+    )
 
 
 def _rate_limit_withdrawal_detail(tool_name: str, turns: int, unanswered: list[str]) -> str:
@@ -10675,7 +10706,7 @@ def _tools_not_in_cooldown(
     recorded cooldown iteration is reached the tool is offered again. This is
     the single definition of the per-iteration cooldown filter, shared by the
     actual tool list sent to the LLM and the trace's ``available_tools`` so the
-    two can never disagree. ``tools`` is returned unchanged when
+    two agree on what can be called. ``tools`` is returned unchanged when
     there is nothing to filter; an empty list is returned (not ``None``) when
     every tool is cooling — callers decide whether ``[]`` collapses to ``None``.
     """
@@ -11552,7 +11583,36 @@ async def run_agent_loop(
             return offered
         return [*offered, _wait_definition]
 
-    def _offer_at(at_iteration: int) -> list[ToolDefinition] | None:
+    # Whether this iteration's model takes tool references (``_read_cooling_route``).
+    _keeps_cooling_tools = False
+
+    async def _read_cooling_route() -> None:
+        """Read whether a cooling tool may stay in the request, once per iteration and model."""
+        nonlocal _keeps_cooling_tools
+        _keeps_cooling_tools = bool(tool_cooldown_until) and await provider_takes_tool_references(llm, model)
+
+    def _without_cooling_tools(
+        visible: list[ToolDefinition] | None, at_iteration: int
+    ) -> tuple[list[ToolDefinition] | None, frozenset[str]]:
+        """*visible* as a request placed at *at_iteration* carries it, and the cooling tools still in it.
+
+        Removing a tool rewrites what the prompt cache holds (#7108), so a
+        cooling tool stays where the model takes tool references. It leaves the
+        request, as on every other route, once the model has called it in
+        ``_COOLING_REFUSED_TURNS_MAX`` turns, or when nothing else can be called.
+        """
+        ready = _tools_not_in_cooldown(visible, tool_cooldown_until, at_iteration)
+        if not _keeps_cooling_tools or not visible or not ready or len(ready) == len(visible):
+            return ready, frozenset()
+        ready_names = {t.name for t in ready}
+        kept = frozenset(
+            t.name
+            for t in visible
+            if t.name not in ready_names and len(_cooling_refused_turns.get(t.name, ())) < _COOLING_REFUSED_TURNS_MAX
+        )
+        return [t for t in visible if t.name in ready_names or t.name in kept], kept
+
+    def _request_at(at_iteration: int) -> list[ToolDefinition] | None:
         """The tool list a request placed at *at_iteration* would carry.
 
         Read from the LIVE visible set (gate or legacy list) every time, never
@@ -11562,7 +11622,14 @@ async def run_agent_loop(
         not offer.
         """
         visible = tool_gate.visible_tools() if tool_gate is not None else effective_tools
-        return _with_wait_tool(_tools_not_in_cooldown(visible, tool_cooldown_until, at_iteration))
+        return _with_wait_tool(_without_cooling_tools(visible, at_iteration)[0])
+
+    def _offer_at(at_iteration: int) -> list[ToolDefinition] | None:
+        """The tools of ``_request_at`` the model can call: none that is cooling."""
+        visible = tool_gate.visible_tools() if tool_gate is not None else effective_tools
+        cooling = _without_cooling_tools(visible, at_iteration)[1]
+        request = _request_at(at_iteration)
+        return [t for t in request if t.name not in cooling] if request and cooling else request
 
     def _brake_closing_tools_at(at_iteration: int) -> list[ToolDefinition] | None:
         """The closing tools a braked run is offered at *at_iteration* (#5470).
@@ -11944,8 +12011,9 @@ async def run_agent_loop(
     leaked_tool_recoveries: int = 0
     had_tool_calls_this_run: bool = False
     # Steering resume-promise guard: ``steered_this_run`` records that at
-    # least one mid-run steering message was injected; ``resume_promise_nudged``
-    # is the one-shot latch that caps the guard at a single extra LLM round.
+    # least one mid-run message a person wrote was injected (a platform notice
+    # does not count); ``resume_promise_nudged`` is the one-shot latch that
+    # caps the guard at a single extra LLM round.
     steered_this_run: bool = False
     resume_promise_nudged: bool = False
     # Friction finalisation guard (#8528): one extra round, once per run, to
@@ -12663,8 +12731,13 @@ async def run_agent_loop(
     # Tool cooldown (rate-limit or auth/permission failure): maps tool_name →
     # iteration number when it becomes available again.  While on cooldown the
     # tool is stripped from the list sent to the LLM so it physically cannot
-    # be called.
+    # be called, or, where the model takes tool references, kept in the
+    # request and refused before dispatch (``_without_cooling_tools``).
     tool_cooldown_until: dict[str, int] = {}
+    # Why each of them cools (``_COOLING_*``), and the iterations that called it
+    # and were refused.
+    tool_cooldown_reason: dict[str, str] = {}
+    _cooling_refused_turns: dict[str, set[int]] = {}
 
     def _merge_usage(usage: dict, served_model: str | None = None) -> None:
         nonlocal token_budget_exceeded
@@ -13355,7 +13428,7 @@ async def run_agent_loop(
         if _steered and isinstance(steering_queue, SteeringQueue):
             _steered = await steering_queue.admit(_steered)
         if _steered:
-            steered_this_run = True
+            steered_this_run = steered_this_run or any(map(steering_from_person, _steered))
             _steered_new_files: list = []
             for _steer_item in _steered:
                 _steer_files = _steer_item.files if isinstance(_steer_item, SteeringMessage) else None
@@ -13437,11 +13510,9 @@ async def run_agent_loop(
         # reused by the strip block below — the span and the actual tool list
         # can't drift.
         #
-        # Likewise, rate-limited tools in their cooldown window are stripped
-        # from ``iter_tools`` before the call, so the span applies the same
-        # ``_tools_not_in_cooldown`` filter (the shared definition the cooldown
-        # block uses) to the visible set — otherwise it would list tools that
-        # were not actually offered this iteration.
+        # Likewise, a tool in its cooldown window cannot be called, whether it is
+        # stripped from ``iter_tools`` or kept there and refused (#7108), so the
+        # span leaves it out (``_offer_at``).
         # The per-run token budget (CORE-7) reuses the same strip stage:
         # once exceeded, every remaining iteration runs tool-free so the
         # LLM must wind down to a final answer.
@@ -13474,6 +13545,7 @@ async def run_agent_loop(
             _cap_now = await _max_tools_of(llm, model)
             if _cap_now != provider_max_tools:
                 provider_max_tools = await _follow_model_cap(_cap_now)
+        await _read_cooling_route()
         _offered_this_iter = _brake_closing_offer or _offer_at(iteration)
         _iter_ctx = _lf_start_iter_span(
             iteration=iteration + 1,
@@ -13541,6 +13613,7 @@ async def run_agent_loop(
                     # offered snapshot taken above — and the iteration span
                     # opened from it — describe a surface this request will
                     # not carry.  Refresh both to what actually goes out.
+                    await _read_cooling_route()
                     _offered_this_iter = _brake_closing_offer or _offer_at(iteration)
                     _lf_update_iter_tools(
                         _iter_ctx,
@@ -13556,7 +13629,7 @@ async def run_agent_loop(
                     _sized_reservation = _budget.try_reserve(
                         estimated_input_tokens=_estimate_prompt_tokens(
                             messages,
-                            None if _tools_stripped_this_iter else _offered_this_iter,
+                            None if _tools_stripped_this_iter else _brake_closing_offer or _request_at(iteration),
                             tool_chars_cache,
                         ),
                         max_output_tokens=max_tokens,
@@ -13876,14 +13949,18 @@ async def run_agent_loop(
 
             # ── Cooldown filtering (rate-limit / auth failure) ────────────
             # Temporarily remove cooled-down tools so the LLM cannot call
-            # them again until the cooldown period expires.
+            # them again until the cooldown period expires. Where the model takes
+            # tool references they stay in the request, unchanged, so the cached
+            # conversation is not written again (#7108): the calls to them are
+            # refused before dispatch instead.
+            _cooling_in_request: frozenset[str] = frozenset()
             if iter_tools and tool_cooldown_until:
-                cooled = _tools_not_in_cooldown(iter_tools, tool_cooldown_until, iteration)
-                removed = len(iter_tools) - len(cooled)
-                if removed:
+                cooled, _cooling_in_request = _without_cooling_tools(iter_tools, iteration)
+                removed = len(iter_tools) - len(cooled or [])
+                if removed or _cooling_in_request:
                     logger.info(
                         "Tool cooldown: %d tool(s) temporarily disabled",
-                        removed,
+                        removed + len(_cooling_in_request),
                     )
                     iter_tools = cooled if cooled else None
 
@@ -15978,7 +16055,7 @@ async def run_agent_loop(
                     continue
 
                 # ── Steering resume-promise guard ─────────────────────────
-                # The run was steered mid-turn and the model now ends the
+                # A person steered the run mid-turn and the model now ends the
                 # turn with a text-only answer whose CLOSING promises to
                 # resume the pre-steer task, as the run's own model reads it
                 # (one short call, on a steered run only). Exiting here would
@@ -16243,6 +16320,10 @@ async def run_agent_loop(
                         )
                     else:
                         meta_result = tool_gate.describe_reveal(_reveal)
+                    # A loaded tool that is still cooling is in the request and refused.
+                    _still_cooling = sorted(_without_cooling_tools(tool_gate.visible_tools(), iteration + 1)[1])
+                    if _still_cooling:
+                        meta_result = f"{meta_result}\n{_COOLING_AFTER_LOAD.format(names=', '.join(_still_cooling))}"
                     # Only mention the noteworthy parts: unknown tokens when the
                     # model actually sent one, evictions / partial reveals when
                     # the provider's tool budget bound — logging
@@ -16282,7 +16363,10 @@ async def run_agent_loop(
                             tool_call_id=meta_tc.id,
                             name=meta_tc.name,
                             tool_reveal=(
-                                {"tools": _reveal.loaded, "notes": _reveal.has_notes or bool(_search_query)}
+                                {
+                                    "tools": _reveal.loaded,
+                                    "notes": _reveal.has_notes or bool(_search_query) or bool(_still_cooling),
+                                }
                                 if _reveal.loaded
                                 else None
                             ),
@@ -16784,6 +16868,7 @@ async def run_agent_loop(
                     cooldown_end = current_iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
                     if cooldown_end > tool_cooldown_until.get(tool_name, -1):
                         tool_cooldown_until[tool_name] = cooldown_end
+                        tool_cooldown_reason[tool_name] = _COOLING_RATE_LIMITED
                     logger.warning(
                         "Tool '%s' hit rate limit — on cooldown until iteration %d",
                         tool_name,
@@ -16830,6 +16915,7 @@ async def run_agent_loop(
                         cooldown_end = current_iteration + _AUTH_FAILURE_COOLDOWN_ITERS + 1
                         if cooldown_end > tool_cooldown_until.get(tool_name, -1):
                             tool_cooldown_until[tool_name] = cooldown_end
+                            tool_cooldown_reason[tool_name] = _COOLING_UNAUTHORIZED
                         logger.warning(
                             "Tool '%s' hit auth/permission failure — on cooldown until iteration %d",
                             tool_name,
@@ -16862,6 +16948,59 @@ async def run_agent_loop(
             # next iteration.  Failures count toward ``tool_error_counts``
             # so repeated garbage still trips the ``_MAX_TOOL_FAILURES``
             # nudge + cooldown at the end of this iteration.
+            #
+            # A call to a tool kept in the request while it cools down (#7108)
+            # is answered first, unrun: the provider behind it is not reached.
+            # Ahead of the validation and the loop breaker, so it adds nothing
+            # to the tool's failures, its cooldown or its repeat count: the same
+            # call is the right one once the cooldown is over.
+            if _cooling_in_request:
+                _cooling_originals = {_tool_name_map.get(n, n): n for n in _cooling_in_request}
+                _callable_calls: list[ToolCall] = []
+                for tc in tool_calls:
+                    _cooling_name = _cooling_originals.get(_tool_name_map.get(tc.name, tc.name))
+                    if _cooling_name is None:
+                        _callable_calls.append(tc)
+                        continue
+                    _cooling_refused_turns.setdefault(_cooling_name, set()).add(iteration)
+                    _cooling_answer = _format_cooling_refusal(
+                        tc.name,
+                        tool_cooldown_reason.get(_cooling_name, _COOLING_FAILED),
+                        tool_cooldown_until[_cooling_name],
+                        iteration,
+                    )
+                    logger.info("Tool '%s' (id=%s) not run: it is cooling down", tc.name, tc.id)
+                    _cd_tool_ctx = _lf_start_tool_span(
+                        tool_name=tc.name,
+                        tool_call_id=tc.id,
+                        arguments=_shown_arguments(tc),
+                        parent_ctx=_iter_ctx,
+                    )
+                    _lf_end_tool_span(_cd_tool_ctx, is_error=True, error=_cooling_answer, error_kind="cooldown")
+                    messages.append(
+                        LLMMessage(
+                            role="tool",
+                            content=_cooling_answer,
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            not_run="cooldown",
+                        )
+                    )
+                    _track_tool_result(tc.name, is_error=True, result_content=_cooling_answer, refused=True)
+                    await _emit(
+                        on_event,
+                        {
+                            "status": "tool_done",
+                            **_tool_timing(report_tool_durations, 0),
+                            "tool": tc.name,
+                            "success": False,
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
+                            "tool_output": _cooling_answer,
+                            "tool_output_full": _cooling_answer,
+                        },
+                    )
+                tool_calls = _callable_calls
             _valid_calls: list[ToolCall] = []
             # Probe declarations (``expect_error``) taken off the calls of
             # this round, by call id: read back when the result is logged.
@@ -18980,6 +19119,7 @@ async def run_agent_loop(
                         # for N full future iterations needs ``iteration + N
                         # + 1``.
                         tool_cooldown_until[tname] = iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
+                        tool_cooldown_reason[tname] = _COOLING_FAILED
             # ── Rate-limited tools (#7036) ────────────────────────────────
             # Time is missing, not a fix: the model is told to wait or do other
             # work, and past the bound that ONE tool leaves the run.
@@ -18989,6 +19129,7 @@ async def run_agent_loop(
                 if count >= _RATE_LIMITED_TURNS_MAX:
                     rate_limited_withdrawn.add(tname)
                     tool_cooldown_until[tname] = _WITHDRAWN_FOR_THE_RUN
+                    tool_cooldown_reason[tname] = _COOLING_RATE_LIMITED
                     _withdrawal = _rate_limit_withdrawal_detail(
                         tname, count, list(rate_limited_unanswered.get(tname, {}).values())
                     )

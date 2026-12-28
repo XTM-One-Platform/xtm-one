@@ -32,6 +32,12 @@ _TOOLS = {
     "list_deactivation_review",
     "resolve_deactivation_review_item",
 }
+_CLEANUP_TOOLS = {
+    "list_agent_memory_entries",
+    "change_agent_memory_entries",
+    "list_agent_work_items",
+    "delete_work_items",
+}
 
 
 async def _call(executor: Any, name: str, **args: Any) -> str:
@@ -44,9 +50,9 @@ async def _call(executor: Any, name: str, **args: Any) -> str:
 
 def test_the_group_builds_every_tool_stamped_with_its_source() -> None:
     defs, executor = build_user_admin_tools(user_id=_ADMIN_ID, caller_is_admin=True)
-    assert {d.name for d in defs} == _TOOLS
+    assert {d.name for d in defs} == _TOOLS | _CLEANUP_TOOLS
     assert all(d.source == f"builtin:{USER_ADMIN_GROUP}" for d in defs)
-    assert all(executor.handler(name) is not None for name in _TOOLS)
+    assert all(executor.handler(name) is not None for name in _TOOLS | _CLEANUP_TOOLS)
     deactivate = next(d for d in defs if d.name == "deactivate_platform_users")
     assert deactivate.input_schema["required"] == ["users", "reason"]
 

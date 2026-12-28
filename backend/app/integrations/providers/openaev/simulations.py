@@ -61,6 +61,7 @@ from ._common import (
     _with_scope_hint,
     aev_ui_url,
     delete_with_read_back,
+    describe_destructive,
     destructive_without_cleanup,
     json_answer,
     overlapping_cleanup_roots,
@@ -466,11 +467,10 @@ def register(
                 unread.append(label)
                 continue
             read.append((row, label, payload))
-            markers = destructive_without_cleanup(payload)
-            if markers:
+            if destructive_without_cleanup(payload):
                 errors.append(
-                    f"ERROR destructive_without_cleanup: inject {label} is enabled and its payload runs "
-                    f"{', '.join(markers)} with no cleanup command; every run leaves that change on the targets. "
+                    f"ERROR destructive_without_cleanup: inject {label} is enabled and "
+                    f"{describe_destructive(payload)} with no cleanup command; every run leaves that change on the targets. "
                     "Disable it or give its payload a cleanup command before any launch."
                 )
         errors.extend(_overlapping_cleanup_errors(read))

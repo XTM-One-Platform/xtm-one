@@ -35,8 +35,14 @@ in Settings > Access and security applies without a restart:
   while Redis was down, or before the timeout was turned on, or a Redis that
   lost its data) starts counting at the first request that reads it.
 
-**Redis unreachable: the idle timeout fails open.** The deadline cannot be
-read, so sessions are not ended for inactivity until Redis answers; the
+**Signing out** (``POST /auth/logout``) ends the session on the server too:
+:func:`end_session` keeps ``session:ended:<sid>`` in Redis for as long as the
+token could last, and every verification reads it. Only that session ends, with
+an impersonation started from it; the person's other sessions, and the session
+XTM One Desktop received from this browser, have a ``sid`` of their own.
+
+**Redis unreachable: the idle timeout and the sign-outs fail open.** Neither
+can be read, so sessions are ended for neither until Redis answers; the
 absolute lifetime, which the token carries, still ends them. Refusing every
 session instead would sign everyone out, and refuse every sign-in, for as long
 as the cache is down. After a read or write that failed or timed out, the
@@ -78,9 +84,10 @@ AUTH_TIME_CLAIM = "auth_time"
 #: The session the token belongs to: what its activity is kept under.
 SESSION_ID_CLAIM = "sid"
 
-SessionEndReason = Literal["lifetime", "idle"]
+SessionEndReason = Literal["lifetime", "idle", "signed_out"]
 REASON_LIFETIME: SessionEndReason = "lifetime"
 REASON_IDLE: SessionEndReason = "idle"
+REASON_SIGNED_OUT: SessionEndReason = "signed_out"
 
 #: The ``code`` of a 401 whose session ended (``lib/session.ts`` reads it), and
 #: the type of the stream event that ends a stream for the same reason.
@@ -89,6 +96,8 @@ SESSION_EXPIRED_CODE = "session_expired"
 SESSION_RECHECK_SECONDS = 15
 
 _ACTIVITY_KEY_PREFIX = "session:activity:"
+_ENDED_KEY_PREFIX = "session:ended:"
+_ENDED_VALUE = "1"
 _REDIS_TIMEOUT_SECONDS = 2.0
 _REDIS_RETRY_SECONDS = 30.0
 _UNENFORCED_WARNING_INTERVAL_SECONDS = 300.0
@@ -99,11 +108,12 @@ _redis_unreachable_until = 0.0
 _MESSAGES: Mapping[str, str] = {
     REASON_LIFETIME: "Your session has expired. Sign in again to continue.",
     REASON_IDLE: "Your session ended after a period of inactivity. Sign in again to continue.",
+    REASON_SIGNED_OUT: "You signed out of this session. Sign in again to continue.",
 }
 
 
 class SessionEndedError(Exception):
-    """The session is over: past its absolute lifetime, or idle too long."""
+    """The session is over: past its absolute lifetime, idle too long, or signed out."""
 
     def __init__(self, reason: SessionEndReason) -> None:
         super().__init__(_MESSAGES[reason])
@@ -193,6 +203,11 @@ def activity_key(claims: Mapping[str, Any], token: str) -> str:
     return f"{_ACTIVITY_KEY_PREFIX}t:{digest}"
 
 
+def _ended_key(key: str) -> str:
+    """Where the sign-out of the session whose activity is kept at *key* is kept."""
+    return f"{_ENDED_KEY_PREFIX}{key.removeprefix(_ACTIVITY_KEY_PREFIX)}"
+
+
 # ---------------------------------------------------------------------------
 # Verification
 # ---------------------------------------------------------------------------
@@ -222,8 +237,9 @@ def _warn_unenforced(exc: BaseException) -> None:
         return
     _last_unenforced_warning = now
     logger.warning(
-        "The session idle timeout is not enforced: Redis cannot be read (%s). Sessions are not ended "
-        "for inactivity until it answers; their absolute lifetime still ends them.",
+        "%s not enforced: Redis cannot be read (%s). Sessions are not ended for inactivity "
+        "or by a sign-out until it answers; their absolute lifetime still ends them.",
+        "The session idle timeout is" if idle_timeout_seconds() > 0 else "Session sign-outs are",
         format_exception_message(exc),
     )
 
@@ -259,20 +275,25 @@ def _key_ttl(claims: Mapping[str, Any], now: int) -> int:
     return max(60, end - now + 60)
 
 
-async def _last_activity(key: str, claims: Mapping[str, Any], now: int) -> int:
+async def _read_session(key: str, claims: Mapping[str, Any], now: int, *, idle: bool) -> tuple[bool, int]:
+    """Whether the session was signed out, and its last activity (*now* without an *idle* timeout)."""
     from app.core.redis import redis_client
 
     redis = await redis_client()
+    if await redis.get(_ended_key(key)) in (_ENDED_VALUE, _ENDED_VALUE.encode()):
+        return True, now
+    if not idle:
+        return False, now
     raw = await redis.get(key)
     if raw is not None:
         try:
-            return int(raw)
+            return False, int(raw)
         except (TypeError, ValueError):
             pass
     # Never recorded (or unreadable): the session starts counting now. NX so
     # a concurrent first request, or an activity recorded meanwhile, wins.
     await redis.set(key, str(now), ex=_key_ttl(claims, now), nx=raw is None)
-    return now
+    return False, now
 
 
 async def _verify(claims: Mapping[str, Any], key: str, now: int | None) -> WebSession:
@@ -281,17 +302,22 @@ async def _verify(claims: Mapping[str, Any], key: str, now: int | None) -> WebSe
     if expires_at is not None and now >= expires_at:
         raise SessionEndedError(REASON_LIFETIME)
     idle = idle_timeout_seconds()
-    if idle <= 0:
-        return WebSession(claims, key, expires_at, 0, None)
+    unread = WebSession(claims, key, expires_at, idle, None, idle_enforced=idle <= 0)
     if _redis_left_aside():
-        return WebSession(claims, key, expires_at, idle, None, idle_enforced=False)
+        return unread
     try:
-        last = await asyncio.wait_for(_last_activity(key, claims, now), _REDIS_TIMEOUT_SECONDS)
+        signed_out, last = await asyncio.wait_for(
+            _read_session(key, claims, now, idle=idle > 0), _REDIS_TIMEOUT_SECONDS
+        )
     except Exception as exc:
         _redis_failed()
         _warn_unenforced(exc)
-        return WebSession(claims, key, expires_at, idle, None, idle_enforced=False)
+        return unread
     _redis_answered()
+    if signed_out:
+        raise SessionEndedError(REASON_SIGNED_OUT)
+    if idle <= 0:
+        return unread
     if now >= last + idle:
         raise SessionEndedError(REASON_IDLE)
     return WebSession(claims, key, expires_at, idle, last + idle)
@@ -310,6 +336,29 @@ async def verify_session(claims: Mapping[str, Any], token: str, *, now: int | No
 async def recheck_session(session: WebSession, *, now: int | None = None) -> WebSession:
     """:func:`verify_session` again, for a stream that outlives the request that opened it."""
     return await _verify(session.claims, session.activity_key, now)
+
+
+async def end_session(session: WebSession, *, now: int | None = None) -> bool:
+    """The person signed out: the session is refused from now on, wherever its token is.
+
+    Kept for as long as the token could last. False when Redis could not
+    record it; the browser has forgotten the session all the same.
+    """
+    from app.core.redis import redis_client
+
+    now = int(time.time()) if now is None else now
+
+    async def _record() -> None:
+        redis = await redis_client()
+        await redis.set(_ended_key(session.activity_key), _ENDED_VALUE, ex=_key_ttl(session.claims, now))
+
+    try:
+        await asyncio.wait_for(_record(), _REDIS_TIMEOUT_SECONDS)
+    except Exception as exc:
+        _redis_failed()
+        logger.warning("Could not record a sign-out: Redis did not answer (%s)", format_exception_message(exc))
+        return False
+    return True
 
 
 async def record_activity(session: WebSession, *, now: int | None = None) -> WebSession:
