@@ -56,6 +56,7 @@ from sqlalchemy import (
     tuple_,
     union_all,
 )
+from sqlalchemy import column as sql_column
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -375,6 +376,12 @@ async def write(batch: Iterable[Delivery | Late], lost: int, *, timeout: float) 
 # -- reading ------------------------------------------------------------------
 
 
+def _reached_objects() -> Any:
+    """What an hourly count reached, one row per object in ``value``."""
+    objects = func.jsonb_array_elements(WebhookCallCount.reached["objects"])
+    return objects.table_valued(sql_column("value", JSONB)).render_derived()
+
+
 #: What the rows sort on, and the column each reads.
 SORT_COLUMNS = {"time": "at", "address": "address", "verdict": "verdict", "outcome": "outcome", "provider": "provider"}
 
@@ -431,8 +438,8 @@ class CallFilter:
         count = WebhookCallCount
         tallies = []
         for keys in self._reached_by_kind():
-            entry = func.jsonb_array_elements(count.reached["objects"]).table_valued("value").render_derived()
-            value = cast(entry.c.value, JSONB)
+            entry = _reached_objects()
+            value = entry.c.value
             tallies.append(
                 select(func.coalesce(func.sum(cast(value["calls"].astext, BigInteger)), 0))
                 .select_from(entry)
@@ -612,8 +619,8 @@ async def _read(
 async def _most_reached(db: AsyncSession, placed: list[Any]) -> dict[str, tuple[str, int]]:
     """The objects the calls reached, the most called first."""
     count = WebhookCallCount
-    entry = func.jsonb_array_elements(count.reached["objects"]).table_valued("value").render_derived().lateral()
-    value = cast(entry.c.value, JSONB)
+    entry = _reached_objects().lateral()
+    value = entry.c.value
     key = (value["kind"].astext + ":" + value["id"].astext).label("key")
     calls = func.sum(cast(value["calls"].astext, BigInteger)).label("calls")
     query = (
