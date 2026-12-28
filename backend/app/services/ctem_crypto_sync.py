@@ -29,7 +29,6 @@ is never read. Rules only, no model call; nothing is written to a source.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -37,6 +36,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.ctem.sources import schedule
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +51,6 @@ BACKOFF_SECONDS = 3600
 MAX_ENTITIES = 20000
 _WIZ_PAGE = 500
 _FALCON_PAGE = 100
-_SLOT_KEY = "ctem:crypto-sync:{provider}"
-_RUNNING: set[asyncio.Task[Any]] = set()
 
 
 @dataclass
@@ -531,67 +530,20 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     return counts
 
 
-async def _take_slot(provider: str, seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY.format(provider=provider), "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run
-        return False
-
-
-async def _keep_slot(provider: str, seconds: int) -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        await client.set(_SLOT_KEY.format(provider=provider), "1", ex=seconds)
-    except Exception:
-        logger.debug("CTEM crypto sync slot not kept: Redis unavailable")
-
-
-async def source_off(provider: str) -> bool:
-    """Whether ``<provider>:sync`` is excluded (the scanner sync's rule): then nothing is read."""
-    from app.services.ctem_scanner_findings import source_off as scanner_source_off
-
-    return await scanner_source_off(provider)
-
-
-async def _run(provider: str) -> None:
-    from app.core.database import async_session
-    from app.services.organizations import get_primary
-
-    try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync_provider(db, provider, primary.id)
-        if counts["failed"]:
-            await _keep_slot(provider, BACKOFF_SECONDS)
-        logger.info("CTEM %s crypto sync: %s", provider, counts)
-    except Exception:
-        await _keep_slot(provider, BACKOFF_SECONDS)
-        logger.warning("CTEM %s crypto sync failed", provider, exc_info=True)
+def schedule_of(provider: str) -> schedule.ScheduledRead:
+    """The daily crypto read of *provider*, on while its ``<provider>:sync`` source is (the scanner sync's rule)."""
+    return schedule.ScheduledRead(
+        label=f"{provider} crypto",
+        provider=provider,
+        paths=(TRIGGER_PATH,),
+        slot=f"ctem:crypto-sync:{provider}",
+        task=f"ctem-crypto-sync:{provider}",
+        cadence=CADENCE_HOURS * 3600,
+        backoff=BACKOFF_SECONDS,
+        run=lambda db, organization_id, _paths: sync_provider(db, provider, organization_id),
+    )
 
 
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
     """Start, detached, the crypto read of each provider whose daily slot is free; the providers started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return []
-    started = []
-    for provider in READERS:
-        if any(t.get_name() == f"ctem-crypto-sync:{provider}" and not t.done() for t in _RUNNING):
-            continue
-        if await source_off(provider):
-            continue
-        if not await _take_slot(provider, CADENCE_HOURS * 3600):
-            continue
-        task = asyncio.create_task(_run(provider), name=f"ctem-crypto-sync:{provider}")
-        _RUNNING.add(task)
-        task.add_done_callback(_RUNNING.discard)
-        started.append(provider)
-    return started
+    return [provider for provider in READERS if await schedule.start(schedule_of(provider))]

@@ -599,11 +599,20 @@ what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
 new, they mirror no default-on source), one integration taken off them per
 #2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 
+Every detached read above and below starts from one schedule (#7208,
+`services/ctem/sources/schedule.py`): a module declares a `ScheduledRead` (its Redis
+slot, cadence, the paths its source feeds and the read) and `schedule.start` starts it
+when the source is on, no run of it is alive and the slot is free. A source that needs
+more says so there: `backoff` (retry after a failed read), `lease` (the slot held only
+while the run lives, scanners #5314), `on_demand` (read for a findings destination with
+its paths off, #4642). A read with its own run (`ctem_code_findings_sync` and its
+read-now lock, `exposure_finding_states`) uses the slot and the task of the same module.
+
 The validation platforms (#6849, `services/ctem/sources/reads.py`): one detached read every 6
 hours per provider (background pass `validation platforms`) of each connected
 Horizon3 NodeZero, Picus Security and AttackIQ integration, off by default, one
 integration taken off per #2736, never on copilot. The shared module holds the
-slot, the exclusions and the recording; each provider's reader answers a
+exclusions and the recording; each provider's reader answers a
 `SourceRead`. A read that failed or was cut records and closes nothing, and a
 finding the read does not mention stays as it is: only a finding a reader reports
 as proven gone closes its members, an `Observation` is a note on the case, in words: its

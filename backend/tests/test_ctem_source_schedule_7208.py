@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#7208: one schedule for every detached CTEM read, each with the slot, cadence and retry it always had."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.core import database
+from app.core import redis as core_redis
+from app.core.config import settings
+from app.services import (
+    ctem_crypto_sync,
+    ctem_identity_risk,
+    ctem_okta_risk_events,
+    ctem_prisma_alerts,
+    ctem_scanner_findings,
+    ctem_snyk_issues,
+    ctem_supplier_ratings,
+    exposure_findings,
+    organizations,
+)
+from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import reads, schedule
+
+ORG = uuid.UUID("00000000-0000-0000-0000-0000000007c8")
+HOUR = 3600
+
+
+class _Redis:
+    def __init__(self) -> None:
+        self.slots: dict[str, int] = {}
+
+    async def set(self, key: str, _value: str, *, nx: bool = False, ex: int = 0) -> bool | None:
+        if nx and key in self.slots:
+            return None
+        self.slots[key] = ex
+        return True
+
+
+@pytest.fixture
+def slots(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    """A platform with a primary organization, every source on; the slots held in Redis, with their seconds."""
+    redis = _Redis()
+
+    async def _client() -> _Redis:
+        return redis
+
+    @asynccontextmanager
+    async def _session() -> Any:
+        yield object()
+
+    async def _primary(_db: Any) -> Any:
+        return SimpleNamespace(id=ORG)
+
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
+    monkeypatch.setattr(core_redis, "redis_client", _client)
+    monkeypatch.setattr(database, "async_session", _session)
+    monkeypatch.setattr(organizations, "get_primary", _primary)
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
+    return redis.slots
+
+
+def _read(answer: dict[str, int] | Exception, seen: list[tuple[str, ...]], **options: Any) -> schedule.ScheduledRead:
+    async def _run(_db: Any, organization_id: uuid.UUID, paths: tuple[str, ...]) -> dict[str, int]:
+        assert organization_id == ORG
+        seen.append(paths)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return schedule.ScheduledRead("Acme", "acme", ("a", "b"), "ctem:acme", "ctem-acme", 6 * HOUR, _run, **options)
+
+
+async def _finish() -> None:
+    await asyncio.gather(*list(schedule.RUNNING))
+
+
+def test_every_read_keeps_its_slot_its_cadence_and_its_retry() -> None:
+    singles = (
+        ctem_snyk_issues,
+        ctem_okta_risk_events,
+        ctem_prisma_alerts,
+        ctem_identity_risk,
+        ctem_supplier_ratings,
+    )
+    declared = [
+        *(module.SCHEDULE for module in singles),
+        *(ctem_scanner_findings.schedule_of(p) for p in ctem_scanner_findings.READERS),
+        *(ctem_crypto_sync.schedule_of(p) for p in ctem_crypto_sync.READERS),
+        *(reads.schedule_of(reading) for reading in reads.readings()),
+    ]
+    scanners = ("tenable", "qualys", "rapid7", "crowdstrike", "sentinelone", "defender")
+    assert {r.slot: (r.cadence, r.backoff, r.lease, r.on_demand) for r in declared} == {
+        "ctem:snyk-issues-sync": (6 * HOUR, None, None, False),
+        "ctem:okta-risk-sync": (HOUR, None, None, False),
+        "ctem:prisma-cloud-alerts-sync": (6 * HOUR, None, None, False),
+        "ctem:identity-risk-sync:entra": (24 * HOUR, HOUR, None, False),
+        "ctem:supplier-ratings-sync:securityscorecard": (24 * HOUR, HOUR, None, False),
+        **{f"ctem:scanner-sync:{p}": (24 * HOUR, HOUR, 2 * HOUR, True) for p in scanners},
+        **{
+            f"ctem:crypto-sync:{p}": (24 * HOUR, HOUR, None, False)
+            for p in ("wiz", "crowdstrike", "cloudflare", "openaev")
+        },
+        **{f"ctem:{p}-findings-sync": (6 * HOUR, None, None, False) for p in ("horizon3", "picus", "attackiq")},
+    }
+    assert len({r.task for r in declared}) == len(declared), "two reads under one name: one would never start"
+
+
+async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(
+    slots: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, ...]] = []
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {"a": {("acme", "sync")}}))
+    read = _read({"failed": 0}, seen)
+    assert await schedule.start(read) is True
+    assert await schedule.start(read) is False  # still running
+    await _finish()
+    assert await schedule.start(read) is False  # the slot is held for the cadence
+    assert seen == [("b",)] and slots == {"ctem:acme": 6 * HOUR}
+
+
+async def test_a_source_that_is_off_takes_no_slot_unless_a_destination_asks(
+    slots: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[str, ...]] = []
+    off = {"a": {("acme", "sync")}, "b": {("acme", "sync")}}
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, off))
+    monkeypatch.setattr(exposure_findings, "source_in_demand", lambda key, *, routed: key == "acme:sync" and not routed)
+    assert await schedule.start(_read({}, seen)) is False and slots == {}
+    assert await schedule.start(_read({}, seen, on_demand=True)) is True
+    await _finish()
+    assert seen == [()]
+
+
+@pytest.mark.parametrize("answer", [{"failed": 1}, RuntimeError("the vendor is down")])
+async def test_a_failed_read_is_retried_after_its_backoff_or_at_the_next_cadence(
+    slots: dict[str, int], answer: dict[str, int] | Exception
+) -> None:
+    assert await schedule.start(_read(answer, [], backoff=HOUR)) is True
+    await _finish()
+    assert slots == {"ctem:acme": HOUR}
+    slots.clear()
+    assert await schedule.start(_read(answer, [])) is True
+    await _finish()
+    assert slots == {"ctem:acme": 6 * HOUR}
+
+
+async def test_a_leased_slot_is_kept_for_the_cadence_only_once_the_run_ended(slots: dict[str, int]) -> None:
+    read = _read({"failed": 0}, [], lease=2 * HOUR, backoff=HOUR)
+    assert await schedule.start(read) is True
+    assert slots == {"ctem:acme": 2 * HOUR}
+    await _finish()
+    assert slots == {"ctem:acme": 6 * HOUR}
+
+
+async def test_nothing_is_read_without_redis_nor_on_copilot(
+    slots: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _down() -> Any:
+        raise ConnectionError("no Redis")
+
+    seen: list[tuple[str, ...]] = []
+    with monkeypatch.context() as patch:
+        patch.setattr(core_redis, "redis_client", _down)
+        assert await schedule.start(_read({}, seen)) is False
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
+    assert await schedule.start(_read({}, seen)) is False
+    assert seen == [] and slots == {}

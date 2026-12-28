@@ -18,6 +18,7 @@ from app.integrations import http as http_mod
 from app.integrations.providers import crowdstrike as falcon
 from app.services import ctem_crypto_store, ctem_crypto_sync, integration_tools
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import schedule
 from app.services.inventory.connectors.wiz import _Graph
 
 ORG = uuid.uuid4()
@@ -256,19 +257,16 @@ async def test_the_pass_starts_each_provider_once_its_slot_is_free(monkeypatch: 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     slots: list[str] = []
 
-    async def _slot(provider: str, _s: int) -> bool:
-        slots.append(provider)
-        return provider == "wiz"
+    async def _slot(key: str, _s: int) -> bool:
+        slots.append(key.removeprefix("ctem:crypto-sync:"))
+        return key == "ctem:crypto-sync:wiz"
 
-    async def _on(_p: str) -> bool:
-        return False
-
-    async def _run(_p: str) -> None:
+    async def _run(_read: Any, _paths: Any) -> None:
         return None
 
-    monkeypatch.setattr(ctem_crypto_sync, "_take_slot", _slot)
-    monkeypatch.setattr(ctem_crypto_sync, "source_off", _on)
-    monkeypatch.setattr(ctem_crypto_sync, "_run", _run)
+    monkeypatch.setattr(schedule, "take_slot", _slot)
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
+    monkeypatch.setattr(schedule, "run_now", _run)
     assert await ctem_crypto_sync.scheduled_pass() == ["wiz"]
     assert slots == ["wiz", "crowdstrike", "cloudflare", "openaev"]
 

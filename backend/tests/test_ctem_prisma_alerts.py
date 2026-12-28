@@ -14,6 +14,7 @@ import pytest
 from app.services import ctem_prisma_alerts as prisma
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000dd")
 TOKEN = "https://api2.eu.prismacloud.io||access-key||secret-key"
@@ -366,12 +367,10 @@ async def test_the_pass_starts_nothing_while_both_sources_are_off(monkeypatch: p
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _self: False), raising=False)
 
-    async def _none() -> tuple[str, ...]:
-        return ()
-
-    async def _never(_seconds: int) -> bool:
+    async def _never(_key: str, _seconds: int) -> bool:
         raise AssertionError("no slot is taken while the sources are off")
 
-    monkeypatch.setattr(prisma, "paths_on", _none)
-    monkeypatch.setattr(prisma, "_take_slot", _never)
-    assert await prisma.scheduled_pass() is False
+    off = {path: {(prisma.PROVIDER, prisma.SOURCE_KIND)} for path in prisma.PATHS}
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, off))
+    monkeypatch.setattr(schedule, "take_slot", _never)
+    assert await schedule.start(prisma.SCHEDULE) is False

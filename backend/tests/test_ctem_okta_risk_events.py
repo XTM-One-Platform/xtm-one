@@ -15,6 +15,7 @@ import pytest
 from app.services import ctem_okta_risk_events as risk
 from app.services import ctem_signal_sources as sources
 from app.services import ctem_signals
+from app.services.ctem.sources import schedule
 
 ORG = uuid.UUID("00000000-0000-0000-0000-0000000000bb")
 TOKEN = "https://acme.okta.com||00token"
@@ -233,12 +234,10 @@ async def test_the_pass_starts_nothing_while_the_source_is_off(monkeypatch: pyte
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _self: False), raising=False)
 
-    async def _off() -> bool:
-        return True
-
-    async def _never(_seconds: int) -> bool:
+    async def _never(_key: str, _seconds: int) -> bool:
         raise AssertionError("no slot is taken while the source is off")
 
-    monkeypatch.setattr(risk, "source_off", _off)
-    monkeypatch.setattr(risk, "_take_slot", _never)
-    assert await risk.scheduled_pass() is False
+    off = {risk.TRIGGER_PATH: {(risk.PROVIDER, risk.SOURCE_KIND)}}
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, off))
+    monkeypatch.setattr(schedule, "take_slot", _never)
+    assert await schedule.start(risk.SCHEDULE) is False

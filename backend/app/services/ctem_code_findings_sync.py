@@ -24,7 +24,6 @@ read-now while it is held is refused with the running job, a daily read while it
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import uuid
@@ -34,6 +33,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources import schedule
+
 logger = logging.getLogger(__name__)
 
 #: The code providers read here.
@@ -41,12 +42,10 @@ PROVIDERS: tuple[str, ...] = ("github", "gitlab")
 SOURCE_KIND = "sync"
 CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
-_SLOT_KEY = "ctem:code-findings:{provider}"
 #: #5342: held while a read of the provider runs (daily or read-now), the running job as its value.
 _RUN_LOCK_KEY = "ctem:code-findings:running:{provider}"
 #: The lock outlives no read: released at its end, expired after this many seconds if its process died.
 RUN_LOCK_SECONDS = 3 * 3600
-_RUNNING: set[asyncio.Task[Any]] = set()
 
 
 class ReadNowRefusedError(Exception):
@@ -240,24 +239,8 @@ async def sync_provider(
     return counts
 
 
-async def _take_slot(provider: str, seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY.format(provider=provider), "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run (a whole-organization read is too costly every tick)
-        return False
-
-
-async def _keep_slot(provider: str, seconds: int) -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        await client.set(_SLOT_KEY.format(provider=provider), "1", ex=seconds)
-    except Exception:
-        logger.debug("CTEM code findings slot not kept: Redis unavailable")
+def _slot(provider: str) -> str:
+    return f"ctem:code-findings:{provider}"
 
 
 def _job(provider: str, integration_id: str, trigger: str, actor: str) -> dict[str, Any]:
@@ -318,7 +301,7 @@ async def _run(provider: str, job: dict[str, Any] | None = None) -> None:
             held, running = False, None
         if not held:
             # A read-now runs (or Redis is gone): the daily read comes back an hour later.
-            await _keep_slot(provider, BACKOFF_SECONDS)
+            await schedule.keep_slot(_slot(provider), BACKOFF_SECONDS)
             logger.info("CTEM %s code findings sync skipped: a read runs (%s)", provider, running)
             return
     try:
@@ -328,11 +311,11 @@ async def _run(provider: str, job: dict[str, Any] | None = None) -> None:
                 return
             counts = await sync_provider(db, provider, primary.id, only=job.get("integration_id") or None)
         if counts["failed"] and scheduled:
-            await _keep_slot(provider, BACKOFF_SECONDS)
+            await schedule.keep_slot(_slot(provider), BACKOFF_SECONDS)
         logger.info("CTEM %s code findings sync (%s): %s", provider, job["trigger"], counts)
     except Exception:
         if scheduled:
-            await _keep_slot(provider, BACKOFF_SECONDS)
+            await schedule.keep_slot(_slot(provider), BACKOFF_SECONDS)
         logger.warning("CTEM %s code findings sync failed", provider, exc_info=True)
     finally:
         await _release_run_lock(provider, job["job_id"])
@@ -376,9 +359,7 @@ async def start_read_now(db: AsyncSession, integration_id: uuid.UUID, *, trigger
     held, running = await _take_run_lock(provider, job)
     if not held:
         raise ReadNowRefusedError(409, f"A findings read of {provider} is running", job=running)
-    task = asyncio.create_task(_run(provider, job), name=f"ctem-code-findings:{provider}:read-now")
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
+    schedule.launch(f"ctem-code-findings:{provider}:read-now", _run(provider, job))
     return job
 
 
@@ -390,12 +371,9 @@ async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
         return []
     started = []
     for provider in PROVIDERS:
-        if any(t.get_name() == f"ctem-code-findings:{provider}" and not t.done() for t in _RUNNING):
+        name = f"ctem-code-findings:{provider}"
+        if schedule.is_running(name) or not await schedule.take_slot(_slot(provider), CADENCE_HOURS * 3600):
             continue
-        if not await _take_slot(provider, CADENCE_HOURS * 3600):
-            continue
-        task = asyncio.create_task(_run(provider), name=f"ctem-code-findings:{provider}")
-        _RUNNING.add(task)
-        task.add_done_callback(_RUNNING.discard)
+        schedule.launch(name, _run(provider))
         started.append(provider)
     return started

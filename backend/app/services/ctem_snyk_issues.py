@@ -4,7 +4,7 @@
 
 Snyk tests the repositories, images and manifests an organization imported and
 lists what it found as issues of the org (REST ``/orgs/{org_id}/issues``). A
-scheduled read (:func:`scheduled_pass`, every :data:`CADENCE_SECONDS` per
+scheduled read (:data:`SCHEDULE`, every :data:`CADENCE_SECONDS` per
 connected Snyk integration) asks each org the token reaches for its open,
 not ignored issues of the types :data:`ISSUE_TYPES` (open source dependency
 vulnerabilities and Snyk Code findings) and names each issue's project from the
@@ -29,7 +29,6 @@ nothing is written to Snyk.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -38,6 +37,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
@@ -327,68 +327,14 @@ async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader =
 # ── the schedule ────────────────────────────────────────────────────────
 
 CADENCE_SECONDS = 6 * 3600
-_SLOT_KEY = "ctem:snyk-issues-sync"
-_RUNNING: set[asyncio.Task[Any]] = set()
-_TASK_NAME = "ctem-snyk-issues-sync"
 
-
-async def _take_slot(seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY, "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run
-        return False
-
-
-async def source_off() -> bool:
-    """Whether ``snyk:sync`` is excluded from path 3 (off by default): then no slot is taken and Snyk is not read."""
-    from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
-    from app.services.organizations import get_primary
-
-    cached = cached_exclusions()
-    if cached is None:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return True
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
-    else:
-        excluded = cached[1]
-    return is_excluded(excluded, TRIGGER_PATH, PROVIDER, SOURCE_KIND)
-
-
-async def _run() -> None:
-    from app.core.database import async_session
-    from app.services.organizations import get_primary
-
-    try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync(db, primary.id)
-        logger.info("CTEM Snyk issues sync: %s", counts)
-    except Exception:
-        logger.warning("CTEM Snyk issues sync failed", exc_info=True)
-
-
-async def scheduled_pass(_deadline: float = 0.0) -> bool:
-    """Start, detached, the Snyk issues read when the source is on and the slot is free; whether it started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return False
-    if any(t.get_name() == _TASK_NAME and not t.done() for t in _RUNNING):
-        return False
-    if await source_off():
-        return False
-    if not await _take_slot(CADENCE_SECONDS):
-        return False
-    task = asyncio.create_task(_run(), name=_TASK_NAME)
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
-    return True
+#: The 6-hourly read of the Snyk issues, off until an administrator includes ``snyk:sync``.
+SCHEDULE = ScheduledRead(
+    label="Snyk issues",
+    provider=PROVIDER,
+    paths=(TRIGGER_PATH,),
+    slot="ctem:snyk-issues-sync",
+    task="ctem-snyk-issues-sync",
+    cadence=CADENCE_SECONDS,
+    run=lambda db, organization_id, _paths: sync(db, organization_id),
+)

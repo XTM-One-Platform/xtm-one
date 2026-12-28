@@ -21,6 +21,8 @@ from app.services import (
     ctem_signals,
     exposure_findings,
 )
+from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
 
@@ -181,22 +183,20 @@ async def test_the_slot_is_a_lease_kept_for_the_cadence_only_on_completion(monke
     from app.core import database
     from app.services import organizations
 
-    monkeypatch.setattr(ctem_scanner_findings, "_keep_slot", _keep)
-    monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _take)
+    monkeypatch.setattr(schedule, "keep_slot", _keep)
+    monkeypatch.setattr(schedule, "take_slot", _take)
     monkeypatch.setattr(ctem_scanner_findings, "sync_provider", _sync)
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(database, "async_session", _session)
 
-    await ctem_scanner_findings._run("defender")
+    defender = ctem_scanner_findings.schedule_of("defender")
+    await schedule.run_now(defender, defender.paths)
     outcome["failed"] = 1
-    await ctem_scanner_findings._run("defender")
+    await schedule.run_now(defender, defender.paths)
     assert kept == [ctem_scanner_findings.CADENCE_HOURS * 3600, ctem_scanner_findings.BACKOFF_SECONDS]
 
-    async def _on(_provider: str) -> bool:
-        return False
-
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
-    monkeypatch.setattr(ctem_scanner_findings, "source_off", _on)
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
     assert await ctem_scanner_findings.scheduled_pass() == []
     # A killed run never holds the provider for 24 h: the slot it takes is the run lease.
     assert set(taken) == {ctem_scanner_findings.RUN_LEASE_SECONDS}

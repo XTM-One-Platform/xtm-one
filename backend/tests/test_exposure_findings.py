@@ -22,6 +22,7 @@ from app.core.config import settings
 from app.services import ctem_case_loop, ctem_code_findings, ctem_scanner_findings, ctem_signals
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
+from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
 ASSET = "asset-1"
@@ -310,21 +311,19 @@ async def test_a_source_off_path_1_is_read_when_a_destination_asks(monkeypatch: 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     taken: list[str] = []
 
-    async def _slot(provider: str, _s: int) -> bool:
-        taken.append(provider)
+    async def _slot(key: str, _s: int) -> bool:
+        taken.append(key)
         return False  # no task started: the slot answer is what is asserted
 
-    async def _off(_p: str) -> bool:
-        return True
-
-    monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _slot)
-    monkeypatch.setattr(ctem_scanner_findings, "source_off", _off)
+    off = {"new_vulnerability": {(p, "sync") for p in ctem_scanner_findings.READERS}}
+    monkeypatch.setattr(schedule, "take_slot", _slot)
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, off))
     ef.clear_demand()
     assert await ctem_scanner_findings.scheduled_pass() == [] and taken == []
     ef.register_demand(["tenable:sync"])
     try:
         await ctem_scanner_findings.scheduled_pass()
-        assert taken == ["tenable"]
+        assert taken == ["ctem:scanner-sync:tenable"]
     finally:
         ef.clear_demand()
 
