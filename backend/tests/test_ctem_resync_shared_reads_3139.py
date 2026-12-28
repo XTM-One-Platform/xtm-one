@@ -16,6 +16,8 @@ import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_scope_gate_store as store
 from app.services import ctem_signal_resync as resync
 
@@ -134,10 +136,10 @@ async def test_the_resync_runs_its_routes_inside_the_shared_reads(monkeypatch: p
     async def _progress(_key: str, _recorded: int) -> None:
         return None
 
-    monkeypatch.setattr(resync, "resync_world", _world)
-    for name in ("resync_pir", "resync_third_party", "resync_openaev_findings"):
-        monkeypatch.setattr(resync, name, _step)
-    for source in (aikido_resync, github_resync):
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    for name in ("resync_pir", "resync_third_party"):
+        monkeypatch.setattr(opencti_resync, name, _step)
+    for source in (aikido_resync, github_resync, openaev_resync):
         monkeypatch.setattr(source, "resync_signals", _step)
     monkeypatch.setattr(resync, "resync_passes", _empty)
     monkeypatch.setattr(resync, "by_trigger_path", _empty)

@@ -63,8 +63,7 @@ from app.integrations.signal_resync import SignalResync, signal_resyncs
 
 logger = logging.getLogger(__name__)
 
-#: OpenCTI page size, and the most entities one route reads per source.
-PAGE = 200
+#: The most entities one route reads per source.
 MAX_PER_ROUTE = 5000
 #: The longest window an administrator may set, in days.
 MAX_WINDOW_DAYS = 365
@@ -271,14 +270,6 @@ def all_windows() -> tuple[Window, ...]:
     )
 
 
-#: The OpenCTI entity types the live listener reads as entities.
-WORLD_TYPES: tuple[str, ...] = tuple(w.entity_type for w in ENTITY_WINDOWS)
-#: The listener object type of each OpenCTI entity type (``ctem_signal_listeners.LISTENERS``).
-_STIX_TYPE: dict[str, str] = {
-    "Threat-Actor-Individual": "threat-actor",
-}
-
-
 def unlisted() -> dict[str, str]:
     """The routes no listing exists for, with the reason the job reports."""
     return {
@@ -411,91 +402,6 @@ def window_start(now: datetime, hours: int | None) -> datetime | None:
     return None if hours is None else now - timedelta(hours=hours)
 
 
-_QUERY = """
-query CtemResync($types: [String], $filters: FilterGroup, $first: Int, $after: ID) {
-  stixCoreObjects(types: $types, filters: $filters, first: $first, after: $after, orderBy: updated_at, orderMode: desc) {
-    edges { node {
-      id entity_type standard_id
-      ... on Vulnerability { name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev }
-      ... on IntrusionSet { name }
-      ... on ThreatActor { name }
-      ... on Campaign { name }
-      ... on Malware { name }
-      ... on UserAccount { account_login user_id display_name is_disabled }
-      ... on EmailAddr { value }
-    } }
-    pageInfo { hasNextPage endCursor }
-  }
-}
-"""
-
-_PIRS = "query CtemResyncPirs { pirs(first: 100) { edges { node { id name } } } }"
-
-_PIR_ENTITIES = """
-query CtemResyncPir($pirId: ID!, $types: [String], $filters: FilterGroup, $first: Int, $after: ID) {
-  stixDomainObjects(pirId: $pirId, types: $types, filters: $filters, first: $first, after: $after) {
-    edges { node {
-      id entity_type standard_id
-      ... on Vulnerability { name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev }
-      ... on IntrusionSet { name }
-      ... on ThreatActor { name }
-      ... on Campaign { name }
-      ... on Malware { name }
-      pirInformation(pirId: $pirId) { pir_score }
-    } }
-    pageInfo { hasNextPage endCursor }
-  }
-}
-"""
-
-_REPORTS = """
-query CtemResyncReports($filters: FilterGroup, $first: Int, $after: ID) {
-  reports(filters: $filters, first: $first, after: $after, orderBy: updated_at, orderMode: desc) {
-    edges { node { id standard_id name } }
-    pageInfo { hasNextPage endCursor }
-  }
-}
-"""
-
-
-def _filters(since: datetime | None, *extra: dict[str, Any]) -> dict[str, Any]:
-    filters = list(extra)
-    if since is not None:
-        filters.append({"key": ["updated_at"], "values": [since.isoformat()], "operator": "gt"})
-    return {"mode": "and", "filters": filters, "filterGroups": []}
-
-
-def delivery(node: dict[str, Any], *, pir_id: str = "") -> dict[str, Any] | None:
-    """The live listener's delivery for one OpenCTI entity, ``None`` for a type it does not read.
-
-    With *pir_id*, the PIR playbook's delivery: the entity's PIR score rides in its
-    OpenCTI extension and ``xtm_source`` names the playbook, so the listener reads
-    the PIR match and computes its relevance floor as live.
-    """
-    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
-
-    entity_type = str(node.get("entity_type") or "")
-    if entity_type not in WORLD_TYPES or not node.get("id"):
-        return None
-    skipped = ("id", "entity_type", "standard_id", "pirInformation")
-    data: dict[str, Any] = {k: v for k, v in node.items() if k not in skipped and v not in (None, "")}
-    data["type"] = _STIX_TYPE.get(entity_type, entity_type.lower())
-    data["id"] = node.get("standard_id") or node["id"]
-    extension: dict[str, Any] = {"id": node["id"]}
-    payload: dict[str, Any] = {"type": "update", "data": data}
-    if pir_id:
-        info = node.get("pirInformation") or {}
-        info = info[0] if isinstance(info, list) and info else info
-        score = info.get("pir_score") if isinstance(info, dict) else None
-        if isinstance(score, int | float) and not isinstance(score, bool):
-            extension["pir_information"] = [{"pir_id": pir_id, "pir_score": score}]
-        payload["xtm_source"] = "pir_playbook"
-    data["extensions"] = {OPENCTI_EXTENSION: extension}
-    # #2815: no event message, the listener would copy it into the evidence or the label; a replay
-    # records exactly what a live update without a message records.
-    return payload
-
-
 def route_counts(key: str, windows: dict[str, int | None]) -> dict[str, Any]:
     """A route's counts, with the window it read: *windows* are spans in hours (#2745)."""
     hours = windows.get(key)
@@ -503,7 +409,7 @@ def route_counts(key: str, windows: dict[str, int | None]) -> dict[str, Any]:
     return {"window_days": days, "window_hours": hours, "read": 0, "recorded": 0, "errors": []}
 
 
-async def _enabled_sources(db: Any, provider: str, kind: str = "") -> list[Any]:
+async def enabled_sources(db: Any, provider: str, kind: str = "") -> list[Any]:
     """The enabled platform sources of *provider* (of *kind* when given), one per integration."""
     from app.models.ctem_signal_source import CtemSignalSource
 
@@ -516,286 +422,6 @@ async def _enabled_sources(db: Any, provider: str, kind: str = "") -> list[Any]:
         if row.enabled and str(row.integration_id) not in seen:
             seen.add(str(row.integration_id))
             out.append(row)
-    return out
-
-
-async def _opencti_sources(db: Any) -> list[Any]:
-    return await _enabled_sources(db, "opencti")
-
-
-async def _opencti_connections(sessions: Any) -> tuple[list[Any], list[str]]:
-    from app.services import opencti_trigger_provisioning as prov
-
-    connections, errors = [], []
-    async with sessions() as db:
-        for row in await _opencti_sources(db):
-            conn = await prov.integration_connection(db, str(row.integration_id), row.run_as_user_id)
-            if isinstance(conn, str):
-                errors.append(conn)
-            else:
-                connections.append(conn[0])
-    return connections, errors
-
-
-#: The one line a route reports when OpenCTI refused the token, whatever its long wording.
-AUTH_REFUSED = "OpenCTI refused the integration's token (AUTH_REQUIRED): re-authorize the OpenCTI integration"
-
-
-def _is_auth_refusal(err: str) -> bool:
-    lowered = err.lower()
-    return "auth_required" in lowered or "must be logged in" in lowered
-
-
-def _route_error(err: str) -> str:
-    """The error a route reports: :data:`AUTH_REFUSED` for a refused token, else the message, cut."""
-    return AUTH_REFUSED if _is_auth_refusal(err) else f"OpenCTI: {err}"[:300]
-
-
-async def _pages(gql: Any, query: str, variables: dict[str, Any], root: str, out: dict[str, Any]) -> Any:
-    """Yield the nodes of *root*, page by page, up to :data:`MAX_PER_ROUTE`; an error lands in *out*."""
-    after: str | None = None
-    taken = 0
-    while taken < MAX_PER_ROUTE:
-        data, err = await gql(query, {**variables, "first": PAGE, "after": after})
-        if err:
-            out["errors"].append(_route_error(err))
-            return
-        block = (data or {}).get(root) or {}
-        for edge in block.get("edges") or []:
-            node = (edge or {}).get("node") or {}
-            taken += 1
-            yield node
-        page = block.get("pageInfo") or {}
-        if not page.get("hasNextPage") or not page.get("endCursor"):
-            return
-        after = page["endCursor"]
-    out["capped"] = True
-
-
-def listener_path(entity_type: str) -> str:
-    """The trigger path the live OpenCTI listener records an *entity_type* delivery on, ``""`` for none."""
-    from app.services.ctem_signal_listeners import LISTENERS
-
-    kind = _STIX_TYPE.get(entity_type, entity_type.lower())
-    return next((row.trigger_path for row in LISTENERS if row.provider == "opencti" and kind in row.object_types), "")
-
-
-#: Why a world route reads nothing: the live listener's own source is off on its path.
-LISTENER_OFF = "The OpenCTI listener source is off for this trigger path (Settings > Organization > signal sources)"
-
-
-async def _excluded_listener_paths(sessions: Any) -> set[str]:
-    """The trigger paths the OpenCTI listener source records nothing on in the current profile.
-
-    ``note_event`` drops such a delivery without a word, so a route read on one would
-    say N read, 0 recorded with no reason; the resync skips it and says why instead.
-    """
-    from app.services.ctem_signal_sources import PATH_SOURCES, excluded_sources, is_excluded
-    from app.services.organizations import get_primary
-
-    try:
-        async with sessions() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return set()
-            excluded = await excluded_sources(db, primary.id)
-    except Exception:  # an unreadable profile never stops the resync; the recording point still decides
-        logger.info("CTEM resync: signal source exclusions not read", exc_info=True)
-        return set()
-    return {path for path in PATH_SOURCES if is_excluded(excluded, path, "opencti", "listener")}
-
-
-async def resync_world(
-    sessions: Any,
-    *,
-    windows: dict[str, int | None] | None = None,
-    now: datetime | None = None,
-    note: Callable[..., Awaitable[bool]] | None = None,
-    on_route: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Each OpenCTI entity type with its own window and cap, from every enabled OpenCTI source.
-
-    A route whose trigger path has the OpenCTI listener source switched off is skipped
-    with that reason. A connection whose token OpenCTI refuses is not asked again on the
-    later routes: each says :data:`AUTH_REFUSED` once. *on_route* is awaited with each
-    route's key and counts the moment that route ends, skipped ones included (#2996).
-    """
-    from app.services.ctem_signal_listeners import note_event
-
-    notify = note or note_event
-    windows = windows or default_spans()
-    at = now or datetime.now(UTC)
-    off_paths = await _excluded_listener_paths(sessions)
-    connections, errors = await _opencti_connections(sessions)
-    refused: set[int] = set()
-    routes: dict[str, dict[str, Any]] = {}
-    for window in ENTITY_WINDOWS:
-        out = routes[window.key] = route_counts(window.key, windows)
-        # #4290: the world routes run one after the other in this task; each read counts on its own.
-        _ROUTE.set(window.key)
-        if window.key not in windows:
-            # Unticked in the purge dialog (#2745): not queried at all.
-            out["skipped"] = NOT_SELECTED
-        elif listener_path(window.entity_type) in off_paths:
-            out["skipped"] = LISTENER_OFF
-        else:
-            out["errors"] += errors
-            variables = {"types": [window.entity_type], "filters": _filters(window_start(at, windows.get(window.key)))}
-            for index, gql in enumerate(connections):
-                if index in refused:
-                    if AUTH_REFUSED not in out["errors"]:
-                        out["errors"].append(AUTH_REFUSED)
-                    continue
-                seen = len(out["errors"])
-                # #3139: the entities are gated concurrently, within the resync's one bound.
-                async with Batch() as batch:
-                    async for node in _pages(gql, _QUERY, variables, "stixCoreObjects", out):
-                        payload = delivery(node)
-                        if payload is None:
-                            continue
-                        out["read"] += 1
-                        await tick()
-                        call = functools.partial(notify, "opencti", "update", payload, verified=True)
-                        await batch.add(f"opencti:{node['id']}", out, call)
-                if AUTH_REFUSED in out["errors"][seen:]:
-                    refused.add(index)
-        if on_route is not None:
-            # #2996: each route reports as it ends, never all eight after the last one.
-            await on_route(window.key, out)
-    return routes
-
-
-async def _pir_scope(sessions: Any) -> dict[str, int]:
-    """The PIRs the live PIR playbooks listen to, each with its own minimum score (#2436, #2435).
-
-    The union of :func:`ctem_platform_sources.pir_path_selections` over the PIR
-    paths; a PIR's minimum is its Intelligence policy row's, 1 otherwise, as the
-    provisioning reads it.
-    """
-    from sqlalchemy import select
-
-    from app.models.organization_pir import OrganizationPir
-    from app.services.ctem_platform_sources import pir_path_selections
-
-    async with sessions() as db:
-        selected = {pid for ids in (await pir_path_selections(db)).values() for pid in ids}
-        rows = (await db.execute(select(OrganizationPir).where(OrganizationPir.enabled.is_(True)))).scalars().all()
-    minimums = {r.pir_id: int(r.min_score) for r in rows}
-    return {pid: minimums.get(pid, 1) for pid in selected}
-
-
-def _pir_score(node: dict[str, Any]) -> float | None:
-    info = node.get("pirInformation") or {}
-    info = info[0] if isinstance(info, list) and info else info
-    score = info.get("pir_score") if isinstance(info, dict) else None
-    return float(score) if isinstance(score, int | float) and not isinstance(score, bool) else None
-
-
-async def resync_pir(
-    sessions: Any,
-    *,
-    windows: dict[str, int | None] | None = None,
-    now: datetime | None = None,
-    note: Callable[..., Awaitable[bool]] | None = None,
-) -> dict[str, Any]:
-    """The entities flagged in each PIR the playbooks listen to, at or above that PIR's minimum score.
-
-    Delivered as the PIR playbook delivers them. A PIR switched off, not selected
-    for any PIR path, or a match below its PIR's minimum is never delivered live,
-    so the resync leaves it too (``below_minimum`` counts the latter).
-    """
-    from app.integrations.providers.opencti.pir import _build_pir_context_filters
-    from app.services.ctem_signal_listeners import note_event
-    from app.services.ctem_signal_sources import PIR_PATHS
-
-    notify = note or note_event
-    windows = windows or default_spans()
-    out = route_counts("pir", windows)
-    out["below_minimum"] = 0
-    try:
-        scope_by_pir = await _pir_scope(sessions)
-    except Exception as exc:  # one route's failure is reported, the resync goes on
-        out["errors"].append(f"PIR selection: {type(exc).__name__}"[:300])
-        return out
-    if not scope_by_pir:
-        out["skipped"] = "no enabled PIR is selected for a PIR path (Settings > Organization)"
-        return out
-    since = window_start(now or datetime.now(UTC), windows.get("pir"))
-    types = sorted({t for entity_types in PIR_PATHS.values() for t in entity_types})
-    connections, errors = await _opencti_connections(sessions)
-    out["errors"] += errors
-    for gql in connections:
-        data, err = await gql(_PIRS, {})
-        if err:
-            out["errors"].append(AUTH_REFUSED if _is_auth_refusal(err) else f"OpenCTI PIRs: {err}"[:300])
-            continue
-        pirs = [((e or {}).get("node") or {}).get("id") for e in ((data or {}).get("pirs") or {}).get("edges") or []]
-        for pir_id in [p for p in pirs if p in scope_by_pir]:
-            minimum = scope_by_pir[pir_id]
-            scope = _filters(since) if since is not None else None
-            variables = {"pirId": pir_id, "types": types, "filters": _build_pir_context_filters(pir_id, scope)}
-            async with Batch() as batch:
-                async for node in _pages(gql, _PIR_ENTITIES, variables, "stixDomainObjects", out):
-                    score = _pir_score(node)
-                    if score is None or score < minimum:
-                        out["below_minimum"] += 1
-                        continue
-                    payload = delivery(node, pir_id=pir_id)
-                    if payload is None:
-                        continue
-                    out["read"] += 1
-                    await tick()
-                    call = functools.partial(notify, "opencti", "update", payload, verified=True)
-                    # The entity's own key: its type route never gates it at the same time (#3139).
-                    await batch.add(f"opencti:{node['id']}", out, call)
-    return out
-
-
-async def resync_third_party(
-    sessions: Any,
-    *,
-    windows: dict[str, int | None] | None = None,
-    now: datetime | None = None,
-    note: Callable[..., Awaitable[int]] | None = None,
-) -> dict[str, Any]:
-    """Path 11: the reports naming a tracked organization's OpenCTI identity, one signal per organization."""
-    from app.integrations.providers.opencti.deliveries import OPENCTI_EXTENSION
-    from app.services.ctem_signal_listeners import note_tracked_organizations
-    from app.services.organizations import list_organizations
-
-    notify = note or note_tracked_organizations
-    windows = windows or default_spans()
-    out = route_counts("third_party", windows)
-    since = window_start(now or datetime.now(UTC), windows.get("third_party"))
-    async with sessions() as db:
-        tracked = [
-            (str(o.id), o.opencti_organization_id)
-            for o in await list_organizations(db)
-            if o.role != "primary" and o.opencti_organization_id
-        ]
-    if not tracked:
-        out["skipped"] = "no tracked organization is linked to an OpenCTI organization"
-        return out
-    connections, errors = await _opencti_connections(sessions)
-    out["errors"] += errors
-    for gql in connections:
-        for org_id, opencti_id in tracked:
-            named = {"key": ["objects"], "values": [opencti_id], "operator": "eq"}
-            variables = {"filters": _filters(since, named)}
-            async with Batch() as batch:
-                async for node in _pages(gql, _REPORTS, variables, "reports", out):
-                    if not node.get("id"):
-                        continue
-                    out["read"] += 1
-                    await tick()
-                    data = {
-                        "type": "report",
-                        "id": node.get("standard_id") or node["id"],
-                        "name": node.get("name") or "",
-                        "extensions": {OPENCTI_EXTENSION: {"id": node["id"]}},
-                    }
-                    call = functools.partial(notify, {"type": "update", "data": data}, [org_id], verified=True)
-                    await batch.add(f"report:{node['id']}:{org_id}", out, call)
     return out
 
 
@@ -868,240 +494,6 @@ async def starter_token(sessions: Any, integration: Any, provider: str, actor_id
     return (await starter_credential(sessions, integration, provider, actor_id))[1]
 
 
-async def openaev_connection(sessions: Any, integration_id: str, actor_id: Any) -> tuple[str, Any] | None:
-    """The base URL and headers of one OpenAEV integration with the purge starter's credential (#3196).
-
-    The same holder and token agents use for the purge's administrator (:func:`starter_credential`):
-    on a platform-managed integration a JWT minted for them, never for the row's owner.
-    ``None`` when there is no starter, the integration is not visible to them or no token resolves.
-    """
-    from app.api.v1.helpers import integration_visible_filter
-    from app.integrations.providers.openaev._common import _headers
-    from app.models.integration import Integration
-
-    if actor_id is None:
-        return None
-    try:
-        wanted = uuid.UUID(str(integration_id))
-    except ValueError:
-        return None
-    async with sessions() as db:
-        query = select(Integration).where(
-            Integration.id == wanted,
-            Integration.provider == "openaev",
-            await integration_visible_filter(db, actor_id),
-        )
-        integration = (await db.execute(query)).scalars().first()
-    if integration is None:
-        return None
-    token = await starter_token(sessions, integration, "openaev", actor_id)
-    if not token or "||" not in str(token):
-        return None
-    base_url, _, api_token = str(token).partition("||")
-    return base_url.strip().rstrip("/"), _headers(api_token.strip())
-
-
-#: Why the OpenAEV findings route reads nothing: its source is off on path 5 (off by default, #2436).
-OPENAEV_FINDINGS_OFF = (
-    "The OpenAEV source 'A finding is created on one of your assets' is off for new exposures "
-    "(Settings > Organization > signal sources)"
-)
-#: Only the findings still open at source (``finding_status`` is queryable on the search).
-_OPEN_FINDING = {"key": "finding_status", "mode": "or", "operator": "eq", "values": ["OPEN"]}
-#: Findings per search page.
-_FINDINGS_PAGE = 200
-
-
-async def _openaev_findings_excluded(sessions: Any) -> bool:
-    """Whether the ``finding_created`` listener source is off on path 5 in the current profile."""
-    from app.services.ctem_signal_sources import excluded_sources, is_excluded
-    from app.services.organizations import get_primary
-
-    try:
-        async with sessions() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return False
-            excluded = await excluded_sources(db, primary.id)
-    except Exception:  # an unreadable profile never stops the resync; the recording point still decides
-        logger.info("CTEM resync: signal source exclusions not read", exc_info=True)
-        return False
-    return is_excluded(excluded, "new_exposure", "openaev", "listener", "finding_created")
-
-
-def finding_delivery(raw: dict[str, Any], base_url: str, source: str = "") -> dict[str, Any] | None:
-    """The provisioned ``finding_created`` trigger's normalized delivery for one search row.
-
-    The ``_openaev_event`` shape ``webhooks._normalize_openaev_payload`` writes, so the
-    listener keys the signal on the finding id as live intake does (a second resync
-    adds nothing). ``None`` for a row without an id. #4557: *source* is the injector type of
-    the row's inject (a Censys or Shodan finding is passive by its source contract).
-    """
-    from app.integrations.providers.openaev._common import finding_with_source, parse_finding
-    from app.integrations.providers.openaev.deliveries import finding_label, finding_meta
-
-    finding = parse_finding(raw)
-    if finding is None:
-        return None
-    finding = finding_with_source(finding, source)
-    meta = {
-        "event_type": "finding_created",
-        "operation": "CREATE",
-        "resource_type": "FINDING",
-        "resource_id": finding.id,
-        "message": finding_label(finding.type, finding.value, finding.asset_labels, finding.name),
-        # #3208: the type, value and assets as fields, so the scope gate matches the inventory on them.
-        **finding_meta(finding),
-    }
-    # #2815: no trigger name either: nothing of the replay reaches what a reader sees.
-    if base_url:
-        meta["platform_url"] = base_url.rstrip("/")
-    return {"_openaev_event": meta}
-
-
-async def _integration_names(sessions: Any, ids: Collection[Any]) -> dict[str, str]:
-    """The names of the integrations *ids*, by id; ``{}`` when unread (an error then names none)."""
-    from app.models.integration import Integration
-
-    wanted = []
-    for value in ids:
-        try:
-            wanted.append(uuid.UUID(str(value)))
-        except ValueError:
-            continue
-    if not wanted:
-        return {}
-    try:
-        async with sessions() as db:
-            rows = (await db.execute(select(Integration.id, Integration.name).where(Integration.id.in_(wanted)))).all()
-    except Exception:
-        logger.info("CTEM resync: integration names not read", exc_info=True)
-        return {}
-    return {str(row[0]): str(row[1] or "") for row in rows}
-
-
-def openaev_error(label: str, err: str) -> str:
-    """One OpenAEV route error naming the integration and the purge starter's credential (#3157, #3196).
-
-    A refused token (401) says OpenAEV did not accept the purge starter: on a platform-managed
-    integration that is a starter with no OpenAEV user of their email; nothing is to re-authorize.
-    """
-    lowered = err.lower()
-    if any(word in lowered for word in ("401", "unauthorized", "authentication failed", "expired", "revoked")):
-        return (
-            f"{label}: OpenAEV refused the purge starter's token (no OpenAEV user for them, "
-            f"or a stored token no longer valid) ({PURGE_STARTER_CREDENTIAL})"
-        )
-    return f"{label}: {err} ({PURGE_STARTER_CREDENTIAL})"[:300]
-
-
-async def _inject_source(
-    request: Callable[..., Awaitable[Any]], base_url: str, headers: Any, inject_id: str | None, known: dict[str, str]
-) -> str:
-    """#4557: the injector type of *inject_id* (``GET /api/injects/{id}``), cached in *known*; ``""`` when unread."""
-    from app.integrations.providers.openaev._common import inject_source
-
-    if not inject_id:
-        return ""
-    if inject_id not in known:
-        resp, err = await request(base_url, headers, "get", f"/api/injects/{inject_id}", "read the inject")
-        try:
-            known[inject_id] = "" if err or resp is None else inject_source(resp.json())
-        except ValueError:
-            known[inject_id] = ""
-    return known[inject_id]
-
-
-async def resync_openaev_findings(
-    sessions: Any,
-    *,
-    actor_id: Any = None,
-    windows: dict[str, int | None] | None = None,
-    now: datetime | None = None,
-    note: Callable[..., Awaitable[bool]] | None = None,
-    connect: Callable[[str], Awaitable[Any]] | None = None,
-    api: Callable[..., Awaitable[Any]] | None = None,
-) -> dict[str, Any]:
-    """Path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener source.
-
-    Read through ``POST /api/findings/search`` page by page up to :data:`MAX_PER_ROUTE`,
-    with the purge starter's credential (:func:`openaev_connection`, as the declared sources'
-    routes, #3196), each delivered to ``note_event`` as the provisioned ``finding_created`` trigger. Skipped
-    with its reason when that source is off on path 5; a refused read is one error line
-    for its integration, the other integrations and routes go on.
-    """
-    from app.integrations.providers.openaev._common import _api, _search_body, parse_finding
-    from app.services.ctem_signal_listeners import note_event
-
-    notify = note or note_event
-    open_connection = connect or functools.partial(openaev_connection, sessions, actor_id=actor_id)
-    request = api or _api
-    windows = windows or default_spans()
-    out = route_counts("openaev_findings", windows)
-    if await _openaev_findings_excluded(sessions):
-        out["skipped"] = OPENAEV_FINDINGS_OFF
-        return out
-    async with sessions() as db:
-        sources = await _enabled_sources(db, "openaev", "listener")
-    if not sources:
-        out["skipped"] = "no OpenAEV listener source is switched on (Settings > Organization > signal sources)"
-        return out
-    since = window_start(now or datetime.now(UTC), windows.get("openaev_findings"))
-    filters: list[dict[str, Any]] = [_OPEN_FINDING]
-    if since is not None:
-        stamp = since.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        filters.append({"key": "finding_updated_at", "mode": "and", "operator": "gte", "values": [stamp]})
-    group = {"mode": "and", "filters": filters}
-    names = await _integration_names(sessions, [source.integration_id for source in sources])
-    for source in sources:
-        label = integration_label(
-            "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
-        )
-        connection = await open_connection(str(source.integration_id))
-        if connection is None:
-            out["errors"].append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
-            continue
-        base_url, headers = connection
-        # #4557: the injector type of each inject, read once per integration and pass.
-        known: dict[str, str] = {}
-        page = 0
-        while out["read"] < MAX_PER_ROUTE:
-            resp, err = await request(
-                base_url,
-                headers,
-                "post",
-                "/api/findings/search",
-                "search the open findings",
-                json=_search_body(page=page, size=_FINDINGS_PAGE, filter_group=group),
-                retry_transient=True,
-            )
-            if err or resp is None:
-                out["errors"].append(openaev_error(label, err or "no answer"))
-                break
-            body = resp.json() or {}
-            content = [f for f in body.get("content") or [] if isinstance(f, dict)]
-            async with Batch() as batch:
-                for raw in content:
-                    parsed = parse_finding(raw)
-                    source = await _inject_source(
-                        request, base_url, headers, parsed.inject_id if parsed else None, known
-                    )
-                    payload = finding_delivery(raw, base_url, source)
-                    if payload is None:
-                        continue
-                    out["read"] += 1
-                    await tick()
-                    call = functools.partial(notify, "openaev", "finding_created", payload, verified=True)
-                    await batch.add(f"openaev:{payload['_openaev_event']['resource_id']}", out, call)
-                    if out["read"] >= MAX_PER_ROUTE:
-                        out["capped"] = True
-                        break
-            page += 1
-            if not content or page >= int(body.get("totalPages") or 0):
-                break
-    return out
-
-
 def pass_outcome(result: Any) -> dict[str, Any]:
     """A pass's answer as the job reports it: its counts, or why it raised nothing."""
     if result is None:
@@ -1135,6 +527,7 @@ async def preflight(
     (no integration, source off) or unticked is left out. Never raises and never refuses
     the purge: the result is written in the job status for the operator.
     """
+    from app.integrations.providers.openaev import signal_resync as openaev
     from app.integrations.providers.openaev._common import _api, _search_body
 
     out: dict[str, str] = {}
@@ -1149,11 +542,11 @@ async def preflight(
         return found
 
     async def _openaev() -> list[str]:
-        if await _openaev_findings_excluded(sessions):
+        if await openaev._openaev_findings_excluded(sessions):
             return []
         async with sessions() as db:
-            sources = await _enabled_sources(db, "openaev", "listener")
-        names = await _integration_names(sessions, [source.integration_id for source in sources])
+            sources = await enabled_sources(db, "openaev", "listener")
+        names = await openaev._integration_names(sessions, [source.integration_id for source in sources])
         found = []
         for source in sources:
             label = integration_label(
@@ -1162,7 +555,7 @@ async def preflight(
             if connect is not None:
                 connection = await connect(str(source.integration_id))
             else:
-                connection = await openaev_connection(sessions, str(source.integration_id), actor_id)
+                connection = await openaev.openaev_connection(sessions, str(source.integration_id), actor_id)
             if connection is None:
                 found.append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
                 continue
@@ -1173,9 +566,9 @@ async def preflight(
                 "post",
                 "/api/findings/search",
                 "check the purge starter's token",
-                json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [_OPEN_FINDING]}),
+                json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [openaev._OPEN_FINDING]}),
             )
-            found.append(openaev_error(label, err or "no answer") if err or resp is None else "ok")
+            found.append(openaev.openaev_error(label, err or "no answer") if err or resp is None else "ok")
         return found
 
     checks: list[tuple[str, Callable[[], Awaitable[list[str]]]]] = [
@@ -1341,6 +734,9 @@ async def _resync(
     skip: set[str],
     on_counts: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
+    from app.integrations.providers.openaev import signal_resync as openaev
+    from app.integrations.providers.opencti import signal_resync as opencti
+
     routes: dict[str, Any] = {}
     reported: set[str] = set()
 
@@ -1354,11 +750,11 @@ async def _resync(
 
     sources = source_keys()
     steps: tuple[tuple[str, Callable[..., Awaitable[Any]]], ...] = (
-        ("world", resync_world),
-        ("pir", resync_pir),
-        ("third_party", resync_third_party),
+        ("world", opencti.resync_world),
+        ("pir", opencti.resync_pir),
+        ("third_party", opencti.resync_third_party),
         *((key, functools.partial(_read_source, key)) for key in sources),
-        ("openaev_findings", resync_openaev_findings),
+        ("openaev_findings", openaev.resync_signals),
     )
     # The inside-state routes read with the administrator's own access to each integration
     # (#3157; the OpenAEV findings too since #3196, never as the integration's owner).

@@ -19,6 +19,8 @@ import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_resync as resync
 
 NOW = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
@@ -45,8 +47,8 @@ def _one_source(monkeypatch: pytest.MonkeyPatch, gql: Any) -> None:
     async def _off(sessions: Any) -> set[str]:
         return set()
 
-    monkeypatch.setattr(resync, "_opencti_sources", _sources)
-    monkeypatch.setattr(resync, "_excluded_listener_paths", _off)
+    monkeypatch.setattr(opencti_resync, "_opencti_sources", _sources)
+    monkeypatch.setattr(opencti_resync, "_excluded_listener_paths", _off)
     monkeypatch.setattr("app.services.opencti_trigger_provisioning.integration_connection", _conn)
 
 
@@ -141,7 +143,7 @@ async def test_one_hour_reads_only_the_last_hour(monkeypatch: pytest.MonkeyPatch
 
     _one_source(monkeypatch, _gql)
     spans = resync.plan(None, {"vulnerability": {"window": 1, "unit": "hours"}})["spans"]
-    await resync.resync_world(lambda: _Session(), windows=spans, now=NOW, note=_note)
+    await opencti_resync.resync_world(lambda: _Session(), windows=spans, now=NOW, note=_note)
     vulns = next(v for v in asked if v["types"] == ["Vulnerability"])
     assert vulns["filters"]["filters"][0]["values"] == ["2026-11-26T16:00:00+00:00"]
 
@@ -156,7 +158,7 @@ async def test_an_unticked_world_route_is_never_queried(monkeypatch: pytest.Monk
 
     _one_source(monkeypatch, _gql)
     spans = resync.plan(None, {"vulnerability": {"enabled": False}})["spans"]
-    routes = await resync.resync_world(lambda: _Session(), windows=spans, now=NOW, note=_note)
+    routes = await opencti_resync.resync_world(lambda: _Session(), windows=spans, now=NOW, note=_note)
     assert "Vulnerability" not in asked and "Intrusion-Set" in asked
     assert routes["vulnerability"]["skipped"] == resync.NOT_SELECTED and routes["vulnerability"]["read"] == 0
 
@@ -216,9 +218,10 @@ def _stub_steps(monkeypatch: pytest.MonkeyPatch, called: list[str], seen: dict[s
     async def _by_path(sessions: Any) -> dict[str, Any]:
         return {}
 
-    monkeypatch.setattr(resync, "resync_world", _world)
-    for key in ("pir", "third_party", "openaev_findings"):
-        monkeypatch.setattr(resync, f"resync_{key}", _step(key))
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    for key in ("pir", "third_party"):
+        monkeypatch.setattr(opencti_resync, f"resync_{key}", _step(key))
+    monkeypatch.setattr(openaev_resync, "resync_signals", _step("openaev_findings"))
     monkeypatch.setattr(aikido_resync, "resync_signals", _step("aikido"))
     monkeypatch.setattr(github_resync, "resync_signals", _step("github"))
     monkeypatch.setattr(resync, "resync_passes", _passes)

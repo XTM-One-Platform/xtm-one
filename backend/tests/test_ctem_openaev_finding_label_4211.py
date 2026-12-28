@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_openaev_events as events
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 
 _GENERIC = "[finding] Cve created"
 
@@ -60,7 +60,7 @@ async def test_a_cve_finding_is_labelled_with_its_value_on_its_asset_as_the_resy
     assert await events.stamp_finding_facts("finding_created", payload, integration_id="i", verified=True)
     fields = _signal(payload)
     assert fields["label"] == "CVE-2024-0001 on host-a"
-    replayed = resync.finding_delivery(raw, "")
+    replayed = openaev_resync.finding_delivery(raw, "")
     assert replayed is not None
     assert fields["label"] == _signal(replayed)["label"]
     # OpenAEV's generic line stays in the evidence, never in the label.

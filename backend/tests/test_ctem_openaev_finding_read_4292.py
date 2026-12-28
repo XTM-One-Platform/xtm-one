@@ -13,10 +13,10 @@ import pytest
 
 from app.integrations.providers.openaev import _common as aev
 from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_openaev_events as events
 from app.services import ctem_openaev_finding_relabel as relabel
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 
 _REFUSED = "Error: OpenAEV authentication failed — the token may be expired or revoked."
 _DENIED = "Error: OpenAEV access denied while trying to GET x — insufficient permissions or scopes."
@@ -232,7 +232,7 @@ async def test_a_text_finding_live_and_resync_share_one_label(monkeypatch: pytes
     payload = _delivery(message="[finding] discovered_hosts created")
     assert await events.stamp_finding_facts("finding_created", payload, integration_id="i", verified=True)
     live = listeners.match("openaev", "finding_created", payload)
-    replayed = resync.finding_delivery(raw, "")
+    replayed = openaev_resync.finding_delivery(raw, "")
     assert live is not None and replayed is not None
     again = listeners.match("openaev", "finding_created", replayed)
     assert again is not None

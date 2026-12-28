@@ -10,10 +10,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_openaev_events as events
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.organization import profile as oc
 
 TODAY = date(2026, 11, 30)
@@ -34,7 +34,7 @@ def _profile() -> oc.OrganizationProfile:
 
 
 def _signal(raw: dict[str, Any]) -> dict[str, Any]:
-    payload = resync.finding_delivery(raw, "https://aev.example/")
+    payload = openaev_resync.finding_delivery(raw, "https://aev.example/")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -103,7 +103,7 @@ def test_a_credential_value_is_never_stored_on_the_signal() -> None:
         "finding_value": "admin:secret",
         "finding_assets": [{"asset_id": "a-1", "asset_name": "build-runner"}],
     }
-    payload = resync.finding_delivery(raw, "https://aev.example/")
+    payload = openaev_resync.finding_delivery(raw, "https://aev.example/")
     assert payload is not None
     assert "secret" not in repr(payload)
     fields = _signal(raw)

@@ -16,9 +16,10 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services import ctem_signals
 
 NOW = datetime(2026, 11, 28, 16, 0, tzinfo=UTC)
@@ -97,7 +98,7 @@ def test_the_reason_is_the_one_a_normal_pass_words() -> None:
     ],
 )
 def test_an_opencti_replay_carries_no_resync_message(node: dict[str, Any], pir_id: str) -> None:
-    payload = resync.delivery({"id": "i", "standard_id": "x--1", **node}, pir_id=pir_id)
+    payload = opencti_resync.delivery({"id": "i", "standard_id": "x--1", **node}, pir_id=pir_id)
     assert payload is not None
     assert "_opencti_event" not in payload
     found = listeners.match("opencti", "update", payload)
@@ -108,7 +109,7 @@ def test_an_opencti_replay_carries_no_resync_message(node: dict[str, Any], pir_i
 
 
 def test_an_openaev_finding_replay_carries_no_resync_trigger_name() -> None:
-    payload = resync.finding_delivery(
+    payload = openaev_resync.finding_delivery(
         {
             "finding_id": "f-1",
             "finding_type": "cve",
