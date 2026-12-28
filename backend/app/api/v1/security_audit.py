@@ -3521,6 +3521,50 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
         )
 
 
+async def _check_flow_target_reach(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """The active flows with an agent or Trigger assignment step whose target
+    their owner cannot see: it runs all the same unless
+    ``flow_targets_owner_reach_strict`` is on, which makes that step fail."""
+    from app.services.flow_references import flow_target_visibility
+
+    checked, unseen = await flow_target_visibility(db)
+    strict = settings.flow_targets_owner_reach_strict
+    if unseen:
+        effect = "those steps fail" if strict else "those steps still run"
+        findings.append(
+            AuditFinding(
+                id="access.flow_target_not_visible",
+                category="access",
+                severity="info" if strict else "warning",
+                title=f"{len(unseen)} active flow(s) name an agent or an assignment their owner cannot see",
+                description=(
+                    "The flow's owner cannot see the agent an agent step runs, or the assignment a Trigger "
+                    f"assignment step starts, and {effect}. Flows: {_listed_triggers(unseen)}."
+                ),
+                recommendation=(
+                    "Share the agent with the flow's owner, or pick one they can see."
+                    + (
+                        ""
+                        if strict
+                        else " Then set FLOW_TARGETS_OWNER_REACH_STRICT=true to make such a step fail from then on."
+                    )
+                ),
+                control="access.flow_targets_owner_reach_strict",
+            )
+        )
+    elif checked:
+        findings.append(
+            AuditFinding(
+                id="access.flow_targets_visible",
+                category="access",
+                severity="pass",
+                title="Every active flow names agents and assignments its owner can see",
+                description=f"{checked} active flow(s) run an agent or start an assignment, each one their owner can see.",
+                control="access.flow_targets_owner_reach_strict",
+            )
+        )
+
+
 async def _check_kb_sync_source_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The knowledge base sync sources whose user cannot see the integration
     they are bound to. They sync with it all the same - nothing is
@@ -6163,6 +6207,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
     await _check_trigger_integration_delivery(db, findings)
+    await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)
     await _check_kb_sync_source_integrations(db, findings)
     await _check_shared_personal_credentials(db, findings)

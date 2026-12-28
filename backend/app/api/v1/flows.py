@@ -132,6 +132,7 @@ from app.services.flow_import import (
 from app.services.flow_references import (
     check_flow_references,
     check_integration_references,
+    check_owner_reach_references,
     check_source_references,
     check_tool_references,
     strip_unseen_references,
@@ -438,6 +439,10 @@ async def _assert_writable(
         previous_graph=previous_graph,
         flow_owner_id=flow_owner_id,
         is_company_managed=is_company_managed,
+    )
+    # An agent or assignment the flow's owner cannot see: a warning, the step still runs.
+    cross += await check_owner_reach_references(
+        db, user, graph=graph, flow_owner_id=flow_owner_id, is_company_managed=is_company_managed
     )
     # An existing flow edited by someone other than its owner: an integration
     # they put on it must be one they can see.

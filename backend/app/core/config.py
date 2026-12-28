@@ -2962,6 +2962,12 @@ class Settings(BaseSettings):
     # security. Checked where the process starts (``tools/mcp_client.py``),
     # whatever path asked.
     disable_stdio_mcp_servers: bool = True
+    # A flow's agent and Trigger assignment nodes run only what the flow's owner
+    # can see (every agent and assignment for an admin's or a company-managed
+    # flow); a step whose target is out of that reach fails. False by default:
+    # the step runs, the save warns, and the Security Audit lists the flows.
+    # Read from the environment only.
+    flow_targets_owner_reach_strict: bool = False
     # Opt-out for per-user sandbox usage quota counting (usage_type="sandbox"
     # rows in quota_usage). False by default — sandbox calls are metered like
     # llm_proxy/agentic usage out of the box. Set True for self-hosted/on-prem
