@@ -83,7 +83,11 @@ async def test_read_assets_reads_the_detail_past_the_old_cap(monkeypatch: pytest
         base_url: str, headers: Any, procedure: str, what: str, *, input: Any = None, tenant_id: Any = None
     ) -> tuple[Any, str | None]:
         if procedure == "supportingAssets.listSupportingAssets":
-            return {"items": listed[(input["page"] - 1) * supporting_assets.PAGE_SIZE : input["page"] * supporting_assets.PAGE_SIZE]}, None
+            return {
+                "items": listed[
+                    (input["page"] - 1) * supporting_assets.PAGE_SIZE : input["page"] * supporting_assets.PAGE_SIZE
+                ]
+            }, None
         return {"id": input["id"], "properties": {"hostname": f"{input['id']}.example.io"}}, None
 
     monkeypatch.setattr("app.integrations.providers.opencrq._common._trpc", fake_trpc)

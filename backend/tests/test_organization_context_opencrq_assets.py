@@ -140,7 +140,8 @@ def test_details_read_most_critical_first() -> None:
 async def test_read_assets_pages_filters_and_details(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     page_one = [
-        {"id": f"p{i}", "name": f"srv-{i}", "categoryId": "host", "criticality": "low"} for i in range(supporting_assets.PAGE_SIZE)
+        {"id": f"p{i}", "name": f"srv-{i}", "categoryId": "host", "criticality": "low"}
+        for i in range(supporting_assets.PAGE_SIZE)
     ]
     page_two = [{"id": "hi", "name": "crown", "categoryId": "host", "criticality": "very_high"}]
 
@@ -149,7 +150,10 @@ async def test_read_assets_pages_filters_and_details(monkeypatch: pytest.MonkeyP
     ) -> tuple[Any, str | None]:
         calls.append((procedure, input))
         if procedure == "supportingAssets.listSupportingAssets":
-            return {"items": page_one if input["page"] == 1 else page_two, "total": supporting_assets.PAGE_SIZE + 1}, None
+            return {
+                "items": page_one if input["page"] == 1 else page_two,
+                "total": supporting_assets.PAGE_SIZE + 1,
+            }, None
         if input["id"] == "hi":
             return {"id": "hi", "properties": {"hostname": "crown.corp.example.com"}}, None
         return None, "boom"

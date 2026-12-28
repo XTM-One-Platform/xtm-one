@@ -85,7 +85,9 @@ def test_openaev_asset_maps_exposure_and_provenance():
     ) == ("web-01", "cloud_resource", "database", "very_high", "yes", "openaev", "a1")
     # A subcategory of another category is dropped; an unknown category reads generic.
     assert (
-        inventory_reads.openaev_asset(_aev_asset("a5", "z", asset_category="HOST", asset_subcategory="ROUTER")).subcategory
+        inventory_reads.openaev_asset(
+            _aev_asset("a5", "z", asset_category="HOST", asset_subcategory="ROUTER")
+        ).subcategory
         == ""
     )
     assert inventory_reads.openaev_asset(_aev_asset("a6", "w", asset_category="WHATEVER")).category == "generic_asset"
@@ -120,10 +122,14 @@ def test_openaev_endpoint_without_subcategory_takes_its_platform():
     )
     assert vm.subcategory == "virtual_machine"
     # A platform that does not fit the endpoint's own category adds nothing.
-    cloud = inventory_reads.openaev_asset(_aev_asset("c1", "c", asset_category="CLOUD_RESOURCE", endpoint_platform="Linux"))
+    cloud = inventory_reads.openaev_asset(
+        _aev_asset("c1", "c", asset_category="CLOUD_RESOURCE", endpoint_platform="Linux")
+    )
     assert (cloud.category, cloud.subcategory) == ("cloud_resource", "")
     # OpenAEV's internet_facing is kept when it knows it.
-    edge = inventory_reads.openaev_asset(_aev_asset("e1", "edge", endpoint_platform="Linux", asset_internet_facing=True))
+    edge = inventory_reads.openaev_asset(
+        _aev_asset("e1", "edge", endpoint_platform="Linux", asset_internet_facing=True)
+    )
     assert edge.internet_facing == "yes"
     unknown = inventory_reads.openaev_asset(_aev_asset("u1", "u", endpoint_platform="Unknown"))
     assert (unknown.category, unknown.subcategory) == ("host", "")

@@ -228,7 +228,9 @@ def test_the_relation_chunks_spread_a_small_stack_over_the_concurrency(count: in
     chunks = vulnerability_reads._relation_chunks(ids)
     assert [len(c) for c in chunks] == sizes
     assert [i for c in chunks for i in c] == ids
-    assert len(chunks) <= max(vulnerability_reads._STACK_VULNS_CONCURRENCY, -(-count // vulnerability_reads._STACK_IDS_CHUNK))
+    assert len(chunks) <= max(
+        vulnerability_reads._STACK_VULNS_CONCURRENCY, -(-count // vulnerability_reads._STACK_IDS_CHUNK)
+    )
 
 
 @pytest.mark.asyncio
