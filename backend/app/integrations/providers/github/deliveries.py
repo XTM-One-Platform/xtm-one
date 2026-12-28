@@ -164,7 +164,8 @@ def dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, An
     resolves the signal to the repository asset. The package, the vulnerable range and the
     first patched version come from the alert; nothing is written back to GitHub.
     """
-    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
+    from app.integrations.providers.github.code_host import GITHUB_HOST
+    from app.services.inventory.connectors.code import repository_key
 
     alert, repository = _dependabot_parts(payload)
     external_id = dependabot_alert_id(payload)
@@ -262,7 +263,8 @@ def _repository_advisory_signal(payload: Mapping[str, Any]) -> dict[str, Any] | 
     (full name, id, identity key) as for a Dependabot alert. Only an advisory in state
     ``published`` counts: a private report or a draft records nothing.
     """
-    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
+    from app.integrations.providers.github.code_host import GITHUB_HOST
+    from app.services.inventory.connectors.code import repository_key
 
     advisory, repository = _dict(payload.get("repository_advisory")), _dict(payload.get("repository"))
     if _text(advisory.get("state")).lower() != "published":
@@ -318,7 +320,8 @@ def scanning_alert_id(payload: Mapping[str, Any]) -> str:
 
 
 def _repository_assets(repository: Mapping[str, Any]) -> list[str]:
-    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
+    from app.integrations.providers.github.code_host import GITHUB_HOST
+    from app.services.inventory.connectors.code import repository_key
 
     full_name, repo_id = _text(repository.get("full_name")), repository.get("id")
     assets = [full_name]
