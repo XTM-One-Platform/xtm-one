@@ -63,6 +63,7 @@ from ._common import (
     asset_group_member_ids_lines,
     asset_group_not_found,
     count_scenario_injects,
+    describe_destructive,
     describe_filter_group,
     destructive_without_cleanup,
     fmt_asset_group_members,
@@ -1146,7 +1147,8 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         account or registry change, a file written outside temp, #4652) and
         carries no cleanup command is created
         disabled and the answer says so (xtm-one #4108), unless
-        *allow_destructive_without_cleanup* is true.
+        *allow_destructive_without_cleanup* is true. A prerequisite's get
+        command counts like the command (#7077).
 
         OpenAEV adds the asset groups of the tag rules matching the scenario's
         tags to a created inject. When the caller asked for assets or asset
@@ -1224,8 +1226,8 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
             if default_expectations:
                 inject_content["expectations"] = default_expectations
         body["inject_content"] = inject_content
-        markers, cleanup_note = await _destructive_check(injector_contract_id, contracts)
-        hold_disabled = bool(markers) and not allow_destructive_without_cleanup
+        destructive, cleanup_note = await _destructive_check(injector_contract_id, contracts)
+        hold_disabled = bool(destructive) and not allow_destructive_without_cleanup
         if hold_disabled:
             body["inject_enabled"] = False
         async with tool_client(hdrs, timeout=30) as client:
@@ -1245,10 +1247,10 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
         iid = data.get("inject_id", "unknown")
         lines = [f"Inject added to scenario {scenario_id}: [{title}] (Inject ID: {iid})"]
         if hold_disabled:
-            lines.append(await _hold_disabled(scenario_id, iid, data, markers))
-        elif markers:
+            lines.append(await _hold_disabled(scenario_id, iid, data, destructive))
+        elif destructive:
             lines.append(
-                f"Warning: enabled although its payload runs {', '.join(markers)} with no cleanup command "
+                f"Warning: enabled although {destructive} with no cleanup command "
                 "(allow_destructive_without_cleanup); every run leaves that change on the targets."
             )
         elif cleanup_note:
@@ -1285,24 +1287,24 @@ def register_core(base_url: str, headers: dict[str, str], executor: CallableTool
             return None, err or "no response"
         return resp.json(), None
 
-    async def _destructive_check(contract_id: str, cache: dict[str, dict[str, Any] | None]) -> tuple[list[str], str]:
-        """The destructive patterns of a contract's payload without cleanup, and a
-        line for the answer when the payload could not be read."""
+    async def _destructive_check(contract_id: str, cache: dict[str, dict[str, Any] | None]) -> tuple[str, str]:
+        """What a contract's payload without cleanup changes (empty when nothing),
+        and a line for the answer when the payload could not be read."""
         contract = await _read_contract(contract_id, cache)
         if contract is None:
-            return [], "Cleanup not checked: the injector contract could not be read."
+            return "", "Cleanup not checked: the injector contract could not be read."
         try:
             payload, err = await read_contract_payload(_get_json, contract_id, contract, full_record=True)
         except Exception:
             logger.warning("Could not read the payload of contract %s for its cleanup", contract_id, exc_info=True)
             payload, err = None, "read failed"
         if payload is None:
-            return [], f"Cleanup not checked: the contract's payload could not be read ({err})."
-        return destructive_without_cleanup(payload), ""
+            return "", f"Cleanup not checked: the contract's payload could not be read ({err})."
+        return (describe_destructive(payload) if destructive_without_cleanup(payload) else ""), ""
 
-    async def _hold_disabled(scenario_id: str, inject_id: str, created: Any, markers: list[str]) -> str:
+    async def _hold_disabled(scenario_id: str, inject_id: str, created: Any, destructive: str) -> str:
         """Keep a destructive inject without cleanup disabled and say so."""
-        why = f"its payload runs {', '.join(markers)} with no cleanup command"
+        why = f"{destructive} with no cleanup command"
         stored_off = isinstance(created, dict) and created.get("inject_enabled") is False
         if not stored_off and inject_id != "unknown":
             _, err = await _scoped_call(
