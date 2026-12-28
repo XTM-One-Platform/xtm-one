@@ -11,8 +11,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.integrations.providers.github import deliveries as github
 from app.integrations.providers.github import dependabot_gone as gone
+from app.integrations.providers.opencti import vulnerability_reads
 from app.models.ctem_case import CtemCase, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
@@ -140,23 +140,23 @@ def test_opencti_reads_v4_then_v3_then_v2_and_zero_is_no_score() -> None:
 
 def test_a_zero_score_never_hides_a_v4_score_nor_reads_as_zero() -> None:
     advisory = _v4_advisory("CVE-2026-0301", 0.0)
-    assert github.dependabot_cvss(advisory) is None
+    assert listeners.dependabot_cvss(advisory) is None
     assert "cvss_base_score" not in _evidence(_alert(advisory))
     row = _case([_evidence(_alert(advisory))], [{"id": "v1", "name": "CVE-2026-0301", "x_opencti_cvss_base_score": 0}])
     assert row["max_cvss"] is None and row["max_cvss_version"] is None and row["max_cvss_source"] is None
 
 
 def test_a_legacy_advisory_score_takes_its_version_from_the_vector() -> None:
-    assert github.dependabot_cvss_scored({"cvss": {"score": 6.1, "vector_string": "CVSS:3.1/AV:N"}}) == (6.1, "3")
-    assert github.dependabot_cvss_scored({"cvss": {"score": 6.1}}) == (6.1, None)
+    assert listeners.dependabot_cvss_scored({"cvss": {"score": 6.1, "vector_string": "CVSS:3.1/AV:N"}}) == (6.1, "3")
+    assert listeners.dependabot_cvss_scored({"cvss": {"score": 6.1}}) == (6.1, None)
 
 
 def test_the_opencti_read_queries_select_the_v4_score() -> None:
     for query in (
-        source._OCTI_STACK_VULNS,
-        source._OCTI_CASE_VULNS,
-        source._OCTI_VULNS_BY_ID,
-        source._OCTI_VULNS_BY_NAME,
+        vulnerability_reads._OCTI_STACK_VULNS,
+        vulnerability_reads._OCTI_CASE_VULNS,
+        vulnerability_reads._OCTI_VULNS_BY_ID,
+        vulnerability_reads._OCTI_VULNS_BY_NAME,
     ):
         assert "x_opencti_cvss_v4_base_score" in query
 
