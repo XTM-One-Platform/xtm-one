@@ -3090,6 +3090,12 @@ def list_sort_key(row: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def _state_since(row: dict[str, Any]) -> datetime | None:
+    """When the case of a list row entered its state, ``None`` when the case has no date."""
+    value = row["state_since"]
+    return _aware(datetime.fromisoformat(value)) if value else None
+
+
 def list_for_viewer(
     cases: list[tuple[CtemCase, list[CtemCaseIssue]]],
     view: ViewerView,
@@ -3106,6 +3112,11 @@ def list_for_viewer(
     assets: Iterable[tuple[str, str]] | None = None,
     open_only: bool = False,
     owner_group_id: str | None = None,
+    resolution_kind: str | None = None,
+    remediation_kind: str | None = None,
+    state_since_from: datetime | None = None,
+    undated: list[str] | None = None,
+    latest_state_first: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One page of the cases this viewer sees and their counts by state.
 
@@ -3124,6 +3135,10 @@ def list_for_viewer(
     them (:func:`about_assets`): the cases of one asset (#6688) or of an asset group (#5204), each case once, the
     counts included. *open_only* keeps every case not resolved; like
     *state* it narrows the page, not the counts.
+    *resolution_kind*, *remediation_kind* and *state_since_from* (the cases in their state since that time or
+    later, #6996) narrow the page, not the counts, too. A case with no state date cannot be placed in time: the
+    date filter leaves it out and adds its id to *undated*, when given, once every other filter kept it.
+    *latest_state_first* sorts by the most recent state change, the undated cases last.
     """
     teams = {str(g) for g in owner_group_ids}
     if asset and asset.strip():
@@ -3154,7 +3169,18 @@ def list_for_viewer(
         rows = [r for r in rows if r["priority"] == priority]
     if signal_type:
         rows = [r for r in rows if matches_signal_types(r, signal_type)]
+    if resolution_kind:
+        rows = [r for r in rows if r["resolution_kind"] == resolution_kind]
+    if remediation_kind:
+        rows = [r for r in rows if r["remediation_kind"] == remediation_kind]
+    if state_since_from is not None:
+        if undated is not None:
+            undated.extend(r["id"] for r in rows if _state_since(r) is None)
+        rows = [r for r in rows if (since := _state_since(r)) is not None and since >= state_since_from]
     rows.sort(key=list_sort_key)
+    if latest_state_first:
+        # Stable: the cases of one time keep the default order.
+        rows.sort(key=lambda r: _state_since(r) or datetime.min.replace(tzinfo=UTC), reverse=True)
     start = max(0, offset)
     return rows[start : start + max(1, limit)], counts
 

@@ -2634,6 +2634,27 @@ answers `scope.hidden_cases`, the open cases the person is refused, and
 now (#2113); a `null` aggregate on a case means unknown for this reader, never
 none (section on scope-limited aggregates above).
 
+`list_ctem_cases` answers which cases closed since a date, and why, in one
+short call (#6996, `builtin_tools/ctem_case_list.py`):
+
+- `state_since_from` (ISO 8601, UTC when it names no zone) keeps the cases that
+  entered their current state at that time or later. A case with no state date is
+  left out, and `left_out_undated` counts those the other filters kept.
+- `resolution_kind` (`RESOLUTION_KINDS`) and `remediation_kind`
+  (`REMEDIATION_KINDS`) keep the cases of that kind. An unknown kind, an unknown
+  `sort` and a malformed date are refused, and nothing is listed.
+- `sort=state_since` puts the most recent state change first, the undated cases
+  last. The default stays the priority order.
+- These filters run in `ctem_cases_view.list_for_viewer`, before paging. Like
+  `state` and `priority` they narrow `matched`, never `counts`: only `asset`
+  narrows the counts by state.
+- `compact=true` answers `COMPACT_CASE_KEYS` (`id`, `title`, `state`,
+  `state_since`, `resolution_kind`); `fields` keeps the named keys of `CASE_KEYS`
+  (of the compact ones with `compact`), as on `list_ctem_signals`. A read whose
+  keys are not answered is not made: the case history (`asset_count*`,
+  `version_*`), the inventory's running versions (`version_*`) and the routing
+  backlog (`catch_up`). A key added to a case row goes in `CASE_KEYS` too.
+
 `list_ctem_attack_surface_passes` (`ctem_repair.py`) serves
 `GET /ctem-signals/attack-surface/passes` for an administrator (anyone else
 gets that fact and nothing runs). The built-in CTEM case agents (section 8)

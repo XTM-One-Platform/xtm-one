@@ -216,7 +216,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: the main department and the quota of people (#6669: get_departments, update_departments,
 #: set_main_department, get_user_quota and set_user_quota, same group, admin only; on 26 Dec 2026), then to
 #: 523_300 for the accepted-risk ledger of the ``ctem`` group (#6744: list, get, record and update; on 27 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 523_300
+#: Raised to 524_000 for the closing filters, the sort and the short form of ``list_ctem_cases`` (#6996: one short
+#: call instead of 31 full pages, opt-in on the agent, total 523,895 on 28 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 524_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity
