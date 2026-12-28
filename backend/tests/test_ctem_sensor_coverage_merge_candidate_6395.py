@@ -20,6 +20,7 @@ import pytest
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_rescope as rescope
 from app.services import ctem_sensor_coverage as coverage
+from app.services.inventory.asset_store import _key, name_possible_matches
 
 NOW = datetime(2026, 12, 21, 8, 11, tzinfo=UTC)
 LIMIT = NOW - timedelta(days=14)
@@ -145,6 +146,64 @@ async def test_an_ip_hint_between_two_names_is_no_match() -> None:
         [(b, {}, NOW)],
     )
     assert await coverage.match_sensors(db, uuid.uuid4(), [a]) == {}  # type: ignore[arg-type]
+
+
+async def _judged(own: str, other: str, *, kind: str = "name", fields: Any = None, stale_days: int = 30) -> list[str]:
+    """What the pass finds on the asset *own*, whose possible match *other* holds an EDR record with *fields*.
+
+    A ``name`` hint is the one the inventory writes; an ``ip`` hint is given.
+    """
+    a, b = uuid.uuid4(), uuid.uuid4()
+    rows: list[dict[str, Any]] = [
+        {"canonical_key": key, "name": name, "fields": {}, "possible_matches": []}
+        for key, name in (("key-a", own), ("key-b", other))
+    ]
+    if kind == "name":
+        name_possible_matches(rows)
+        assert [h["with"] for h in rows[0]["possible_matches"]] == ["key-b"]
+    else:
+        rows[0]["possible_matches"] = [{"kind": kind, "value": "10.0.0.7", "with": "key-b"}]
+    db = _Db(
+        [(a, _key(own), rows[0]["possible_matches"])],
+        [("key-b", b, _key(other))],
+        [(b, fields or {}, NOW - timedelta(hours=1))],
+    )
+    matches = await coverage.match_sensors(db, uuid.uuid4(), [a])  # type: ignore[arg-type]
+    found = coverage.findings([_record(own, asset_id=a)], {}, now=NOW, stale_days=stale_days, matches=matches)
+    return [detail for _r, detail, _e in found]
+
+
+@pytest.mark.parametrize(
+    ("own", "other", "kind", "expected"),
+    [
+        ("MacBook-Pro-de-Jean", "macbook-pro-de-jean", "name", "merge_candidate"),
+        ("MacBook Pro de Jean", "MacBook-Pro-de-Jean", "name", "merge_candidate"),
+        ("Jean’s MacBook Pro", "Jeans-MacBook-Pro", "name", "merge_candidate"),
+        ("ws-7.corp.example.com", "WS-7", "name", "merge_candidate"),
+        ("MacBook Pro de Jean", "MacBook-Pro-de-Jean", "ip", "merge_candidate"),
+        ("MacBook Pro de Jean", "printer-9", "ip", "no_sensor"),
+        # Names that are no host name are compared as written.
+        ("10.0.0.5", "10.0.0.5", "ip", "merge_candidate"),
+        ("10.0.0.5", "10.0.0.6", "ip", "no_sensor"),
+        ("", "", "ip", "no_sensor"),
+    ],
+)
+async def test_two_spellings_of_one_host_name_are_one_name(own: str, other: str, kind: str, expected: str) -> None:
+    assert await _judged(own, other, kind=kind) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("active_days", "stale_days", "expected"),
+    [(3, 30, "merge_candidate"), (4, 3, "no_sensor"), (88, 30, "no_sensor"), (None, 30, "no_sensor")],
+)
+async def test_a_silent_match_counts_while_its_last_activity_is_inside_the_threshold(
+    active_days: int | None, stale_days: int, expected: str
+) -> None:
+    fields = {"sensor_status": "silent"}
+    if active_days is not None:
+        fields["sensor_active_at"] = (NOW - timedelta(days=active_days)).isoformat()
+    found = await _judged("MacBook Pro de Jean", "MacBook-Pro-de-Jean", fields=fields, stale_days=stale_days)
+    assert found == [expected]
 
 
 async def test_a_match_with_no_edr_record_is_no_match() -> None:
