@@ -603,6 +603,53 @@ def _loki_label_set(labels: dict[str, Any], value_chars: int | None) -> str:
     return "{" + ", ".join(f'{k}="{v}"' for k, v in pairs) + "}"
 
 
+# What the records of one answer hold in all (_loki_records).
+_LOKI_RECORDS_CHARS = 200_000
+
+
+def _loki_records(payload: Any, limit: int) -> tuple[list[dict[str, Any]] | None, bool]:
+    """The answer as records, and whether they are only a part of what matched.
+
+    One record per log line (``labels``, ``timestamp``, ``line``) or metric
+    sample (``labels``, ``timestamp``, ``value``), ``[]`` when nothing matched.
+    ``None`` for an answer that is not a successful Loki result: it says
+    nothing, so it is never read as "nothing matched". Partial: the line limit
+    was reached, Loki warned, or a line or the whole was cut here.
+    """
+    data = payload.get("data") if isinstance(payload, dict) else None
+    results = data.get("result") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(results, list) or payload.get("status") != "success":
+        return None, False
+    is_metric = data.get("resultType") in ("matrix", "vector")
+    partial = bool(payload.get("warnings"))
+    records: list[dict[str, Any]] = []
+    seen = size = 0
+    for entry in results:
+        labels = entry.get("metric" if is_metric else "stream") or {}
+        labels_size = sum(len(str(k)) + len(str(v)) for k, v in labels.items())
+        samples = entry.get("values") or ([entry["value"]] if entry.get("value") else [])
+        for sample in samples:
+            seen += 1
+            text = str(sample[1])
+            size += labels_size + min(len(text), _LOKI_LINE_CHARS)
+            if records and size > _LOKI_RECORDS_CHARS:
+                return records, True
+            partial = partial or len(text) > _LOKI_LINE_CHARS
+            try:
+                seconds = float(sample[0]) if is_metric else int(sample[0]) / 1_000_000_000
+                timestamp = datetime.fromtimestamp(seconds, tz=UTC).isoformat()
+            except (ValueError, TypeError, OverflowError, OSError):
+                timestamp = str(sample[0])
+            records.append(
+                {
+                    "labels": dict(labels),
+                    "timestamp": timestamp,
+                    "value" if is_metric else "line": text[:_LOKI_LINE_CHARS],
+                }
+            )
+    return records, partial or (not is_metric and seen >= limit)
+
+
 def _format_loki_logs(
     data: dict,
     max_lines: int = 200,
@@ -1245,7 +1292,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         end: str = "now",
         limit: int = 100,
         direction: str = "backward",
-    ) -> str:
+    ) -> str | ToolResult:
         """Query Loki logs via the Grafana datasource proxy using LogQL.
 
         Workflow:
@@ -1295,10 +1342,13 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 slow_attempt_seconds=_LOKI_SLOW_ATTEMPT_SECONDS,
                 attempts=attempts,
             )
-            if err:
+            if err or resp is None:
                 elapsed_ms = int((time.monotonic() - started) * 1000)
-                return _loki_server_error(err, resp, elapsed_ms, attempts)
-            return _format_loki_logs(resp.json())
+                return _loki_server_error(err or "Error: Grafana gave no response.", resp, elapsed_ms, attempts)
+            payload = resp.json()
+            # The records are for a gate check or a flow; the model reads the text.
+            records, partial = _loki_records(payload, params["limit"])
+            return ToolResult(tool_call_id="", content=_format_loki_logs(payload), structured=records, partial=partial)
 
     async def get_loki_labels(
         datasource_id: int = 0,
