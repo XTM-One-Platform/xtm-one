@@ -721,16 +721,16 @@ twenty pasted files, its result) dropped every round.
   declared check runs again and a free `argv` is held back once, since it
   may have effects. The tool declares `recheck_after_write`, so the guard
   probes at the repeat and not at the resume, and the resume note says the
-   result holds for the files as they were then (issue #6767). A repeat sent
-   next to another call of its round is left to dispatch and probed there: the
-   probe waits for the edits and the commits of the round, as the command
-   does, then compares the files, whatever the order of the calls. An edit
-   that landed makes the check run; a refused one changes nothing, so the
-   saved result still answers and a free `argv` is not run twice. A write
-   still in flight at the end of the wait (60 s) counts as trees that cannot
-   be compared. When the round stops for an approval, such a repeat is
-   answered before the stop, and the answer says it was read before the other
-   calls ran (issue #7003). A run lost
+  result holds for the files as they were then (issue #6767). A repeat sent
+  next to another call of its round is left to dispatch and probed there: the
+  probe waits for the edits and the commits of the round, as the command
+  does, then compares the files, whatever the order of the calls. An edit
+  that landed makes the check run; a refused one changes nothing, so the
+  saved result still answers and a free `argv` is not run twice. A write
+  still in flight at the end of the wait (60 s) counts as trees that cannot
+  be compared. When the round stops for an approval, such a repeat is
+  answered before the stop, and the answer says it was read before the other
+  calls ran (issue #7003). A run lost
   (`commands._rerun_lost`) leaves a link in `kernel_state["reruns"]`, so a
   later poll of the lost `run_id` is answered by the rerun. A stop or a
   timeout ends the command's whole process tree (the `remote.py` helper reads

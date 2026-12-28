@@ -11956,7 +11956,6 @@ async def run_agent_loop(
     # started (``ToolDefinition.replay_safe``): it runs at once. So does a
     # call its tool declares read-only (``ToolDefinition.read_only`` /
     # ``read_only_call``, :func:`call_is_read_only`): a read never landed.
-    from app.services.turn_checkpoint import call_digest as _call_digest
     from app.services.turn_checkpoint import (
         IN_FLIGHT_BEFORE_ROUND,
         in_flight_landed_answer,
@@ -11966,6 +11965,7 @@ async def run_agent_loop(
         in_flight_writes,
         landed_note_lines,
     )
+    from app.services.turn_checkpoint import call_digest as _call_digest
     from app.tools.base import call_is_read_only as _call_is_read_only
     from app.tools.base import landed_key_of as _landed_key_of
     from app.tools.base import probe_landed as _probe_landed
@@ -16969,6 +16969,10 @@ async def run_agent_loop(
                         },
                     )
                 tool_calls = _ip_kept
+            # One the last round left undecided (rejected by the reviewer, not
+            # started in the closing window) is guarded again.
+            for _if_left in _in_flight_deferred.values():
+                _in_flight_writes.setdefault(str(_if_left.earlier.get("digest") or ""), _if_left.earlier)
             _in_flight_deferred.clear()
 
             async def _answer_in_flight(tc: ToolCall, answer: ToolResult) -> None:
@@ -17026,7 +17030,7 @@ async def run_agent_loop(
                 # last, once what is left to run is known.
                 _if_others = False
                 _if_answered: set[str] = set()
-                for tc in sorted(tool_calls, key=lambda c: c.id in _if_repeats and _if_repeats[c.id].rechecks):  # noqa: B023
+                for tc in sorted(tool_calls, key=lambda c: c.id in _if_repeats and _if_repeats[c.id].rechecks):
                     _if_repeat = _if_repeats.get(tc.id)
                     if _if_repeat is None:
                         _if_others = True

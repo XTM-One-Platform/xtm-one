@@ -70,7 +70,15 @@ class _Rounds(BaseLLMProvider):
         self.rounds = list(rounds)
         self.sent = 0
 
-    async def chat(self, messages, **kwargs):
+    async def chat(
+        self,
+        messages: list[ChatMessage],
+        model: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        tools: list[ToolDefinition] | None = None,
+        **kwargs: Any,
+    ) -> ChatResponse:
         if not self.rounds:
             return ChatResponse(content="done", model="m")
         calls = []
@@ -79,10 +87,10 @@ class _Rounds(BaseLLMProvider):
             calls.append(ToolCall(id=f"r{self.sent}", name=name, arguments=dict(arguments)))
         return ChatResponse(content="", model="m", tool_calls=calls)
 
-    async def embed(self, texts, **kwargs):
+    async def embed(self, text: str, model: str | None = None) -> list[float]:
         raise NotImplementedError
 
-    async def list_models(self):
+    async def list_models(self) -> list[str]:
         return ["m"]
 
 
@@ -246,16 +254,19 @@ async def test_a_write_past_the_bound_of_the_wait_never_vouches_for_the_saved_re
 async def test_the_guard_reads_the_declaration_never_the_tools_name(check_first: bool) -> None:
     """Any tool declared ``recheck_after_write`` is probed beside its round; one that is not, before it."""
     for rechecks in (True, False):
-        state, ran = {"value": "old", "writing": 0}, []
+        state: dict[str, Any] = {"value": "old", "writing": 0}
+        ran: list[str] = []
 
-        async def probe(_arguments, state=state):
+        async def probe(_arguments: Any, state: dict[str, Any] = state) -> str | bool:
             await asyncio.sleep(0.01)
             while state["writing"]:
                 await asyncio.sleep(0.01)
             return "seen old" if state["value"] == "old" else False
 
         class _Executor:
-            async def execute_tool(self, call, state=state, ran=ran):
+            async def execute_tool(
+                self, call: ToolCall, state: dict[str, Any] = state, ran: list[str] = ran
+            ) -> ToolResult:
                 ran.append(call.name)
                 if call.name == "change_it":
                     state["writing"] += 1
@@ -267,7 +278,8 @@ async def test_the_guard_reads_the_declaration_never_the_tools_name(check_first:
             ToolDefinition(name="change_it", description="w"),
             ToolDefinition(name="verify_it", description="c", landed_probe=probe, recheck_after_write=rechecks),
         ]
-        verify, change = ("verify_it", {}), ("change_it", {})
+        verify: Call = ("verify_it", {})
+        change: Call = ("change_it", {})
         messages = _resumed(verify)
         await run_agent_loop(
             llm=_Rounds(_round(verify, change, check_first)),
@@ -299,7 +311,7 @@ async def test_an_approved_round_compares_the_files_after_its_edit(
     turn.executor.set_approval_gate(_gate(*gated))
     asked: list[str] = []
 
-    async def approve(proposals: list[dict]) -> dict:
+    async def approve(proposals: list[dict[str, Any]]) -> dict[str, Any]:
         asked.extend(p["tool_name"] for p in proposals)
         return {p["tool_call_id"]: {"decision": "approve"} for p in proposals}
 
@@ -309,13 +321,27 @@ async def test_an_approved_round_compares_the_files_after_its_edit(
     assert turn.runs == runs
 
 
+async def test_a_repeat_the_person_rejected_is_still_guarded_when_it_comes_again(turn: Turn) -> None:
+    """Rejected, it was neither run nor answered: the free command sent once more never runs a second time unseen."""
+    await turn.before(FREE)
+    turn.executor.set_approval_gate(_gate("sandbox_run_command"))
+
+    async def reject(proposals: list[dict[str, Any]]) -> dict[str, Any]:
+        return {p["tool_call_id"]: {"decision": "reject"} for p in proposals}
+
+    [rejected, again] = await turn.loop([FREE], [READ, FREE], [FREE], request_approval=reject)
+    assert "was not executed" in rejected.content
+    assert again.not_run == "in_flight_landed" and "read old" in again.content, again.content
+    assert turn.runs == 1
+
+
 async def test_a_round_that_stops_for_an_approval_answers_the_check_before_it(turn: Turn) -> None:
     """What the person approves later runs outside the loop, where no guard is: the free command is answered now."""
     await turn.before(FREE)
     turn.executor.set_approval_gate(_gate("sandbox_edit_file", "sandbox_run_command"))
     with pytest.raises(HumanInputRequestedError) as stopped:
         await turn.loop([FREE], [EDIT, FREE])
-    assert [p["tool_name"] for p in stopped.value.proposals] == ["sandbox_edit_file"]
+    assert [p["tool_name"] for p in stopped.value.proposals or []] == ["sandbox_edit_file"]
     answer = stopped.value.conversation[-1]
     assert answer.name == "sandbox_run_command" and answer.not_run == "in_flight_landed"
     assert answer.content.endswith("once one of them changed what this call reads, make it again.")
