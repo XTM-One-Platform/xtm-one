@@ -11,7 +11,7 @@ it on through later upgrades. ``MCP_DCR_ENABLED`` in the environment wins over
 the stored value and is not touched.
 
 Revision ID: w7117dcroff1
-Revises: w7006refidx1
+Revises: w7063blockat1
 """
 
 import json
@@ -25,7 +25,7 @@ from app.core.migration_ddl import set_lock_timeout
 revision: str = "w7117dcroff1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "w7006refidx1"
+down_revision: str | Sequence[str] | None = "w7063blockat1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
