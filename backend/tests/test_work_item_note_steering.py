@@ -120,6 +120,26 @@ async def test_a_note_written_by_the_holder_itself_is_not_relayed(redis):
 
 
 @pytest.mark.asyncio
+async def test_the_queued_note_says_whether_a_person_wrote_it(redis: _Redis) -> None:
+    """An agent's note is no person steering the run; a person's note, or their answer, is."""
+    async with steering.session(RUN, _payload()) as queue:
+        await steering.offer(ITEM, RUN, "from an agent", writer_run_ids=[OTHER_RUN])
+        await steering.offer(ITEM, RUN, "from a person", from_person=True)
+        await steering.relay_answer(ITEM, [RUN], "ANSWERED by Person")
+        items = await _wait_for_items(queue, 3)
+    assert [item.from_person for item in items] == [False, True, True]
+
+
+def test_only_a_person_writes_as_a_person() -> None:
+    from app.services import company_managed_writes as writes
+
+    assert writes.person_writer(is_admin=False).is_person is True
+    assert writes.agent_writer(is_company_managed=True).is_person is False
+    assert writes.flow_writer(is_company_managed=True).is_person is False
+    assert writes.PLATFORM_WRITER.is_person is False
+
+
+@pytest.mark.asyncio
 async def test_no_live_session_relays_nothing(redis):
     assert await steering.offer(ITEM, RUN, "a note", writer_run_ids=[OTHER_RUN]) is False
     assert redis.lists == {}
