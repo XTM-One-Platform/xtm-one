@@ -310,14 +310,11 @@ export function PreviewStage({
   );
   // A bed that failed is loaded again after its backoff, and a fresh plan is asked for (a new URL once its token
   // window moves on).
-  const bedError = useCallback(
-    (slot: BedSlot) => {
-      setBed((current) => (current && same(current, slot) ? bedFailed(current) : current));
-      setNextBed((current) => (current && same(current, slot) ? bedFailed(current) : current));
-      if (!lose(slot.url)) lostRef.current?.();
-    },
-    [lose],
-  );
+  const bedError = (slot: BedSlot) => {
+    setBed((current) => (current && same(current, slot) ? bedFailed(current) : current));
+    setNextBed((current) => (current && same(current, slot) ? bedFailed(current) : current));
+    if (!lose(slot.url)) lostRef.current?.();
+  };
   // A failed load is tried again after its backoff, as long as the editor is open.
   useEffect(() => {
     if (!bed || (bed.phase !== "retrying" && bed.phase !== "failed")) return;
