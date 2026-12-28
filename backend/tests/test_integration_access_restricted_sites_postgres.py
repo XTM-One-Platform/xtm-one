@@ -30,8 +30,11 @@ from app.api.v1 import helpers, knowledge_bases, security_audit
 from app.api.v1.schemas.knowledge_base import CreateSyncSourceRequest, UpdateSyncSourceRequest
 from app.core.security import encrypt_value
 from app.models.agent import Agent
+from app.models.agent_skill import AgentSkill
 from app.models.assignment import Assignment
 from app.models.department import Department
+from app.models.flow import Flow
+from app.models.general_assistant_config import GeneralAssistantConfig
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
@@ -112,6 +115,11 @@ async def session():
         # get_agent and list_agents name the agent's intent bindings.
         Intent.__table__,
         IntentBinding.__table__,
+        # get_integration looks for the agents, flows, skills and General Assistant
+        # that hold the integration.
+        Flow.__table__,
+        AgentSkill.__table__,
+        GeneralAssistantConfig.__table__,
     )
     try:
         async with engine.connect() as conn:
