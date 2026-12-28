@@ -51,15 +51,34 @@ class Hold:
     proven_at: datetime | None = None
 
 
+def _run_flag(records: list[dict[str, Any]], record: Mapping[str, Any]) -> bool | None:
+    """The first ``below_bar_settled`` *records*, oldest first, give the scoring run *record* names (#7177)."""
+
+    def run_of(entry: Mapping[str, Any]) -> str:
+        scorer = entry.get("scorer")
+        return str((scorer.get("run_id") if isinstance(scorer, Mapping) else None) or "").strip().lower()
+
+    run = run_of(record)
+    flags = (r.get("below_bar_settled") for r in records if run and run_of(r) == run)
+    return next((flag for flag in flags if isinstance(flag, bool)), None)
+
+
 def _settled_flag(records: list[dict[str, Any]], record: dict[str, Any] | None) -> bool | None:
-    """The ``below_bar_settled`` of *record*, else of the newest of *records* with the same score and bar."""
+    """The ``below_bar_settled`` of *record*, else of the newest of *records* with the same score and bar.
+
+    One scoring run has one flag (#7177): the first one *records*, oldest first, give the run a record names holds
+    over a later one. A record that names no run is taken as written.
+    """
+    if record is not None and (first := _run_flag(records, record)) is not None:
+        return first
     if record is not None and isinstance(record.get("below_bar_settled"), bool):
         return bool(record["below_bar_settled"])
     for older in reversed(records):
         if not isinstance(older.get("below_bar_settled"), bool):
             continue
         if record is None or (older.get("score"), older.get("bar")) == (record.get("score"), record.get("bar")):
-            return bool(older["below_bar_settled"])
+            first = _run_flag(records, older)
+            return bool(older["below_bar_settled"]) if first is None else first
     return None
 
 
@@ -80,7 +99,7 @@ def scoping_of(
     (``ctem_case_scoping_origin.current_scoping``: never a folded case's over its own, #6450) and the ``relevance``
     event written at its instant. A record without the flag takes it from the newest earlier record with the same
     score and bar (the same scoring, restated); a verdict with no record takes the newest stored record's flag,
-    except ``proven not affected`` (an exposure proof settles it).
+    except ``proven not affected`` (an exposure proof settles it). A scoring run keeps the first flag recorded for it.
     """
     from app.services import ctem_case_loop as loop
 
