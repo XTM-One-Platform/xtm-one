@@ -93,7 +93,12 @@ from app.services.company_managed_writes import (
     restricted_governors,
 )
 from app.services.fleet_health_cards import lost_blockers_result, supersede_past_due_cards, supersession_result
-from app.services.fleet_oversight import agent_oversees_fleets, audit_oversight_write, fleet_items_clause
+from app.services.fleet_oversight import (
+    agent_items_clause,
+    agent_oversees_fleets,
+    audit_oversight_write,
+    fleet_items_clause,
+)
 from app.services.ownership_scope import ownership_clause
 from app.services.work_item_a2a_refs import delegating_agents, names_a2a_task, refuse_unknown_a2a_tasks
 from app.services.work_item_blocked_refs import all_satisfied as all_refs_satisfied
@@ -139,7 +144,7 @@ def _participants(item: WorkItem) -> tuple:
 async def _governor_access(db, actor: CompanyManagedWriter, item: WorkItem) -> CoordinationAccess:
     """The narrowing the item's creator set, when an agent acts on a company-managed item."""
     governor = item.created_by_agent_id
-    if actor.agent_id is None or not item.is_company_managed or governor is None:
+    if actor.agent_id is None or actor.administrator_id is not None or not item.is_company_managed or governor is None:
         return DEFAULT_ACCESS
     return access_of(await load_coordination_access(db, [governor]), governor)
 
@@ -969,7 +974,7 @@ async def _audit_answer(
 async def _audit_oversight(
     db: Any, writer: CompanyManagedWriter, item: WorkItem, *, action: str, summary: str | None = None
 ) -> None:
-    """One audit row when an administrator in person writes another person's item."""
+    """One audit row when an administrator writes another person's item."""
     await audit_oversight_write(
         db,
         writer,
@@ -1073,8 +1078,8 @@ def _writable_clause(
         tiers.append(_handed_to_clause(actor))
         tiers.extend(_run_item_tiers(actor))
         if actor.administrator_id is not None:
-            # An administrator in person, on the items of every fleet: audited at each write.
-            tiers.append(fleet_items_clause())
+            # An administrator, in person or through their agent, on any agent's items: audited at each write.
+            tiers.append(agent_items_clause())
     return or_(*tiers)
 
 
@@ -7392,8 +7397,8 @@ async def get_work_item(
 ) -> dict | None:
     """Fetch one visible work item by id (exact).
 
-    *oversight*: an administrator's own read, of the items of every fleet
-    (:func:`_visible_clause`). An agent that reads an item through it alone is
+    *oversight*: an administrator's own read, of any agent's item
+    (``fleet_oversight.agent_items_clause``). An agent that reads an item through it alone is
     told so (``oversight_read``): its tool names the item's files and opens none.
 
     *reader* is the agent reading (its ``get_work_item`` tool), as on
@@ -7410,6 +7415,8 @@ async def get_work_item(
     async with async_session() as db:
         readable, writable = await _workspace_tiers(db, user_id)
         visible = _visible_clause(uid, readable, reader, oversight=oversight)
+        if oversight:
+            visible = or_(visible, agent_items_clause())
         item = (await db.execute(select(WorkItem).where(WorkItem.id == wid, visible))).scalar_one_or_none()
         if item is None:
             return None
@@ -7497,7 +7504,7 @@ async def person_write_access(
 ) -> tuple[bool, str | None] | None:
     """Whether a person may change an item they read (#1845).
 
-    *oversight*: an administrator, who changes the items of every fleet.
+    *oversight*: an administrator, who changes any agent's items.
 
     ``None`` when the item is not visible to them (the caller answers not
     found); ``(True, None)`` when :func:`_writable_clause` admits them;
@@ -7515,11 +7522,10 @@ async def person_write_access(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         readable, writable = await _workspace_tiers(db, user_id)
-        item = (
-            await db.execute(
-                select(WorkItem).where(WorkItem.id == wid, _visible_clause(uid, readable, oversight=oversight))
-            )
-        ).scalar_one_or_none()
+        visible = _visible_clause(uid, readable, oversight=oversight)
+        if oversight:
+            visible = or_(visible, agent_items_clause())
+        item = (await db.execute(select(WorkItem).where(WorkItem.id == wid, visible))).scalar_one_or_none()
         if item is None:
             return None
         writer = person_writer(is_admin=oversight, user_id=uid)
@@ -8774,8 +8780,12 @@ async def existing_correlation_keys(
     return {k for k in rows if k}
 
 
-async def delete_work_item(work_item_id: str, *, user_id: str | None, writer: CompanyManagedWriter) -> bool:
+async def delete_work_item(
+    work_item_id: str, *, user_id: str | None, writer: CompanyManagedWriter, dry_run: bool = False
+) -> bool:
     """Delete a visible work item. Returns True when a row was removed.
+
+    With *dry_run* nothing is written: True says the delete would go through.
 
     Raises :class:`CompanyManagedWriteRefusedError` for a company-managed item
     *writer* may only read.
@@ -8788,7 +8798,7 @@ async def delete_work_item(work_item_id: str, *, user_id: str | None, writer: Co
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
-        # An administrator in person deletes an item of any fleet; an agent's own tiers never delete.
+        # An administrator deletes any agent's item; an agent's own tiers never delete.
         in_person = writer if writer.administrator_id is not None else None
         item = (
             await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, in_person)))
@@ -8800,7 +8810,9 @@ async def delete_work_item(work_item_id: str, *, user_id: str | None, writer: Co
         # Its open decision is cancelled and the delete audited before the row goes (#2201).
         from app.services.work_item_delete_audit import refresh_cancelled_cards, settle_before_delete
 
-        cancelled = await settle_before_delete(db, uid, [item])
+        if dry_run:
+            return True
+        cancelled = await settle_before_delete(db, uid, [item], writer=writer)
         await db.delete(item)
         await db.commit()
     refresh_cancelled_cards(cancelled)
