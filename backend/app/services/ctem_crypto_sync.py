@@ -1,21 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The cryptographic inventories read from Wiz, CrowdStrike and Cloudflare, stored once a day (#3976).
+"""The cryptographic inventories the providers read outside their findings, stored once a day (#3976, #7208).
 
-Slice 4a brought Wiz and CrowdStrike, slice 4b Cloudflare.
-
-Tenable's components ride on the scanner sync (``ctem_scanner_findings``). The other
-discovery sources state their cryptography outside any finding, so they are read here, with
-the platform's connected integrations, read-only:
-
-- ``wiz``: the Security Graph entities ``CERTIFICATE`` and ``ENCRYPTION_KEY``
-  (``graphSearch``, paged), read by ``providers/wiz/crypto.py``;
-- ``crowdstrike``: the Falcon Exposure Management external assets
-  (``/fem/queries/external-assets/v1`` then ``/fem/entities/external-assets/v1``), read by ``providers/crowdstrike/crypto.py``;
-- ``cloudflare``: every zone the API token reads, its settings and certificate packs
-  (``/zones``, ``/zones/{id}/settings``, ``/zones/{id}/ssl/certificate_packs``), read by ``providers/cloudflare/crypto.py``;
-- ``openaev``: the latest ``tls-pqc`` measure of each probed host (the injector's report on
-  the inject's execution trace, #4073), read by ``providers/openaev/crypto.py``.
+A discovery source that states its cryptography apart from any finding declares the module reading it
+(``register_signal_sources(crypto_read=...)``): its ``read_crypto(token)`` answers a :class:`CryptoRead` and
+never raises. It is read here with the platform's connected integrations, read-only. The components a
+scanner's export states ride on the scanner sync instead (``ctem_scanner_findings``).
 
 Each source is one daily pass (a Redis slot per provider, a backoff after a read that did not
 complete), every connected integration of the provider read together and stored once through
@@ -27,19 +17,16 @@ is never read. Rules only, no model call; nothing is written to a source.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.providers.cloudflare.crypto import read_cloudflare
-from app.integrations.providers.crowdstrike.crypto import read_crowdstrike
-from app.integrations.providers.openaev.crypto import read_openaev
-from app.integrations.providers.wiz.crypto import read_wiz
 from app.services.ctem.sources import schedule
+from app.services.ctem_signal_sources import CRYPTO_READERS
 
 logger = logging.getLogger(__name__)
 
@@ -63,17 +50,6 @@ class CryptoRead:
     partial: bool = False
 
 
-Reader = Callable[[str], Awaitable[CryptoRead]]
-
-#: The crypto readers by provider key (Tenable's components ride on the scanner sync).
-READERS: dict[str, Reader] = {
-    "wiz": read_wiz,
-    "crowdstrike": read_crowdstrike,
-    "cloudflare": read_cloudflare,
-    "openaev": read_openaev,
-}
-
-
 # ── the pass ────────────────────────────────────────────────────────────
 
 
@@ -85,12 +61,12 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     counts = {"read": 0, "failed": 0, "components": 0}
     components: list[Any] = []
     partial = False
-    reader = READERS[provider]
+    reader = importlib.import_module(CRYPTO_READERS[provider])
     async for source in connected.walk(db, provider, organization_id):
         if not source.token:
             counts["failed"] += 1
             continue
-        read = await reader(source.token)
+        read: CryptoRead = await reader.read_crypto(source.token)
         if read.error:
             logger.info("CTEM %s crypto read unread on %s: %s", provider, source.integration_id, read.error)
             counts["failed"] += 1
@@ -130,4 +106,4 @@ def schedule_of(provider: str) -> schedule.ScheduledRead:
 
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
     """Start, detached, the crypto read of each provider whose daily slot is free; the providers started."""
-    return [provider for provider in READERS if await schedule.start(schedule_of(provider))]
+    return [provider for provider in CRYPTO_READERS if await schedule.start(schedule_of(provider))]

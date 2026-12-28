@@ -126,6 +126,7 @@ register_signal_sources(
     ),
     order=100,
     pass_read=f"{__name__}.signals",
+    crypto_read=f"{__name__}.crypto",
 )
 
 _PROVIDER = "Wiz"

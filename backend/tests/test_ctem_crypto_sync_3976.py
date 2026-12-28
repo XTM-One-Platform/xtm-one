@@ -87,7 +87,7 @@ async def test_read_wiz_pages_the_crypto_entities_of_every_project(monkeypatch: 
         return pages[len(calls) - 1], ""
 
     monkeypatch.setattr(_Graph, "query", _query)
-    read = await wiz_crypto.read_wiz(WIZ_TOKEN, client=object())
+    read = await wiz_crypto.read_crypto(WIZ_TOKEN, client=object())
     assert read.error == "" and len(read.components) == 2
     assert calls[0]["query"]["type"] == ["CERTIFICATE", "ENCRYPTION_KEY"] and calls[0]["projectId"] == "*"
     assert calls[1]["after"] == "cursor-1"
@@ -98,7 +98,7 @@ async def test_a_refused_wiz_read_answers_its_error_and_no_component(monkeypatch
         return {}, "Wiz refused the read (HTTP 403)"
 
     monkeypatch.setattr(_Graph, "query", _query)
-    read = await wiz_crypto.read_wiz(WIZ_TOKEN, client=object())
+    read = await wiz_crypto.read_crypto(WIZ_TOKEN, client=object())
     assert read.error.startswith("Wiz refused") and read.components == []
 
 
@@ -126,7 +126,7 @@ async def test_read_crowdstrike_lists_then_reads_the_external_assets(monkeypatch
 
     monkeypatch.setattr(falcon, "request_falcon_token", _token)
     monkeypatch.setattr(http_mod, "safe_request", _request)
-    read = await falcon_crypto.read_crowdstrike(FALCON_TOKEN, client=object())
+    read = await falcon_crypto.read_crypto(FALCON_TOKEN, client=object())
     assert read.error == ""
     assert urls[0] == "https://api.crowdstrike.com/fem/queries/external-assets/v1"
     assert {c.asset_ref for c in read.components} == {"portal.acme.io"}
@@ -142,7 +142,7 @@ async def test_a_crowdstrike_read_without_a_token_reads_nothing(monkeypatch: pyt
 
     monkeypatch.setattr(falcon, "request_falcon_token", _token)
     monkeypatch.setattr(http_mod, "safe_request", _request)
-    read = await falcon_crypto.read_crowdstrike(FALCON_TOKEN, client=object())
+    read = await falcon_crypto.read_crypto(FALCON_TOKEN, client=object())
     assert read.error == "CrowdStrike: authentication failed" and read.components == []
 
 
@@ -189,7 +189,7 @@ async def test_every_integration_read_stores_once_as_a_complete_read(monkeypatch
     async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
         return ctem_crypto_sync.CryptoRead(components=wiz_crypto.wiz_components([{"entities": [CERT]}]))
 
-    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     db = _Db()
     counts = await ctem_crypto_sync.sync_provider(db, "wiz", ORG)  # type: ignore[arg-type]
     assert counts == {"read": 2, "failed": 0, "components": 2}
@@ -207,7 +207,7 @@ async def test_one_integration_unread_stores_a_partial_read_that_erases_nothing(
     async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
         return next(answers)
 
-    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
     assert counts["failed"] == 1 and counts["read"] == 1
     assert stored[0][2] is False
@@ -223,7 +223,7 @@ async def test_a_read_cut_by_a_cap_stores_a_partial_read_that_erases_nothing(
     async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
         return ctem_crypto_sync.CryptoRead(components=components, partial=True)
 
-    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
     assert counts == {"read": 1, "failed": 0, "components": 1}
     assert stored == [("wiz", components, False)]
@@ -236,7 +236,7 @@ async def test_every_integration_unread_stores_nothing(monkeypatch: pytest.Monke
     async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
         return ctem_crypto_sync.CryptoRead(error="Wiz: 502")
 
-    monkeypatch.setitem(ctem_crypto_sync.READERS, "wiz", _reader)
+    monkeypatch.setattr(wiz_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "wiz", ORG)  # type: ignore[arg-type]
     assert counts == {"read": 0, "failed": 1, "components": 0} and stored == []
 
@@ -249,7 +249,7 @@ async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: py
     async def _reader(_token: str) -> ctem_crypto_sync.CryptoRead:
         raise AssertionError("an excluded integration is never read")
 
-    monkeypatch.setitem(ctem_crypto_sync.READERS, "crowdstrike", _reader)
+    monkeypatch.setattr(falcon_crypto, "read_crypto", _reader)
     counts = await ctem_crypto_sync.sync_provider(_Db(), "crowdstrike", ORG)  # type: ignore[arg-type]
     assert counts == {"read": 0, "failed": 0, "components": 0}
     assert stored == [("crowdstrike", [], True)]

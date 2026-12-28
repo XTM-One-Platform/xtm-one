@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.services.ctem_crypto_inventory import (
     ALGORITHM,
@@ -19,9 +19,7 @@ from app.services.ctem_crypto_inventory import (
     protocol_label,
     unique,
 )
-
-if TYPE_CHECKING:
-    from app.services.ctem_crypto_sync import CryptoRead
+from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +70,7 @@ def from_cloudflare(zone: Any, settings: Any, certificate_packs: Any = None) -> 
     return unique(out)
 
 
-def cloudflare_components(zone: Any, settings: Any, packs: Any) -> list[Any]:
-    """The components of one zone from its settings and certificate packs answers (pure)."""
-    return from_cloudflare(zone, settings, packs)
-
-
-async def read_cloudflare(token: str, *, client: Any = None) -> CryptoRead:
+async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
     """The edge cryptography of every zone the Cloudflare API token reads; never raises.
 
     Per zone: ``/zones/{id}/settings`` (minimum TLS version, TLS 1.3) and
@@ -86,7 +79,6 @@ async def read_cloudflare(token: str, *, client: Any = None) -> CryptoRead:
     """
     from app.core.egress import egress_client
     from app.integrations.providers.cloudflare import ZONE_PAGE, cloudflare_get
-    from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
 
     result = CryptoRead()
     secret = (token or "").strip()
@@ -128,7 +120,7 @@ async def read_cloudflare(token: str, *, client: Any = None) -> CryptoRead:
                     result.error = err
                     return result
                 # A token without SSL and Certificates: Read still states the TLS settings.
-                result.components.extend(cloudflare_components(zone, settings, None if err else packs))
+                result.components.extend(from_cloudflare(zone, settings, None if err else packs))
             read += len(zones)
             info = body.get("result_info") or {}
             pages = info.get("total_pages")

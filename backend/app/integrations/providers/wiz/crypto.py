@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.services.ctem_crypto_inventory import (
     CERTIFICATE,
@@ -21,9 +21,7 @@ from app.services.ctem_crypto_inventory import (
     quantum_vulnerability,
     unique,
 )
-
-if TYPE_CHECKING:
-    from app.services.ctem_crypto_sync import CryptoRead
+from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +122,8 @@ def wiz_components(nodes: list[Any]) -> list[Any]:
     return unique(out)
 
 
-async def read_wiz(token: str, *, client: Any = None) -> CryptoRead:
+async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
     """The certificates and managed keys of the Wiz Security Graph (``endpoint||client_id||secret``); never raises."""
-    from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
     from app.services.inventory.connectors.wiz import _Graph
 
     result = CryptoRead()

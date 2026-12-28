@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.services.ctem_crypto_inventory import (
     ALGORITHM,
@@ -23,9 +23,7 @@ from app.services.ctem_crypto_inventory import (
     quantum_vulnerability,
     unique,
 )
-
-if TYPE_CHECKING:
-    from app.services.ctem_crypto_sync import CryptoRead
+from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
 
 logger = logging.getLogger(__name__)
 
@@ -87,12 +85,11 @@ def crowdstrike_components(assets: list[Any]) -> list[Any]:
     return unique(c for asset in assets for c in from_crowdstrike(asset))
 
 
-async def read_crowdstrike(token: str, *, client: Any = None) -> CryptoRead:
+async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
     """The TLS cryptography of the Falcon external assets (``base_url||client_id||secret``); never raises."""
     from app.core.egress import egress_client
     from app.integrations.http import parse_compound_token, safe_request
     from app.integrations.providers.crowdstrike import request_falcon_token, resolve_base_url
-    from app.services.ctem_crypto_sync import MAX_ENTITIES, CryptoRead
 
     result = CryptoRead()
     base_url, client_id, client_secret = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))

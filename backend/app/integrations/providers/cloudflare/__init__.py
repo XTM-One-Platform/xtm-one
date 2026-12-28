@@ -52,6 +52,7 @@ register_signal_sources(
         measures=False,
     ),
     order=50,
+    crypto_read=f"{__name__}.crypto",
 )
 
 

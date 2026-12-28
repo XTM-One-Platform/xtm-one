@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from app.services.ctem_crypto_inventory import (
     ALGORITHM,
@@ -22,9 +22,7 @@ from app.services.ctem_crypto_inventory import (
     quantum_vulnerability,
     unique,
 )
-
-if TYPE_CHECKING:
-    from app.services.ctem_crypto_sync import CryptoRead
+from app.services.ctem_crypto_sync import CryptoRead
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +147,7 @@ def tls_pqc_components(reports: list[Any]) -> list[Any]:
     return unique(out)
 
 
-async def read_openaev(token: str, *, client: Any = None) -> CryptoRead:
+async def read_crypto(token: str, *, client: Any = None) -> CryptoRead:
     """The latest tls-pqc measure of every host the connected OpenAEV probed; never raises.
 
     Reads the atomic testings and the simulations' injects (``/api/atomic-testings/search``,
@@ -160,7 +158,6 @@ async def read_openaev(token: str, *, client: Any = None) -> CryptoRead:
     """
     from app.integrations.http import parse_compound_token
     from app.integrations.providers.openaev._common import _api, _headers, _search_body
-    from app.services.ctem_crypto_sync import CryptoRead
 
     result = CryptoRead()
     try:

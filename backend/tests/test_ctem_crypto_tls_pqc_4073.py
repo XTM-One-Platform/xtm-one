@@ -11,7 +11,7 @@ import pytest
 from app.integrations.providers.openaev import crypto as openaev_crypto
 from app.integrations.providers.openaev.crypto import from_tls_pqc
 from app.services import ctem_crypto_inventory as inv
-from app.services import ctem_crypto_sync
+from app.services.ctem_signal_sources import CRYPTO_READERS
 
 #: The filigran.io:443 measure: TLS 1.3, hybrid group, RSA 2048 leaf, Let's Encrypt chain.
 REPORT: dict[str, Any] = {
@@ -144,7 +144,7 @@ def test_a_host_measured_twice_keeps_its_newest_measure() -> None:
 
 
 def test_openaev_is_a_crypto_reader() -> None:
-    assert ctem_crypto_sync.READERS["openaev"] is openaev_crypto.read_openaev
+    assert CRYPTO_READERS["openaev"] == openaev_crypto.__name__
 
 
 class _Resp:
@@ -177,7 +177,7 @@ async def test_read_openaev_reads_atomic_testings_and_simulations(monkeypatch: p
         return _Resp({"status_main_traces": [trace]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await openaev_crypto.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_crypto("https://aev.example||token")
     assert read.error == ""
     assert {c.asset_ref for c in read.components} == {"filigran.io"}
     assert "get /api/injects/status-all-traces" in calls
@@ -196,7 +196,7 @@ async def test_read_openaev_before_structured_outputs_stops_the_read(monkeypatch
         return _Resp({"status_main_traces": [{"execution_time": "t", "execution_message": "done"}]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await openaev_crypto.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_crypto("https://aev.example||token")
     assert "structured output" in read.error and read.components == []
 
 
@@ -216,7 +216,7 @@ async def test_read_openaev_under_its_caps_is_complete(monkeypatch: pytest.Monke
         return _Resp({"status_main_traces": [trace]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await openaev_crypto.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_crypto("https://aev.example||token")
     assert read.error == "" and read.partial is False
 
 
@@ -238,7 +238,7 @@ async def test_read_openaev_past_the_inject_cap_is_partial(monkeypatch: pytest.M
         return _Resp({"status_main_traces": [trace]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await openaev_crypto.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_crypto("https://aev.example||token")
     assert read.error == "" and read.partial is True
     assert len(traced) == cap and read.components
 
@@ -256,11 +256,11 @@ async def test_read_openaev_with_pages_left_unread_is_partial(monkeypatch: pytes
         raise AssertionError("no tls-pqc inject to trace")
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await openaev_crypto.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_crypto("https://aev.example||token")
     assert read.error == "" and read.partial is True and read.components == []
 
 
 @pytest.mark.asyncio
 async def test_read_openaev_without_credentials_reports_it() -> None:
-    read = await openaev_crypto.read_openaev("")
+    read = await openaev_crypto.read_crypto("")
     assert read.error and read.components == []

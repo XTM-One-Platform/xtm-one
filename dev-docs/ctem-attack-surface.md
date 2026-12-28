@@ -331,10 +331,12 @@ and source, and renders nothing when there is none.
 
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
-(`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
-CrowdStrike are read by their own daily pass (`services/ctem_crypto_sync.py`,
-started on the scanner sync tick, a Redis slot per provider and an hour of
-backoff after a read that did not complete): Wiz with a `graphSearch` on
+(`tenable_crypto`, open rows only) after its findings are recorded. A provider
+that declares `crypto_read` (`app/integrations/signal_sources.py`) is read by the
+daily pass of `services/ctem_crypto_sync.py`, which names none (started on the
+scanner sync tick, a Redis slot per provider and an hour of backoff after a read
+that did not complete); the read is `read_crypto` of
+`integrations/providers/<vendor>/crypto.py`: Wiz with a `graphSearch` on
 `CERTIFICATE` and `ENCRYPTION_KEY` across every project, CrowdStrike with the
 Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
 then `/fem/entities/external-assets/v1`). Every connected integration of the
