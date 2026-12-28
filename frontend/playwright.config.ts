@@ -24,6 +24,11 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
+  // In the merge queue a shard with this many failed tests is broken, not flaky:
+  // it stops there instead of holding the queue until the job's time limit. A
+  // test counts once its last retry has failed, so a flaky one never does.
+  // Every other run goes to its end, so its report stays whole.
+  maxFailures: process.env.GITHUB_EVENT_NAME === 'merge_group' ? 5 : 0,
   // One: each shard's runner also carries its own stack on 4 vCPUs, and a
   // second browser flakes the rendering and timing specs badly enough that the
   // retries cost more wall clock than the parallelism saves. Shards, not

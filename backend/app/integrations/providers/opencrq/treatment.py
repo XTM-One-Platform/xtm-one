@@ -46,6 +46,7 @@ from ._common import (
     TENANT_PROP,
     _as_int,
     _client,
+    _fmt_run_time,
     _fmt_usd,
     _grc_link,
     _organization_scope,
@@ -461,6 +462,11 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                         )
                         if s.get("state") == "expired":
                             figure += " (out of date)"
+                        priced_on = _fmt_run_time(s.get("runCreatedAt"))
+                        if priced_on:
+                            figure += f", priced on the run of {priced_on}"
+                        if s.get("olderThanHeadline"):
+                            figure += ", older than the current ALE"
                     lines.append(f"    - {s.get('name', '?')}: {figure}")
                 if more:
                     lines.append(f"  {more}")

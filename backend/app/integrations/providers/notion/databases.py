@@ -7,7 +7,7 @@ import json
 from typing import Any
 from urllib.parse import quote, unquote
 
-from app.tools.base import ToolDefinition
+from app.tools.base import ToolDefinition, ToolResult
 from app.tools.effects import Effects
 
 from ._common import (
@@ -367,7 +367,7 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         count: int = 20,
         filter_properties: str = "",
         output_format: str = "text",
-    ) -> str:
+    ) -> str | ToolResult:
         """Query a Notion database. Optionally provide filter and/or sorts as JSON strings.
 
         Filter example: {"property": "Status", "select": {"equals": "Done"}}
@@ -493,6 +493,9 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
 
             all_results: list[dict] = []
             more_in_notion = False
+            # An answer without its list of rows says nothing, never "no entry".
+            rows_read = False
+            incomplete = False
             while len(all_results) < count:
                 fp_qs = ""
                 if prop_list:
@@ -682,6 +685,11 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 data = resp.json()
                 results = data.get("results", [])
                 all_results.extend(results)
+                has_rows = isinstance(data.get("results"), list)
+                rows_read = rows_read or has_rows
+                # Notion stops a long query early and says so beside the rows.
+                stopped = (data.get("request_status") or {}).get("type") == "incomplete"
+                incomplete = incomplete or stopped or not has_rows
                 logger.info(
                     "query_notion_database: fetched %d results (total=%d, has_more=%s)",
                     len(results),
@@ -706,7 +714,12 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
 
             if not all_results:
                 logger.info("query_notion_database: no entries found in %s", database_id)
-                return "\n\n".join(part for part in (fp_note, "No entries found in this database.") if part)
+                return ToolResult(
+                    tool_call_id="",
+                    content="\n\n".join(part for part in (fp_note, "No entries found in this database.") if part),
+                    structured=[] if rows_read else None,
+                    partial=incomplete or more_in_notion,
+                )
 
             trimmed = all_results[:count]
             result_count = len(trimmed)
@@ -803,7 +816,22 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                     else ("preview" if result_count <= _QUERY_PREVIEW_THRESHOLD else "none")
                 ),
             )
-            return "\n\n".join([fp_note, *lines] if fp_note else lines)
+            # The same rows as data, for a gate check or a flow; the model reads the text.
+            records = [
+                _page_row_json(r) if r.get("object") == "page" else {"id": r.get("id"), "object": r.get("object")}
+                for r in trimmed
+            ]
+            return ToolResult(
+                tool_call_id="",
+                content="\n\n".join([fp_note, *lines] if fp_note else lines),
+                structured=records if rows_read else None,
+                partial=(
+                    incomplete
+                    or more_in_notion
+                    or len(all_results) > count
+                    or any(record.get("truncated") for record in records)
+                ),
+            )
 
     async def list_notion_databases(count: int = 20) -> str:
         """List all databases the integration has access to."""

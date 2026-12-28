@@ -439,7 +439,7 @@ def _github(monkeypatch, files: dict[str, str]) -> None:
 
     monkeypatch.setattr(kb_sync.httpx, "AsyncClient", lambda **_kwargs: _Client())
     monkeypatch.setattr(kb_sync.asyncio, "sleep", AsyncMock())
-    monkeypatch.setattr(kb_source_github, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
 
 @pytest.mark.asyncio

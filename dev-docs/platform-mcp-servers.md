@@ -168,6 +168,15 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   working, joins the list at its next refresh, and is ended with its client.
   The check of an access token fails open when Redis is unreachable (it lives
   an hour); a refresh token cannot be read at all then.
+- three options, off by default, end an access without the person's click, all
+  read in `services/mcp_client_access.py` so the token endpoint, the MCP
+  endpoints and the person's list agree:
+  `MCP_END_ACCESS_ON_PASSWORD_CHANGE` (a grant given until
+  `users.password_changed_at`), `MCP_REGISTERED_CLIENT_ACCESS_LIMIT`
+  (`grant_deadline()`: the 90 days of metadata-document clients for every
+  client) and `MCP_REQUIRE_RESOURCE` (no `resource`, no code; no `aud`, no
+  access; a product's sign-in is exempt, it reaches no MCP server). The
+  Security Audit warns about each one while it is off.
 - the consent page names what the access covers, from the same
   `MCP_ENDPOINTS` table: the one endpoint of the request's `resource`, or
   every endpoint when it names none. A new `/mcp/<path>` endpoint is added

@@ -1,0 +1,16 @@
+{
+  "procedure": "crqIndicators.getFigureFamilyDates",
+  "source": "built from FigureFamilyDatesSchema of OpenCRQ's crq-indicators router: headlineAt is the date of the scenario's latest run, each family the date of the oldest run still supplying one of its figures, null when no run computed the family",
+  "data": {
+    "headlineAt": "2026-10-14T13:52:51.431Z",
+    "levers": {
+      "computedAt": "2026-10-14T10:13:55.071Z",
+      "olderThanHeadline": true
+    },
+    "techniques": {
+      "computedAt": "2026-10-14T13:52:51.431Z",
+      "olderThanHeadline": false
+    },
+    "cves": null
+  }
+}

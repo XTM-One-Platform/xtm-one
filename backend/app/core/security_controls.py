@@ -1503,6 +1503,41 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="Each document the platform refuses is logged with its URL and the reason.",
     ),
     SecurityControl(
+        id="mcp.end_access_on_password_change",
+        title="MCP client access ends on a password change",
+        setting="mcp_end_access_on_password_change",
+        hardened="true",
+        enforced=_is_true("mcp_end_access_on_password_change"),
+        impact=(
+            "Once a person's password changes or is reset, every MCP client they authorized before "
+            "must ask for their authorization again. API keys keep working."
+        ),
+    ),
+    SecurityControl(
+        id="mcp.registered_client_access_limit",
+        title="MCP access of self-registered clients limited to 90 days",
+        setting="mcp_registered_client_access_limit",
+        hardened="true",
+        enforced=_is_true("mcp_registered_client_access_limit"),
+        impact=(
+            "An MCP client that registered itself must ask the person for authorization again 90 "
+            "days after the last one, as a client with a metadata document already does. An access "
+            "older than that ends at its next refresh."
+        ),
+    ),
+    SecurityControl(
+        id="mcp.require_resource",
+        title="MCP clients name the server they access",
+        setting="mcp_require_resource",
+        hardened="true",
+        enforced=_is_true("mcp_require_resource"),
+        impact=(
+            "An authorization that sends no resource parameter (RFC 8707) is refused, and so is an "
+            "access given without one: an older MCP client that does not send it can no longer "
+            "sign in and needs an API key."
+        ),
+    ),
+    SecurityControl(
         id="mcp.outbound_dynamic_client_registration",
         title="No automatic registration with remote MCP servers",
         setting="mcp_outbound_dcr_enabled",

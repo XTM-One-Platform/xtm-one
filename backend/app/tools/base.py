@@ -1756,6 +1756,10 @@ class ToolResult:
             assignment's gate check (``services/assignment_activation_check``).
             ``None``: the tool gives none. "Nothing found" is an empty list
             or object, never ``None``.
+        partial: True when *structured* does not hold all the source has for
+            the call, or is an estimate: more pages, a line cut, a field the
+            source left out, an approximate count. A gate check never skips
+            its run on what such a result does not show (#7083).
         transient: True when the answer is a state the source is still
             computing (GitHub's ``unknown`` mergeability): not an error, but
             never kept in the loop's identical-call cache, so the next
@@ -1792,6 +1796,7 @@ class ToolResult:
     outcome_failure: bool = False
     refused: bool = False
     structured: Any = None
+    partial: bool = False
     transient: bool = False
     # The id of an agent whose tool scope this call changed (``update_agent``
     # on its built-in groups, bindings or scoping, #2205): the loop refreshes
