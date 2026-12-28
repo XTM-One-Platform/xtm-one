@@ -1263,7 +1263,6 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
         ToolDefinition(
             name="query_notion_database",
             effects=Effects.READ,
-            answers_data=True,
             priority=0,
             description=(
                 "Query entries in a Notion database. Optionally filter and sort results. "

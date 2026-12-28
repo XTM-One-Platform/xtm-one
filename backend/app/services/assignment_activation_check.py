@@ -91,9 +91,7 @@ not show: a condition it does not meet is then not evaluated, unless the part
 read settles it (``settled_by_part``, #7083).
 
 Everything that writes the setting (the assignments REST API, the agent-builder
-``create_assignment`` / ``update_assignment`` tools) parses it here. A check on a
-tool that does not declare ``ToolDefinition.answers_data`` is saved, with a
-warning that it may never be evaluated (``text_only_tools``, #7083).
+``create_assignment`` / ``update_assignment`` tools) parses it here.
 """
 
 from __future__ import annotations
@@ -106,7 +104,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from app.services.tool_effects_index import known_to_answer_data, known_tool_type
+from app.services.tool_effects_index import known_tool_type
 from app.tools.base import ToolCall, ToolResult
 
 #: How every skipped run's ``result_summary`` starts.
@@ -469,31 +467,6 @@ def describe_check(check: dict) -> str:
     if is_any_of(check):
         return "any of: " + "; or ".join(lines)
     return "; then ".join(lines)
-
-
-def text_only_tools(check: Any) -> list[str]:
-    """The tools of a stored *check* (its chained ones included) not declared to answer data (#7083).
-
-    A tool that answers plain text leaves its check not evaluated, so every
-    run starts. A tool nothing is known of (an MCP server's, a custom one) is
-    not listed.
-    """
-    if not isinstance(check, dict):
-        return []
-    names = dict.fromkeys(str(item.get("tool") or "") for item in chained_checks(check))
-    return [name for name in names if name and known_to_answer_data(name) is False]
-
-
-def text_only_warning(check: Any) -> str | None:
-    """The sentence an agent saving *check* reads when it may never be evaluated, else ``None``."""
-    names = text_only_tools(check)
-    if not names:
-        return None
-    return (
-        f"Warning: the gate check calls {', '.join(names)}, not declared to answer data a condition can test. "
-        "When a tool answers plain text the check is not evaluated and every run starts. "
-        "Use a tool that answers data, or gate with activation_prompt."
-    )
 
 
 def skip_summary(tool: str, condition: Any) -> str:

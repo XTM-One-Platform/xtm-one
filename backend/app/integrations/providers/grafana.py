@@ -2600,7 +2600,6 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="query_loki_logs",
             effects=Effects.READ,
-            answers_data=True,
             description=(
                 "Query Loki logs via the Grafana datasource proxy using LogQL. "
                 "Workflow: 1) discover_loki_datasource to get the datasource ID, "
