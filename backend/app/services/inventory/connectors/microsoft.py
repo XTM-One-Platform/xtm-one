@@ -277,23 +277,21 @@ SILENT_HEALTH: frozenset[str] = frozenset(
 def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
     """A Defender for Endpoint machine as an asset row (source ``defender``).
 
-    Exposure, health, risk, onboarding status and Defender Antivirus status are tags
-    (``exposure:``, ``health:``, ``risk:``, ``onboarding:``, ``av:``). The ``av:`` tag is the
-    antivirus reporting and signature status (``defenderAvStatus``), not its active, passive or block mode.
+    Exposure, health, risk and onboarding status are tags (``exposure:``, ``health:``, ``risk:``,
+    ``onboarding:``). The Machine resource has no antivirus property, so no tag gives it (#7186).
     *owner* is given only when the administrator opted in (``include_owner``, #4911): the account of
     :func:`defender_owner`, or ``""`` with the tag ``owner:none_seen`` (no user seen by the source).
     """
     os_platform = _text(machine.get("osPlatform"), 80)
     category, subcategory = taxonomy(os_platform)
     tags = [f"os:{os_platform.lower()}"] if os_platform else []
-    # The endpoint protection state (#2863): onboarding and the Defender Antivirus status, so a loop
-    # asking "is the EDR on and reporting on this device" reads it from the inventory, never a person.
+    # The endpoint protection state (#2863): health and onboarding, so a loop asking "is the EDR on
+    # and reporting on this device" reads it from the inventory, never a person.
     for key, prefix in (
         ("exposureLevel", "exposure"),
         ("healthStatus", "health"),
         ("riskScore", "risk"),
         ("onboardingStatus", "onboarding"),
-        ("defenderAvStatus", "av"),
     ):
         value = _text(machine.get(key), 40).lower()
         if value and value != "none":
