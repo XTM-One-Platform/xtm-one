@@ -1170,9 +1170,9 @@ def test_a_hashicorp_provider_connected_in_the_ui_never_sends_the_service_accoun
 
 def test_a_provider_connected_in_the_ui_names_no_file_the_platform_would_read():
     """JWT_FILE is a path on the platform's disk: a database provider never keeps one, so no UI session picks a file to send."""
-    from app.services.vault.config import DATABASE_SETTINGS
+    from app.services.vault.provider_types import VAULT_TYPES
 
-    assert not any(setting.endswith("_FILE") for settings in DATABASE_SETTINGS.values() for setting in settings)
+    assert not any(setting.endswith("_FILE") for kind in VAULT_TYPES.values() for setting in kind.database_settings)
     config = database_config(
         name="corp",
         type="hashicorp",

@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import event_poller
+from app.integrations.poll_adapters import google as google_polls
+from app.services import event_poller, graph_event_polls
 from app.services.integration_event_filters import (
     FILTER_SIGNALS_KEY,
     automated_reason,
@@ -35,7 +36,7 @@ def _mail(sender="ceo@acme.example", subject="Q4 numbers", *, to=(), cc=(), head
         msg["internetMessageHeaders"] = [{"name": k, "value": v} for k, v in headers.items()]
     if resource_type:
         msg["@odata.type"] = resource_type
-    return event_poller.microsoft_mail_payload(msg, signals=True)
+    return graph_event_polls.microsoft_mail_payload(msg, signals=True)
 
 
 def test_no_filter_passes_every_event():
@@ -45,7 +46,7 @@ def test_no_filter_passes_every_event():
 
 
 def test_an_unfiltered_trigger_keeps_the_payload_it_always_had():
-    payload = event_poller.microsoft_mail_payload({"id": "m1", "from": {"emailAddress": {"address": "a@b"}}})
+    payload = graph_event_polls.microsoft_mail_payload({"id": "m1", "from": {"emailAddress": {"address": "a@b"}}})
     assert FILTER_SIGNALS_KEY not in payload
     assert list(payload) == [
         "from",
@@ -74,18 +75,18 @@ def test_the_mail_payload_carries_the_visible_recipients():
         "toRecipients": [{"emailAddress": {"address": "partner@x.example", "name": "Partner"}}],
         "ccRecipients": [{"emailAddress": {"address": "boss@corp.example"}}, {"emailAddress": {}}],
     }
-    payload = event_poller.microsoft_mail_payload(msg)
+    payload = graph_event_polls.microsoft_mail_payload(msg)
     assert payload["to"] == "partner@x.example"
     assert payload["cc"] == "boss@corp.example"
-    bcc_only = event_poller.microsoft_mail_payload(
+    bcc_only = graph_event_polls.microsoft_mail_payload(
         {"id": "m3", "bccRecipients": [{"emailAddress": {"address": "hidden@x.example"}}]}
     )
     assert bcc_only["to"] == "" and bcc_only["cc"] == ""
 
 
 def test_a_gmail_address_header_keeps_the_addresses_alone():
-    assert event_poller._header_addresses('"Partner, Inc" <p@x.example>, b@y.example') == "p@x.example, b@y.example"
-    assert event_poller._header_addresses("") == ""
+    assert google_polls._header_addresses('"Partner, Inc" <p@x.example>, b@y.example') == "p@x.example, b@y.example"
+    assert google_polls._header_addresses("") == ""
 
 
 @pytest.mark.parametrize(

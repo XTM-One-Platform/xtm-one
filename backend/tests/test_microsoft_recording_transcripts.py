@@ -662,7 +662,7 @@ async def test_sharepoint_token_is_minted_for_the_onedrive_host(monkeypatch):
     """The Stream endpoint of a OneDrive recording lives on
     ``{tenant}-my.sharepoint.com``: the delegated refresh token is redeemed
     for that host's audience, never the team site's."""
-    from app.services import integration_tools
+    from app.integrations.providers import entra_delegated_tokens
 
     integ = SimpleNamespace(
         provider="microsoft", name="Contoso M365", client_id_enc="cid", refresh_token_enc="rt", extra_config_enc=None
@@ -700,13 +700,15 @@ async def test_sharepoint_token_is_minted_for_the_onedrive_host(monkeypatch):
             )
 
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
-    monkeypatch.setattr(integration_tools, "load_token_holder", _holder)
-    monkeypatch.setattr(integration_tools, "decrypt_value", {"cid": "client-id", "rt": "refresh-token"}.__getitem__)
-    monkeypatch.setattr(integration_tools, "reveal_field", _reveal)
-    monkeypatch.setattr(integration_tools, "integration_of", lambda integration: integration)
-    monkeypatch.setattr(integration_tools, "egress_client", _TokenEndpoint())
+    monkeypatch.setattr(entra_delegated_tokens, "load_token_holder", _holder)
+    monkeypatch.setattr(
+        entra_delegated_tokens, "decrypt_value", {"cid": "client-id", "rt": "refresh-token"}.__getitem__
+    )
+    monkeypatch.setattr(entra_delegated_tokens, "reveal_field", _reveal)
+    monkeypatch.setattr(entra_delegated_tokens, "integration_of", lambda integration: integration)
+    monkeypatch.setattr(entra_delegated_tokens, "egress_client", _TokenEndpoint())
 
-    token = await integration_tools._acquire_sharepoint_token("integration-1", " Contoso-My.SharePoint.com ")
+    token = await entra_delegated_tokens.acquire_sharepoint_token("integration-1", " Contoso-My.SharePoint.com ")
     assert token == "onedrive-token"
     assert posted == [
         (

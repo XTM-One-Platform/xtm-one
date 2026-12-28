@@ -55,7 +55,6 @@ async def test_a_google_sign_in_stores_the_catalog_scopes_with_gmail_modify(monk
         "exchange_code_for_tokens_with_integration",
         AsyncMock(return_value={"access_token": "the-access", "refresh_token": "the-refresh"}),
     )
-    monkeypatch.setattr(callbacks, "_installations_seen_on_connect", AsyncMock(return_value=None))
     monkeypatch.setattr(callbacks, "store_authorized_tokens", AsyncMock())
     monkeypatch.setattr(callbacks, "mark_authorized", AsyncMock())
     monkeypatch.setattr(callbacks, "upsert_user_credential", AsyncMock(side_effect=lambda _db, i, _uid: i))

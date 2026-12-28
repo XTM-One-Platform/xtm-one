@@ -40,9 +40,10 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import HTTPException
@@ -68,6 +69,9 @@ from app.services.decision_cards import (
     _row_for,
     load_view,
 )
+
+if TYPE_CHECKING:
+    from app.services.work_item_notify import AgentCall
 
 logger = logging.getLogger(__name__)
 
@@ -716,6 +720,18 @@ async def app_space_for(db: AsyncSession, spec: dict[str, Any] | Any, *, strict:
     return await direct_message_space(token, name, strict=strict) if token else None
 
 
+#: The Google integration tool that posts as a user, and the sentence it answers on success.
+USER_SEND_TOOL = "send_google_chat_message"
+_USER_SENT = {USER_SEND_TOOL: "Message sent to "}
+
+
+def agent_chat_caller(item: Any, integration_ref: str) -> AbstractAsyncContextManager[AgentCall]:
+    """The Google tool calls the item's agent may make through *integration_ref*."""
+    from app.services.work_item_notify import agent_tool_caller
+
+    return agent_tool_caller(item, integration_ref, "google", _USER_SENT)
+
+
 #: Sends tried for one work item decision before the tick stops trying.
 MAX_SEND_ATTEMPTS = 3
 
@@ -783,10 +799,10 @@ async def deliver_work_item_card(db: AsyncSession, decision: Decision, item: Any
             id=decision.id, user_id=item.user_id, created_by_agent_id=agent_id, owner_agent_id=None
         )
         try:
-            factory = caller or notify.agent_graph_caller
-            async with factory(sender, str(spec["integration"]), "google") as call:
+            factory = caller or agent_chat_caller
+            async with factory(sender, str(spec["integration"])) as call:
                 sent, answer = await call(
-                    "send_google_chat_message",
+                    USER_SEND_TOOL,
                     {"space_name": str(spec["space"]), "message": link_message(decision, recipient, language)},
                 )
             if not sent:

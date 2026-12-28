@@ -25,9 +25,11 @@ API_KEY      – HTTP Bearer / Token / ``X-API-Key`` / ``X-Auth-Token`` /
                (``api_key=...``) are handled by the PASSWORD rule, not here.
 PRIVATE_KEY  – PEM-encoded private key blocks
 PASSWORD     – Password/secret/``api_key``/``api_token`` assignments
-               (``password=…``, ``secret: '…'``, ``api_key=…``, etc.). A value
-               that is exactly one of :data:`NON_SECRET_WORDS` (``true``,
-               ``null``, ``bool``, ...) is kept.
+               (``password=…``, ``secret: '…'``, ``api_key=…``, etc.), the
+               key in quotes included (JSON, a Python dictionary, JSON inside
+               a string), and what follows a leading ``Bearer`` / ``Token``.
+               A value that is exactly one of :data:`NON_SECRET_WORDS`
+               (``true``, ``null``, ``bool``, ...) is kept.
 
 Usage::
 
@@ -100,6 +102,15 @@ _CLOSERS = ",;.)]}`"
 #: that closes an outer string. ``true"abc`` is a longer value, never kept.
 _VALUE_ENDS = re.compile(rf"['\"]?[{re.escape(_CLOSERS)}]*(?:\s|$)")
 
+#: A kept word written without quotes after a quoted key, up to what ends it in
+#: JSON, compact or inside a string: ``true,"next"``, ``true},{"next"``,
+#: ``true,\n`` with the line break written as two characters.
+_BARE_WORD = re.compile(
+    rf"(?:{'|'.join(sorted(NON_SECRET_WORDS))})"
+    rf"(?:['\"]?[{re.escape(_CLOSERS)}]*(?:\s|$|\\+[nrt])|[{re.escape(_CLOSERS)}]+[\[{{]*\\*['\"])",
+    re.IGNORECASE,
+)
+
 
 # ---------------------------------------------------------------------------
 # Detection rules
@@ -110,9 +121,9 @@ _VALUE_ENDS = re.compile(rf"['\"]?[{re.escape(_CLOSERS)}]*(?:\s|$)")
 class _Rule:
     entity_type: str
     pattern: re.Pattern  # type: ignore[type-arg]
-    # When set, only this 1-indexed capture group is replaced; surrounding
-    # context (e.g. the key name in ``password=<secret>``) is kept.
-    replace_group: int | None = None
+    # When set, only this capture group (1-indexed, or its name) is replaced;
+    # surrounding context (e.g. the key name in ``password=<secret>``) is kept.
+    replace_group: int | str | None = None
     # When set, a value that is exactly one of ``NON_SECRET_WORDS`` is kept.
     keep_non_secret_words: bool = False
 
@@ -202,23 +213,35 @@ _RULES: list[_Rule] = [
         ),
     ),
     # ── Password / secret assignments ──────────────────────────────────────
-    # Matches: password=mysecret  secret: "abc123"  api_key='xyz'
-    # Only the *value* (capture group 2) is replaced with [PASSWORD]; any
-    # surrounding quotes are preserved by capturing the opening quote
-    # (group 1, possibly empty) and matching the closing quote via a
-    # backreference to that same group. The value class explicitly
-    # excludes whitespace and quotes so the greedy ``\S+`` no longer eats
-    # the trailing quote (which would produce ``secret: '[PASSWORD]``
-    # with an unbalanced opening quote).
+    # Matches: password=mysecret  secret: "abc123"  "api_key": "xyz1"
+    # Only the *value* group is replaced with [PASSWORD]; any surrounding
+    # quotes are preserved by capturing the opening quote and matching the
+    # closing one via a backreference to that same group. The value class
+    # explicitly excludes whitespace and quotes so the greedy ``\S+`` no
+    # longer eats the trailing quote (which would produce
+    # ``secret: '[PASSWORD]`` with an unbalanced opening quote).
+    # A quote may carry backslashes: JSON written inside a string.
     _Rule(
         "PASSWORD",
         re.compile(
             r"(?:password|passwd|pwd|secret|api[-_]?(?:key|token)|"
             r"auth[-_]?token|access[-_]?token|private[-_]?key|passphrase)"
-            r"\s*[:=]\s*(['\"]?)([^\s'\"]{4,})\1",
+            # The quote that closes the key, and the bracket of ``cfg["secret"] =``.
+            r"(?P<key_quote>\\*['\"]\]?)?"
+            # After a quoted key, a bare value is on the same line:
+            # ``if kind == "secret":`` opens a block.
+            r"\s*[:=](?(key_quote)(?:[ \t]*(?=\S)|\s+(?=\\*['\"]))|\s*)"
+            # The value's own quote; without one, an object or a list after a
+            # quoted key is not a value.
+            r"(?:(?P<quote>\\*['\"])|(?!\\*['\"])(?(key_quote)(?![\[{])))"
+            r"(?:(?:Bearer|Token)[ \t]+)?"
+            r"(?P<value>[^\s'\"]{4,})"
+            # The same quote closes the value; a bare value after a quoted key
+            # leaves the punctuation of the object around it.
+            r"(?(quote)(?P=quote)|(?(key_quote)(?<![,;\]}`\[{\\])))",
             re.IGNORECASE,
         ),
-        replace_group=2,
+        replace_group="value",
         keep_non_secret_words=True,
     ),
     # ── HTTP Bearer / Token header values ──────────────────────────────────
@@ -356,14 +379,18 @@ class _Edits:
         return old_start if offset < new_end else offset - new_end + old_end
 
 
-def _is_non_secret(m: re.Match[str], group: int) -> bool:
+def _is_non_secret(m: re.Match[str], group: int | str) -> bool:
     """Whether the whole value of an assignment is one of ``NON_SECRET_WORDS``."""
+    if m.group("key_quote"):
+        if m.group("quote"):
+            return m.group(group).lower() in NON_SECRET_WORDS
+        return _BARE_WORD.match(m.string, m.start(group)) is not None
     if m.group(group).rstrip(_CLOSERS).lower() not in NON_SECRET_WORDS:
         return False
     return _VALUE_ENDS.match(m.string, m.end()) is not None
 
 
-def _key_of(m: re.Match[str], group: int) -> str:
+def _key_of(m: re.Match[str], group: int | str) -> str:
     """The rule's own key word in front of the value, without separator or quote."""
     key = re.match(r"[\w-]+", m.string[m.start() : m.start(group)])
     return key.group(0) if key else ""

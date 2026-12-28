@@ -67,9 +67,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, false, or_, select
 
 from app.core.config import settings
+from app.core.json_sql import when_json_parseable
 from app.core.security_options import security_option
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.work_item import WORK_ITEM_ACTION_MODES, WorkItem
@@ -145,6 +146,30 @@ class ScheduledWorkItemError(ValueError):
     def __init__(self, message: str, *, status_code: int = 400) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+def _partner_clause() -> Any:
+    """In an A2A partner's task, only that partner's own items; ``None`` outside one.
+
+    The task runs as its exposure's run-as identity (``a2a.partner_scope``),
+    whose own items are not the partner's to read, move or cancel. A task that
+    names no partner reaches none.
+    """
+    from app.a2a.partner_scope import PARTNER_PRINCIPAL_PAYLOAD_KEY, current_partner, in_partner_task
+
+    if not in_partner_task():
+        return None
+    partner = current_partner()
+    if partner is None:
+        return false()
+    stored = WorkItem.payload[PARTNER_PRINCIPAL_PAYLOAD_KEY]
+    return when_json_parseable(
+        WorkItem.payload,
+        and_(
+            stored["exposure_id"].as_string() == str(partner.exposure_id),
+            stored["client_id"].as_string() == partner.client_id,
+        ),
+    )
 
 
 def scheduling_enabled() -> bool:
@@ -690,6 +715,9 @@ def _owner_clause(
         clauses.append(WorkItem.owner_agent_id == agent_uuid)
     if owner_scope is not None:
         clauses.append(owner_scope)
+    partner = _partner_clause()
+    if partner is not None:
+        clauses.append(partner)
     return and_(*clauses)
 
 
@@ -869,6 +897,7 @@ async def create_scheduled_work_item(
     *refuse_if_unusable* (the scheduling tool) refuses at once what the runner
     would refuse at its time (:func:`refuse_unusable_agent`), nothing written.
     """
+    from app.a2a.partner_scope import carry_partner_scope
     from app.core.database import async_session
     from app.models.work_item import WORK_ITEM_PRIORITIES
 
@@ -910,7 +939,8 @@ async def create_scheduled_work_item(
             created_by_agent_id=agent_uuid,
             title=title,
             description=description or None,
-            payload={"action": action},
+            # Scheduled in a partner's task, it runs in that task's scope.
+            payload=carry_partner_scope({"action": action}),
             status="open",
             priority=priority if priority in WORK_ITEM_PRIORITIES else "medium",
             due_at=due.at,

@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
+from app.integrations.poll_adapters import quotapath as quotapath_polls
 from app.integrations.providers import quotapath
 from app.integrations.providers.quotapath import _client, _payouts, _tools, events
 from app.services.integration_read_only import integration_tool_access, withhold_write_tools
@@ -469,8 +470,6 @@ class _Redis:
 async def test_the_poller_starts_from_now_then_reads_from_its_cursor(monkeypatch):
     from types import SimpleNamespace
 
-    from app.services import event_poller
-
     seen: dict = {}
 
     async def _list(api_key, event_type, since):
@@ -480,12 +479,12 @@ async def test_the_poller_starts_from_now_then_reads_from_its_cursor(monkeypatch
     monkeypatch.setattr(events, "list_payouts", _list)
     wf = SimpleNamespace(id="wf-1")
     redis = _Redis()
-    assert await event_poller._poll_quotapath_payouts(KEY, "payout_resolved", wf, redis) == []
+    assert await quotapath_polls._poll_quotapath_payouts(KEY, "payout_resolved", wf, redis) == []
     assert redis.values["event_cursor:wf-1"]
     assert not seen
 
     redis.values["event_cursor:wf-1"] = b"1700000000"
-    polled = await event_poller._poll_quotapath_payouts(KEY, "payout_resolved", wf, redis)
+    polled = await quotapath_polls._poll_quotapath_payouts(KEY, "payout_resolved", wf, redis)
     assert seen == {"api_key": KEY, "event_type": "payout_resolved", "since": 1700000000}
     assert [e["entity"]["id"] for e in polled] == ["p-1", "p-2", "p-3"]
     assert int(redis.values["event_cursor:wf-1"]) > 1700000000

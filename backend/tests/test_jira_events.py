@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.integrations.poll_adapters import jira as jira_polls
 from app.services import event_poller, jira_events
 from app.services.integration_event_filters import (
     FILTER_SIGNALS_KEY,
@@ -222,7 +223,7 @@ def test_the_filter_keys_pass_the_save_time_check():
 async def test_first_poll_starts_from_now():
     redis = _Redis()
     wf = _wf()
-    assert await event_poller._poll_jira_issues("cloud||tok", "issue_assigned", wf, redis) == []
+    assert await jira_polls._poll_jira_issues("cloud||tok", "issue_assigned", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"]
 
 
@@ -230,7 +231,7 @@ async def test_first_poll_starts_from_now():
 async def test_poll_without_site_reads_nothing():
     wf = _wf()
     redis = _Redis({f"event_cursor:{wf.id}": b"2026-11-11T08:00:00Z"})
-    assert await event_poller._poll_jira_issues("||tok", "issue_assigned", wf, redis) == []
+    assert await jira_polls._poll_jira_issues("||tok", "issue_assigned", wf, redis) == []
 
 
 @pytest.mark.asyncio
@@ -259,7 +260,7 @@ async def test_poll_dispatches_oldest_first_moves_the_cursor_and_signals_self(mo
 
     monkeypatch.setattr(jira_events, "search_issues", _search)
     monkeypatch.setattr(jira_events, "self_account_id", _me)
-    events = await event_poller._poll_jira_issues("cloud-1||tok", "issue_assigned", wf, redis, integration_id="i1")
+    events = await jira_polls._poll_jira_issues("cloud-1||tok", "issue_assigned", wf, redis, integration_id="i1")
     assert seen["base"].endswith("/ex/jira/cloud-1")
     assert "assignee = currentUser()" in seen["jql"]
     assert [e["message_id"] for e in events] == ["jira:OPS-7:history:4", "jira:OPS-7:history:5"]
@@ -288,7 +289,7 @@ async def test_poll_skips_the_connected_accounts_own_changes(monkeypatch):
         )
 
     monkeypatch.setattr(jira_events, "search_issues", _search)
-    events = await event_poller._poll_jira_issues("c||tok", "issue_assigned", wf, redis, integration_id="i1")
+    events = await jira_polls._poll_jira_issues("c||tok", "issue_assigned", wf, redis, integration_id="i1")
     assert [e["message_id"] for e in events] == ["jira:OPS-7:history:5"]
 
 
@@ -301,7 +302,7 @@ async def test_a_failed_search_keeps_the_cursor(monkeypatch):
         return [], False, "Jira API error 500"
 
     monkeypatch.setattr(jira_events, "search_issues", _search)
-    assert await event_poller._poll_jira_issues("c||tok", "issue_assigned", wf, redis) == []
+    assert await jira_polls._poll_jira_issues("c||tok", "issue_assigned", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == b"2026-11-11T08:00:00Z"
 
 
@@ -314,7 +315,7 @@ async def test_a_quiet_poll_moves_the_cursor_to_now(monkeypatch):
         return [], False, None
 
     monkeypatch.setattr(jira_events, "search_issues", _search)
-    assert await event_poller._poll_jira_issues("c||tok", "issue_assigned", wf, redis) == []
+    assert await jira_polls._poll_jira_issues("c||tok", "issue_assigned", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] != b"2026-11-11T08:00:00Z"
 
 
@@ -326,7 +327,7 @@ async def test_poll_provider_routes_jira(monkeypatch):
         calls.append((credential, event_type, integration_id))
         return []
 
-    monkeypatch.setattr(event_poller, "_poll_jira_issues", _poll)
+    monkeypatch.setattr(jira_polls, "_poll_jira_issues", _poll)
     await event_poller._poll_provider(
         "jira", "comment_created", "c||t", _wf("comment_created"), _Redis(), "seen", integration_id="i9"
     )

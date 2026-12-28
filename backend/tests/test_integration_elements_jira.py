@@ -50,7 +50,7 @@ async def test_list_integration_elements_jira_missing_cloud_id_returns_403(monke
     async def _no_extra(_entity, _column):
         return {}
 
-    monkeypatch.setattr(integration_elements, "reveal_json_field", _no_extra)
+    monkeypatch.setattr("app.services.vault.reveal_json_field", _no_extra)
 
     provider_called = False
 
@@ -89,7 +89,7 @@ async def test_list_integration_elements_jira_assembles_compound_token(monkeypat
     async def _extra(_entity, _column):
         return {"cloud_id": "cloud-123"}
 
-    monkeypatch.setattr(integration_elements, "reveal_json_field", _extra)
+    monkeypatch.setattr("app.services.vault.reveal_json_field", _extra)
 
     captured = {}
 

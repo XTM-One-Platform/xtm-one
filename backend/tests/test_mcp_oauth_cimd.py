@@ -678,6 +678,72 @@ async def test_a_registered_loopback_redirect_matches_whatever_its_port(monkeypa
     assert response.status_code == 200
 
 
+# ── What the consent page says of a registered client ────────────────────────
+
+
+@pytest.fixture
+def registered_page(monkeypatch):
+    async def _page(client_id: str, client_name: str | None, redirect_uri: str) -> str:
+        async def _load(_db, _client_id, _request, **_checks):
+            return SimpleNamespace(
+                client_id=client_id, client_name=client_name, redirect_uris=[redirect_uri], scope=None
+            )
+
+        async def _branding(_db):
+            return SimpleNamespace(name="XTM One")
+
+        monkeypatch.setattr(mcp_oauth, "_load_client", _load)
+        monkeypatch.setattr(mcp_oauth, "get_branding", _branding)
+        return (await _authorize(redirect_uri, client_id=client_id)).body.decode()
+
+    return _page
+
+
+@pytest.mark.asyncio
+async def test_a_self_registered_client_shows_its_name_as_a_claim_and_where_access_goes(registered_page):
+    page = await registered_page("mcp-abc", "Cursor", "https://app.example/callback")
+    assert "<strong>An unverified application</strong> wants to access" in page
+    assert "It calls itself &ldquo;Cursor&rdquo;." in page
+    assert "sent to <strong>app.example</strong> &mdash; check that you know this address" in page
+    # The person can still authorize it, signed in or not.
+    assert 'id="session-authorize-btn"' in page
+    assert 'type="submit" class="btn-primary">Authorize' in page
+
+
+@pytest.mark.asyncio
+async def test_a_self_registered_client_on_this_computer_is_said_to_be(registered_page):
+    page = await registered_page("mcp-abc", "VS Code", "http://127.0.0.1:61000/callback")
+    assert "sent to <strong>127.0.0.1</strong> &mdash; an application on this computer" in page
+
+
+@pytest.mark.asyncio
+async def test_the_address_shown_is_the_host_not_what_comes_before_it(registered_page):
+    page = await registered_page("mcp-abc", "App", "https://known.example@other.example/callback")
+    assert "sent to <strong>other.example</strong>" in page
+
+
+@pytest.mark.asyncio
+async def test_a_self_registered_client_without_a_name(registered_page):
+    page = await registered_page("mcp-abc", None, "https://app.example/callback")
+    assert "<strong>An unverified application</strong>" in page
+    assert "It calls itself" not in page
+
+
+@pytest.mark.asyncio
+async def test_a_displayed_name_is_escaped_and_bounded(registered_page):
+    page = await registered_page("mcp-abc", "<b>A\u202e\u200bB</b>\n" + "x" * 5000, "https://app.example/callback")
+    assert "It calls itself &ldquo;&lt;b&gt;AB&lt;/b&gt; xxx" in page
+    assert "\u202e" not in page
+    assert "x" * 201 not in page
+
+
+@pytest.mark.asyncio
+async def test_a_platform_sign_in_client_keeps_its_registered_name(registered_page):
+    page = await registered_page("xtm-platform-opencrq", "OpenCRQ", "https://crq.example/callback")
+    assert "<strong>OpenCRQ</strong> wants to access" in page
+    assert "unverified" not in page
+
+
 # ── The token endpoint ───────────────────────────────────────────────────────
 
 

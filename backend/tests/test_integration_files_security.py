@@ -23,7 +23,7 @@ import zlib
 import httpx
 import pytest
 
-from app.integrations import file_delivery
+from app.integrations import file_delivery, public_media
 from app.integrations.providers import (
     anyrun,
     crowdstrike,
@@ -33,7 +33,6 @@ from app.integrations.providers import (
     flashpoint,
     gti,
     onepassword,
-    social_media,
     tanium,
     tenable,
     threatq,
@@ -191,7 +190,7 @@ def public_urls(monkeypatch):
             raise ValueError("URL targets a private or non-routable address: 10.0.0.5")
         return url
 
-    monkeypatch.setattr(social_media, "check_public_url", validate)
+    monkeypatch.setattr(public_media, "check_public_url", validate)
     # fetch_file checks a redirect to another origin against the same policy.
     monkeypatch.setattr(file_delivery, "validate_outbound_url_async", validate)
 

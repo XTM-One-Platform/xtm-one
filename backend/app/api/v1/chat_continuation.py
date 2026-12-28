@@ -26,7 +26,7 @@ it applies live in ``services/channel_continuation.py``.
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -48,12 +48,12 @@ from app.services.channel_continuation import (
     REASON_NOT_CONFIGURED,
     REASON_NOT_CONTINUABLE,
     REASON_STARTED_THERE,
-    REASON_TEAMS_CHAT_UNKNOWN,
     ChannelContinuationError,
     audit_released_threads,
     bind_thread,
     channel_label,
     continuable_on_web,
+    continuation_of,
     conversation_link,
     list_bindings,
     not_continuable_detail,
@@ -65,10 +65,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-ContinuableChannel = Literal["slack", "teams"]
+#: The channels a conversation continues in, as the enum the API publishes.
+if TYPE_CHECKING:
+    ContinuableChannel = str
+else:
+    ContinuableChannel = Literal[CONTINUABLE_CHANNELS]
 
 #: Per user. Every continuation looks the user up and posts in their direct
-#: messages through the deployment's one Slack or Teams bot, whose platform
+#: messages through the deployment's one bot of the channel, whose platform
 #: rate limits every other user of the bot shares.
 CHANNEL_BINDINGS_PER_MINUTE = 10
 
@@ -84,7 +88,7 @@ class ContinuationChannel(BaseModel):
     available: bool
     #: Why it is not available, as a code (``not_continuable``,
     #: ``not_configured``, ``direct_messages_off``, ``agent_unavailable``,
-    #: ``teams_chat_unknown``, ``started_there``).
+    #: ``started_there``, or the channel's ``chat_unknown_reason``).
     reason: str | None = None
     detail: str | None = None
 
@@ -145,16 +149,15 @@ async def _channel_availability(db: AsyncSession, conv: Conversation, user: User
             reason=REASON_AGENT_UNAVAILABLE,
             detail=f"The agent of this conversation does not answer on {label}.",
         )
-    if channel == "teams":
-        from app.channels.teams import get_personal_conversation_reference
-
-        reference = await get_personal_conversation_reference(user.email)
+    continuation = continuation_of(channel)
+    if continuation.personal_chat is not None:
+        reference = await continuation.personal_chat(user.email)
         if reference is None:
             return ContinuationChannel(
                 channel=channel,
                 available=False,
-                reason=REASON_TEAMS_CHAT_UNKNOWN,
-                detail="Send a message to the bot in Microsoft Teams once, then try again.",
+                reason=continuation.chat_unknown_reason,
+                detail=f"Send a message to the bot in {label} once, then try again.",
             )
         if conv.channel == channel and conv.channel_thread_id == reference.get("conversation_id"):
             # The conversation IS that personal chat: a binding would point the
@@ -163,7 +166,7 @@ async def _channel_availability(db: AsyncSession, conv: Conversation, user: User
                 channel=channel,
                 available=False,
                 reason=REASON_STARTED_THERE,
-                detail="This conversation is your chat with the bot in Microsoft Teams: continue it there.",
+                detail=f"This conversation is your chat with the bot in {label}: continue it there.",
             )
     return ContinuationChannel(channel=channel, available=True)
 
@@ -175,10 +178,7 @@ def _opening_text(conv: Conversation, channel: str, language: str | None = None)
         language,
         title=conv.title,
         product=get_cached_branding().name,
-        where=notice(
-            "continuation_where_slack" if channel == "slack" else "continuation_where_teams",
-            language,
-        ),
+        where=notice(continuation_of(channel).where_notice, language),
         link=conversation_link(conv.id),
     )
 
@@ -229,16 +229,9 @@ async def create_channel_binding(
 
     conv_id, conv_title = conv.id, conv.title
     try:
-        if body.channel == "slack":
-            from app.channels.slack import open_slack_dm_thread
-
-            thread_id = await open_slack_dm_thread(user.email, _opening_text(conv, "slack", notice_language(user)))
-        else:
-            from app.channels.teams import post_to_teams_personal_chat
-
-            thread_id = await post_to_teams_personal_chat(
-                user.email, _opening_text(conv, "teams", notice_language(user))
-            )
+        thread_id = await continuation_of(body.channel).open_thread(
+            user.email, _opening_text(conv, body.channel, notice_language(user))
+        )
     except ChannelContinuationError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from None
 
@@ -253,7 +246,7 @@ async def create_channel_binding(
     except ChannelContinuationError as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from None
     if bound.previous_conversation_id is not None:
-        # A Teams personal chat follows the conversation continued last.
+        # A personal chat follows the conversation continued last.
         await audit_released_threads(
             db,
             user=user,

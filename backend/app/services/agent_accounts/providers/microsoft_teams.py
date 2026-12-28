@@ -86,8 +86,8 @@ from app.services.agent_accounts.providers.microsoft_graph import (
     _segment,
     _TTLCache,
 )
+from app.services.agent_accounts.providers.teams_mentions import may_mention, members_of, resolve_reply_mentions
 from app.services.agent_accounts.rules import ListeningPlan
-from app.services.agent_accounts.teams_mentions import may_mention, members_of, resolve_reply_mentions
 from app.services.reaction_feedback import PlatformReaction
 from app.services.teams_format import MentionPlacementError, color_teams_html
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
@@ -1249,7 +1249,7 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         # trusted media host (a GIF from the GIF picker) is fetched without it.
         if not attachment.url.startswith(f"{GRAPH}/"):
             from app.channels.base import is_trusted_media_url, trusted_media_hosts
-            from app.integrations.providers.social_media import fetch_public_media
+            from app.integrations.public_media import fetch_public_media
 
             if not is_trusted_media_url(attachment.url, trusted_media_hosts()):
                 raise ProviderError("The attachment is not a Microsoft Graph address.")

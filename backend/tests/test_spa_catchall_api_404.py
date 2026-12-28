@@ -291,8 +291,8 @@ def test_a_forged_origin_never_reaches_the_header(csp_client, monkeypatch, forge
     assert not [source for source in sources if "evil" in source or "javascript" in source or "script-src" in source]
 
 
-def test_the_catch_all_reads_the_real_service_behind_the_flag(tmp_path: Path, monkeypatch):
-    """No stub: flag off, the document's policy is what it was; flag on, it names the default Hub."""
+def test_the_catch_all_reads_the_real_service_in_xtm_one_mode_only(tmp_path: Path, monkeypatch):
+    """No stub: in Copilot mode the document's policy is what it was; in XTM One mode it names the default Hub."""
     from app.core.config import settings
     from app.core.csp import ContentSecurityPolicyMiddleware
 
@@ -302,15 +302,14 @@ def test_the_catch_all_reads_the_real_service_behind_the_flag(tmp_path: Path, mo
     main_module._install_spa_catchall(application, frontend_dir)
     application.add_middleware(ContentSecurityPolicyMiddleware, spa_script_hashes=lambda: ())
     monkeypatch.setattr(settings, "content_security_policy_mode", "enforce")
-    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     monkeypatch.setattr(settings, "xtm_hub_default_url", "https://hub.default.example.com")
     client = TestClient(application)
 
-    monkeypatch.setattr(settings, "enabled_features", "")
+    monkeypatch.setattr(settings, "platform_mode", "copilot")
     before = _connect_src(client.get("/"))
     assert "https://hub.default.example.com" not in before
 
-    monkeypatch.setattr(settings, "enabled_features", "FILIGRAN_EXPERIENCE")
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
     after = _connect_src(client.get("/"))
     assert "https://hub.default.example.com" in after
     assert [source for source in after if source != "https://hub.default.example.com"] == before

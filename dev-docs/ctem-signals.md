@@ -611,7 +611,7 @@ machine (a credential) is a signal only.
   and `NO_LONGER_FOUND` are notes. A person's annotation in NodeZero is shown and
   decides nothing. A tripwire alert is not a signal: no trigger path fits it. Its
   webhook (`providers/horizon3/webhooks.py`, header `X-NodeZero-Webhook-Token`,
-  registered in `integrations/webhook_senders.py`)
+  declared in `integrations/webhook_adapters/horizon3.py`)
   starts the assignments listening to `nodezero_tripwire_alert`,
   `nodezero_tripwire_test` or `nodezero_tripwire_unlabelled`: the vendor documents
   no body, so an event with no `is_test` label is never announced as a real alert.

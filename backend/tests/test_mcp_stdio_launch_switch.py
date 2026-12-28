@@ -396,7 +396,9 @@ async def test_an_export_bundle_of_a_stdio_server_is_refused(monkeypatch):
     body = ImportMCPServerRequest(version=1, mcp_server={"name": "Local", "transport": "stdio", "command": "node"})
 
     with pytest.raises(HTTPException) as refused:
-        await mcp_servers.import_mcp_server(body, request=None, user=SimpleNamespace(id=uuid.uuid4()), db=_DB([]))
+        await mcp_servers.import_mcp_server(
+            body, request=None, user=SimpleNamespace(id=uuid.uuid4(), is_admin=False), db=_DB([])
+        )
 
     assert refused.value.status_code == 422
 

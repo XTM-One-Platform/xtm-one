@@ -58,6 +58,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstanceState
 
+from app.channels.profile import channel_profiles
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.egress import egress_client, egress_route
@@ -179,16 +180,15 @@ _trace_purge_tick_counter = _TRACE_PURGE_INTERVAL
 _DAILY_STATS_INTERVAL = 30
 _daily_stats_tick_counter = _DAILY_STATS_INTERVAL
 
-# ── Teams private-channel subscription maintenance ──────────────────────────
+# ── Channel upkeep (``ChannelProfile.upkeep``) ──────────────────────────────
 # Hourly, and SEEDED AT its interval so the first tick a process wins after a
-# restart runs it: a channel whose subscription must be recreated (its record
+# restart runs it: a platform subscription to recreate (its record
 # lost, or unreadable after a SECRET_KEY change) is repaired within minutes
 # instead of after the first hour - later still with several web processes,
-# each counting only the ticks it wins. Each channel is maintained by one
-# worker at a time (the channel lock in ``app.channels.teams``), so passes run
-# by several processes after a restart never overlap on a channel.
-_TEAMS_SUBSCRIPTION_INTERVAL = 60
-_teams_subscription_tick_counter = _TEAMS_SUBSCRIPTION_INTERVAL
+# each counting only the ticks it wins. An upkeep holds its own locks, so
+# passes run by several processes after a restart never overlap.
+_CHANNEL_UPKEEP_INTERVAL = 60
+_channel_upkeep_tick_counter = _CHANNEL_UPKEEP_INTERVAL
 
 # ── Blocked references polling fallback ─────────────────────────────
 # Starts at 0: the first tick after a restart reads the references of the items
@@ -518,9 +518,9 @@ async def _flag_assignment_cron_misconfiguration(
 __all__ = [
     "_apikey_stats_tick_counter",
     "_blocked_refs_poll_tick_counter",
+    "_channel_upkeep_tick_counter",
     "_daily_stats_tick_counter",
     "_quota_flush_tick_counter",
-    "_teams_subscription_tick_counter",
     "_trace_purge_tick_counter",
 ]
 
@@ -2330,11 +2330,11 @@ async def _run_autonomous_tick_inner() -> int:
         try:
             from app.services.nova_rule_sync import process_scheduled_nova_syncs
 
-            nova_synced = await process_scheduled_nova_syncs(db) if _ai_on else 0
-            if nova_synced:
-                logger.info("Nova rule sync triggered %d sync(s)", nova_synced)
+            rule_syncs = await process_scheduled_nova_syncs(db) if _ai_on else 0
+            if rule_syncs:
+                logger.info("Rule repository sync triggered %d sync(s)", rule_syncs)
         except Exception as e:
-            logger.error("Nova rule sync error: %s", format_exception_message(e), exc_info=True)
+            logger.error("Rule repository sync error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
 
         _tick_clock.mark("custom-tool-syncs")
@@ -2805,8 +2805,8 @@ async def _run_autonomous_tick_inner() -> int:
         await _run_trace_storage_maintenance(db)
 
         _tick_clock.mark("6b")
-        # --- 6b. Graph subscriptions of private Teams channels (hourly + first tick) ---
-        await _run_teams_subscription_maintenance()
+        # --- 6b. Channel upkeep (hourly + first tick) ---
+        await _run_channel_upkeep()
 
         _tick_clock.mark("6c")
         # --- 6c. Agent accounts: subscriptions, chat polls, grace periods ---
@@ -3422,28 +3422,22 @@ async def _run_autonomous_tick_inner() -> int:
     return triggered
 
 
-async def _run_teams_subscription_maintenance() -> None:
-    """Renew / repair the Graph subscriptions of private Teams channels when due."""
-    global _teams_subscription_tick_counter
-    _teams_subscription_tick_counter += 1
-    if _teams_subscription_tick_counter < _TEAMS_SUBSCRIPTION_INTERVAL:
+async def _run_channel_upkeep() -> None:
+    """Repair, when due, what each channel keeps open at its platform."""
+    global _channel_upkeep_tick_counter
+    _channel_upkeep_tick_counter += 1
+    if _channel_upkeep_tick_counter < _CHANNEL_UPKEEP_INTERVAL:
         return
-    _teams_subscription_tick_counter = 0
-    try:
-        from app.channels.teams import renew_private_channel_subscriptions
-
-        actions = await renew_private_channel_subscriptions()
-        if actions:
-            logger.info(
-                "Teams private channel subscription maintenance: %d action(s)",
-                actions,
-            )
-    except Exception as e:
-        logger.error(
-            "Teams subscription renewal error: %s",
-            format_exception_message(e),
-            exc_info=True,
-        )
+    _channel_upkeep_tick_counter = 0
+    for profile in channel_profiles().values():
+        if profile.upkeep is None:
+            continue
+        try:
+            actions = await profile.upkeep()
+            if actions:
+                logger.info("%s channel upkeep: %d action(s)", profile.label, actions)
+        except Exception as e:
+            logger.error("%s channel upkeep error: %s", profile.label, format_exception_message(e), exc_info=True)
 
 
 async def _run_agent_account_maintenance() -> None:
@@ -4477,31 +4471,42 @@ async def _dispatch_inbox_item(
     healthy, so no dispatch attempt is counted against it, and the error goes
     on to the caller).
     """
-    from app.services.work_item import bounded_trigger_item, release_work_item_claim
+    from app.a2a.partner_scope import reopened_partner_scope
+    from app.services.work_item import (
+        bounded_trigger_item,
+        release_work_item_claim,
+        stored_partner_scope,
+        withdraw_revoked_partner_item,
+    )
     from app.services.work_item_context import with_requester
 
     structlog.contextvars.bind_contextvars(agent=agent.name, assignment=assignment.name)
     try:
         acts_for = getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
         handed = await with_requester(item, acts_for=acts_for)
-        run_id = await trigger_assignment(
-            assignment=assignment,
-            agent=agent,
-            payload={
-                "trigger_type": "work_item",
-                "work_item_id": item["id"],
-                "work_item": bounded_trigger_item(handed),
-            },
-            db=db,
-            trigger_context={
-                "type": "work_item",
-                "work_item_id": item["id"],
-                "correlation_key": item.get("correlation_key"),
-                "triggered_at": datetime.now(UTC).isoformat(),
-            },
-            skip_if_active=True,
-            max_active_runs=cap,
-        )
+        if await withdraw_revoked_partner_item(item["id"]):
+            return None
+        # An item filed in an A2A partner's task starts its run in that task's
+        # scope, read from the claimed row.
+        with reopened_partner_scope(await stored_partner_scope(item["id"])):
+            run_id = await trigger_assignment(
+                assignment=assignment,
+                agent=agent,
+                payload={
+                    "trigger_type": "work_item",
+                    "work_item_id": item["id"],
+                    "work_item": bounded_trigger_item(handed),
+                },
+                db=db,
+                trigger_context={
+                    "type": "work_item",
+                    "work_item_id": item["id"],
+                    "correlation_key": item.get("correlation_key"),
+                    "triggered_at": datetime.now(UTC).isoformat(),
+                },
+                skip_if_active=True,
+                max_active_runs=cap,
+            )
     except AssignmentOwnerDeactivatedError:
         await release_work_item_claim(work_item_id=item["id"], user_id=owner_user_id, writer=writer)
         return None
@@ -4775,7 +4780,7 @@ async def _process_work_item_assignments(db: AsyncSession, *, path: str = "tick"
                         writer=writer,
                     )
                     if claim.get("claimed"):
-                        item = candidate
+                        item = claim.get("work_item") or candidate
                         break
                 if item is None:
                     break  # the pool is spent; the next pass takes the rest
@@ -4915,7 +4920,8 @@ async def _build_skill_fetch_plans(db: AsyncSession, skills) -> list[_SkillFetch
                     skill=skill,
                     url=skill.url,
                     config_error=(
-                        "the skill URL is not a GitHub repository file URL, so the bound credential cannot be used"
+                        f"the skill URL is not a {repository_hosts.url_host_names()} repository file URL, "
+                        "so the bound credential cannot be used"
                     ),
                 )
             )
@@ -4961,17 +4967,21 @@ def _record_skill_auth_failure(plan: _SkillFetchPlan, now: datetime, detail: str
     stays on the daily cycle instead of every hour — a rotated credential then
     heals the skill on its own with no action on the skill itself.
     """
+    from app.services import repository_hosts
+
+    source_label = repository_hosts.url_host_names()
     skill = plan.skill
     skill.fetched_at = now
     new_count = (skill.auth_failure_count or 0) + 1
     skill.auth_failure_count = new_count
 
     logger.warning(
-        "Authentication failure auto-refreshing skill '%s' (%s) via GitHub "
+        "Authentication failure auto-refreshing skill '%s' (%s) via %s "
         "integration '%s': %s. The skill is NOT quarantined — rotate or "
         "re-authorize the credential and the next daily refresh recovers.",
         skill.name,
         redacted_url,
+        source_label,
         plan.integration_name or "unknown",
         detail,
     )
@@ -4980,12 +4990,13 @@ def _record_skill_auth_failure(plan: _SkillFetchPlan, now: datetime, detail: str
     if alert_threshold > 0 and new_count >= alert_threshold:
         logger.error(
             "Skill '%s' (%s) has failed authentication %d times in a row via "
-            "GitHub integration '%s' — its content is now stale and will stay "
+            "%s integration '%s' — its content is now stale and will stay "
             "stale until the credential is fixed. Auto-refresh keeps retrying "
             "daily; the skill is still enabled.",
             skill.name,
             redacted_url,
             new_count,
+            source_label,
             plan.integration_name or "unknown",
         )
 

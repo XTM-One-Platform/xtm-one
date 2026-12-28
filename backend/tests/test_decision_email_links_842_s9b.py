@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from app.channels import microsoft_notify
 from app.services import decision_graph_cards as cards
 from app.services import work_item_notify as notify
 from tests.test_decision_graph_cards_842_s9b import (  # noqa: F401  (the autouse secret fixture)
@@ -47,12 +48,11 @@ def test_email_notify_ask_is_accepted_and_checked():
     for bad in ("", "alice", "a@x.com, b@x.com", "a b@x.com"):
         with pytest.raises(notify.NotifyError):
             notify.normalize_notify_payload({"notify": {**EMAIL, "user": bad}})
-    assert notify.notify_payload_for(integration="x", user="a@x.com", email=True)["channel"] == "email"
     assert "email address" in notify.target_label(EMAIL)
 
 
 def test_end_of_item_email_uses_send_microsoft_email():
-    tool, arguments = notify._tool_call(EMAIL, "The item is done.", subject="Ship the release")
+    tool, arguments = microsoft_notify.tool_call(EMAIL, "The item is done.", subject="Ship the release")
     assert tool == "send_microsoft_email"
     assert arguments == {
         "to": "alice@example.com",
@@ -61,7 +61,7 @@ def test_end_of_item_email_uses_send_microsoft_email():
         "content_type": "text",
     }
     # Only the tool's own success sentence counts as sent.
-    assert notify._SENT[tool] in SENT
+    assert microsoft_notify._SENT[tool] in SENT
 
 
 # --- the decision links ---------------------------------------------------------------

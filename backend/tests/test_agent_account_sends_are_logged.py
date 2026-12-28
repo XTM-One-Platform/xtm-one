@@ -24,10 +24,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.api.v1.integration_catalog import build_dummy_token
+from app.channels import microsoft_notify
 from app.integrations.providers import google, whatsapp, whatsapp_gateway
 from app.integrations.providers import microsoft as ms
 from app.llm.base import FileRef
-from app.services import agent_posts, work_item_notify
+from app.services import agent_posts
 from app.services.agent_accounts import sent_log
 from app.services.agent_accounts.providers import providers
 from app.services.integration_tools import PROVIDER_TOOLS, BindingBasis, ToolBindings
@@ -323,10 +324,10 @@ async def test_a_chat_opened_without_a_message_is_not_a_send(teams, logged):
 
 @pytest.mark.parametrize("body", [ValueError("not JSON"), ["not an object"], {}])
 async def test_a_first_message_graph_accepted_is_sent_whatever_its_answer_reads(teams, logged, body):
-    # work_item_notify sends again what it does not read as sent.
+    # microsoft_notify sends again what it does not read as sent.
     teams.message = body
     answer = await _call(teams.executor, "create_microsoft_chat", members="ann@example.com", message="Hello")
-    assert work_item_notify._SENT["create_microsoft_chat"] in answer and "Message ID" not in answer
+    assert microsoft_notify._SENT["create_microsoft_chat"] in answer and "Message ID" not in answer
     (entry,) = logged
     assert entry["error"] is None and entry["message_id"] is None
 

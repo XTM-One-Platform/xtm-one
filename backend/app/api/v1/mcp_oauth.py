@@ -75,6 +75,7 @@ from app.services.audit import log_audit
 from app.services.branding import get_branding, get_cached_branding
 from app.services.mcp_oauth_clients import (
     cached_refusal,
+    displayed_client_name,
     document_host,
     is_metadata_document_url,
     redirect_uri_allowed,
@@ -1169,28 +1170,32 @@ async function authorizeWithSession() {
 def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str) -> dict[str, str]:
     """What the consent page says of the client, by kind.
 
-    A registered client is named by its registration. A metadata-document
-    client is named by the host its document is served from - the one thing
-    no other party can claim - with its ``client_name`` shown as what it says
-    it is, and the host the code goes to, flagged when it is this computer or
-    another site than the document's (MCP 2025-11-25, CIMD security
-    considerations: the redirect host must be shown).
+    A platform's sign-in client is named by its registration. A client that
+    registered itself has no host: it is shown as unverified (empty
+    ``client_host``). A metadata-document client is named by the host its
+    document is served from - the one thing no other party can claim. Both have
+    their ``client_name`` shown as what they say they are, and the host the code
+    goes to, flagged when it is this computer or another site than the
+    document's (MCP 2025-11-25, CIMD security considerations: the redirect host
+    must be shown).
     """
-    if not is_metadata_document_url(client_id):
+    if client_id.startswith(PLATFORM_CLIENT_PREFIX):
         return {"client_name": client.client_name or client_id}
-    host = document_host(client_id)
+    host = document_host(client_id) if is_metadata_document_url(client_id) else ""
     try:
         target = urlparse(redirect_uri).hostname or ""
     except ValueError:
         target = ""
     if target in ("localhost", "127.0.0.1", "::1"):
         note = "an application on this computer. Authorize only if you started this sign-in from it."
+    elif not host:
+        note = "check that you know this address before you authorize."
     elif target.lower() != host.lower():
         note = "a site other than the one the application is served from."
     else:
         note = ""
     return {
-        "client_name": client.client_name or "",
+        "client_name": displayed_client_name(client.client_name),
         "client_host": host,
         "redirect_host": target,
         "redirect_note": note,
@@ -1200,7 +1205,7 @@ def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str)
 def _consent_html(
     *,
     client_name: str,
-    client_host: str = "",
+    client_host: str | None = None,
     redirect_host: str = "",
     redirect_note: str = "",
     error: str = "",
@@ -1224,9 +1229,10 @@ def _consent_html(
     carries the challenge back instead of asking for the email and password.
     """
     app_name = html_module.escape(app_name or get_cached_branding().name)
-    if client_host:
-        # A metadata-document client: the host is the headline, its name a claim.
-        headline = f"<strong>{html_module.escape(client_host)}</strong>"
+    if client_host is not None:
+        # The name is the client's own claim: the headline is the host of a
+        # metadata document, or says that nothing vouches for the application.
+        headline = f"<strong>{html_module.escape(client_host) or 'An unverified application'}</strong>"
         details = ""
         if client_name:
             details += (
@@ -1332,6 +1338,7 @@ def _consent_html(
   .client-claim {{
     margin-top: 8px;
     font-size: 12px;
+    overflow-wrap: anywhere;
   }}
   label {{
     display: block;

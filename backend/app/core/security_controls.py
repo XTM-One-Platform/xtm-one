@@ -590,6 +590,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="The audit log records each password sign-in (login_method: local).",
     ),
     SecurityControl(
+        id="authentication.password_reset_requires_local_sign_in",
+        title="No password reset while local sign-in is off",
+        setting="password_reset_requires_local_sign_in",
+        hardened="true",
+        enforced=_is_true("password_reset_requires_local_sign_in"),
+        impact=(
+            "While local sign-in is off, Forgot password sends nothing, an administrator cannot issue "
+            "a reset link, and a link already sent is refused, the bootstrap administrator's included. "
+            "Keep an administrator who signs in through SSO."
+        ),
+    ),
+    SecurityControl(
         id="authentication.min_password_length",
         title="Passwords of 12 characters or more",
         setting="min_password_length",
@@ -1290,6 +1302,20 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "Streamable HTTP and SSE servers are not affected."
         ),
         evidence="Each refused start is logged at WARNING with the server's name and id.",
+    ),
+    SecurityControl(
+        id="tools.stdio_mcp_servers_admin_only",
+        title="Only administrators add stdio MCP servers",
+        setting="stdio_mcp_servers_admin_only",
+        hardened="true",
+        enforced=_is_true("stdio_mcp_servers_admin_only"),
+        # With every stdio server refused there is nothing left to keep to administrators.
+        applies=_is_false("disable_stdio_mcp_servers"),
+        impact=(
+            "Someone who is not an administrator can no longer add or import a stdio MCP server, or change the "
+            "transport, command, arguments or environment of one. The saved servers keep running."
+        ),
+        evidence="The audit names the stdio servers owned by people who are not administrators.",
     ),
     SecurityControl(
         id="tools.svg_strict_rendering",

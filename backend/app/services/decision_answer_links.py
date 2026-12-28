@@ -42,12 +42,15 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.channels.profile import channel_profiles
 from app.core.config import settings
 from app.core.security import timing_safe_str_eq
 from app.models.decision import Decision
 
 #: Where an answer link is sent; recorded as the answer's ``surface``.
-LINK_SURFACES: frozenset[str] = frozenset({"teams_chat", "teams_channel", "google_chat", "email"})
+LINK_SURFACES: frozenset[str] = frozenset(
+    {"email", *(surface for profile in channel_profiles().values() for surface in profile.decision_link_surfaces)}
+)
 #: The option slot of a link that opens the card with its text field.
 TEXT_OPTION = "text"
 #: The expiry of a link on a decision without a deadline.

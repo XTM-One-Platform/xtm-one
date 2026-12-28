@@ -744,7 +744,7 @@ async def test_a_linked_image_is_fetched_without_the_accounts_token_on_a_trusted
         seen.append(url)
         return FetchedFile(data=b"GIF89a", content_type="image/gif", filename="")
 
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", fetch_public)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", fetch_public)
     provider = teams.MicrosoftTeamsProvider()
     data, declared = await provider.download_attachment(_session(), AccountAttachment(name="g", url=GIF_URL), 1024)
     assert (data, declared) == (b"GIF89a", "image/gif") and seen == [GIF_URL]
@@ -752,7 +752,7 @@ async def test_a_linked_image_is_fetched_without_the_accounts_token_on_a_trusted
     async def refused(url, *, source, max_bytes, what):
         return FetchError("Error: the Microsoft Teams image link was refused (private address).")
 
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", refused)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", refused)
     with pytest.raises(ProviderError, match="refused"):
         await provider.download_attachment(_session(), AccountAttachment(name="g", url=GIF_URL), 1024)
     # A host the platform does not vouch for is never fetched, with or without the token.

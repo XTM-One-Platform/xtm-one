@@ -59,8 +59,8 @@ def _wire(monkeypatch, sessionmaker) -> None:
     monkeypatch.setattr(token_refresh, "redis_client", _redis)
     monkeypatch.setattr("app.core.database.async_session", sessionmaker)
     monkeypatch.setattr(oauth_callbacks, "_discover_tools_after_authorization", _no_discovery)
+    monkeypatch.setattr(token_refresh, "decrypt_value", lambda value: value)
     for module in (token_refresh, oauth_callbacks):
-        monkeypatch.setattr(module, "decrypt_value", lambda value: value)
         monkeypatch.setattr(module, "encrypt_value", lambda value: value)
 
 

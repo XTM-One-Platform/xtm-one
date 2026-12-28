@@ -124,7 +124,7 @@ def test_the_generic_gate_refuses_instead_of_skipping(monkeypatch):
 async def test_the_linkedin_provider_gate_refuses_an_unreadable_client_secret(monkeypatch):
     monkeypatch.setattr("app.core.security.decrypt_stored_value", _undecryptable)
     with pytest.raises(HTTPException) as exc_info:
-        await webhooks._verify_linkedin_provider_signature(
+        await webhooks._verify_client_secret_signature(
             b"{}", "linkedin", "enc", _delivery([("X-LI-Signature", b"hmacsha256=00")])
         )
     _assert_refused(exc_info)
@@ -241,10 +241,10 @@ async def test_the_hubspot_batch_handlers_refuse_an_unreadable_config(monkeypatc
     monkeypatch.setattr(webhooks, "async_session", _no_session)
     integration = SimpleNamespace(id=uuid.uuid4(), provider="hubspot", extra_config_enc="enc")
     with pytest.raises(HTTPException) as exc_info:
-        await webhooks._handle_hubspot_webhook(str(integration.id), integration, b"[]", [], _delivery())
+        await webhooks._handle_webhook_batch(str(integration.id), integration, b"[]", [], _delivery())
     _assert_refused(exc_info)
     with pytest.raises(HTTPException) as exc_info:
-        await webhooks._handle_hubspot_assignment_webhook(
+        await webhooks._handle_assignment_webhook_batch(
             str(integration.id), integration, b"[]", [], str(uuid.uuid4()), _delivery()
         )
     _assert_refused(exc_info)

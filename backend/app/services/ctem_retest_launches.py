@@ -248,6 +248,7 @@ async def fold_open_launches(db: AsyncSession, *, now: datetime | None = None, l
     A folded approval is cancelled (no card left, its result names the keeper)
     and its re-test and gap ids move onto the keeper. The caller commits.
     """
+    from app.a2a.partner_scope import queued_partner_task
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
     now = now or datetime.now(UTC)
@@ -271,6 +272,9 @@ async def fold_open_launches(db: AsyncSession, *, now: datetime | None = None, l
     folded = 0
     for item in rows:
         if scenario_asset_of(item.correlation_key) is None or item.owner_agent_id is None:
+            continue
+        if queued_partner_task(item.payload):
+            # A partner's card runs within its limits: never folded with another.
             continue
         scope = (str(item.user_id), str(item.owner_agent_id), str(item.workspace_id), str(item.correlation_key))
         keeper = keepers.get(scope)

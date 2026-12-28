@@ -14,11 +14,11 @@ An environment provider's credentials come from the environment or the
 workload identity (a Vault token or AppRole secret id in a variable or a
 mounted file, an IAM role, a GCP service account, an Azure managed identity).
 A database provider's come from its encrypted ``credentials_enc`` or the
-workload identity. Which settings each type reads is
-:data:`PROVIDER_SETTINGS` (environment) and :data:`DATABASE_SETTINGS` /
-:data:`DATABASE_CREDENTIALS` (database), plus the :data:`POLICY_SETTINGS`
-every environment provider reads (:class:`VaultPolicy`); a database
-provider's policy is its grants (:class:`GrantPolicy`).
+workload identity. Which settings each type reads is its entry of
+:data:`~app.services.vault.provider_types.VAULT_TYPES`, plus the
+:data:`POLICY_SETTINGS` every environment provider reads
+(:class:`VaultPolicy`); a database provider's policy is its grants
+(:class:`GrantPolicy`).
 
 Read once per process, after ``main._load_dotenv_files`` put the ``.env``
 files in ``os.environ`` (like ``LLM_PROVIDER_*``).
@@ -34,77 +34,14 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from app.core.secret_refs import PROVIDER_NAME_PATTERN
+from app.services.vault.provider_types import VAULT_TYPES
 
 ENV_PREFIX = "SECRET_VAULT_"
 _TYPE_VAR_RE = re.compile(rf"^{ENV_PREFIX}(?P<name>[A-Z][A-Z0-9_]*)_TYPE$")
 _NAME_RE = re.compile(PROVIDER_NAME_PATTERN)
 
-PROVIDER_TYPES = ("hashicorp", "aws", "gcp", "azure", "onepassword")
-
 SOURCE_ENVIRONMENT = "environment"
 SOURCE_DATABASE = "database"
-
-#: The settings each provider type reads (``SECRET_VAULT_<NAME>_<SETTING>``).
-PROVIDER_SETTINGS: Mapping[str, frozenset[str]] = MappingProxyType(
-    {
-        "hashicorp": frozenset(
-            {
-                "ADDRESS",
-                "NAMESPACE",
-                "AUTH_METHOD",
-                "AUTH_MOUNT",
-                "TOKEN",
-                "TOKEN_FILE",
-                "ROLE_ID",
-                "SECRET_ID",
-                "SECRET_ID_FILE",
-                "ROLE",
-                "JWT_FILE",
-                "KV_VERSION",
-                "KV_MOUNT",
-                "CA_CERT_FILE",
-            }
-        ),
-        "aws": frozenset({"REGION", "ENDPOINT_URL"}),
-        "gcp": frozenset({"PROJECT"}),
-        "azure": frozenset({"VAULT_URL", "CLIENT_ID", "TENANT_ID"}),
-        "onepassword": frozenset({"ADDRESS", "TOKEN", "TOKEN_FILE", "CA_CERT_FILE"}),
-    }
-)
-
-#: The settings a database provider of each type stores in clear (``settings``): nothing that opens the vault,
-#: and no file path - a path would let the UI make the platform read a file of its own and send it to the vault.
-DATABASE_SETTINGS: Mapping[str, frozenset[str]] = MappingProxyType(
-    {
-        "hashicorp": frozenset(
-            {
-                "ADDRESS",
-                "NAMESPACE",
-                "AUTH_METHOD",
-                "AUTH_MOUNT",
-                "ROLE_ID",
-                "KV_VERSION",
-                "KV_MOUNT",
-                "CA_CERT",
-            }
-        ),
-        "aws": frozenset({"REGION", "ENDPOINT_URL", "AUTH_METHOD", "ROLE_ARN", "EXTERNAL_ID", "ACCESS_KEY_ID"}),
-        "gcp": frozenset({"PROJECT", "AUTH_METHOD"}),
-        "azure": frozenset({"VAULT_URL", "AUTH_METHOD", "CLIENT_ID", "TENANT_ID"}),
-        "onepassword": frozenset({"ADDRESS", "AUTH_METHOD", "CA_CERT"}),
-    }
-)
-
-#: The settings that open the vault, which a database provider stores encrypted (``credentials_enc``) and never serves.
-DATABASE_CREDENTIALS: Mapping[str, frozenset[str]] = MappingProxyType(
-    {
-        "hashicorp": frozenset({"TOKEN", "SECRET_ID"}),
-        "aws": frozenset({"SECRET_ACCESS_KEY"}),
-        "gcp": frozenset({"SERVICE_ACCOUNT_KEY"}),
-        "azure": frozenset({"CLIENT_SECRET"}),
-        "onepassword": frozenset({"TOKEN"}),
-    }
-)
 
 #: Settings every environment provider reads: who may write a reference to it, and the paths it may be read at.
 POLICY_SETTINGS = frozenset({"WRITERS", "PATHS"})
@@ -223,7 +160,7 @@ class VaultProviderConfig:
     # Out of repr(): an environment provider's settings hold its credentials (``SECRET_SETTINGS``).
     settings: Mapping[str, str] = field(default_factory=dict, repr=False)
     source: str = SOURCE_ENVIRONMENT
-    #: A database provider's own credentials (``DATABASE_CREDENTIALS``), decrypted in memory only.
+    #: A database provider's own credentials (``VaultType.database_credentials``), decrypted in memory only.
     credentials: Mapping[str, str] = field(default_factory=dict, repr=False)
     #: A database provider's row: its id, label, grants and switches.
     id: str | None = None
@@ -377,14 +314,14 @@ def read_declarations(environ: Mapping[str, str] | None = None) -> VaultDeclarat
         if not _NAME_RE.fullmatch(name):
             errors[name] = f"{variable}: a provider name is a letter then up to 31 letters, digits or _"
             continue
-        if kind not in PROVIDER_SETTINGS:
+        if kind not in VAULT_TYPES:
             # The value is never repeated: it is logged and shown in the Security Audit.
-            errors[name] = f"{variable} is not a known type: it is one of {', '.join(sorted(PROVIDER_SETTINGS))}"
+            errors[name] = f"{variable} is not a known type: it is one of {', '.join(sorted(VAULT_TYPES))}"
             continue
         prefix = f"{ENV_PREFIX}{match['name']}_"
         settings = {
             setting: value.strip()
-            for setting in PROVIDER_SETTINGS[kind] | POLICY_SETTINGS
+            for setting in VAULT_TYPES[kind].environment_settings | POLICY_SETTINGS
             if (value := env.get(prefix + setting)) is not None and value.strip()
         }
         providers[name] = VaultProviderConfig(name=name, type=kind, settings=MappingProxyType(settings))
@@ -407,13 +344,13 @@ def database_config(
     """A database provider's configuration from its row (or a draft); :class:`VaultConfigError` for one it cannot use.
 
     Settings and credentials are keyed by lowercase setting name; each type
-    keeps only the ones it reads (:data:`DATABASE_SETTINGS`,
-    :data:`DATABASE_CREDENTIALS`).
+    keeps only the ones it reads (``database_settings`` and
+    ``database_credentials`` of its :data:`VAULT_TYPES` entry).
     """
     if not _NAME_RE.fullmatch(name or ""):
         raise VaultConfigError("name is a lowercase letter then up to 31 lowercase letters, digits or _")
-    if type not in DATABASE_SETTINGS:
-        raise VaultConfigError(f"type is one of {', '.join(PROVIDER_TYPES)}")
+    if type not in VAULT_TYPES:
+        raise VaultConfigError(f"type is one of {', '.join(VAULT_TYPES)}")
     if cache_seconds is not None and (
         not isinstance(cache_seconds, int) or isinstance(cache_seconds, bool) or not 0 <= cache_seconds <= 86400
     ):
@@ -430,8 +367,8 @@ def database_config(
     return VaultProviderConfig(
         name=name,
         type=type,
-        settings=_keep(settings, DATABASE_SETTINGS[type]),
-        credentials=_keep(credentials, DATABASE_CREDENTIALS[type]),
+        settings=_keep(settings, VAULT_TYPES[type].database_settings),
+        credentials=_keep(credentials, VAULT_TYPES[type].database_credentials),
         source=SOURCE_DATABASE,
         id=id,
         display_name=display_name or name,

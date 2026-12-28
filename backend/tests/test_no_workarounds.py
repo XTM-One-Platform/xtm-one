@@ -75,8 +75,20 @@ VENDOR_CHANNEL_MODULES = frozenset({"slack", "teams", "discord", "telegram", "wh
 
 #: The channel layer's generic interface; every other module of ``app/channels``
 #: is a vendor's adapter (its submodules included, such as ``teams_graph_worker``).
-GENERIC_CHANNEL_MODULES = frozenset({"__init__", "base", "router"})
+GENERIC_CHANNEL_MODULES = frozenset({"__init__", "base", "notify_channel", "profile", "router", "types"})
 VENDOR_CHANNEL_ADAPTERS = frozenset(path.stem for path in (APP / "channels").glob("*.py")) - GENERIC_CHANNEL_MODULES
+
+#: Packages of adapters (``core/adapter_package.py``): a generic module reads one through the
+#: package's own interface, never by importing a vendor's module from it.
+ADAPTER_PACKAGES = (
+    "app.channels.notify_channels",
+    "app.channels.profiles",
+    "app.integrations.connection_adapters",
+    "app.integrations.poll_adapters",
+    "app.integrations.tool_build_adapters",
+    "app.integrations.webhook_adapters",
+    "app.services.sign_in_directories",
+)
 
 #: Provider slugs too short or too common to tell from an ordinary literal
 #: ("flow" is also the platform's own Flows); their catalog display names are
@@ -223,6 +235,8 @@ def _vendor_imports_in(module: ast.Module, *, package: str = "app") -> set[str]:
                 found.add(".".join(parts[:4]))
             elif parts[:2] == ["app", "channels"] and len(parts) > 2 and parts[2] in VENDOR_CHANNEL_ADAPTERS:
                 found.add(".".join(parts[:3]))
+            elif ".".join(parts[:3]) in ADAPTER_PACKAGES and len(parts) > 3:
+                found.add(".".join(parts[:4]))
     return found
 
 
@@ -431,6 +445,10 @@ def test_the_checks_catch_what_they_describe() -> None:
     assert _vendor_literals_in(again) == Counter({"opencti": 2})
     adapter = ast.parse("from app.channels.teams_graph_worker import run\n")
     assert _vendor_imports_in(adapter) == {"app.channels.teams_graph_worker"}
+    packaged = ast.parse(
+        "from app.channels.profiles.slack import ADAPTER\nfrom app.channels.profile import ChannelProfile\n"
+    )
+    assert _vendor_imports_in(packaged) == {"app.channels.profiles.slack"}
 
     every_language = ast.parse(
         "EXPORT_REQUESTS = ('t\u00e9l\u00e9charger maintenant', 'exporter le fichier')\n"

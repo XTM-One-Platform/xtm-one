@@ -274,6 +274,18 @@ def _client_name(document: dict[str, Any]) -> str:
     return name
 
 
+def displayed_client_name(name: str | None) -> str:
+    """A ``client_name`` as the consent page shows it.
+
+    A registration stores the name as sent, so what a document's name is refused
+    for is left out here, and the length is bounded.
+    """
+    normalised = unicodedata.normalize("NFKC", name or "")
+    kept = "".join(c for c in normalised if c.isspace() or unicodedata.category(c) not in _REFUSED_NAME_CATEGORIES)
+    collapsed = " ".join(kept.split())
+    return collapsed if len(collapsed) <= MAX_CLIENT_NAME_LENGTH else f"{collapsed[:MAX_CLIENT_NAME_LENGTH]}..."
+
+
 def validate_metadata_document(client_id: str, document: object) -> dict[str, Any]:
     """The client a document describes, or :class:`ClientMetadataError`.
 

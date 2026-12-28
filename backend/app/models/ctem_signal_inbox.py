@@ -64,7 +64,7 @@ class CtemSignalInbox(Base):
     #: ``opencti`` or ``openaev``: the recorder the delivery goes to.
     provider: Mapped[str] = mapped_column(String(50), nullable=False)
     integration_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    #: The normalised event key (``_extract_event_key`` / ``_normalize_openaev_payload``).
+    #: The normalised event key (``_extract_event_key`` / ``WebhookAdapter.normalize``).
     event_key: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     #: The normalised payload, as the recorders read it.
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)

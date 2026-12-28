@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
-from app.services import trigger_provisioning
+from app.integrations.poll_adapter import poll_adapter
 from app.services import wordsmith_webhooks as ws
 
 NOW = datetime(2026, 11, 18, 20, 0, tzinfo=UTC)
@@ -146,7 +146,7 @@ def test_the_catalog_lists_every_event_as_a_webhook_and_the_provisioner_is_regis
     assert set(events) == set(ws.EVENTS)
     assert {e["mechanism"] for e in events.values()} == {"webhook"}
     assert {"type", "status", "agent_id", "assignee_id", "task_id"} <= set(events["task.created"]["filter_keys"])
-    assert trigger_provisioning._PROVISIONERS["wordsmith"] == "app.services.wordsmith_webhooks"
+    assert poll_adapter("wordsmith").provisioner == "app.services.wordsmith_webhooks"
 
 
 class FakeWordsmith:
