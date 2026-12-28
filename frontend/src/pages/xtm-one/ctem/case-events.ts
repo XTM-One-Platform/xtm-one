@@ -188,3 +188,35 @@ export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | n
   if (step) return (event.reason ?? "").trim() || null;
   return null;
 }
+
+/** The stored reason of a set-apart note (`ctem_case_loop.SET_APART_REASON`), its `to` the device names or `none` (#4331, #7056). */
+const SET_APART_NOTE = "set apart #4331:";
+
+/** The `to` of a set-apart note that names no device any more (`ctem_case_loop.set_apart_note`). */
+const SET_APART_NONE = "none";
+
+/** The width the names are stored at (`ctem_case_loop.COLUMN_MAX`): a list this long may be cut. */
+const SET_APART_NAMES_MAX = 300;
+
+/** The words of a set-apart note (#7056): the stored reason is a key, never words to show. @i18n-keys */
+const SET_APART_WORDS = {
+  named: "Set apart because the inventory lists no affected product on these devices",
+  none: "No device is set apart any more",
+} as const;
+
+type SetApartEvent = { kind: string | null; to?: string | null; reason?: string | null; headline?: string | null };
+
+/** What a set-apart note says, translated: its sentence, then the devices it names (null when none is set apart). Null for any other event. */
+export function setApartNote(event: SetApartEvent, t: Translate): { sentence: string; names: string | null } | null {
+  if (event.kind !== "note" || !(event.reason ?? event.headline ?? "").startsWith(SET_APART_NOTE)) return null;
+  const names = (event.to ?? "").trim();
+  if (!names || names === SET_APART_NONE) return { sentence: t(SET_APART_WORDS.none), names: null };
+  return { sentence: t(SET_APART_WORDS.named), names: names.length >= SET_APART_NAMES_MAX ? `${names}\u2026` : names };
+}
+
+/** The same note as one text, for the History row, its search, its export and its dialog. */
+export function setApartNoteText(event: SetApartEvent, t: Translate): string | null {
+  const note = setApartNote(event, t);
+  if (!note) return null;
+  return note.names ? t("{label}: {detail}", { label: note.sentence, detail: note.names }) : note.sentence;
+}

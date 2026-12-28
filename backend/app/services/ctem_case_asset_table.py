@@ -173,6 +173,8 @@ def _new_row(name: str, asset_id: str | None) -> dict[str, Any]:
         "apart_reason": None,
         # #6772: why no product is read on an asset the inventory holds: ``no_software_listed``.
         "unread_reason": None,
+        # #7056: the version the case's own signal reports on a device the inventory reads no product of the case on.
+        "signal_version": None,
         # #6338: the findings of another product than the case's (a bundled Brotli in Visual Studio, Edge
         # WebView2 on a Chrome case), each its own sub-line, never folded into the case product's columns.
         "other_products": [],
@@ -685,8 +687,9 @@ def row_state(
     - ``fix_unknown``: a version is read and no fixed version is known for this product or platform; or the device
       runs, beside a copy on the fix, an older one whose release line has no known fix (#6720).
     - ``no_data``: no source reads the case product on the device; the reason says why (not in the
-      inventory, silent since a date, no software listed on it (#6772), no source reports it), or several assets
-      carry its name and one is not read while the others are on the fix (#6705).
+      inventory, only a signal of the case reports a version there (#7056), silent since a date, no software listed
+      on it (#6772), no source reports it), or several assets carry its name and one is not read while the others
+      are on the fix (#6705).
     - #6581, on a case *led_by_checks* only: ``to_check`` when no check settles the asset, one a source only
       lists with nothing read open on it included (#6698), and the states :func:`check_state` reads from a
       check, asked before this rule.
@@ -825,6 +828,8 @@ def row_state(
         # #6414: a gate name match the inventory does not resolve to one device: a person confirms the device.
         reason = INFERRED_REASON if row.get("inferred") else "not in the inventory and no source reports it"
         return "no_data", reason, None
+    if row.get("signal_version"):
+        return "no_data", signal_version_reason(row["signal_version"]), None
     silent = _silent_since(row, now)
     if silent:
         return "no_data", f"no source has read the device since {silent[:10]}", silent
@@ -862,6 +867,13 @@ NO_DEVICE_DECISION = (
     "name the devices of the case (the devices the scope gate matched, or the ones a source reports), "
     "or set the case apart or accept the risk"
 )
+
+
+def signal_version_reason(version: Any) -> str:
+    """The reason of a row only the case's own signal reads the product on (#7056, pure): doubt, never "no source"."""
+    return (
+        f"a signal of the case reports version {version} on the device, the inventory does not list the product there"
+    )
 
 
 def _carriers(matches: Any) -> str:
@@ -1778,6 +1790,7 @@ def fold(
             row["affected"] = False
             row["apart_reason"] = asset.get("apart_reason") or None
         row["unread_reason"] = asset.get("unread_reason") or None
+        row["signal_version"] = (asset.get("signal_version") or None) if asset.get("product_read") is False else None
         if asset.get("accepted") or asset.get("apart_reason") == "accepted_risk":
             row["accepted"] = True
         if asset.get("asset_seen") and not row["last_seen"]:

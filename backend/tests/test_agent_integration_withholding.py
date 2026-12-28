@@ -399,7 +399,7 @@ async def test_the_owners_own_run_keeps_what_it_withholds(visible, acting):
 
 
 @pytest.mark.asyncio
-async def test_an_assignment_override_is_not_judged_as_the_agents(visible):
+async def test_origins_limit_the_judgement_to_the_bindings_of_those_origins(visible):
     owner = uuid.uuid4()
     held = str(uuid.uuid4())
     agent = _agent(owner, {"jira": [held]}, [held])

@@ -169,15 +169,21 @@ def agent_acting_user_id(agent: Any) -> uuid.UUID | None:
     return normalize_acting_user_id(getattr(agent, "user_id", None))
 
 
+def _withheld_ids(agent: Any) -> set[str]:
+    """Canonical ids *agent*'s owner withholds, bound to it or not."""
+    withholding = getattr(agent, "integration_withholding", None)
+    if not isinstance(withholding, dict):
+        return set()
+    return canonical_integration_ids(withholding.get("integration_ids") or [])
+
+
 def withheld_integration_ids(agent: Any) -> set[str]:
     """Canonical ids of the integrations *agent*'s owner withholds from the
     people it is shared with (``Agent.integration_withholding``), restricted to
     the ones it still binds."""
-    withholding = getattr(agent, "integration_withholding", None)
-    if not isinstance(withholding, dict):
-        return set()
-    withheld = canonical_integration_ids(withholding.get("integration_ids") or [])
-    return withheld & canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
+    return _withheld_ids(agent) & canonical_integration_ids(
+        flatten_binding_ids(getattr(agent, "integration_bindings", None))
+    )
 
 
 def lent_integration_ids(agent: Any) -> set[str]:
@@ -203,6 +209,57 @@ def lent_integration_ids(agent: Any) -> set[str]:
         return set()
     bound = canonical_integration_ids(flatten_binding_ids(getattr(agent, "integration_bindings", None)))
     return bound - withheld_integration_ids(agent)
+
+
+async def assignments_using_unbound_integrations(db: AsyncSession) -> list[tuple[uuid.UUID, str]]:
+    """The ``(id, name)`` of the enabled assignments of a shared agent whose own
+    bindings name a personal integration of the agent's owner that the agent
+    no longer binds, by name. They still use it. One the owner withholds is
+    left out: a run for anyone else already goes without it
+    (:func:`drop_withheld_bindings`)."""
+    from app.models.agent import Agent
+    from app.models.assignment import Assignment
+
+    rows = (
+        await db.execute(
+            select(Assignment.id, Assignment.name, Assignment.integration_bindings, Agent)
+            .join(Agent, Agent.id == Assignment.agent_id)
+            .where(
+                Assignment.enabled.is_(True),
+                Assignment.integration_bindings.is_not(None),
+                Agent.is_company_managed.is_(False),
+            )
+        )
+    ).all()
+    unbound: dict[uuid.UUID, tuple[str, uuid.UUID | None, set[str]]] = {}
+    for assignment_id, name, bindings, agent in rows:
+        if not (agent.shared_group_ids or agent.shared_user_ids):
+            continue
+        ids = canonical_integration_ids(flatten_binding_ids(bindings))
+        ids -= canonical_integration_ids(flatten_binding_ids(agent.integration_bindings)) | _withheld_ids(agent)
+        if ids:
+            unbound[assignment_id] = (name, agent.user_id, ids)
+    if not unbound:
+        return []
+    named = {uuid.UUID(i) for _name, _owner, ids in unbound.values() for i in ids}
+    owner_of = {
+        str(row.id): row.user_id
+        for row in (
+            await db.execute(
+                select(Integration.id, Integration.user_id).where(
+                    Integration.id.in_(named), Integration.is_company_managed.is_(False)
+                )
+            )
+        ).all()
+    }
+    return sorted(
+        (
+            (assignment_id, name)
+            for assignment_id, (name, owner, ids) in unbound.items()
+            if owner is not None and any(owner_of.get(i) == owner for i in ids)
+        ),
+        key=lambda row: (row[1] or "", str(row[0])),
+    )
 
 
 async def shared_agent_personal_integrations(db: AsyncSession, agent: Any) -> list[dict[str, Any]]:
@@ -1203,6 +1260,7 @@ async def drop_withheld_bindings(
     acting_user_id: Any,
     withheld: list[dict] | None = None,
     origins: Iterable[str] | None = None,
+    include_unbound: bool = False,
 ) -> list[str]:
     """Drop from *effective_bindings* (flattened, mutated in place with
     *binding_origin_map*) every binding *agent*'s owner withholds
@@ -1213,8 +1271,9 @@ async def drop_withheld_bindings(
     what the agent lends, on every path, and nothing replaces it.
 
     *origins*, when given with *binding_origin_map*, limits the judgement to
-    the keys whose origin is one of them (the agent's own bindings: an
-    assignment override is judged where it is written). *withheld*, when
+    the keys whose origin is one of them. *include_unbound* also judges what
+    the owner withholds and the agent no longer binds: an assignment's own
+    bindings may still name it. *withheld*, when
     given, receives an :func:`invisible_binding` entry per binding dropped
     as unseen and a :func:`refused_binding` entry per binding dropped for its
     unshared token, so the run says what it did not use. No person (``None``) is the owner's
@@ -1223,7 +1282,7 @@ async def drop_withheld_bindings(
     acting = normalize_acting_user_id(acting_user_id)
     if not effective_bindings or acting is None or acting == normalize_acting_user_id(getattr(agent, "user_id", None)):
         return []
-    held_back = withheld_integration_ids(agent)
+    held_back = _withheld_ids(agent) if include_unbound else withheld_integration_ids(agent)
     if not held_back:
         return []
     judged = dict(effective_bindings)
