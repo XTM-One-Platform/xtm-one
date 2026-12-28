@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.shodan.surface import _SHODAN_SEARCH_PAGES, ShodanSurfaceReader
 from app.services import ctem_attack_surface as surface
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
@@ -118,14 +119,14 @@ def _search_reader(monkeypatch: pytest.MonkeyPatch, pages: dict[int, int], total
         ]
         return {"total": total, "matches": matches}
 
-    monkeypatch.setattr(surface.ShodanSurfaceReader, "_get", _get)
+    monkeypatch.setattr(ShodanSurfaceReader, "_get", _get)
     return calls
 
 
 @pytest.mark.asyncio
 async def test_a_short_page_does_not_stop_the_search_while_matches_remain(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _search_reader(monkeypatch, {1: 27, 2: 13}, total=40)
-    reader = surface.ShodanSurfaceReader("k")
+    reader = ShodanSurfaceReader("k")
     observed = await reader.observe(["corp.example"], [])
     assert calls == [1, 2]
     assert len(observed) == 40
@@ -135,7 +136,7 @@ async def test_a_short_page_does_not_stop_the_search_while_matches_remain(monkey
 @pytest.mark.asyncio
 async def test_an_empty_page_ends_the_search_without_truncating_it(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _search_reader(monkeypatch, {1: 27}, total=60)
-    reader = surface.ShodanSurfaceReader("k")
+    reader = ShodanSurfaceReader("k")
     await reader.observe(["corp.example"], [])
     assert calls == [1, 2]
     search = [c for c in reader.coverage if c.kind == "search"]
@@ -145,7 +146,7 @@ async def test_an_empty_page_ends_the_search_without_truncating_it(monkeypatch: 
 @pytest.mark.asyncio
 async def test_only_the_page_bound_truncates_a_search(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _search_reader(monkeypatch, {p: 27 for p in range(1, 10)}, total=500)
-    reader = surface.ShodanSurfaceReader("k")
+    reader = ShodanSurfaceReader("k")
     await reader.observe(["corp.example"], [])
-    assert calls == list(range(1, surface._SHODAN_SEARCH_PAGES + 1))
+    assert calls == list(range(1, _SHODAN_SEARCH_PAGES + 1))
     assert surface.read_statuses(reader.coverage) == {"shodan|corp.example": "truncated"}

@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.integrations.providers.github.code_findings import CODE_SCANNING, DEPENDABOT, SECRET_SCANNING
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding as F
 from app.models.organization import Organization
@@ -30,7 +31,7 @@ INTEGRATION = str(uuid.uuid4())
 REPO = {"id": 4242, "name": "api", "full_name": "acme/api", "private": True, "owner": {"login": "acme"}}
 SOURCE = "github:listener:secret_scanning"
 SECRET_VALUE = "leaked-value-never-kept"
-ALL_LISTS = (code.DEPENDABOT, code.CODE_SCANNING, code.SECRET_SCANNING)
+ALL_LISTS = (DEPENDABOT, CODE_SCANNING, SECRET_SCANNING)
 
 
 def _secret(number: int) -> dict[str, Any]:
@@ -78,9 +79,9 @@ async def _daily_read(
     db: ScratchDatabase, *, secrets: tuple[int, ...] = (), dependabot: bool = True, lists: tuple[str, ...] = ALL_LISTS
 ) -> None:
     """One read of the repository, only *lists* of it read whole, recorded as the findings reader records it."""
-    alerts = [(code.SECRET_SCANNING, _secret(n)) for n in secrets]
+    alerts = [(SECRET_SCANNING, _secret(n)) for n in secrets]
     if dependabot:
-        alerts.append((code.DEPENDABOT, DEPENDABOT_ALERT))
+        alerts.append((DEPENDABOT, DEPENDABOT_ALERT))
     read = code.CodeFindingsRead(
         findings={"acme/api": [{"kind": k, "alert": a, "repository": REPO} for k, a in alerts if k in lists]},
         scopes={"acme/api": {f"4242:{kind}" for kind in lists}},
@@ -155,12 +156,12 @@ async def test_a_read_closes_only_the_lists_it_read_whole(store: Any) -> None:
     db = await store(on=True)
     await _deliver(db, 5)
     await _deliver(db, 6)
-    others = (code.DEPENDABOT, code.CODE_SCANNING)
+    others = (DEPENDABOT, CODE_SCANNING)
     await _daily_read(db, lists=others)
     assert await _findings(db) == {"4242:7": "open", "4242:secret:5": "open", "4242:secret:6": "open"}
 
     # The reverse: a complete secret read leaves the Dependabot finding, and closes the one resolved secret alone.
-    await _daily_read(db, secrets=(6,), lists=(code.SECRET_SCANNING,))
+    await _daily_read(db, secrets=(6,), lists=(SECRET_SCANNING,))
     assert await _findings(db) == {"4242:7": "open", "4242:secret:5": "fixed", "4242:secret:6": "open"}
 
     await _daily_read(db, secrets=(6,), dependabot=False)

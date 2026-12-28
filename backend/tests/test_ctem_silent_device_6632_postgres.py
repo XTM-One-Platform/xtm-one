@@ -20,6 +20,7 @@ from sqlalchemy import delete, event, select, update
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.core.config import settings
 from app.integrations.providers.entra import signals as ctem_identity_risk
+from app.integrations.providers.gitlab.code_findings import GITLAB
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.exposure_finding import ExposureFinding
@@ -216,7 +217,7 @@ async def test_a_source_that_gives_no_device_dates_still_closes_what_it_no_longe
     # No integration is connected here, which takes some sources off their path.
     monkeypatch.setattr(ctem_signal_sources, "excluded_sources", none_excluded)
     spec, full = {
-        "gitlab": (ctem_code_findings.GITLAB, {"77": [test_ctem_code_findings.FINDING]}),
+        "gitlab": (GITLAB, {"77": [test_ctem_code_findings.FINDING]}),
         "tenable": (ctem_scanner_findings.scanner_spec("tenable"), test_ctem_scanner_findings._records()),
         "entra": (ctem_identity_risk.ENTRA_RISK, test_ctem_identity_risk._records()),
     }[source]

@@ -119,11 +119,14 @@ async def sync_provider(
 ) -> dict[str, int]:
     """Read every connected integration of *provider* (*only*: that one integration, #5342) and record its
     findings; the counts. Commits."""
+    from app.integrations.providers.github.code_findings import SECRET_SCANNING
+    from app.integrations.providers.github.code_host import SECRET_SCANNING_PERMISSION
+    from app.integrations.providers.gitlab.code_findings import GITLAB
     from app.models.integration import Integration
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
-    from app.services.inventory.connectors.code import SECRET_SCANNING, SECRET_SCANNING_PERMISSION, token_api
+    from app.services.inventory.connectors.code import token_api
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     connected = await platform_connected_ids(db, (provider,))
@@ -194,7 +197,7 @@ async def sync_provider(
                 organization_id=organization_id,
                 spec=spec,
                 # #4207: a GitLab finding gone from the list while its package is still pinned is not closed.
-                software=read.software if spec is ctem_code_findings.GITLAB else None,
+                software=read.software if spec is GITLAB else None,
                 integration_id=integration_id,
                 layer_committed=True,
                 batch_size=spec.batch_size,
