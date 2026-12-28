@@ -11,17 +11,17 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view
 from app.services import ctem_finding_subject_repair as repair
 from app.services import ctem_primary_assets as primary
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.ctem_signals import finding_ref_id
 
 
 def _fields(raw: dict[str, Any]) -> dict[str, Any]:
-    payload = resync.finding_delivery(raw, "https://aev.example/")
+    payload = openaev_resync.finding_delivery(raw, "https://aev.example/")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None

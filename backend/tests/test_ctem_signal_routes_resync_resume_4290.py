@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
@@ -35,7 +36,12 @@ class _Source:
             if key in set(skip or ()):
                 continue
             if key in self.skipped:
-                counts: dict[str, Any] = {"read": 0, "recorded": 0, "errors": [], "skipped": resync.LISTENER_OFF}
+                counts: dict[str, Any] = {
+                    "read": 0,
+                    "recorded": 0,
+                    "errors": [],
+                    "skipped": opencti_resync.LISTENER_OFF,
+                }
             else:
                 token = resync._ROUTE.set(key)
                 try:
@@ -154,7 +160,7 @@ async def test_skipped_routes_are_counted_apart_never_as_done(
     progress = done["steps"]["resync"]["counts"]["progress"]
     assert progress["routes_skipped"] == 3 and progress["routes_done"] == 7 and progress["routes_total"] == 10
     states = done["steps"]["resync"]["counts"]["route_states"]
-    assert states["aikido"] == {"state": "skipped", "reason": resync.LISTENER_OFF}
+    assert states["aikido"] == {"state": "skipped", "reason": opencti_resync.LISTENER_OFF}
 
 
 def test_an_interrupted_resync_of_routes_names_a_resume_and_has_an_end() -> None:

@@ -18,10 +18,10 @@ from typing import Any
 import pytest
 
 from app.integrations.providers.openaev import deliveries as openaev
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.providers.openaev._common import parse_finding
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_signal_resync as resync
 from app.services.organization import profile as oc
 from tests.ctem_related import echo
 
@@ -41,7 +41,7 @@ def _profile() -> oc.OrganizationProfile:
 
 
 def _fields(raw: dict[str, Any]) -> dict[str, Any]:
-    payload = resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "")
+    payload = openaev_resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -249,7 +249,7 @@ def test_observation_tags_location_and_severity_reach_the_evidence() -> None:
     assert finding is not None
     assert finding.asset_labels == (HOST,)
     assert finding.tags == ("t-1", "pqc") and finding.severity == "medium"
-    payload = resync.finding_delivery(raw, "")
+    payload = openaev_resync.finding_delivery(raw, "")
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None
@@ -272,7 +272,9 @@ def test_an_older_openaev_with_no_observation_reads_active() -> None:
 
 
 def _from_source(raw: dict[str, Any], source: str) -> dict[str, Any]:
-    payload = resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "", source)
+    payload = openaev_resync.finding_delivery(
+        {"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "", source
+    )
     assert payload is not None
     found = listeners.match("openaev", "finding_created", payload)
     assert found is not None

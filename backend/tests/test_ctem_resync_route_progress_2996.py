@@ -12,6 +12,8 @@ import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
 from tests.test_ctem_purge_module_artifacts_2857 import ADMIN, _sessions, job  # noqa: F401 (fixture)
@@ -35,7 +37,7 @@ async def test_the_world_step_reports_each_route_before_it_returns(monkeypatch: 
     async def _on_route(key: str, counts: dict[str, Any]) -> None:
         ended.append((key, counts["read"]))
 
-    routes = await resync.resync_world(lambda: _Session(), now=NOW, note=_note, on_route=_on_route)
+    routes = await opencti_resync.resync_world(lambda: _Session(), now=NOW, note=_note, on_route=_on_route)
     assert [key for key, _ in ended] == WORLD == list(routes)
     assert all(read == 1 for _, read in ended)
 
@@ -66,10 +68,10 @@ async def test_three_world_routes_move_the_progress_one_by_one(
     async def _nothing_read(sessions: Any, *, windows: Any, **_kw: Any) -> dict[str, Any]:
         return {"read": 0, "recorded": 0, "errors": []}
 
-    monkeypatch.setattr(resync, "resync_world", _world)
-    for name in ("resync_pir", "resync_third_party", "resync_openaev_findings"):
-        monkeypatch.setattr(resync, name, _nothing_read)
-    for source in (aikido_resync, github_resync):
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    for name in ("resync_pir", "resync_third_party"):
+        monkeypatch.setattr(opencti_resync, name, _nothing_read)
+    for source in (aikido_resync, github_resync, openaev_resync):
         monkeypatch.setattr(source, "resync_signals", _nothing_read)
     monkeypatch.setattr(resync, "resync_passes", _empty)
     monkeypatch.setattr(resync, "by_trigger_path", _empty)

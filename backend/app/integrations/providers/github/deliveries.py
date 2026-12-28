@@ -25,6 +25,20 @@ DEPENDABOT_CLOSING_EVENTS: tuple[str, ...] = (
     "dependabot_alert.dismissed",
     "dependabot_alert.auto_dismissed",
 )
+#: #2436: the secret and code scanning alert deliveries that close the members the alert's signal holds.
+SECRET_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("secret_scanning_alert.resolved",)
+CODE_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("code_scanning_alert.fixed", "code_scanning_alert.closed_by_user")
+#: #4363: the GitHub deliveries that reopen an alert a closing delivery closed: its closed members reopen.
+DEPENDABOT_REOPENING_EVENTS: tuple[str, ...] = (
+    "dependabot_alert.reopened",
+    "dependabot_alert.auto_reopened",
+    "dependabot_alert.reintroduced",
+)
+SCANNING_REOPENING_EVENTS: tuple[str, ...] = (
+    "secret_scanning_alert.reopened",
+    "code_scanning_alert.reopened",
+    "code_scanning_alert.reopened_by_user",
+)
 
 
 def _text(value: object) -> str:

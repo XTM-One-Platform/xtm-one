@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from app.integrations import signal_resync as registry
+from app.integrations.providers.openaev import signal_resync as openaev_resync
 from app.integrations.signal_resync import SignalResync
 from app.services import ctem_signal_purge as purge
 from app.services import ctem_signal_resync as resync
@@ -113,7 +114,7 @@ async def test_a_new_source_is_read_as_the_administrator_and_checked_first(
     async def _off(_sessions: Any) -> bool:
         return True
 
-    monkeypatch.setattr(resync, "_openaev_findings_excluded", _off)
+    monkeypatch.setattr(openaev_resync, "_openaev_findings_excluded", _off)
     monkeypatch.setattr(resync, "resync_passes", _nothing)
     monkeypatch.setattr(resync, "by_trigger_path", _nothing)
     others = {key: {"enabled": False} for key in resync.route_keys() if key != "zeta_scan"}

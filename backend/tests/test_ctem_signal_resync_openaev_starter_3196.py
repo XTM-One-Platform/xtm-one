@@ -13,6 +13,8 @@ import pytest
 
 from app.integrations.providers.aikido import signal_resync as aikido_resync
 from app.integrations.providers.github import signal_resync as github_resync
+from app.integrations.providers.openaev import signal_resync as openaev_resync
+from app.integrations.providers.opencti import signal_resync as opencti_resync
 from app.services import ctem_signal_resync as resync
 
 IID = "33333333-3333-3333-3333-333333333333"
@@ -66,7 +68,7 @@ async def test_the_connection_is_minted_for_the_purge_starter_never_the_owner(
 
     monkeypatch.setattr("app.api.v1.helpers.integration_visible_filter", _visible)
     monkeypatch.setattr(resync, "starter_credential", _credential)
-    found = await resync.openaev_connection(lambda: _Session(integration), IID, STARTER)
+    found = await openaev_resync.openaev_connection(lambda: _Session(integration), IID, STARTER)
     assert found is not None
     base_url, headers = found
     assert base_url == "https://aev.example"
@@ -80,9 +82,11 @@ async def test_no_starter_or_no_visible_integration_is_no_credential(monkeypatch
 
     monkeypatch.setattr("app.api.v1.helpers.integration_visible_filter", _visible)
     monkeypatch.setattr(resync, "starter_credential", _never)
-    assert await resync.openaev_connection(lambda: _Session(_integration("platform_managed")), IID, None) is None
-    assert await resync.openaev_connection(lambda: _Session(None), IID, STARTER) is None
-    assert await resync.openaev_connection(lambda: _Session(None), "not-a-uuid", STARTER) is None
+    assert (
+        await openaev_resync.openaev_connection(lambda: _Session(_integration("platform_managed")), IID, None) is None
+    )
+    assert await openaev_resync.openaev_connection(lambda: _Session(None), IID, STARTER) is None
+    assert await openaev_resync.openaev_connection(lambda: _Session(None), "not-a-uuid", STARTER) is None
 
 
 async def test_the_findings_route_reads_with_the_starter(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,11 +112,11 @@ async def test_the_findings_route_reads_with_the_starter(monkeypatch: pytest.Mon
     async def _api(*_a: Any, **_k: Any) -> Any:
         return _Resp(), None
 
-    monkeypatch.setattr(resync, "_enabled_sources", _enabled)
-    monkeypatch.setattr(resync, "_openaev_findings_excluded", _excluded)
-    monkeypatch.setattr(resync, "_integration_names", _names)
-    monkeypatch.setattr(resync, "openaev_connection", _connection)
-    out = await resync.resync_openaev_findings(lambda: _Session(None), actor_id=STARTER, api=_api)
+    monkeypatch.setattr(resync, "enabled_sources", _enabled)
+    monkeypatch.setattr(openaev_resync, "_openaev_findings_excluded", _excluded)
+    monkeypatch.setattr(openaev_resync, "_integration_names", _names)
+    monkeypatch.setattr(openaev_resync, "openaev_connection", _connection)
+    out = await openaev_resync.resync_signals(lambda: _Session(None), actor_id=STARTER, api=_api)
     assert out["errors"] == []
     assert seen == [(IID, STARTER)]
     found = await resync.preflight(lambda: _Session(None), actor_id=STARTER, skip=["github", "aikido"], api=_api)
@@ -143,11 +147,11 @@ async def test_the_resync_hands_the_starter_to_the_findings_route(monkeypatch: p
         "resync_pir",
         "resync_third_party",
     ):
-        monkeypatch.setattr(resync, name, _ok)
+        monkeypatch.setattr(opencti_resync, name, _ok)
     for source in (aikido_resync, github_resync):
         monkeypatch.setattr(source, "resync_signals", _ok)
-    monkeypatch.setattr(resync, "resync_world", _world)
-    monkeypatch.setattr(resync, "resync_openaev_findings", _findings)
+    monkeypatch.setattr(opencti_resync, "resync_world", _world)
+    monkeypatch.setattr(openaev_resync, "resync_signals", _findings)
     monkeypatch.setattr(resync, "resync_passes", _passes)
     monkeypatch.setattr(resync, "by_trigger_path", _by_path)
 

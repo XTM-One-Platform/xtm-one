@@ -88,22 +88,9 @@ REPOSITORY_ADVISORY_EVENTS: tuple[str, ...] = ("repository_advisory.published",)
 
 #: The GitHub secret scanning alert deliveries that record a leaked secret's signal (#2436, path 10).
 SECRET_SCANNING_OPEN_EVENTS: tuple[str, ...] = ("secret_scanning_alert.created", "secret_scanning_alert.reopened")
-SECRET_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("secret_scanning_alert.resolved",)
 #: The GitHub code scanning alert deliveries that record a code flaw's signal (#2436, path 3).
 CODE_SCANNING_OPEN_EVENTS: tuple[str, ...] = (
     "code_scanning_alert.created",
-    "code_scanning_alert.reopened",
-    "code_scanning_alert.reopened_by_user",
-)
-CODE_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("code_scanning_alert.fixed", "code_scanning_alert.closed_by_user")
-#: #4363: the GitHub deliveries that reopen an alert a closing delivery closed: its closed members reopen.
-DEPENDABOT_REOPENING_EVENTS: tuple[str, ...] = (
-    "dependabot_alert.reopened",
-    "dependabot_alert.auto_reopened",
-    "dependabot_alert.reintroduced",
-)
-SCANNING_REOPENING_EVENTS: tuple[str, ...] = (
-    "secret_scanning_alert.reopened",
     "code_scanning_alert.reopened",
     "code_scanning_alert.reopened_by_user",
 )
@@ -278,11 +265,11 @@ def records_event(provider: str, event_key: str) -> bool:
     """
     if event_key in deliveries.of(provider).acts_on:
         return True
-    if provider == "github" and event_key in (
-        *SECRET_SCANNING_CLOSING_EVENTS,
-        *CODE_SCANNING_CLOSING_EVENTS,
-    ):
-        return True
+    if provider == "github":
+        from app.integrations.providers.github import deliveries as github
+
+        if event_key in (*github.SECRET_SCANNING_CLOSING_EVENTS, *github.CODE_SCANNING_CLOSING_EVENTS):
+            return True
     if provider == "wiz" and str(event_key or "").startswith("wiz_"):
         return True
     return any(row.provider == provider and ("*" in row.event_keys or event_key in row.event_keys) for row in LISTENERS)
@@ -484,27 +471,25 @@ async def note_event(
     if hooks.act is not None and event_key in hooks.acts_on:
         await hooks.act(event_key, payload, integration_id, replay)
         return False
-    if provider == "github" and event_key in (*SECRET_SCANNING_CLOSING_EVENTS, *CODE_SCANNING_CLOSING_EVENTS):
-        from app.integrations.providers.github.deliveries import scanning_alert_id
+    if provider == "github":
+        from app.integrations.providers.github import deliveries as github
 
-        # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
-        await close_at_source(provider, scanning_alert_id(payload))
-        return False
-    if provider == "github" and event_key in (*DEPENDABOT_REOPENING_EVENTS, *SCANNING_REOPENING_EVENTS) and not replay:
-        from app.integrations.providers.github.deliveries import dependabot_alert_id, scanning_alert_id
-
-        # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
-        # members a closing delivery closed reopen here, then the signal is re-sighted as before.
-        # A resync replay (#3193) never reopens: the delivery may predate a later close.
-        reopened_id = (
-            dependabot_alert_id(payload) if event_key in DEPENDABOT_REOPENING_EVENTS else scanning_alert_id(payload)
-        )
-        await _reopen_at_source(
-            provider,
-            reopened_id,
-            note=f"reopened at source: {event_key} {reopened_id}",
-            session_factory=session_factory,
-        )
+        if event_key in (*github.SECRET_SCANNING_CLOSING_EVENTS, *github.CODE_SCANNING_CLOSING_EVENTS):
+            # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
+            await close_at_source(provider, github.scanning_alert_id(payload))
+            return False
+        dependabot = event_key in github.DEPENDABOT_REOPENING_EVENTS
+        if (dependabot or event_key in github.SCANNING_REOPENING_EVENTS) and not replay:
+            # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
+            # members a closing delivery closed reopen here, then the signal is re-sighted as before.
+            # A resync replay (#3193) never reopens: the delivery may predate a later close.
+            reopened_id = github.dependabot_alert_id(payload) if dependabot else github.scanning_alert_id(payload)
+            await _reopen_at_source(
+                provider,
+                reopened_id,
+                note=f"reopened at source: {event_key} {reopened_id}",
+                session_factory=session_factory,
+            )
     if provider == "wiz":
         from app.integrations.providers.wiz.deliveries import object_id
         from app.integrations.providers.wiz.webhooks import is_closing
