@@ -103,6 +103,13 @@ describe("ChannelManagement edit form", () => {
     }
   });
 
+  it("says the client ID and secret are not set when nothing is stored", () => {
+    openEdit(teams, storedBot("teams_bot", ["tenant_id"], { has_api_key: false }));
+    for (const name of ["App ID / Client ID", "App Password / Client Secret"]) {
+      expect(field(name)).toHaveAttribute("placeholder", "Not set");
+    }
+  });
+
   it("sends only the field that was typed", () => {
     openEdit(whatsapp, storedBot("whatsapp_bot", ["verify_token", "phone_number_id"]));
     type("Verify token", "typed then cleared");
