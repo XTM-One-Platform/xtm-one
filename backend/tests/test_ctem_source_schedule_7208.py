@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -124,6 +125,27 @@ async def test_every_declared_read_is_started_by_one_pass(monkeypatch: pytest.Mo
     for name in ("scanner sync", "okta risk events", "snyk issues", "prisma cloud alerts", "validation platforms"):
         await passes[name](0.0)
     assert sorted(started) == sorted(sources.SCHEDULED_READERS)
+
+
+async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wiz reads inside its pass, to the deadline; runZero runs after an asset write. Both through the registry."""
+    assert set(sources.PASS_READERS) == {"wiz"} and set(sources.ASSET_WRITE_READERS) == {"runzero"}
+    calls: list[tuple[Any, ...]] = []
+    db = object()
+
+    async def _pass(session: Any, *, deadline: float | None = None) -> dict[str, Any]:
+        calls.append(("wiz", session, deadline))
+        return {"read": 1}
+
+    async def _evaluate(session: Any, organization_id: uuid.UUID) -> dict[str, int]:
+        calls.append(("runzero", session, organization_id))
+        return {}
+
+    monkeypatch.setattr(importlib.import_module(sources.PASS_READERS["wiz"]), "scheduled_pass", _pass)
+    monkeypatch.setattr(importlib.import_module(sources.ASSET_WRITE_READERS["runzero"]), "evaluate", _evaluate)
+    assert await reads.read_in_pass("wiz", db, 12.0) == {"read": 1}  # type: ignore[arg-type]
+    await reads.after_asset_writes(db, ORG)  # type: ignore[arg-type]
+    assert calls == [("wiz", db, 12.0), ("runzero", db, ORG)]
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(

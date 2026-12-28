@@ -339,6 +339,14 @@ SCHEDULED_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.scheduled_read for p, signals in declared.items() if signals.scheduled_read}
 )
 
+#: #7208: the module of each provider read inside a background pass, and of each one run after an asset write.
+PASS_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.pass_read for p, signals in declared.items() if signals.pass_read}
+)
+ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.after_asset_writes for p, signals in declared.items() if signals.after_asset_writes}
+)
+
 
 def attack_surface_providers() -> tuple[str, ...]:
     """The providers the attack-surface pass reads: those declaring a ``pass`` source."""
