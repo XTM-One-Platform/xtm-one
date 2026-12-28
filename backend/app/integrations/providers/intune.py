@@ -24,7 +24,8 @@ import httpx
 from app.core.egress import egress_client
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
-from app.integrations.providers.intune_management import management_tools
+from app.integrations.odata_filter import ODataFilterError, split_alternatives
+from app.integrations.providers.intune_management import _same_collection, management_tools
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
@@ -32,6 +33,14 @@ logger = logging.getLogger(__name__)
 
 _PROVIDER = "Microsoft Intune"
 _BASE_URL = "https://graph.microsoft.com/v1.0"
+_DEVICES_URL = f"{_BASE_URL}/deviceManagement/managedDevices"
+#: The most devices one list answers, and the most Graph is asked for in one page of the overview.
+_MAX_LISTED_DEVICES = 100
+_OVERVIEW_PAGE = 999
+#: Pages one read of the managed devices follows.
+_DEVICE_PAGES = 20
+#: Requests one filter can be split into, one per alternative of its ``or``.
+_MAX_ALTERNATIVES = 20
 
 
 class IntuneIntegration(BaseIntegration):
@@ -271,6 +280,53 @@ def _device_filter_refusal(resp: httpx.Response, odata_filter: str) -> str:
     )
 
 
+async def _read_devices(
+    client: AutoRefreshClient,
+    action: str,
+    params: dict[str, Any],
+    devices: dict[str, dict[str, Any]],
+    limit: int,
+) -> tuple[bool, httpx.Response | None, str | None]:
+    """Add the devices *params* matches to *devices*, by id, following Graph's pages until it holds *limit*.
+
+    Returns whether more devices may match, then the failed response and its error. A full
+    page without a next link counts as "may match": Graph can leave the link out while rows
+    remain (#7024).
+    """
+    url: str = _DEVICES_URL
+    query: dict[str, Any] | None = params
+    for _ in range(_DEVICE_PAGES):
+        resp, err = await safe_request(client, "get", url, _PROVIDER, action, expected_statuses=set(), params=query)
+        if err or resp is None:
+            return False, resp, err or f"Error: {_PROVIDER} did not answer."
+        data = resp.json()
+        page = data.get("value") or []
+        for device in page:
+            devices.setdefault(str(device.get("id") or f"row {len(devices)}"), device)
+        link = data.get("@odata.nextLink") or ""
+        if not link:
+            return len(page) >= params["$top"], None, None
+        if len(devices) >= limit or not _same_collection(link, _DEVICES_URL):
+            break
+        # A next link carries its own query: ``None`` keeps it, an empty dict would erase it.
+        url, query = link, None
+    return True, None, None
+
+
+def _device_list(devices: list[dict[str, Any]], top: int, *, more: bool) -> str:
+    """The first *top* devices, opened by a line that says so when the list is, or may be, cut."""
+    shown = format_entity_list(devices[:top], _fmt_device, noun="device")
+    if len(devices) <= top and not more:
+        return shown
+    cut = "Not the full list: more devices match"
+    if len(devices) <= top:
+        cut = "Possibly not the full list: more devices may match"
+    advice = "narrow the criteria"
+    if top < _MAX_LISTED_DEVICES:
+        advice = f"raise top (up to {_MAX_LISTED_DEVICES}) or {advice}"
+    return f"{cut} than the {min(len(devices), top)} shown. To see them, {advice}.\n\n{shown}"
+
+
 # ---------------------------------------------------------------------------
 # Tool builder
 # ---------------------------------------------------------------------------
@@ -305,35 +361,39 @@ def build_tools(
         device_name: str = "",
         user_principal_name: str = "",
     ) -> str:
-        params: dict[str, Any] = {"$top": max(1, min(top, 100)), "$select": _DEVICE_SELECT}
-        odata_filter = _device_filter(
-            odata_filter=filter.strip(),
-            search=search.strip(),
-            device_name=device_name.strip(),
-            user_principal_name=user_principal_name.strip(),
-            compliance_state=compliance_state.strip(),
-            operating_system=operating_system.strip(),
-        )
-        if odata_filter:
-            params["$filter"] = odata_filter
+        top = max(1, min(top, _MAX_LISTED_DEVICES))
+        # Graph drops matches, with no error, from an ``or`` on some managedDevices
+        # properties (#7061), so each alternative is a request of its own.
+        try:
+            alternatives = split_alternatives(filter.strip(), limit=_MAX_ALTERNATIVES) if filter.strip() else [""]
+        except ODataFilterError as exc:
+            return f"Error: the filter was not sent to {_PROVIDER}: {exc}."
 
+        devices: dict[str, dict[str, Any]] = {}
+        more = False
         async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "get",
-                f"{_BASE_URL}/deviceManagement/managedDevices",
-                _PROVIDER,
-                "list managed devices",
-                expected_statuses=set(),
-                params=params,
-            )
-            if err:
-                if resp is not None and resp.status_code == 400:
-                    return _device_filter_refusal(resp, odata_filter)
-                return err
-            data = resp.json()  # type: ignore[union-attr]
-            devices = data.get("value", [])
-            return format_entity_list(devices, _fmt_device, noun="device")
+            for alternative in alternatives:
+                odata_filter = _device_filter(
+                    odata_filter=alternative,
+                    search=search.strip(),
+                    device_name=device_name.strip(),
+                    user_principal_name=user_principal_name.strip(),
+                    compliance_state=compliance_state.strip(),
+                    operating_system=operating_system.strip(),
+                )
+                params: dict[str, Any] = {"$top": top, "$select": _DEVICE_SELECT}
+                if odata_filter:
+                    params["$filter"] = odata_filter
+                unread, resp, err = await _read_devices(client, "list managed devices", params, devices, top)
+                if err:
+                    # Never the devices already read: they would pass for the whole answer.
+                    if resp is not None and resp.status_code == 400:
+                        return _device_filter_refusal(resp, odata_filter)
+                    return err
+                more = more or unread
+                if len(devices) > top or (more and len(devices) == top):
+                    break
+        return _device_list(list(devices.values()), top, more=more)
 
     # ── Get device details ───────────────────────────────────────────────
 
@@ -551,20 +611,19 @@ def build_tools(
 
     async def intune_compliance_overview() -> str:
         async with _client() as client:
-            resp, err = await safe_request(
+            found: dict[str, dict[str, Any]] = {}
+            more, _, err = await _read_devices(
                 client,
-                "get",
-                f"{_BASE_URL}/deviceManagement/managedDevices",
-                _PROVIDER,
                 "get compliance overview",
-                params={"$top": 999, "$select": "complianceState,operatingSystem"},
+                {"$top": _OVERVIEW_PAGE, "$select": "id,complianceState,operatingSystem"},
+                found,
+                _DEVICE_PAGES * _OVERVIEW_PAGE,
             )
             if err:
                 return err
-            data = resp.json()  # type: ignore[union-attr]
-            devices = data.get("value", [])
+            devices = list(found.values())
             total = len(devices)
-            if total == 0:
+            if total == 0 and not more:
                 return "No managed devices found."
 
             states: dict[str, int] = {}
@@ -576,6 +635,11 @@ def build_tools(
                 os_counts[os_name] = os_counts.get(os_name, 0) + 1
 
             lines = [f"Compliance Overview ({total} devices):"]
+            if more:
+                lines = [
+                    f"Compliance Overview ({total} devices read, partial):",
+                    "More devices may remain in Intune: these counts are not fleet totals.",
+                ]
             lines.append("\nBy compliance state:")
             for state, count in sorted(states.items(), key=lambda x: -x[1]):
                 pct = count * 100 / total
@@ -616,14 +680,16 @@ def build_tools(
                 "properties": {
                     "top": {
                         "type": "integer",
-                        "description": "Max results (1-100, default 25)",
+                        "description": "Max results (1-100, default 25). The answer says when more devices may match",
                         "default": 25,
                     },
                     "filter": {
                         "type": "string",
                         "description": (
                             "OData $filter expression, combined with the other criteria using 'and' "
-                            f"(e.g. \"managementAgent eq 'mdm'\"). Filterable: {', '.join(_FILTERABLE_DEVICE_PROPERTIES)}"
+                            "(e.g. \"managementAgent eq 'mdm'\"). Look up several devices in one call with 'or' or "
+                            f"in ('A','B'), at most {_MAX_ALTERNATIVES} values. "
+                            f"Filterable: {', '.join(_FILTERABLE_DEVICE_PROPERTIES)}"
                         ),
                     },
                     "search": {

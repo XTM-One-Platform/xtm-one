@@ -102,6 +102,8 @@ The other actions on a running request are plain `POST`s with the same headers, 
 
 `turn` says where the request was reached: `local` or `remote` (another server of the platform), or `none` when nothing was running. A Stop that adds `"awaiting_send": true` to its body, sent while a request of your client (`X-Chat-Client-Id`) is on its way and has not started, is kept for about 30 seconds when answered `none`: that request ends `cancelled` as soon as it starts. Without it, a Stop answered `none` keeps nothing. Stop and Continue now answer `503` when the request runs on another server and the platform's message broker cannot be reached: nothing reached it, so try again.
 
+On the embedded assistant's own send, `POST /api/v1/platform/chat/messages`, a request outlives the connection that sent it only when the client can find it again and stop it: the send names its client (`X-Chat-Client-Id`), sets `"supports_cancel": true`, and the conversation runs no other request. Such a request runs on and stores its answer; follow it with `GET /api/v1/platform/chat/conversations/<conversation_id>/events` and stop it with `POST /api/v1/platform/chat/messages/cancel`, which takes and answers what the web route does (`404` for a conversation that is not one of the caller's embedded ones). Without those, closing the response stops the request, and the conversation keeps what was written with a sentence saying the answer was stopped.
+
 ## Approve a tool call
 
 An agent set to ask before running some tools pauses on them and sends `approval_required`, whose `proposals` each name a `tool_call_id`, when its send declared `"supports_tool_approval": true`. Answer with:

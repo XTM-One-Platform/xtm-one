@@ -20,6 +20,13 @@ whose origin is that id, so
 A send without the header, or one that finds the lock held (another turn of
 the conversation is running), keeps the former behaviour: its own stream only.
 Every step is best-effort: Redis failing costs the fan-out, never the turn.
+
+The turn that holds the lock can be stopped by anyone who may stop the
+conversation: ``POST /api/v1/platform/chat/messages/cancel`` on this process
+(:func:`live_platform_turn`), or a cancel request read from Redis
+(``chat_turn_guard.request_turn_cancel``: the same route on another replica,
+the emergency stop). Both set :attr:`PlatformTurnFanout.stop`, which the agent
+loop races.
 """
 
 from __future__ import annotations
@@ -55,8 +62,12 @@ class PlatformTurnFanout:
         self.client_id = client_id
         self._token: str | None = None
         self._publisher: Any = None
-        self._refresher: asyncio.Task[None] | None = None
+        self._tasks: list[asyncio.Task[None]] = []
         self._closed = False
+        #: Set to end the turn: the agent loop's ``cancel_event``.
+        self.stop = asyncio.Event()
+        #: ``open`` ran: whether the turn is fanned out is known.
+        self.settled = False
 
     @property
     def active(self) -> bool:
@@ -68,6 +79,12 @@ class PlatformTurnFanout:
 
     async def open(self) -> dict[str, Any] | None:
         """Take the turn and announce it; the ``turn_started`` frame, or ``None`` (no fan-out)."""
+        try:
+            return await self._open()
+        finally:
+            self.settled = True
+
+    async def _open(self) -> dict[str, Any] | None:
         if not self.client_id or self._publisher is not None or self._closed:
             return None
         from app.services import chat_turn_guard, chat_turn_stream
@@ -79,6 +96,10 @@ class PlatformTurnFanout:
                 "Embedded chat turn of %s not fanned out: %s", self.conversation_id, format_exception_message(exc)
             )
             return None
+        # A Stop this client sent while its send was on its way to the lock.
+        with contextlib.suppress(Exception):
+            if await chat_turn_guard.consume_pending_cancel(self.conversation_id, self.client_id):
+                self.stop.set()
         if not token:
             return None
         self._token = token
@@ -90,7 +111,11 @@ class PlatformTurnFanout:
             await self._release()
             return None
         self._publisher = publisher
-        self._refresher = asyncio.create_task(self._refresh(), name=f"platform-chat-turn:{self.conversation_id}")
+        _live[self.conversation_id] = self
+        self._tasks = [
+            asyncio.create_task(self._refresh(), name=f"platform-chat-turn:{self.conversation_id}"),
+            asyncio.create_task(self._watch_stop(token), name=f"platform-chat-stop:{self.conversation_id}"),
+        ]
         return {"type": "turn_started", "turn_id": publisher.turn_id}
 
     def publish_user_message(self, message: Any) -> None:
@@ -142,10 +167,13 @@ class PlatformTurnFanout:
         if self._closed:
             return
         self._closed = True
-        if self._refresher is not None:
-            self._refresher.cancel()
+        if _live.get(self.conversation_id) is self:
+            del _live[self.conversation_id]
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._refresher
+                await task
         if self._publisher is not None:
             from app.services import chat_turn_stream
 
@@ -185,6 +213,27 @@ class PlatformTurnFanout:
                 await chat_turn_guard.refresh_turn(self.conversation_id, token)
             except Exception:
                 logger.debug("Embedded chat turn lock refresh failed for %s", self.conversation_id, exc_info=True)
+
+    async def _watch_stop(self, token: str) -> None:
+        """Read the cancel request another replica, or the emergency stop, left for this turn."""
+        from app.services import chat_turn_guard
+
+        while not self.stop.is_set():
+            await asyncio.sleep(chat_turn_guard.BRIDGE_POLL_SECONDS)
+            try:
+                if await chat_turn_guard.consume_turn_cancel(self.conversation_id, token):
+                    self.stop.set()
+            except Exception:
+                logger.debug("Embedded chat cancel check failed for %s", self.conversation_id, exc_info=True)
+
+
+#: The fanned-out turns running on this process, by conversation.
+_live: dict[str, PlatformTurnFanout] = {}
+
+
+def live_platform_turn(conversation_id: str) -> PlatformTurnFanout | None:
+    """The embedded chat turn holding *conversation_id*'s lock on this process, if any."""
+    return _live.get(conversation_id)
 
 
 class _FanoutQueue(asyncio.Queue[dict[str, Any] | None]):

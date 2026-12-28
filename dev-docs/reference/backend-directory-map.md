@@ -18,6 +18,7 @@ backend/
 │   │   ├── cancellation.py  ← Cancellation-resilient cleanup (`uncancel_during_cleanup`, `run_cleanup_to_completion`, `run_to_completion`)
 │   │   ├── color.py         ← Pure-stdlib colour maths (parse_hex_color, format_hex, srgb_to_lab, delta_e, chroma)
 │   │   ├── config.py        ← Settings from env vars (Pydantic BaseSettings)
+│   │   ├── connection_gate.py ← Loopback SOCKS5 server opening a browser's connections to checked addresses
 │   │   ├── constants.py     ← Shared constants of services and API routes
 │   │   ├── cpu_time.py      ← What a budget on CPU work is charged: CPU time, never load
 │   │   ├── csp.py           ← Content-Security-Policy on every HTML document: report-only / enforce / off, the SPA policy, per-page policies (`register_page_policy`), inline scripts allowed by hash
@@ -166,7 +167,7 @@ backend/
 │   │   ├── chat_web_transport.py ← The web chat's SSE transport: `HeadlessTurnConnection` (one send, injected Stop / skip-wait), `DetachedTurnStreamResponse` (raw ASGI: a client gone only detaches, the graceful drain still cuts the turn), the per-process registry of streams running a turn
 │   │   ├── csp_reports.py   ← CSP violation reports: both formats parsed, URLs scrubbed, summary logging, `csp_violation_reports_total`, a per-directive per-UTC-day count shared by every replica (Redis hash `csp:violations:<YYYYMMDD>`, fail-open) read by `recent_violations()`; reports are never stored
 │   │   ├── registered_platform_origins.py ← Origins of active registered platforms allowed as CSP `frame-ancestors` (per-process snapshot, refreshed on registration changes and every 5 minutes)
-│   │   ├── xtm_hub_connect_origins.py ← The XTM Hub origin (`XTM_HUB_DEFAULT_URL`) the SPA document's `connect-src` names so the Filigran Experience card can probe the Hub from the browser; behind `FILIGRAN_EXPERIENCE` and XTM One mode
+│   │   ├── xtm_hub_connect_origins.py ← The XTM Hub origin (`XTM_HUB_DEFAULT_URL`) the SPA document's `connect-src` names so the Filigran Experience card can probe the Hub from the browser; XTM One mode only
 │   │   ├── agentschema/     ← Microsoft AgentSchema import/export format (vendored v1.0 JSON Schemas, safe YAML/JSON parsing, auto-detection, validation, field mapping; see dev-docs/agentschema-format.md)
 │   │   ├── builtin_tools/   ← Builtin tool builders package (code interpreter, image gen, KB search, template search, memory search, handover, agent builder, skills, tool filtering, message serialization); `__init__.py` re-exports the full surface
 │   │   ├── tool_classification.py ← The one read/write classifier of tools: `effects_of()` reads the effects a definition declares (`tools/effects.py`), `classify_tool_name()` the name of a tool the platform does not define; standard library only

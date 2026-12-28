@@ -230,6 +230,33 @@ class _PinningBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+async def open_checked_connection(
+    host: str,
+    port: int,
+    check: Callable[[IPAddress], str | None],
+    *,
+    timeout: float | None = None,
+    resolve: Resolver | None = None,
+) -> httpcore.AsyncNetworkStream:
+    """A TCP connection to *host* on an address *check* admits, for a caller that is not an httpx client.
+
+    The same single resolution, check of every address and connect as
+    :class:`PinnedTransport`. Raises :class:`PolicyRefusal` for a refused
+    address, ``httpcore.ConnectError`` / ``ConnectTimeout`` for a host that
+    does not resolve or answer.
+    """
+    try:
+        url = httpx.URL(scheme="http", host=host, port=port)
+    except httpx.InvalidURL as exc:
+        raise httpcore.ConnectError("Not a valid host") from exc
+    backend = _PinningBackend(lambda _url, address: check(address), "Connection refused", resolve or system_resolve)
+    token = _REQUEST_URL.set(url)
+    try:
+        return await backend.connect_tcp(host, port, timeout=timeout)
+    finally:
+        _REQUEST_URL.reset(token)
+
+
 class PinnedTransport(httpx.AsyncHTTPTransport):
     """``httpx.AsyncHTTPTransport`` whose every connection *check* admits.
 

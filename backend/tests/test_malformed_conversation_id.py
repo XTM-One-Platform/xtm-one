@@ -250,6 +250,7 @@ _PLATFORM_ROUTES = {
         "/api/v1/platform/chat/messages/steer",
         {"json": {"conversation_id": cid, "content": "hello"}},
     ),
+    "cancel": lambda cid: ("POST", "/api/v1/platform/chat/messages/cancel", {"json": {"conversation_id": cid}}),
     "delete-session": lambda cid: ("DELETE", f"/api/v1/platform/chat/sessions/{cid}", {}),
     # Message feedback: either id may be the malformed one.
     "rate-message": lambda cid: (
