@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
 from app.integrations.providers.censys.crypto import censys_chain_fingerprints, from_censys
 from app.integrations.providers.shodan.crypto import from_shodan
 from app.services import ctem_attack_surface as surface
@@ -338,8 +339,8 @@ async def test_the_censys_reader_pages_reads_chains_and_dates(monkeypatch: pytes
             return {"hits": [], "total_hits": 0}
         return pages[body.get("page_token", "")]
 
-    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _call)
-    reader = surface.CensysSurfaceReader("org-1||pat")
+    monkeypatch.setattr(CensysSurfaceReader, "_call", _call)
+    reader = CensysSurfaceReader("org-1||pat")
     observed = {o.host: o for o in await reader.observe(["corp.example"], ["203.0.113.0/24"])}
     assert set(observed) == {"shop.corp.example", "api.corp.example"}
     shop = observed["shop.corp.example"]
@@ -363,12 +364,12 @@ async def test_the_censys_reader_marks_a_bounded_read_truncated(monkeypatch: pyt
             "next_page_token": "more",
         }
 
-    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _call)
-    reader = surface.CensysSurfaceReader("pat")
+    monkeypatch.setattr(CensysSurfaceReader, "_call", _call)
+    reader = CensysSurfaceReader("pat")
     await reader.observe(["corp.example"], [])
     (coverage,) = reader.coverage
     assert coverage.truncated is True and coverage.stop == "bound"
-    assert coverage.pages == surface._CENSYS_SEARCH_PAGES
+    assert coverage.pages == _CENSYS_SEARCH_PAGES
 
 
 @pytest.mark.asyncio
@@ -380,8 +381,8 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
             raise surface.SurfaceReadError("Censys answered 500")
         return {"hits": [{"host_v1": {"resource": _host("203.0.113.10", "shop.corp.example")}}], "total_hits": 1}
 
-    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _call)
-    reader = surface.CensysSurfaceReader("pat")
+    monkeypatch.setattr(CensysSurfaceReader, "_call", _call)
+    reader = CensysSurfaceReader("pat")
     observed = await reader.observe(["corp.example", "other.example"], [])
     assert [o.host for o in observed] == ["shop.corp.example"]
     failed = [c for c in reader.coverage if c.failed]
@@ -390,22 +391,22 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
     async def _refused(self: Any, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
         raise surface.SurfaceCredentialError("Censys refused the credential")
 
-    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _refused)
+    monkeypatch.setattr(CensysSurfaceReader, "_call", _refused)
     with pytest.raises(surface.SurfaceCredentialError):
-        await surface.CensysSurfaceReader("pat").observe(["corp.example"], [])
+        await CensysSurfaceReader("pat").observe(["corp.example"], [])
 
     async def _all_fail(self: Any, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
         raise surface.SurfaceReadError("down")
 
-    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _all_fail)
+    monkeypatch.setattr(CensysSurfaceReader, "_call", _all_fail)
     with pytest.raises(surface.SurfaceReadError):
-        await surface.CensysSurfaceReader("pat").observe(["corp.example"], [])
+        await CensysSurfaceReader("pat").observe(["corp.example"], [])
 
 
 def test_censys_is_a_supported_reader_and_its_token_carries_the_organization() -> None:
     from app.integrations.providers.censys import censys_params, parse_censys_token
 
-    assert "censys" in surface.SUPPORTED_PROVIDERS and surface.READERS["censys"] is surface.CensysSurfaceReader
+    assert "censys" in surface.SUPPORTED_PROVIDERS and surface._readers()["censys"] is CensysSurfaceReader
     assert parse_censys_token("org-1||p|a||t") == ("org-1", "p|a||t")
     assert parse_censys_token("pat") == ("", "pat")
     assert censys_params("org-1") == {"organization_id": "org-1"} and censys_params("") == {}
