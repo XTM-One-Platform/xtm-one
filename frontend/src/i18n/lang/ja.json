@@ -25704,5 +25704,8 @@
   "Last check failed: {error}": "最終確認に失敗しました: {error}",
   "The findings of this source never close by themselves: it has no closed state to read.": "このソースの検出事項は自動では閉じません。読み取れる終了状態がありません。",
   "{source} deleted the finding: nothing proves it fixed": "{source} が検出事項を削除しました: 修正は証明されていません",
-  "{source} ignored the finding: nothing proves it fixed": "{source} が検出事項を無視しました: 修正は証明されていません"
+  "{source} ignored the finding: nothing proves it fixed": "{source} が検出事項を無視しました: 修正は証明されていません",
+  "Deleted integration": "削除された連携",
+  "Field to fill in:": "入力するフィールド:",
+  "Path to block:": "ブロックするパス:"
 }

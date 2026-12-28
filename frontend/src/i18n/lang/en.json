@@ -25704,5 +25704,8 @@
   "Last check failed: {error}": "Last check failed: {error}",
   "The findings of this source never close by themselves: it has no closed state to read.": "The findings of this source never close by themselves: it has no closed state to read.",
   "{source} deleted the finding: nothing proves it fixed": "{source} deleted the finding: nothing proves it fixed",
-  "{source} ignored the finding: nothing proves it fixed": "{source} ignored the finding: nothing proves it fixed"
+  "{source} ignored the finding: nothing proves it fixed": "{source} ignored the finding: nothing proves it fixed",
+  "Deleted integration": "Deleted integration",
+  "Field to fill in:": "Field to fill in:",
+  "Path to block:": "Path to block:"
 }

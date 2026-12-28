@@ -232,6 +232,7 @@ ADAPTER = ChannelProfile(
     upkeep=_upkeep,
     bot_form=_BOT_FORM,
     bot_form_rank=2,
+    webhook_check_field="client_id",
     list_channels=_list_channels,
     subscription_health=_subscription_health,
 )

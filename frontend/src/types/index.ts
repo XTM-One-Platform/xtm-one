@@ -6527,6 +6527,19 @@ export interface AuditLogListResponse {
   total: number;
 }
 
+/** An object a finding asks the administrator to open; without `id` it is no longer stored. */
+export interface SecurityAuditFindingObject {
+  kind: "integration" | "assignment" | "flow" | "channel_bot";
+  id?: string | null;
+  name?: string | null;
+  /** The provider, as the catalog names it. */
+  type?: string | null;
+  /** The field to fill in, as its form names it. */
+  field?: string | null;
+  /** The URL path to block when no field can protect it. */
+  path_to_block?: string | null;
+}
+
 // Security Audit (GET /security-audit, admin) — the audit gains checks over
 // time, so `category` and `severity` are open strings: `critical` / `warning`
 // / `info` / `pass` are the severities it emits today, not a closed set.
@@ -6538,6 +6551,9 @@ export interface SecurityAuditFinding {
   title: string;
   description: string;
   recommendation?: string | null;
+  /** The first objects it is about; `objects_total` counts them all. */
+  objects?: SecurityAuditFindingObject[];
+  objects_total?: number;
   /** The id of the control the finding reports on (`SecurityControlStatus.id`), when it is about one. */
   control?: string | null;
   /** An administrator accepted it: it is out of every count and the score, and never notified. */

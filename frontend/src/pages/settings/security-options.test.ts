@@ -194,7 +194,7 @@ test("an option the audit checks links to its findings, the others to nothing", 
   );
   assert.equal(
     auditFindingPath("webhook_require_secret"),
-    "/settings/security?finding=assignments.webhook_without_secret&finding=assignments.webhook_without_secret_refused&finding=assignments.webhook_secrets_configured",
+    "/settings/security?finding=assignments.webhook_without_secret&finding=assignments.webhook_without_secret_refused&finding=assignments.webhook_secrets_configured&finding=assignments.flow_webhook_without_secret&finding=assignments.flow_webhook_secrets_configured",
   );
   assert.equal(auditFindingPath("mcp_outbound_dcr_enabled"), null);
   assert.equal(auditFindingPath("no_such_option"), null);

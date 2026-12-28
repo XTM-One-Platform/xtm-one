@@ -125,6 +125,9 @@ class ChannelProfile:
     bot_form: Mapping[str, Any] = field(default_factory=dict)
     #: Where the bot stands in the list an administrator picks from.
     bot_form_rank: int = 0
+    #: The field of the bot its webhook proves the caller with: left empty, the webhook
+    #: accepts every call. Unset: it refuses every call it cannot prove.
+    webhook_check_field: str = ""
     #: The channels the bot can see (``{id, name, group}``). Unset: the
     #: platform lists none, and the whitelist picker takes ids by hand.
     list_channels: Callable[[ChannelBot], Awaitable[list[dict[str, str]]]] | None = None
