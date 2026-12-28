@@ -1068,6 +1068,7 @@
   "X": "X",
   "You can restore it at any time. Dismissing and restoring are recorded in the audit log.": "いつでも復元できます。除外と復元は監査ログに記録されます。",
   "You can restore them at any time, one by one or all at once. Each dismissal is recorded in the audit log with the reason.": "1 件ずつ、またはまとめて、いつでも復元できます。除外は 1 件ごとに理由とともに監査ログに記録されます。",
+  "Recorded in the audit log and shown with each dismissed finding.": "監査ログに記録され、除外された各検出事項とともに表示されます。",
   "a deleted account": "削除されたアカウント",
   "about {time}": "約 {time}",
   "about {time} spoken": "発話時間 約 {time}",
