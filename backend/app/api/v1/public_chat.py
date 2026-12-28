@@ -2224,7 +2224,7 @@ async def _run_public_agent_turn(
     )
 
     # ── Tools ──
-    composite = CompositeToolExecutor()
+    composite = CompositeToolExecutor(agent_id=agent.id)
     mcp_manager: MCPManager | None = None
 
     # Knowledge search

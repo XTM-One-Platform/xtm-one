@@ -7,7 +7,7 @@ repository, one gap per issue; a new entry here links its issue. Existing
 entries are unchanged.
 
 - **Product:** XTM One (`XTM-One-Platform/xtm-one`)
-- **Pin:** npm `@filigran/design-system@1.18.0` (exact version, public registry; bumped from 1.17.0 on 2026-12-28)
+- **Pin:** npm `@filigran/design-system@2.0.0` (exact version, public registry; bumped from 1.18.0 on 2026-12-28)
 - **Scope:** token layer, app shell (Navbar/Header/ProductSwitcher), the
   primitives behind `frontend/src/components/ui/`, white-label branding.
 - **Implementation:** `frontend/src/index.css` (token layer),

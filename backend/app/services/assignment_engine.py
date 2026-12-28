@@ -171,7 +171,7 @@ from app.services.orchestration_engine import (
     queued_deadline,
 )
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
-from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor
+from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor, storing_files_as
 from app.tools.effects import Effects
 from app.tools.wait_policy import WaitPolicy
 
@@ -6390,7 +6390,7 @@ async def execute_assignment_run(
             _run_file_owner_id = _resolve_run_file_owner_id(run)
 
             # Gather tools via MCP + custom tools
-            composite = CompositeToolExecutor()
+            composite = CompositeToolExecutor(agent_id=agent.id)
             mcp_manager = None
             integration_notice = ""
             # The agent's deprecated handovers: the run goes without them and says so.
@@ -9539,13 +9539,14 @@ async def execute_assignment_run(
             if code_images:
                 from app.services.code_interpreter import inject_code_images
 
-                run.result_summary = await inject_code_images(
-                    run.result_summary or "",
-                    code_images,
-                    db=db,
-                    user_id=_run_file_owner_id or "",
-                    assignment_run_id=str(run.id),
-                )
+                with storing_files_as(agent.id):
+                    run.result_summary = await inject_code_images(
+                        run.result_summary or "",
+                        code_images,
+                        db=db,
+                        user_id=_run_file_owner_id or "",
+                        assignment_run_id=str(run.id),
+                    )
             if run_charts or "[[CHART:" in (run.result_summary or "").upper():
                 from app.services.chat_charts import inject_charts
 

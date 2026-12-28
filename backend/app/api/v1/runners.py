@@ -84,6 +84,7 @@ from app.core.database import get_db, release_db_connection_before_loop
 from app.core.redaction import SECRET_MARKER_RE
 from app.core.redis import redis_client
 from app.core.utils import external_base, format_exception_message
+from app.models.agent import Agent
 from app.models.runner import (
     COMMAND_TERMINAL_STATUSES,
     RUNNER_CAPABILITIES,
@@ -1446,6 +1447,8 @@ async def _accept_command_result(
         content_type = file.content_type or "application/octet-stream"
         conversation_id = str(cmd.conversation_id) if cmd.conversation_id else None
         assignment_run_id = str(cmd.assignment_run_id) if cmd.assignment_run_id else None
+        # The command outlives the agent that sent it, the file's reference does not.
+        stored_by = await db.scalar(select(Agent.id).where(Agent.id == cmd.agent_id)) if cmd.agent_id else None
         file_att = await _persist_generated_file(
             user_id=str(cmd.user_id) if cmd.user_id else "",
             filename=filename,
@@ -1454,6 +1457,7 @@ async def _accept_command_result(
             conversation_id=conversation_id,
             assignment_run_id=assignment_run_id,
             source=RUNNER_RESULT_SOURCE,
+            stored_by_agent_id=stored_by,
         )
         result_file_id = file_att.id
 
@@ -1510,6 +1514,7 @@ async def _accept_command_result(
                 conversation_id=conversation_id,
                 assignment_run_id=assignment_run_id,
                 source=RUNNER_SIDECAR_SOURCE,
+                stored_by_agent_id=stored_by,
             )
             integrity["sidecar_file_id"] = str(sidecar_att.id)
             integrity["runner_name"] = runner.name

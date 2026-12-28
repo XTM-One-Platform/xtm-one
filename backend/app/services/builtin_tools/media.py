@@ -1185,6 +1185,7 @@ async def build_image_generation_tool(
             try:
                 from app.models.file_attachment import FileAttachment
                 from app.services.file_storage import file_storage
+                from app.tools.base import storing_agent_id
 
                 conv_id = uuid.UUID(conversation_id) if conversation_id else None
                 s3_prefix = f"generated/{conversation_id}" if conversation_id else "generated"
@@ -1204,6 +1205,7 @@ async def build_image_generation_tool(
                     size=len(image_bytes),
                     s3_object_name=s3_object_name,
                     source="agent",
+                    stored_by_agent_id=storing_agent_id(),
                 )
                 file_ref = FileRef.from_attachment(file_att)
                 file_url = f"/api/v1/chat/files/{file_att.id}/download"
@@ -2336,10 +2338,11 @@ def build_generate_file_tool(
         """Delete a conversation file this agent's own runs or conversations stored (#3168).
 
         The row must be one the calling agent made (a file of this conversation
-        or run, or of another run or conversation of the same agent) AND one
-        the acting user may delete: ``can_delete_file`` (the API's rule), or
-        the acting user owns the agent and the agent stored the file in one of
-        its own runs or chats, whoever chatted (Sam, 30 Nov 2026: an upload of
+        or run, of another run or conversation of the same agent, or one the
+        row records it stored: a turn of an agent account has neither, #7088) AND
+        one the acting user may delete: ``can_delete_file`` (the API's rule), or
+        the acting user owns the agent and the agent stored the file, in one of
+        its own runs or chats whoever chatted (Sam, 30 Nov 2026: an upload of
         the person chatting stays theirs). Anything else - another user's
         file, another agent's, a template asset - is answered not found, like
         the API, so the id is no oracle. An id this user already deleted
@@ -2382,6 +2385,7 @@ def build_generate_file_tool(
         if (run_uuid := safe_uuid(assignment_run_id)) is not None:
             mine.append(FileAttachment.assignment_run_id == run_uuid)
         if agent_uuid is not None:
+            mine.append(FileAttachment.stored_by_agent_id == agent_uuid)
             mine.append(
                 FileAttachment.assignment_run_id.in_(
                     select(AssignmentRun.id).where(AssignmentRun.agent_id == agent_uuid)
@@ -2442,7 +2446,8 @@ def build_generate_file_tool(
                         and row.source != TEMPLATE_ASSET_SOURCE
                         and (category is None or category.key not in ("chat", "channel"))
                         and (
-                            (run is not None and run.agent_id == agent_uuid)
+                            row.stored_by_agent_id == agent_uuid
+                            or (run is not None and run.agent_id == agent_uuid)
                             or (conv is not None and conv.agent_id == agent_uuid)
                         )
                     )

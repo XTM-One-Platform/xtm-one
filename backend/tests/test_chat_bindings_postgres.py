@@ -379,6 +379,39 @@ async def test_a_grantee_turn_uses_or_says_each_integration_of_the_agent(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_delegated_turn_names_its_run_for_the_files_alone(monkeypatch):
+    """#7088: a download records the run the turn works for. ``run_id`` stays
+    absent: with it the OpenCTI tools would start asking for approvals."""
+    from app.services.agent_chat import run_agent_chat
+    from app.services.integration_tools import FILE_RUN_CONTEXT_KEY
+
+    spies = _stub_turn(monkeypatch)
+    run_id = str(uuid.uuid4())
+    async with scratch_database("chatbind", tables=ALL_TABLES, extensions=("vector",)) as db:
+        w = await _seed(db.sessions)
+        async with db.sessions() as session:
+            agent = _agent(w, "group", integration_bindings={"jira": [w["owner_jira"]]})
+            session.add(agent)
+            await session.commit()
+            with pytest.raises(_StopTurnError):
+                await run_agent_chat(
+                    session,
+                    w["users"]["owner"],
+                    agent,
+                    [],
+                    "hello",
+                    meter_quota=False,
+                    prebuilt_llm=_LLM,
+                    parent_run_id=run_id,
+                )
+
+    call = spies.integrations.await_args
+    context = next(a for a in [*call.args, *call.kwargs.values()] if isinstance(a, dict) and "binding_origin_map" in a)
+    assert context[FILE_RUN_CONTEXT_KEY] == run_id
+    assert "run_id" not in context
+
+
+@pytest.mark.asyncio
 async def test_the_owner_s_own_turn_uses_every_binding_and_says_nothing(monkeypatch):
     from app.services.agent_chat import run_agent_chat
 

@@ -607,9 +607,10 @@ def run_status(
 
     *reconciled* (S4): the findings matched on an inventory asset, those on none, and the assets the source's
     "Assets from findings" option created and removed; absent when the run did not reach the inventory step.
-    #5314: *running* marks a run still routing (written before the routing, then once per batch with *routed*);
-    its ``finished_at`` is then the time of its last batch, and :func:`last_runs` shows a running run that
-    stopped moving past :data:`RUN_STALE_SECONDS` as an error, never as a healthy read.
+    #5314: *running* marks a run not ended (#7158: a scanner's is written before its export, then once per page,
+    then once per routed batch with *routed*); its ``finished_at`` is then the time of its last step, and
+    :func:`last_runs` shows a running run that stopped moving past :data:`RUN_STALE_SECONDS` as an error, never
+    as a healthy read.
     #5382: *resume_from* is the start of the cut read this run continues (:func:`resume_point`).
     #6860: *gaps* says, per name of a signal source this read feeds too, what it could not read for it.
     """
@@ -664,10 +665,10 @@ async def record_run(
             logger.debug("rollback after a lost reader run failed", exc_info=True)
 
 
-#: #5314: a run still marked running whose last batch is older than this was cut (a worker killed for memory, a
-#: rollout): the Sources row says "reader interrupted". The scanner reader renews its slot on the same lease.
+#: #5314: a run still marked running whose last page or batch is older than this was cut (a worker killed for
+#: memory, a rollout): the Sources row says "reader interrupted". The next read starts once the slot expires.
 RUN_STALE_SECONDS = 3600
-INTERRUPTED_ERROR = "reader interrupted: the run stopped before it finished; it is read again after the backoff"
+INTERRUPTED_ERROR = "reader interrupted: the run stopped before it finished; the next scheduled read reads it again"
 
 
 #: #5382: a cut read is continued by the next read started within this window of its start; an older one is read
