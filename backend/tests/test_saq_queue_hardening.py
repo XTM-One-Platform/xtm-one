@@ -31,7 +31,8 @@ def test_tcp_keepalive_options_present_and_sane():
 
 def test_saq_connection_kwargs_never_set_socket_timeout_or_decoding():
     """``socket_timeout`` would fire on every healthy blocking BLMOVE /
-    pub-sub read so it must stay out; ``decode_responses`` must be an
+    pub-sub read so it must be an explicit ``None`` (redis-py 8 defaults to
+    5s); ``decode_responses`` must be an
     EXPLICIT ``False`` (not merely absent) because SAQ's ``iter_jobs``
     calls ``job_id.decode("utf-8")`` on SCAN results — a string-mode
     client breaks job iteration/cancellation with ``AttributeError:
@@ -40,7 +41,7 @@ def test_saq_connection_kwargs_never_set_socket_timeout_or_decoding():
     URL query param.
     """
     kwargs = queue_module._saq_connection_kwargs()
-    assert "socket_timeout" not in kwargs
+    assert kwargs["socket_timeout"] is None
     assert kwargs["decode_responses"] is False
     assert kwargs["socket_keepalive"] is True
     assert kwargs["socket_keepalive_options"] == queue_module._tcp_keepalive_options()
@@ -73,7 +74,7 @@ def test_get_queue_standalone_builds_hardened_client(monkeypatch):
     assert captured["url"] == queue_module.settings.redis_url
     assert captured["socket_keepalive"] is True
     assert captured["socket_keepalive_options"]
-    assert "socket_timeout" not in captured
+    assert captured["socket_timeout"] is None
     # Explicit False (kwargs beat URL query options in redis-py) so a
     # REDIS_URL carrying ``?decode_responses=True`` cannot break SAQ's
     # bytes contract.

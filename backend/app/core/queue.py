@@ -212,6 +212,8 @@ def _saq_connection_kwargs() -> dict[str, Any]:
     return {
         "decode_responses": False,
         "socket_connect_timeout": settings.redis_socket_connect_timeout,
+        # redis-py 8 defaults to 5s, which would cut SAQ's blocking reads.
+        "socket_timeout": None,
         "socket_keepalive": True,
         "socket_keepalive_options": _tcp_keepalive_options(),
         "health_check_interval": settings.redis_health_check_interval,
@@ -268,7 +270,6 @@ def get_queue() -> Queue:
             client = sentinel_client().master_for(
                 settings.redis_sentinel_service,
                 redis_class=redis_asyncio.Redis,
-                socket_timeout=None,
                 **_saq_connection_kwargs(),
             )
             _queue = queue_cls(client, key_prefix=settings.redis_key_prefix)

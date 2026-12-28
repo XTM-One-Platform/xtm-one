@@ -116,11 +116,25 @@ def test_sentinel_mode_builds_sentinel_client():
     parsed_hosts = args[0]
     assert parsed_hosts == [("s1", 26379), ("s2", 26380), ("s3", 26379)]
     assert kwargs["sentinel_kwargs"]["password"] == "sent-pw"
+    assert kwargs["sentinel_kwargs"]["retry"].get_retries() == 3
     assert kwargs["password"] == "data-pw"
     assert kwargs["decode_responses"] is True
     assert kwargs["max_connections"] == s.redis_max_connections
     instance.master_for.assert_called_once_with("copilot-master", redis_class=redis_module.redis_asyncio.Redis)
     assert redis_module._sentinel is instance
+
+
+def test_sync_client_retries_its_sentinel_commands():
+    s = _settings()
+    s.redis_mode = "sentinel"
+    s.redis_sentinel_hosts = "s1:26379"
+
+    with patch("redis.asyncio.sentinel.Sentinel"):
+        redis_module = _load_redis_module()
+    with patch("redis.sentinel.Sentinel") as sync_sentinel_cls:
+        redis_module.sync_client()
+
+    assert sync_sentinel_cls.call_args.kwargs["sentinel_kwargs"]["retry"].get_retries() == 3
 
 
 def test_sentinel_mode_applies_tls_to_sentinel_kwargs():
