@@ -6,7 +6,7 @@
  * confirmed first.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -134,32 +134,70 @@ describe("McpClientsSection", () => {
     expect(field).toHaveAttribute("aria-invalid", "true");
   });
 
-  it("keeps the form with the server's reason when it refuses", async () => {
+  it("says on the field that an address is too long", async () => {
+    renderSection();
+    const dialog = await openDialog();
+    const field = dialog.getByLabelText(/^Redirect URIs/);
+    fireEvent.change(field, { target: { value: `https://app.example/${"c".repeat(512)}` } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await dialog.findByText("A redirect URI holds 512 characters at most.")).toBeInTheDocument();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("asks for a name when it holds invisible characters alone", async () => {
+    renderSection();
+    const dialog = await openDialog();
+    fireEvent.change(dialog.getByLabelText(/^Name/), { target: { value: "\u200b " } });
+    fireEvent.change(dialog.getByLabelText(/^Redirect URIs/), { target: { value: "https://zapier.example/callback" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Register" }));
+    expect(await dialog.findByText("Enter a name.")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("shows a cut name and cut addresses whole on keyboard focus", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(4000);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(2000); // Wide enough to keep every column.
+    try {
+      renderSection();
+      for (const text of ["n8n", "https://n8n.example/callback"]) {
+        const cut = await screen.findByText(text);
+        expect(cut).toHaveAttribute("tabindex", "0");
+        act(() => cut.focus());
+        await waitFor(() => expect(screen.getAllByRole("tooltip").some((tip) => tip.textContent?.includes(text))).toBe(true));
+        act(() => cut.blur());
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("keeps the form when the server refuses, in the person's language, with focus on a field", async () => {
     post.mockRejectedValueOnce(refusal(400, "the server's reason"));
     renderSection();
     const dialog = await openDialog();
     fireEvent.change(dialog.getByLabelText(/^Name/), { target: { value: "Zapier" } });
     fireEvent.change(dialog.getByLabelText(/^Redirect URIs/), { target: { value: "https://zapier.example/callback" } });
     fireEvent.click(dialog.getByRole("button", { name: "Register" }));
-    expect(await dialog.findByRole("alert")).toHaveTextContent("the server's reason");
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/^The client was not registered\. Check the name and the redirect URIs, then try again\.$/);
+    expect(dialog.getByLabelText(/^Name/)).toHaveFocus();
     expect(dialog.getByLabelText(/^Name/)).toHaveValue("Zapier");
   });
 
   it("removes a client once confirmed, and moves focus to the row that took its place", async () => {
     renderSection();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove n8n" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the MCP client n8n" }));
     const dialog = await screen.findByRole("dialog");
     expect(del).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("MCP client removed")).toBeInTheDocument();
     expect(del.mock.calls).toEqual([["/admin/mcp-clients?client_id=xtm-client-1"]]);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Remove Editor" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove the MCP client Editor" })).toHaveFocus());
   });
 
   it("says a client was already removed", async () => {
     del.mockRejectedValueOnce(refusal(404, "gone"));
     renderSection();
-    fireEvent.click(await screen.findByRole("button", { name: "Remove n8n" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the MCP client n8n" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("This MCP client was already removed")).toBeInTheDocument();
   });

@@ -25844,7 +25844,7 @@
   "Copy it from the application, then press Enter to add it.": "Copy it from the application, then press Enter to add it.",
   "Where people are sent back once they authorized the application, also called callback or redirect URL. It must match exactly what the application sends. For an application on a person's computer, http://localhost without a port accepts any port.": "Where people are sent back once they authorized the application, also called callback or redirect URL. It must match exactly what the application sends. For an application on a person's computer, http://localhost without a port accepts any port.",
   "https://app.example.com/oauth/callback": "https://app.example.com/oauth/callback",
-  "The client was not registered": "The client was not registered",
+  "The client was not registered. Check the name and the redirect URIs, then try again.": "The client was not registered. Check the name and the redirect URIs, then try again.",
   "Remove this MCP client": "Remove this MCP client",
   "\"{name}\" can no longer sign anyone in, and the access people gave it ends within an hour. To connect it again, register it again: it gets a new client ID.": "\"{name}\" can no longer sign anyone in, and the access people gave it ends within an hour. To connect it again, register it again: it gets a new client ID.",
   "MCP client removed": "MCP client removed",
@@ -25860,5 +25860,7 @@
   "Applications that sign people in over MCP. Register one by hand when it asks for a client ID, even while self-registration is off.": "Applications that sign people in over MCP. Register one by hand when it asks for a client ID, even while self-registration is off.",
   "Search by name, client ID or redirect URI": "Search by name, client ID or redirect URI",
   "The MCP clients could not be loaded.": "The MCP clients could not be loaded.",
-  "No MCP client is registered.": "No MCP client is registered."
+  "No MCP client is registered.": "No MCP client is registered.",
+  "A redirect URI holds {max} characters at most.": "A redirect URI holds {max} characters at most.",
+  "Remove the MCP client {name}": "Remove the MCP client {name}"
 }

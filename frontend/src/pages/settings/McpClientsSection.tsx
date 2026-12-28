@@ -16,6 +16,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { InfoTip } from "@/components/ui/info-tip";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useRegisteredMcpClients, useRemoveMcpClient } from "@/hooks/api/useRegisteredMcpClientsApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useRowRemovalFocus } from "@/hooks/useRowRemovalFocus";
@@ -86,13 +87,9 @@ export function McpClientsSection() {
       fill: true,
       cell: (client) => (
         <div className="min-w-0">
-          <Tip content={nameOf(client)}>
-            <p className="truncate font-medium">{nameOf(client)}</p>
-          </Tip>
+          <TruncatedText text={nameOf(client)} className="font-medium" />
           <div className="flex min-w-0 items-center gap-1">
-            <Tip content={client.client_id}>
-              <code className="truncate font-mono-plex content-compact text-default-secondary">{client.client_id}</code>
-            </Tip>
+            <TruncatedText text={client.client_id} className="font-mono-plex content-compact text-default-secondary" />
             <CopyIconButton value={client.client_id} label={t_i18n("Copy the client ID of {name}", { name: nameOf(client) })} className="shrink-0 p-0" />
           </div>
         </div>
@@ -117,11 +114,7 @@ export function McpClientsSection() {
       hideable: true,
       // Remove stays in view in a narrow card: these two step aside, Columns brings them back.
       hideBelow: "6xl",
-      cell: (client) => (
-        <Tip content={urisOf(client)}>
-          <span className="block truncate">{urisOf(client)}</span>
-        </Tip>
-      ),
+      cell: (client) => <TruncatedText text={urisOf(client)} />,
       sortValue: urisOf,
       csv: urisOf,
     },
@@ -139,8 +132,8 @@ export function McpClientsSection() {
       key: "authorized",
       header: "Last authorization",
       hint: "The last time a person authorized it, as far as the audit log goes back.",
-      // The French header, the longest, stays whole.
-      width: 210,
+      // The French header, the longest, stays whole; the columns shown at 1080 px leave room for a scrollbar.
+      width: 196,
       hideable: true,
       cell: (client) =>
         client.last_authorization ? timeCell(client.last_authorization.at, client.last_authorization.user_email) : t_i18n("None recorded"),
@@ -207,7 +200,7 @@ export function McpClientsSection() {
               variant="ghost"
               className="whitespace-nowrap text-feedback-error-primary hover:bg-feedback-error-primary/10 hover:text-feedback-error-primary"
               data-row-removal={client.client_id}
-              aria-label={t_i18n("Remove {name}", { name: nameOf(client) })}
+              aria-label={t_i18n("Remove the MCP client {name}", { name: nameOf(client) })}
               disabled={removal.isPending}
               onClick={() => void remove(client)}
             >

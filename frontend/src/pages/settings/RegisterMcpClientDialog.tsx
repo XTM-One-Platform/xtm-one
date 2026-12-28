@@ -17,6 +17,7 @@ import type { RegisteredMcpClient } from "@/types";
 /** What the server accepts (`services/mcp_oauth_clients.py`). */
 const NAME_MAX_LENGTH = 200;
 const MAX_REDIRECT_URIS = 10;
+const MAX_URI_LENGTH = 512;
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 /** HTTPS, or this computer over HTTP too, without a fragment. */
@@ -87,11 +88,13 @@ function RegistrationForm({ onRegistered, onClose }: { onRegistered: (client: Re
   const [uris, setUris] = useState<string[]>([]);
   const [submitted, setSubmitted] = useState(false);
 
-  const refused = uris.filter((uri) => !redirectUriAllowed(uri));
-  const nameError = name.trim() ? null : t_i18n("Enter a name.");
+  const refused = uris.filter((uri) => uri.length > MAX_URI_LENGTH || !redirectUriAllowed(uri));
+  // A name of invisible characters alone shows as no name.
+  const nameError = /[^\p{C}\p{Z}]/u.test(name) ? null : t_i18n("Enter a name.");
   const urisProblem = (entries: string[]) => {
     if (entries.length === 0) return t_i18n("Add at least one redirect URI.");
     if (entries.length > MAX_REDIRECT_URIS) return t_i18n("Add {max} redirect URIs at most.", { max: MAX_REDIRECT_URIS });
+    if (entries.some((uri) => uri.length > MAX_URI_LENGTH)) return t_i18n("A redirect URI holds {max} characters at most.", { max: MAX_URI_LENGTH });
     return entries.every(redirectUriAllowed) ? null : t_i18n("Use an https address, or http for localhost only, without a # part.");
   };
   // An address refused by the rule is said at once; what is missing, once submitted.
@@ -108,7 +111,11 @@ function RegistrationForm({ onRegistered, onClose }: { onRegistered: (client: Re
       focusFirstInvalidField([nameError && nameId, urisInvalid && urisId]);
       return;
     }
-    register.mutate({ name: name.trim(), redirect_uris: entries }, { onSuccess: onRegistered });
+    register.mutate(
+      { name: name.trim(), redirect_uris: entries },
+      // The button that held focus was disabled while the request ran.
+      { onSuccess: onRegistered, onError: () => document.getElementById(nameId)?.focus() },
+    );
   };
 
   return (
@@ -158,7 +165,7 @@ function RegistrationForm({ onRegistered, onClose }: { onRegistered: (client: Re
           className="[overflow-wrap:anywhere]"
         />
       </SettingsField>
-      {register.isError && <RefusalAlert message={t_i18n("The client was not registered")} detail={register.error.message} detailOpen />}
+      {register.isError && <RefusalAlert message={t_i18n("The client was not registered. Check the name and the redirect URIs, then try again.")} />}
       <div className="flex justify-end gap-2 pt-2">
         <Button type="button" variant="secondary" onClick={onClose}>
           {t_i18n("Cancel")}
