@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from app.integrations.providers.openaev import crypto as openaev_crypto
 from app.integrations.providers.openaev.crypto import from_tls_pqc
 from app.services import ctem_crypto_inventory as inv
 from app.services import ctem_crypto_sync
@@ -114,36 +115,36 @@ def test_a_malformed_report_states_nothing(bad: Any) -> None:
 
 
 def test_only_finished_tls_pqc_injects_are_read() -> None:
-    contract = ctem_crypto_sync.TLS_PQC_CONTRACT
+    contract = openaev_crypto.TLS_PQC_CONTRACT
     done = {"inject_injector_contract": {"injector_contract_id": contract},
             "inject_status": {"status_name": "SUCCESS", "tracking_end_date": "2026-12-06T10:00:00Z"}}  # fmt: skip
-    assert ctem_crypto_sync.tls_pqc_inject(done)
-    assert not ctem_crypto_sync.tls_pqc_inject({**done, "inject_injector_contract": {"injector_contract_id": "other"}})
-    assert not ctem_crypto_sync.tls_pqc_inject({**done, "inject_status": {"status_name": "EXECUTING"}})
-    assert not ctem_crypto_sync.tls_pqc_inject({**done, "inject_status": None})
-    assert ctem_crypto_sync.tls_pqc_inject({**done, "inject_injector_contract": contract})
+    assert openaev_crypto.tls_pqc_inject(done)
+    assert not openaev_crypto.tls_pqc_inject({**done, "inject_injector_contract": {"injector_contract_id": "other"}})
+    assert not openaev_crypto.tls_pqc_inject({**done, "inject_status": {"status_name": "EXECUTING"}})
+    assert not openaev_crypto.tls_pqc_inject({**done, "inject_status": None})
+    assert openaev_crypto.tls_pqc_inject({**done, "inject_injector_contract": contract})
 
 
 def test_the_report_is_the_newest_trace_carrying_one_and_an_old_openaev_is_flagged() -> None:
     old = {"execution_time": "2026-12-05T10:00:00Z", "execution_structured_output": {"action_output": "old"}}
     new = {"execution_time": "2026-12-06T10:00:00Z", "execution_structured_output": {"action_output": "new"}}
     bare = {"execution_time": "2026-12-07T10:00:00Z", "execution_structured_output": None}
-    assert ctem_crypto_sync.tls_pqc_report({"status_main_traces": [old, new, bare]}) == ("new", True)
-    assert ctem_crypto_sync.tls_pqc_report({"status_main_traces": [bare]}) == (None, True)
+    assert openaev_crypto.tls_pqc_report({"status_main_traces": [old, new, bare]}) == ("new", True)
+    assert openaev_crypto.tls_pqc_report({"status_main_traces": [bare]}) == (None, True)
     # OpenAEV before #10341: no trace carries the key at all.
-    assert ctem_crypto_sync.tls_pqc_report({"status_main_traces": [{"execution_time": "x"}]}) == (None, False)
+    assert openaev_crypto.tls_pqc_report({"status_main_traces": [{"execution_time": "x"}]}) == (None, False)
 
 
 def test_a_host_measured_twice_keeps_its_newest_measure() -> None:
     older = json.loads(json.dumps(REPORT))
     older["endpoints"][0]["negotiated_group"] = "X25519"
-    components = ctem_crypto_sync.tls_pqc_components([json.dumps(REPORT), json.dumps(older)])
+    components = openaev_crypto.tls_pqc_components([json.dumps(REPORT), json.dumps(older)])
     groups = [c.name for c in components if c.kind == inv.ALGORITHM]
     assert groups == ["X25519MLKEM768"]
 
 
 def test_openaev_is_a_crypto_reader() -> None:
-    assert ctem_crypto_sync.READERS["openaev"] is ctem_crypto_sync.read_openaev
+    assert ctem_crypto_sync.READERS["openaev"] is openaev_crypto.read_openaev
 
 
 class _Resp:
@@ -158,7 +159,7 @@ class _Resp:
 async def test_read_openaev_reads_atomic_testings_and_simulations(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.openaev import _common
 
-    contract = ctem_crypto_sync.TLS_PQC_CONTRACT
+    contract = openaev_crypto.TLS_PQC_CONTRACT
     row = {"inject_id": "inj-1", "inject_injector_contract": {"injector_contract_id": contract},
            "inject_status": {"status_name": "SUCCESS", "tracking_end_date": "2026-12-06T10:00:00Z"}}  # fmt: skip
     calls: list[str] = []
@@ -176,7 +177,7 @@ async def test_read_openaev_reads_atomic_testings_and_simulations(monkeypatch: p
         return _Resp({"status_main_traces": [trace]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_openaev("https://aev.example||token")
     assert read.error == ""
     assert {c.asset_ref for c in read.components} == {"filigran.io"}
     assert "get /api/injects/status-all-traces" in calls
@@ -186,7 +187,7 @@ async def test_read_openaev_reads_atomic_testings_and_simulations(monkeypatch: p
 async def test_read_openaev_before_structured_outputs_stops_the_read(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.openaev import _common
 
-    row = {"inject_id": "inj-1", "inject_injector_contract": ctem_crypto_sync.TLS_PQC_CONTRACT,
+    row = {"inject_id": "inj-1", "inject_injector_contract": openaev_crypto.TLS_PQC_CONTRACT,
            "inject_status": {"status_name": "SUCCESS", "tracking_end_date": "2026-12-06T10:00:00Z"}}  # fmt: skip
 
     async def _api(_base: str, _headers: Any, _method: str, path: str, _action: str, **_kwargs: Any) -> Any:
@@ -195,12 +196,12 @@ async def test_read_openaev_before_structured_outputs_stops_the_read(monkeypatch
         return _Resp({"status_main_traces": [{"execution_time": "t", "execution_message": "done"}]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_openaev("https://aev.example||token")
     assert "structured output" in read.error and read.components == []
 
 
 def _tls_row(n: int) -> dict[str, Any]:
-    return {"inject_id": f"inj-{n}", "inject_injector_contract": ctem_crypto_sync.TLS_PQC_CONTRACT,
+    return {"inject_id": f"inj-{n}", "inject_injector_contract": openaev_crypto.TLS_PQC_CONTRACT,
             "inject_status": {"status_name": "SUCCESS", "tracking_end_date": f"2026-12-06T10:{n % 60:02d}:00Z"}}  # fmt: skip
 
 
@@ -215,7 +216,7 @@ async def test_read_openaev_under_its_caps_is_complete(monkeypatch: pytest.Monke
         return _Resp({"status_main_traces": [trace]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_openaev("https://aev.example||token")
     assert read.error == "" and read.partial is False
 
 
@@ -223,7 +224,7 @@ async def test_read_openaev_under_its_caps_is_complete(monkeypatch: pytest.Monke
 async def test_read_openaev_past_the_inject_cap_is_partial(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.integrations.providers.openaev import _common
 
-    cap = ctem_crypto_sync._OAEV_MAX_INJECTS
+    cap = openaev_crypto._OAEV_MAX_INJECTS
     rows = [_tls_row(n) for n in range(cap + 1)]
     traced: list[str] = []
 
@@ -237,7 +238,7 @@ async def test_read_openaev_past_the_inject_cap_is_partial(monkeypatch: pytest.M
         return _Resp({"status_main_traces": [trace]}), None
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_openaev("https://aev.example||token")
     assert read.error == "" and read.partial is True
     assert len(traced) == cap and read.components
 
@@ -255,11 +256,11 @@ async def test_read_openaev_with_pages_left_unread_is_partial(monkeypatch: pytes
         raise AssertionError("no tls-pqc inject to trace")
 
     monkeypatch.setattr(_common, "_api", _api)
-    read = await ctem_crypto_sync.read_openaev("https://aev.example||token")
+    read = await openaev_crypto.read_openaev("https://aev.example||token")
     assert read.error == "" and read.partial is True and read.components == []
 
 
 @pytest.mark.asyncio
 async def test_read_openaev_without_credentials_reports_it() -> None:
-    read = await ctem_crypto_sync.read_openaev("")
+    read = await openaev_crypto.read_openaev("")
     assert read.error and read.components == []
