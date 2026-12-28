@@ -2,9 +2,10 @@
 
 """With no secret stored, an unsigned event is accepted on every inbound webhook route.
 
-That is the default, and the Security Audit only warns about it. Real HTTP requests
-through the routers, on a real PostgreSQL and Redis: only the start of a run is
-replaced, by a recorder. The routes that never took an unsigned event (generic CTEM
+That is the default, and the Security Audit only warns about it. The shared provider
+address is served only where the provider has an OAuth default: without one it answers
+404. Real HTTP requests through the routers, on a real PostgreSQL and Redis: only the
+start of a run is replaced, by a recorder. The routes that never took an unsigned event (generic CTEM
 sources, agent accounts, the Slack bot) are not listed here.
 """
 
@@ -169,8 +170,9 @@ async def test_the_provider_url(monkeypatch, oauth_default):
         trigger = {"provider": "github", "event": "issues"}
         _integration, assignment = await _listener(world, "github", trigger, oauth_default=oauth_default)
         payload, headers = _issue()
-        await _post_unsigned(world, "/api/hooks/providers/github", payload, **headers)
-        assert world.started == [assignment]
+        answer = await world.client.post("/api/hooks/providers/github", json=payload, headers=headers)
+        expected = (200, [assignment]) if oauth_default else (404, [])
+        assert (answer.status_code, world.started) == expected
 
 
 @integration_test
