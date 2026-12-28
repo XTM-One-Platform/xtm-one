@@ -63,7 +63,7 @@ import {
   type DecisionOption,
   type DecisionView,
 } from "@/components/decisions/DecisionCard";
-import { heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
+import { changedDecisionToast, heldAnswered, isHeldAnswer } from "@/components/decisions/held-answer";
 import { useToast } from "@/components/ui/toast";
 import { useOpenAcceptedRisk } from "@/hooks/useOpenAcceptedRisk";
 import { formatEndDay } from "@/lib/accepted-risk-end-day";
@@ -276,7 +276,13 @@ export function WorkItemDecisionCard({
     try {
       // An accepted risk's review date goes as the end of that day in UTC, as the case page sends it (#5174).
       const acceptedUntil = date ? acceptanceEndOfDay(date) : undefined;
-      const answered = await answer.mutateAsync({ id: item.id, option, text, accepted_until: acceptedUntil });
+      const answered = await answer.mutateAsync({
+        id: item.id,
+        option,
+        text,
+        accepted_until: acceptedUntil,
+        ask_revision: item.ask?.revision,
+      });
       setRound((n) => n + 1);
       // A keep-waiting option hands nothing back: the item keeps waiting with the answer on it (#2500).
       const keeps = !!keepsWaitingOption(item, option);
@@ -321,11 +327,13 @@ export function WorkItemDecisionCard({
         setAnswerError(refusal);
         return;
       }
-      toast({
-        title: t_i18n("Failed to send the answer"),
-        description: t_i18n("Try again, or reload the item if it changed."),
-        variant: "error",
-      });
+      toast(
+        changedDecisionToast(t_i18n, e) ?? {
+          title: t_i18n("Failed to send the answer"),
+          description: t_i18n("Try again, or reload the item if it changed."),
+          variant: "error",
+        },
+      );
     }
   };
 

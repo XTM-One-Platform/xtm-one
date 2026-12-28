@@ -97,6 +97,9 @@ MAX_RUN_CONTEXT_CHARS = 8000
 MAX_FULL_CONTEXT_CHARS = 8000
 #: The ask field that keeps the whole context when the card's cap cut it (#2800); written by the platform only.
 FULL_CONTEXT_FIELD = "context_full"
+#: The ask field that counts how often the platform widened what the card asks (#7131, a re-test joined a launch
+#: approval): an answer names the revision it read. Written by the platform only, ignored when an agent sends it.
+REVISION_FIELD = "revision"
 
 ASK_FIELDS_MESSAGE = (
     "ask is {question, context?, options?: [{key, label, effect?, needs_text?}], text_label?, "
@@ -522,6 +525,12 @@ def with_full_context(ask: dict[str, Any], full: str) -> dict[str, Any]:
     else:
         out.pop(FULL_CONTEXT_FIELD, None)
     return out
+
+
+def card_revision(ask: Any) -> int:
+    """How often the platform widened what *ask* asks since it was filed, 0 for a card never widened (#7131). Pure."""
+    value = ask.get(REVISION_FIELD) if isinstance(ask, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
 def full_context(ask: Any) -> str:
@@ -1035,6 +1044,7 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
         "question",
         "context",
         FULL_CONTEXT_FIELD,
+        REVISION_FIELD,
         "options",
         "text_label",
         "kind",

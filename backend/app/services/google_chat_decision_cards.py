@@ -52,7 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import format_exception_message
 from app.models.decision import Decision
 from app.services.channel_notices import notice
-from app.services.decision_ask import without_recommended_mark
+from app.services.decision_ask import card_revision, without_recommended_mark
 from app.services.decision_cards import (
     _MAX_CONTEXT,
     _MAX_EFFECT,
@@ -414,9 +414,12 @@ async def answer(
     if missing_typed_value(row.ask if isinstance(row.ask, dict) else {}, option, text):
         # The option's answer is the typed value (#4794): nothing is sent.
         return None, notice("card_needs_text", language)
-    public = row.public_id
+    # The card names this row: what the row asked is what the person read (#7131).
+    public, revision = row.public_id, card_revision(row.ask)
     try:
-        result = await answer_decision(db, public, user, option=option, text=text, surface=SURFACE)
+        result = await answer_decision(
+            db, public, user, option=option, text=text, surface=SURFACE, ask_revision=revision
+        )
     except HTTPException as exc:
         logger.info("Google Chat decision card answer on %s refused: %s", public, exc.status_code)
         await db.rollback()

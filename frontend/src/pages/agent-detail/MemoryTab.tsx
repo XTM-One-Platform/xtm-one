@@ -13,7 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useCallback, useEffect, useId, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Brain,
@@ -37,20 +37,24 @@ import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ConfirmDialog, useConfirm } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { TimeRangePill } from "@/components/ui/time-range-pill";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import {
   useAgentMemories, useSearchAgentMemory,
-  useUpdateMemoryEntry, useDeleteMemoryEntry, useClearAgentMemory,
+  useUpdateMemoryEntry, useDeleteMemoryEntry, useChangeAgentMemoryEntries, useClearAgentMemory, type MemoryChangeAction,
   useAgentMemoryHealth, useTriggerMemoryMaintenance,
 } from "@/hooks/api/useMemoryApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useAiActionDisabled } from "@/hooks/useAiDisabled";
+import { useClampPage } from "@/hooks/useLibraryParams";
 import { MEMORY_SOURCE_LABELS, MEMORY_TYPE_CONFIG } from "@/lib/constants";
-import { matchesFilters, readTableState, storedPageSize, type DataTableSort } from "@/lib/data-table-state";
+import { clearFilterParams, matchesFilters, readTableState, storedPageSize, type DataTableSort } from "@/lib/data-table-state";
+import { dateRangeParamKeys, hasDateRange, readDateRange, resolveDateRange, writeDateRange } from "@/lib/date-range";
 import { cn } from "@/lib/utils";
 import { safeHttpUrl } from "@/lib/safe-url";
 import { useFormatter } from "@/i18n";
@@ -58,7 +62,7 @@ import type { Agent, AgentMemoryEntry } from "@/types";
 import { formatShortDateTimeIntl, formatTimeAgo } from "@/lib/relative-time";
 import { MemoryConsolidationsCard } from "@/components/memory/MemoryConsolidationsCard";
 import { useAgentMemoryConsolidations, useUndoAgentMemoryConsolidation } from "@/hooks/api/useMemoryConsolidationsApi";
-import { Spinner } from "@filigran/design-system";
+import { Icon, Spinner } from "@filigran/design-system";
 
 /** The Memory Steward's changes to the agent's own lane, for its managers (#8258). */
 function AgentMemoryConsolidations({ agentId }: { agentId: string }) {
@@ -188,6 +192,38 @@ const typeConfigOf = (type: string) => MEMORY_TYPE_CONFIG[type] ?? MEMORY_TYPE_C
 const typeLabelOf = (type: string) => MEMORY_TYPE_CONFIG[type]?.label ?? type;
 const sourceLabelOf = (source: string) => MEMORY_SOURCE_LABELS[source]?.label ?? source;
 
+/** What each bulk change asks before it runs. @i18n-keys */
+const CHANGE_TITLES = {
+  retire: "Retire {count, plural, one {# memory entry} other {# memory entries}}?",
+  restore: "Restore {count, plural, one {# memory entry} other {# memory entries}}?",
+  delete: "Delete {count, plural, one {# memory entry} other {# memory entries}}?",
+} as const;
+/** @i18n-keys */
+const CHANGE_DESCRIPTIONS = {
+  retire: "The agent stops receiving what is retired. It stays in the list, marked Superseded, and can be restored.",
+  restore: "The agent receives what is restored again. A current entry on the same subject is retired in its place.",
+  delete: "Deletion is permanent. This action cannot be undone.",
+} as const;
+/** @i18n-keys */
+const CHANGE_LABELS = { retire: "Retire", restore: "Restore", delete: "Delete" } as const;
+/** @i18n-keys */
+const CHANGE_DONE = {
+  retire: "{count, plural, one {# memory entry retired} other {# memory entries retired}}",
+  restore: "{count, plural, one {# memory entry restored} other {# memory entries restored}}",
+  delete: "{count, plural, one {# memory entry deleted} other {# memory entries deleted}}",
+} as const;
+/**
+ * Why the API left an entry as it was: its `reason` (`services/memory_cleanup.py`) and what the notification says.
+ * @i18n-keys
+ */
+const UNCHANGED_REASONS = {
+  "not an entry of this agent's memory": "{count, plural, one {# entry} other {# entries}} not changed: no longer in this agent's memory.",
+  "already superseded or retired": "{count, plural, one {# entry} other {# entries}} not changed: already superseded.",
+  "already current": "{count, plural, one {# entry} other {# entries}} not changed: already current.",
+  "another entry of this call is restored on the same subject": "{count, plural, one {# entry} other {# entries}} not restored: another entry on the same subject was restored.",
+  other: "{count, plural, one {# entry} other {# entries}} not changed.",
+} as const;
+
 /** The first line of a memory, without its markdown marks: what the one-line cell shows. */
 function firstLine(content: string): string {
   const line = content.split("\n").find((text) => text.trim()) ?? "";
@@ -198,7 +234,8 @@ function firstLine(content: string): string {
  * The agent's persistent memory as one data table (#9378 slice 4f): the API pages,
  * filters (type, source, state), searches (words of the content or the subject) and
  * sorts; "By meaning" asks the semantic search instead. A row opens in place on the
- * whole entry, rendered, where a manager edits it.
+ * whole entry, rendered, where a manager edits it. A manager selects entries to retire,
+ * restore or delete them together; the time range finds what one run left (#7124).
  */
 export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boolean }) {
   const { t_i18n, intl } = useFormatter();
@@ -207,6 +244,12 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [change, setChange] = useState<{ action: MemoryChangeAction; ids: string[] } | null>(null);
+  const [reason, setReason] = useState("");
+  const pressedRef = useRef<HTMLElement | null>(null);
+  const reasonId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLTextAreaElement>(null);
   const [ConfirmEl, confirm] = useConfirm();
   const { toast } = useToast();
@@ -222,6 +265,18 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   const contentHidden = agent.is_company_managed && !isAdmin;
   const byMeaning = params.get(MEANING_PARAM) === "1" && !aiOff && !contentHidden;
 
+  // Resolved once per URL: a preset counts back from the moment it was picked.
+  const range = useMemo(() => readDateRange(params, URL_KEY), [params]);
+  const dates = useMemo(() => resolveDateRange(range), [range]);
+
+  // A selection holds rows on screen: another page, search or filter drops it.
+  const viewKey = params.toString();
+  const [selectionView, setSelectionView] = useState(viewKey);
+  if (selectionView !== viewKey) {
+    setSelectionView(viewKey);
+    setSelected([]);
+  }
+
   const listQuery = useAgentMemories(
     agent.id,
     {
@@ -229,6 +284,8 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
       source: tableState.filters.source,
       state: stateFilter.length === 1 ? (stateFilter[0] as "current" | "superseded") : undefined,
       q: contentHidden ? undefined : words || undefined,
+      created_from: dates.date_from,
+      created_to: dates.date_to,
       sort: SORT_PARAM[sort.key] ?? "date",
       direction: sort.direction,
       limit: tableState.pageSize,
@@ -246,6 +303,7 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
 
   const updateEntry = useUpdateMemoryEntry(agent.id);
   const deleteEntry = useDeleteMemoryEntry(agent.id);
+  const changeEntries = useChangeAgentMemoryEntries(agent.id);
   const clearAll = useClearAgentMemory(agent.id);
   const { data: health } = useAgentMemoryHealth(agent.id);
   const triggerMaintenance = useTriggerMemoryMaintenance(agent.id);
@@ -253,18 +311,82 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   // By meaning, the closest entries come in one list: the filters still narrow it here.
   const meaningRows = useMemo(() => {
     const found = meaningQuery.data ?? [];
+    const time = (value: string) => new Date(value).getTime();
+    const inRange = (created: string | null | undefined) =>
+      (!dates.date_from || (!!created && time(created) >= time(dates.date_from))) &&
+      (!dates.date_to || (!!created && time(created) < time(dates.date_to)));
     return found.filter((entry) =>
-      matchesFilters(tableState.filters, (key) => {
+      inRange(entry.created_at) && matchesFilters(tableState.filters, (key) => {
         if (key === "memory_type") return [entry.memory_type];
         if (key === "source") return [entry.source];
         if (key === "state") return [entry.superseded ? "superseded" : "current"];
         return [];
       }),
     );
-  }, [meaningQuery.data, tableState.filters]);
+  }, [meaningQuery.data, tableState.filters, dates]);
   const semantic = byMeaning && words.length > 0;
   const rows = semantic ? meaningRows : (listQuery.data?.entries ?? []);
   const total = semantic ? meaningRows.length : (listQuery.data?.total_count ?? 0);
+
+  // The page shown emptied (its rows deleted or retired out of a filter): back to the last one that has rows.
+  const setPage = useCallback(
+    (page: number) =>
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        if (page > 0) next.set(`${URL_KEY}page`, String(page + 1));
+        else next.delete(`${URL_KEY}page`);
+        return next;
+      }, { replace: true }),
+    [setParams],
+  );
+  useClampPage(tableState.page, tableState.pageSize, semantic ? undefined : listQuery.data?.total_count, setPage);
+
+  const selectedRows = rows.filter((mem) => selected.includes(mem.id));
+  const retirable = selectedRows.filter((mem) => !mem.superseded).map((mem) => mem.id);
+  const restorable = selectedRows.filter((mem) => mem.superseded).map((mem) => mem.id);
+
+  // The button pressed leaves with the selection: focus goes to the first row, else to the tab.
+  const focusRows = () =>
+    requestAnimationFrame(() => {
+      const root = rootRef.current;
+      (root?.querySelector<HTMLElement>('[data-testid="memory-row"][tabindex="0"]') ?? root)?.focus();
+    });
+
+  const askChange = (action: MemoryChangeAction, ids: string[], pressed: HTMLElement) => {
+    pressedRef.current = pressed;
+    setReason("");
+    setChange({ action, ids });
+  };
+
+  const applyChange = () => {
+    if (!change) return;
+    const { action, ids } = change;
+    /** One sentence per reason the API gave, with how many entries it left. */
+    const unchangedText = (unchanged: { reason: string }[]) => {
+      const counts = new Map<string, number>();
+      for (const { reason: why } of unchanged) {
+        const sentence = UNCHANGED_REASONS[why as keyof typeof UNCHANGED_REASONS] ?? UNCHANGED_REASONS.other;
+        counts.set(sentence, (counts.get(sentence) ?? 0) + 1);
+      }
+      return [...counts].map(([sentence, count]) => t_i18n(sentence, { count })).join("\n");
+    };
+    changeEntries.mutate(
+      { action, entryIds: ids, reason: reason.trim() },
+      {
+        onSuccess: (result) => {
+          toast({
+            title: t_i18n(CHANGE_DONE[action], { count: result.changed.length }),
+            description: unchangedText(result.unchanged) || undefined,
+            variant: result.changed.length > 0 ? "success" : "warning",
+          });
+          setSelected([]);
+          focusRows();
+        },
+        // The selection stays: focus goes back to the button pressed, once it is enabled again.
+        onError: () => requestAnimationFrame(() => pressedRef.current?.focus()),
+      },
+    );
+  };
 
   const toggleOpen = (id: string) => {
     setOpenIds((prev) => {
@@ -511,8 +633,37 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
   );
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} tabIndex={-1} className="space-y-4 focus:outline-hidden">
       {ConfirmEl}
+      {change && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setChange(null)}
+          title={t_i18n(CHANGE_TITLES[change.action], { count: change.ids.length })}
+          description={t_i18n(CHANGE_DESCRIPTIONS[change.action])}
+          confirmLabel={t_i18n(CHANGE_LABELS[change.action])}
+          variant={change.action === "delete" ? "danger" : "warning"}
+          onConfirm={applyChange}
+        >
+          <div className="flex flex-col gap-2">
+            <label id={`${reasonId}-label`} htmlFor={reasonId} className="content-base text-default-primary">
+              {t_i18n("Reason (optional)")}
+            </label>
+            <Input
+              id={reasonId}
+              value={reason}
+              maxLength={500}
+              aria-labelledby={`${reasonId}-label`}
+              aria-describedby={`${reasonId}-help`}
+              placeholder={t_i18n("Left by an unwanted run")}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <p id={`${reasonId}-help`} className="content-compact text-default-secondary">
+              {t_i18n("Kept in the audit log with your name, never shown to the agent.")}
+            </p>
+          </div>
+        </ConfirmDialog>
+      )}
       {!agent.memory_short_term_enabled && !agent.memory_medium_term_enabled && !agent.memory_persistent_enabled && !agent.memory_user_enabled && (
         <div className="flex items-center gap-2 content-compact text-feedback-warning-tertiary bg-feedback-alert-primary/5 rounded-sm px-3 py-2">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -606,6 +757,43 @@ export function MemoryTab({ agent, canManage }: { agent: Agent; canManage: boole
         defaultSort={DEFAULT_SORT}
         searchPlaceholder={t_i18n("Search the memories...")}
         filters={filters}
+        filterPills={
+          <TimeRangePill
+            value={range}
+            onChange={(next) => setParams((prev) => writeDateRange(prev, URL_KEY, next), { replace: true })}
+            testId="memory-time-range"
+          />
+        }
+        externalFilterCount={hasDateRange(range) ? 1 : 0}
+        onClearAll={() => setParams((prev) => clearFilterParams(prev, dateRangeParamKeys(URL_KEY), URL_KEY), { replace: true })}
+        selection={
+          canManage
+            ? {
+                selected,
+                onChange: setSelected,
+                actions: (
+                  <>
+                    <Button variant="ghost" size="sm" className={TOOLBAR_CONTROL_HEIGHT} onClick={() => { setSelected([]); focusRows(); }}>
+                      {t_i18n("Clear")}
+                    </Button>
+                    {retirable.length > 0 && (
+                      <Button variant="secondary" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending} onClick={(e) => askChange("retire", retirable, e.currentTarget)}>
+                        <Icon name="history" size={16} aria-hidden /> {t_i18n("Retire")}
+                      </Button>
+                    )}
+                    {restorable.length > 0 && (
+                      <Button variant="secondary" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending} onClick={(e) => askChange("restore", restorable, e.currentTarget)}>
+                        <Icon name="rotate-ccw" size={16} aria-hidden /> {t_i18n("Restore")}
+                      </Button>
+                    )}
+                    <Button variant="destructive" size="sm" className={TOOLBAR_CONTROL_HEIGHT} disabled={changeEntries.isPending || selectedRows.length === 0} onClick={(e) => askChange("delete", selectedRows.map((mem) => mem.id), e.currentTarget)}>
+                      <Icon name="trash-2" size={16} aria-hidden /> {t_i18n("Delete")}
+                    </Button>
+                  </>
+                ),
+              }
+            : undefined
+        }
         exportName="agent-memory"
         urlKey={URL_KEY}
         storageKey={STORAGE_KEY}

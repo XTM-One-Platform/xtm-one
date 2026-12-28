@@ -165,6 +165,7 @@ async def _dispatch(
     decisions: list[Any] | None,
     surface: str,
     acting_as: str | None = None,
+    ask_revision: int | None = None,
 ) -> dict[str, Any]:
     if ref.source_type == "run":
         from app.api.v1.assignments import answer_paused_run
@@ -223,6 +224,7 @@ async def _dispatch(
             answered_by=getattr(user, "full_name", None) or getattr(user, "email", None),
             acting_as=acting_as,
             writer=person_writer(is_admin=bool(getattr(user, "is_admin", False)), user_id=user.id),
+            ask_revision=ask_revision,
         )
     except (CompanyManagedWriteRefusedError, ScheduledWorkItemError) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -247,12 +249,15 @@ async def answer_decision(
     decisions: list[Any] | None = None,
     surface: str | None = None,
     acting_as: str | None = None,
+    ask_revision: int | None = None,
 ) -> dict[str, Any]:
     """Answer the decision *raw_id* names, as *user*, through its engine.
 
     *acting_as* names the component that answers on *user*'s behalf (a boot
     handoff, a delegated agent), the actor of its audit row: the answer stamp
     then reads "by <acting_as> on behalf of <user>" (#2891). None for a click.
+    *ask_revision* is the revision of the card *user* read: a work item whose card
+    the platform widened since is not answered (409, #7131).
     """
     if not (option or (text and text.strip()) or decisions):
         raise HTTPException(status_code=400, detail="An answer needs an option, a text or decisions.")
@@ -270,6 +275,7 @@ async def answer_decision(
             decisions=decisions,
             surface=where,
             acting_as=(acting_as or "").strip()[:300] or None,
+            ask_revision=ask_revision,
         )
     except HTTPException as exc:
         await _record_refusal(db, row, user, where, exc)
