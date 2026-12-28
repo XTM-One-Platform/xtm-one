@@ -63,7 +63,7 @@ backend/
 │   │   ├── security_controls.py ← Every security switch registered once and reported by the Security Audit with its state; see dev-docs/reference/backend-api-security-controls.md
 │   │   ├── security_options.py ← Security options: the environment variable first, then Settings > Security
 │   │   ├── session_transactions.py ← Where the transactions of one Session sit relative to each other (after-commit work tagged with the innermost transaction)
-│   │   ├── sessions.py      ← Web session absolute lifetime + idle timeout: `auth_time` / `sid` claims (a re-mint passes `continues=` to `create_access_token`), `verify_session()` on every surface accepting a session JWT (the web chat's open streams rechecked with `recheck_session()`), idle deadline in Redis written only by `record_activity()` (`POST /auth/session/activity`), fail-open without Redis
+│   │   ├── sessions.py      ← Web session absolute lifetime + idle timeout: `auth_time` / `sid` claims (a re-mint passes `continues=` to `create_access_token`), `verify_session()` on every surface accepting a session JWT (the web chat's open streams rechecked with `recheck_session()`), idle deadline in Redis written only by `record_activity()` (`POST /auth/session/activity`), sign-out kept in Redis by `end_session()` (`POST /auth/logout`, that session alone), fail-open without Redis
 │   │   ├── sso_helpers.py   ← SSO configuration helpers (OIDC/SAML)
 │   │   ├── startup_checks.py ← Pre-flight dependency checks with retry
 │   │   ├── startup_locks.py ← The database lock identities of the platform startup (shared by migrations and the watchdogs)

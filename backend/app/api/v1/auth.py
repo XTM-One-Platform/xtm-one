@@ -30,7 +30,7 @@ from app.core.security import (
     hash_password_async,
     verify_password_async,
 )
-from app.core.sessions import WebSession, record_activity
+from app.core.sessions import WebSession, end_session, record_activity
 from app.core.sso_helpers import (
     note_password_set,
     password_is_idp_managed,
@@ -1260,6 +1260,34 @@ async def record_session_activity(
     await extend_app_unlock(db, user)
     await db.commit()
     return _session_status(await record_activity(web_session))
+
+
+@router.post("/logout", status_code=204)
+async def logout(
+    request: Request,
+    user: User = Depends(get_current_user_ungated),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Sign out: end the caller's web session on the server.
+
+    Only the session that asks, with an impersonation started from it: the
+    person's other sessions, API keys and connected clients go on. A credential
+    that is not a web session has none to end.
+    """
+    web_session = getattr(user, "web_session", None)
+    if web_session is None or not await end_session(web_session):
+        return
+    await log_audit(
+        db,
+        user=user,
+        action="logout",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.full_name,
+        summary=f'Signed out: "{user.full_name}"',
+        request=request,
+    )
+    await db.commit()
 
 
 # ---------------------------------------------------------------------------

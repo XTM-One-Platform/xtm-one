@@ -341,10 +341,12 @@ A change applies without a restart, on every replica within 5 seconds, and is re
 
 XTM One Desktop follows the same rules: it keeps the session it was signed in with in the machine's OS keychain, so an update or a restart of the app does not sign the person out, and the session still ends with its lifetime or its idle timeout.
 
+**Signing out ends that session on the server**, not only in the browser: its token is refused from then on, and the audit log records `logout`. The person's other sessions - another browser, XTM One Desktop -, their API keys and their connected MCP clients go on. An impersonation ends with the administrator's session it was started from.
+
 When a session ends, every surface refuses it - the API with a `401` whose `detail.code` is `session_expired`, and a stream still open (the chat, the activity stream) with a `session_expired` event - and the web app signs out and returns to the sign-in page, saying why. SSO users sign in again through their identity provider by choosing it there: the web app never opens the identity provider on its own, so an unattended browser is not signed back in. After signing in, the person lands on the page they were on.
 
-!!! warning "The idle timeout needs Redis"
-    The last activity of each session is kept in Redis. While Redis cannot be reached, sessions are **not** ended for inactivity (the absolute lifetime, carried by the session token, still ends them): refusing every session instead would sign everyone out, and refuse every sign-in, for as long as Redis is down. After a failed read, each replica leaves Redis aside for 30 seconds before trying again, so requests are not held up while it does not answer. A warning is logged, and the Security Audit reports the idle timeout as not enforced (`infrastructure.session_idle_timeout_unenforced`).
+!!! warning "The idle timeout and signing out need Redis"
+    The last activity of each session, and the sessions signed out, are kept in Redis. While Redis cannot be reached, sessions are **not** ended for inactivity, and a sign-out only clears the browser (the absolute lifetime, carried by the session token, still ends them): refusing every session instead would sign everyone out, and refuse every sign-in, for as long as Redis is down. After a failed read, each replica leaves Redis aside for 30 seconds before trying again, so requests are not held up while it does not answer. A warning is logged, and the Security Audit reports the idle timeout as not enforced (`infrastructure.session_idle_timeout_unenforced`).
 
 Neither setting applies to API keys (`fcp-…`), the platform MCP key, MCP OAuth tokens or the tokens OpenCTI, OpenAEV and OpenCRQ sign users in with: they are not web sessions. The Security Audit reports both settings (controls `authentication.session_lifetime`, hardened at a day or less, and `authentication.session_idle_timeout`, hardened at 5 to 30 minutes, within the NIST SP 800-63B AAL2 bound).
 
