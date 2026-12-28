@@ -756,6 +756,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#the-code-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The code step
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#recovery-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4257,6 +4268,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#the-code-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The code step
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#recovery-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4801,6 +4823,12 @@
 <p>The factor is <strong>XTM One's own</strong>, and it applies whichever way the user signs in — local password, OIDC, or SAML. It is not delegated to the identity provider. That is deliberate: many deployments federate to a provider whose MFA policy they do not control (a customer tenant, a partner IdP, a legacy directory), and being able to enforce a second factor at the application boundary is the point. Where the IdP already enforces one, the two simply stack, and users are free not to enroll.</p>
 <p>Any RFC 6238 authenticator app works, including Google Authenticator, Microsoft Authenticator, KeePassXC, 1Password, Bitwarden, Aegis and FreeOTP. XTM One uses the parameters those apps assume by default (SHA-1, 6 digits, 30-second period), so enrollment is a QR scan with no per-app tuning. The QR is rendered by your own server, so enrollment works on air-gapped deployments — no third-party service is contacted.</p>
 <p>Enrollment is two-phase on purpose: scanning the QR is not enough, the user must type a code back to prove the app was enrolled correctly. Until they do, nothing changes about how they sign in — closing the tab halfway cannot lock anyone out.</p>
+<h3 id="the-code-step">The code step</h3>
+<p>The code step completes one sign-in: another session takes a new sign-in, first factor included. It checks 5 codes at most; past them, or after 5 minutes, the user signs in again. A wrong code before that can be typed again.</p>
+<div class="admonition note">
+<p class="admonition-title">While Redis cannot be reached</p>
+<p>Which code steps completed a sign-in, and how many codes each checked, is kept in Redis. While Redis cannot be reached, sign-in keeps working and these two limits are not applied; a code is still accepted once. With <code>RATE_LIMIT_FAIL_MODE=closed</code>, the code step answers <code>503</code> instead, as the other sign-in routes do.</p>
+</div>
 <h3 id="recovery-codes">Recovery codes</h3>
 <p>Enabling two-factor issues <strong>10 single-use recovery codes</strong>, displayed once and never again. Each one signs the user in once, in place of the app, if they lose their device. Users can generate a fresh set (invalidating the old one) from their profile, which requires a current code from the app.</p>
 <h3 id="if-a-user-loses-their-device-and-their-codes">If a user loses their device and their codes</h3>
@@ -5239,7 +5267,7 @@ re-enabled and signs in again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 11:02:40 UTC"><span class="timeago" datetime="2026-12-28T11:02:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 11:02:40 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 12:23:02 UTC"><span class="timeago" datetime="2026-12-28T12:23:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 12:23:02 UTC">2026-12-28</span>
   </span>
 
     
