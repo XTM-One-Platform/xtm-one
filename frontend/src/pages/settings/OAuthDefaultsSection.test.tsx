@@ -15,6 +15,12 @@ const provider = (key: string, name: string, extra: Record<string, unknown> = {}
 const catalog = [
   provider("github", "GitHub", { extra_fields: { webhook_secret: "Webhook secret" } }),
   provider("microsoft", "Microsoft", { extra_fields: { tenant_id: "Tenant ID", webhook_secret: "Webhook secret" } }),
+  provider("defender", "Microsoft Defender XDR", {
+    extra_fields: {
+      event_hub_namespace: "Event Hub namespace: the host the Streaming API sends alert events to",
+      event_hub_connection_string: "Event Hub connection string: optional",
+    },
+  }),
   provider("social", "Social", {
     extra_fields: { account_type: "Account type" },
     extra_field_options: { account_type: [{ value: "personal", label: "Personal account" }, { value: "page", label: "Page" }] },
@@ -106,6 +112,17 @@ describe("OAuthDefaultsSection", () => {
     const form = openForm("social");
     expect(form.getByText("Stored: choose to replace")).toBeInTheDocument();
     expect(form.queryByText("Personal account")).toBeNull();
+  });
+
+  it("labels and explains the Event Hub fields, and masks the connection string alone", () => {
+    const form = openForm("defender");
+    const namespace = form.getByLabelText("Event Hub namespace", { selector: "input" });
+    expect(namespace).toHaveAttribute("type", "text");
+    expect(namespace).toHaveAccessibleDescription("The Azure Event Hubs namespace that receives the Defender alerts.");
+    const connectionString = form.getByLabelText("Event Hub connection string", { selector: "input" });
+    expect(connectionString).toHaveAttribute("type", "password");
+    fireEvent.click(form.getByRole("button", { name: "Show" }));
+    expect(connectionString).toHaveAttribute("type", "text");
   });
 
   it("requires both credentials on a new default", () => {

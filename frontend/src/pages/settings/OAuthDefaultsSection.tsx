@@ -42,6 +42,9 @@ const INSET_PANEL_CLASS = "mt-3 rounded-sm border border-elevation-subtle-soft b
 // Example values shown in the empty extra fields (formats, not words).
 const TENANT_ID_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
 const COMPOSE_STYLE_PLACEHOLDER = "font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt";
+const EVENT_HUB_NAMESPACE_PLACEHOLDER = "contoso-security.servicebus.windows.net";
+const EVENT_HUB_CONSUMER_GROUP_PLACEHOLDER = "$Default";
+const APP_URL_PLACEHOLDER = "https://flow.example.com";
 
 export function OAuthDefaultsSection() {
   const { t_i18n } = useFormatter();
@@ -113,7 +116,8 @@ export function OAuthDefaultsSection() {
 
   // A short translated label, a helper line and an info bubble for every extra
   // field the catalog declares on an OAuth provider. A key added to the catalog
-  // later keeps the catalog's own description as its label until it is listed.
+  // later keeps the catalog's own description as its label until it is listed;
+  // backend/tests/test_oauth_default_field_help.py fails until then.
   // `secret` marks the values typed masked behind the Show toggle; every other
   // listed key is plain text. A key not listed stays masked: it may be a secret.
   const knownExtraField = (key: string, providerName: string): { label: string; helper: string; info: string; placeholder?: string; secret?: boolean } | undefined => {
@@ -204,6 +208,47 @@ export function OAuthDefaultsSection() {
           label: t_i18n("Account type"),
           helper: t_i18n("Whether the agents post as a person or as a page."),
           info: t_i18n("Personal account posts as the user who connects {provider}. Page posts as a page or organisation that user manages.", { provider: providerName }),
+        };
+      case "event_hub_namespace":
+        return {
+          label: t_i18n("Event Hub namespace"),
+          helper: t_i18n("The Azure Event Hubs namespace that receives the Defender alerts."),
+          info: t_i18n("The host name in Azure portal > Event Hubs > your namespace > Overview, for example contoso-security.servicebus.windows.net. Used with the Event Hub name. Empty: alert events are not received, unless a connection string is set."),
+          placeholder: EVENT_HUB_NAMESPACE_PLACEHOLDER,
+        };
+      case "event_hub_name":
+        return {
+          label: t_i18n("Event Hub name"),
+          helper: t_i18n("The event hub the Defender Streaming API writes to."),
+          info: t_i18n("The name of the event hub inside the namespace, for example defender-alerts. It is the one set in Defender portal > Settings > Microsoft Defender XDR > Streaming API. Empty: alert events are not received, unless the connection string names the event hub."),
+        };
+      case "event_hub_consumer_group":
+        return {
+          label: t_i18n("Event Hub consumer group"),
+          helper: t_i18n("Optional. The consumer group the alerts are read with."),
+          info: t_i18n("The name shown in Azure portal > your event hub > Consumer groups, for example xtm-one. Set a dedicated one when another application reads the same event hub. Empty: the $Default group is used."),
+          placeholder: EVENT_HUB_CONSUMER_GROUP_PLACEHOLDER,
+        };
+      case "event_hub_connection_string":
+        return {
+          secret: true,
+          label: t_i18n("Event Hub connection string"),
+          helper: t_i18n("Optional. Reads the event hub with an access key instead of the OAuth app."),
+          info: t_i18n("Copied from Azure portal > Event Hubs > Shared access policies, from a policy with the Listen claim. It starts with Endpoint=sb://. Empty: the OAuth app reads the event hub and needs the Azure Event Hubs Data Receiver role on it."),
+        };
+      case "base_url":
+        return {
+          label: t_i18n("App URL"),
+          helper: t_i18n("Optional. The address of your {provider} app.", { provider: providerName }),
+          info: t_i18n("The address people open {provider} at, for example https://flow.example.com. Users sign in there and the agents call it. Empty: the Filigran deployment is used, https://flow.internal.filigran.io.", { provider: providerName }),
+          placeholder: APP_URL_PLACEHOLDER,
+        };
+      case "portability_token":
+        return {
+          secret: true,
+          label: t_i18n("Member data portability token"),
+          helper: t_i18n("Optional. Lets agents read the messages of the member who created it."),
+          info: t_i18n("Created in the {provider} developer portal > Docs and tools > OAuth Token Tools, with the scope r_dma_portability_self_serve. Only for personal accounts of members in the European Economic Area and Switzerland. Integrations created with this default's settings share this token. Empty: messages are not read.", { provider: providerName }),
         };
       default:
         return undefined;
