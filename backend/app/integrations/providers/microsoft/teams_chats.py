@@ -768,7 +768,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                 if msg_err:
                     result += f" (Initial message failed: {msg_err})"
                 else:
-                    # ``work_item_notify`` reads this sentence to know the message left.
+                    # ``channels/microsoft_notify`` reads this sentence to know the message left.
                     result += " Initial message sent."
                     if message_id:
                         result += f" Message ID: {message_id}."

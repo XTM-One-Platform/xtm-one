@@ -225,7 +225,6 @@ def _build(**changes: Any) -> ToolBuild:
         ("slack", {}, set()),
         ("hubspot", {}, set()),
         ("notion", {}, {"integration_id"}),
-        ("whatsapp", {}, {"integration_id", "send_origin"}),
         ("platform_email", {}, {"agent_id", "user_id"}),
         ("openaev", {}, {"tenant_id"}),
         ("defender", {}, {"token_acquirer"}),
@@ -233,8 +232,8 @@ def _build(**changes: Any) -> ToolBuild:
         ("sentinel", {}, {"token_acquirer"}),
         ("purview", {}, {"account_name", "token_acquirer"}),
         ("purview", {"auth_type": "api_key"}, {"account_name"}),
-        ("microsoft", {}, {"sp_token_fn", "integration_id", "send_origin"}),
-        ("microsoft", {"context": {"agent_id": "a"}}, {"sp_token_fn", "integration_id", "send_origin", "agent_id"}),
+        ("microsoft", {}, {"sp_token_fn"}),
+        ("microsoft", {"context": {"agent_id": "a"}}, {"sp_token_fn", "agent_id"}),
         ("opencti", {}, set()),
         ("opencti", {"own_account": True}, {"user_credentials"}),
         (

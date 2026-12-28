@@ -51,16 +51,11 @@ def _compose_style_of(integ: Any) -> str | None:
 async def _options(build: ToolBuild) -> dict[str, Any]:
     from app.integrations.providers.entra_delegated_tokens import sharepoint_token_fn
     from app.integrations.providers.microsoft.teams_scope import teams_channel_scope_from_bindings
-    from app.services.agent_accounts.sent_log import origin_of
 
     options: dict[str, Any] = {
         # A transcript embedded in a Teams recording is read through SharePoint's
         # media API, with a token for the recording's host.
         "sp_token_fn": sharepoint_token_fn(build.holder),
-        # The mailbox a send goes through, so that mailbox's new_email poller skips it.
-        "integration_id": build.integration_id,
-        # What produced the run, logged with every message sent through an agent account.
-        "send_origin": origin_of(build.context),
     }
     # The CSS of the text the mail tools write (unset: Outlook's own).
     compose_style = _compose_style_of(build.integration)
