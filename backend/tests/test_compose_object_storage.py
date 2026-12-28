@@ -11,9 +11,13 @@ calls ``/health/ready``. The dev override moves the host ports with
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +100,73 @@ def test_the_ci_jobs_run_the_shipped_storage_image():
         assert "            -e RUSTFS_OBS_LOG_DIRECTORY= \\\n" in text, workflow
         assert "            -e RUSTFS_CHECK_UPDATE=false \\\n" in text, workflow
         assert "pgsty/silo" not in text, workflow
+
+
+_E2E_REGISTRY = "${E2E_IMAGE_REGISTRY:-docker.io}/"
+
+
+@pytest.mark.parametrize("service", ["rustfs", "postgres", "redis"])
+def test_the_e2e_stack_runs_the_shipped_service_images(service):
+    shipped = _compose("docker-compose.yml")["services"][service]["image"]
+    e2e = _compose("docker-compose.e2e.yml")["services"][service]["image"]
+
+    assert shipped.startswith("docker.io/")
+    assert e2e == _E2E_REGISTRY + shipped.removeprefix("docker.io/")
+
+
+def test_the_e2e_scripted_model_is_pinned_by_digest():
+    image = _compose("docker-compose.e2e.yml")["services"]["scripted-llm"]["image"]
+
+    assert re.fullmatch(re.escape(_E2E_REGISTRY) + r"xtmone/scripted-llm:[\d.]+@sha256:[0-9a-f]{64}", image)
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
+@pytest.mark.parametrize(
+    ("failures", "pulled_from", "kept"),
+    [
+        (0, ["mirror.gcr.io"], "mirror.gcr.io"),
+        (1, ["mirror.gcr.io"] * 2, "mirror.gcr.io"),
+        (2, ["mirror.gcr.io"] * 2 + ["docker.io"], "docker.io"),
+        (3, ["mirror.gcr.io"] * 2 + ["docker.io"], None),
+    ],
+)
+def test_the_e2e_job_keeps_the_registry_that_answered(tmp_path, failures, pulled_from, kept):
+    """``up`` reads the registry from ``GITHUB_ENV``: another name there would pull again."""
+    steps = _compose(".github/workflows/e2e.yml")["jobs"]["shard"]["steps"]
+    script = next(step["run"] for step in steps if step.get("name") == "Pull service images")
+    pulls, github_env = tmp_path / "pulls", tmp_path / "github_env"
+    pulls.touch()
+    github_env.touch()
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    # Records each pull's registry and fails the first FAILURES of them
+    (stubs / "docker").write_text(
+        "#!/usr/bin/env bash\n"
+        '[ "$2" = pull ] || exit 0\n'
+        'echo "$E2E_IMAGE_REGISTRY" >> "$PULLS"\n'
+        '[ "$(wc -l < "$PULLS")" -gt "$FAILURES" ]\n',
+        encoding="utf-8",
+    )
+    (stubs / "sleep").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    for stub in stubs.iterdir():
+        stub.chmod(0o755)
+
+    done = subprocess.run(  # noqa: S603
+        [shutil.which("bash"), "-e", "-c", script],
+        env={
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            "PULLS": str(pulls),
+            "FAILURES": str(failures),
+            "GITHUB_ENV": str(github_env),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == (0 if kept else 1), done.stderr
+    assert pulls.read_text(encoding="utf-8").split() == pulled_from
+    assert github_env.read_text(encoding="utf-8") == (f"E2E_IMAGE_REGISTRY={kept}\n" if kept else "")
 
 
 def test_the_dev_storage_ports_read_the_former_silo_settings():

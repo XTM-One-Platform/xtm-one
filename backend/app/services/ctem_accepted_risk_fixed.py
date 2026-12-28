@@ -65,14 +65,22 @@ async def newest_entry(db: AsyncSession, case_id: uuid.UUID) -> CtemAcceptedRisk
     return (await db.execute(query)).scalars().first()
 
 
+#: The states of :func:`source_states`, the one that wins first, and those with nothing left to decide.
+_WORST = ("open", "ended", "fixed")
+_SETTLED = ("ended", "fixed")
+
+
 async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: Any = None) -> dict[uuid.UUID, str]:
-    """``open`` or ``fixed`` for each of *signals* (one organization) that has an exposure finding.
+    """``open``, ``fixed`` or ``ended`` for each of *signals* (one organization) that has an exposure finding.
+
+    #6858: ``ended``: its source ignored or deleted it, which proves no fix.
 
     A finding is judged on the current record of its device (``exposure_replaced_records``). One its source closed
     after it was last listed is fixed: a source close marks the signal before the finding is written.
     """
+    from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, ended_unfixed
     from app.services.ctem_case_versions import flaw_of_case, patch_products
     from app.services.ctem_cases import as_utc
     from app.services.exposure_finding_holds import _stamp
@@ -98,8 +106,9 @@ async def source_states(db: AsyncSession, signals: Sequence[CtemSignal], case: A
             mark = _stamp((signal.decision or {}).get(CLOSED_AT_SOURCE)) if now.row is row else None
             seen = as_utc(row.last_seen_at)
             is_open = now.open and not (mark is not None and seen is not None and mark >= seen)
-            if is_open or signal.id not in out:
-                out[signal.id] = "open" if is_open else "fixed"
+            unfixed = row.state in UNFIXED_STATES or bool(ended_unfixed(signal))
+            found_state = "open" if is_open else "ended" if unfixed else "fixed"
+            out[signal.id] = min(out.get(signal.id, found_state), found_state, key=_WORST.index)
     return out
 
 
@@ -180,11 +189,13 @@ def is_proof(event: Any, signal: Any = None) -> bool:
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services.ctem_case_asset_retire import ARCHIVED
-    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE
+    from app.services.ctem_case_issue_fold import CLOSED_AT_SOURCE, ended_unfixed
     from app.services.ctem_source_reopen import is_source_close
 
     if event is None or event.kind != "issue_closed" or event.actor != rules.SYSTEM_ACTOR:
         return False
+    if signal is not None and ended_unfixed(signal):
+        return False  # #6858: ignored or deleted at its source
     if event.evidence:
         return event.evidence in (rules.CLOSED_AT_SOURCE, rules.FIXED_BELOW_RUNNING)
     reason = str(event.reason or "")
@@ -422,7 +433,7 @@ async def restore_for(db: AsyncSession, signal: CtemSignal, *, vertical: str, no
         .order_by(risk.created_at, risk.id)
     )
     ended = [row for row in found.scalars() if ended_as_fixed(row)]
-    if not ended or (await source_states(db, [signal])).get(signal.id) == "fixed":
+    if not ended or (await source_states(db, [signal])).get(signal.id) in _SETTLED:
         return None
     for row in ended:
         reading = await ledger.covering(db, signal, vertical=vertical, now=now, entries=(ledger.entry_of(row),))
@@ -449,7 +460,7 @@ async def still_fixed(db: AsyncSession, signal: CtemSignal) -> bool:
     row = await db.get(CtemAcceptedRisk, entry_id) if entry_id is not None else None
     if row is None or not ended_as_fixed(row):
         return False
-    return (await source_states(db, [signal])).get(signal.id) == "fixed"
+    return (await source_states(db, [signal])).get(signal.id) in _SETTLED
 
 
 async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
@@ -485,7 +496,7 @@ async def wake_returned(db: AsyncSession, *, now: datetime) -> int:
         states = await source_states(db, signals) if signals else {}
         for signal in signals:
             row = settled[signal.decision["reason_params"]["entry_id"]]
-            if row.recheck_at is None and states.get(signal.id) != "fixed":
+            if row.recheck_at is None and states.get(signal.id) not in _SETTLED:
                 row.recheck_at = now
                 woken += 1
     return woken

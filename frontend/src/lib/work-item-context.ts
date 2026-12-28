@@ -380,7 +380,7 @@ export function blockedReason(item: Pick<WorkItem, "result">): string | null {
 /** Whether a reference is satisfied, as `work_item_blocked_refs._satisfied` reads it. */
 function refSatisfied(ref: WorkItemBlockedRef): boolean {
   if (ref.kind === "deployment") return ref.state === "deployed";
-  if (ref.kind === "workflow_run") return ref.state === "succeeded";
+  if (ref.kind === "workflow_run") return ref.state === "succeeded" || ref.state === "ended";
   if (ref.kind === "a2a_task") return ref.state === "completed" || ref.state === "ended";
   if (ref.kind === "tag") return ref.state === "created";
   return ref.state === "merged" || ref.state === "closed";
@@ -389,7 +389,7 @@ function refSatisfied(ref: WorkItemBlockedRef): boolean {
 /**
  * The references a blocked item still waits for: every `blocked_on_refs`
  * entry not satisfied yet (a pull request or issue not merged or closed, a
- * deployment not live, a workflow with no successful run). Empty when the
+ * deployment not live, a workflow with no successful or ended run). Empty when the
  * item is not blocked.
  */
 export function pendingBlockedRefs(item: Pick<WorkItem, "status" | "blocked_on_refs">): WorkItemBlockedRef[] {
@@ -464,6 +464,16 @@ const PULL_REQUEST_RELEASE = {
   closed: "A pull request releases it once closed.",
 } as const;
 
+/**
+ * The workflow sentence when a workflow waited for releases at the end of its
+ * run, red or green (#7018): "ends" when every one does, "ends or succeeds"
+ * when others wait for a success. Read by `t_i18n(...)`. @i18n-keys
+ */
+const WORKFLOW_RUN_RELEASE = {
+  terminal: "A workflow releases it once its next run ends.",
+  mixed: "A workflow releases it once its next run ends or succeeds.",
+} as const;
+
 /** The kinds of *refs*, each once, in the order `REF_RELEASE_EXPLANATIONS` lists them. */
 function refKindsOf(refs: Pick<WorkItemBlockedRef, "kind">[]): WorkItemBlockedRef["kind"][] {
   const kinds = new Set(refs.map((ref) => ref.kind));
@@ -475,15 +485,19 @@ function refKindsOf(refs: Pick<WorkItemBlockedRef, "kind">[]): WorkItemBlockedRe
  * reference: each reference stays a chip under "Waits for"), as untranslated
  * keys. The pull request sentence follows `release_on`: "merged" when every
  * pull request waits for its merge, "closed" when every one waits for its
- * close, "merged or closed" otherwise (#842, J.2).
+ * close, "merged or closed" otherwise (#842, J.2). The workflow sentence
+ * follows it too: a successful run, or the end of one whatever its result.
  */
 export function refReleaseSentences(
   refs: Pick<WorkItemBlockedRef, "kind" | "release_on">[],
 ): { kind: WorkItemBlockedRef["kind"]; text: string }[] {
   return refKindsOf(refs).map((kind) => {
-    if (kind !== "pull_request") return { kind, text: REF_RELEASE_EXPLANATIONS[kind] };
-    const events = new Set(refs.filter((ref) => ref.kind === "pull_request").map((ref) => ref.release_on));
+    const events = new Set(refs.filter((ref) => ref.kind === kind).map((ref) => ref.release_on));
     const only = events.size === 1 ? [...events][0] : null;
+    if (kind === "workflow_run" && events.has("terminal")) {
+      return { kind, text: WORKFLOW_RUN_RELEASE[only === "terminal" ? "terminal" : "mixed"] };
+    }
+    if (kind !== "pull_request") return { kind, text: REF_RELEASE_EXPLANATIONS[kind] };
     const text = only === "merged" || only === "closed" ? PULL_REQUEST_RELEASE[only] : REF_RELEASE_EXPLANATIONS.pull_request;
     return { kind, text };
   });

@@ -236,6 +236,8 @@ async def test_the_triage_route_reads_with_the_callers_rights(monkeypatch):
         "handled": 150,
         "total": 150,
         "counts": {"changed": 150, "skipped": 0, "discarded": 150},
+        "undecided": 0,
+        "undecided_ids": [],
         "next_cursor": None,
         "truncated": False,
     }

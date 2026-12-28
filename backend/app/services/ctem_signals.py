@@ -141,6 +141,16 @@ PROVIDER_NAMES: dict[str, str] = {
     "manual": "Manual",
 }
 
+
+def provider_names() -> dict[str, str]:
+    """:data:`PROVIDER_NAMES`, and the catalog name of each provider read on the CTEM schedule (#6849)."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+    from app.services.ctem_signal_sources import SCHEDULED_READERS
+
+    catalog: dict[str, Any] = dict(PROVIDER_CATALOG)
+    return PROVIDER_NAMES | {p: str(catalog.get(p, {}).get("name") or p) for p in SCHEDULED_READERS}
+
+
 #: The separator of a source several providers saw in one pass (the attack-surface pass stores
 #: ``shodan+censys``, #4013): the stored value is the providers in order, each read on its own.
 PROVIDER_SEPARATOR = "+"
@@ -166,10 +176,10 @@ def provider_name(key: str | None) -> str:
     A source several providers saw reads each name, comma-separated ("Shodan, Censys", #4013).
     """
     value = (key or "").strip()
-    keys = provider_keys(value)
+    keys, names = provider_keys(value), provider_names()
     if len(keys) > 1:
-        return ", ".join(PROVIDER_NAMES.get(canonical_provider(k), k) for k in keys)
-    return PROVIDER_NAMES.get(canonical_provider(value.lower()), value)
+        return ", ".join(names.get(canonical_provider(k), k) for k in keys)
+    return names.get(canonical_provider(value.lower()), value)
 
 
 def canonical_provider(value: str | None) -> str:
@@ -1776,7 +1786,7 @@ def search_condition(term: str) -> Any:
     """The signals a search term finds (#3158): in the subject label or reference, the source, or the type label.
 
     Case-insensitive substring, the fields the Signals table searched in the browser: the subject's
-    label and reference, the source key or its product name (:data:`PROVIDER_NAMES`), the trigger
+    label and reference, the source key or its product name (:func:`provider_names`), the trigger
     path's label (:data:`PATH_CATALOG`). Path and product names are matched in Python, so the SQL
     reads columns only.
     """
@@ -1792,7 +1802,7 @@ def search_condition(term: str) -> Any:
     paths = [path for path, (label, _lens) in PATH_CATALOG.items() if lowered in label.lower() or lowered in path]
     if paths:
         conditions.append(CtemSignal.trigger_path.in_(paths))
-    providers = [key for key, name in PROVIDER_NAMES.items() if lowered in name.lower()]
+    providers = [key for key, name in provider_names().items() if lowered in name.lower()]
     if providers:
         conditions.append(provider_condition(providers))
     return or_(*conditions)
@@ -2128,7 +2138,7 @@ COUNT_DIMENSIONS: tuple[str, ...] = (
 )
 
 
-def _reason_code_column() -> Any:
+def reason_code_column() -> Any:
     """The gate decision's ``reason_code`` as a text column (``NULL`` when the gate has not decided).
 
     The decision record is read only for a row whose keys are not filled yet (#6880).
@@ -2140,7 +2150,7 @@ def _reason_code_column() -> Any:
 def reason_code_condition(reason_code: str) -> Any:
     """The signals whose gate decision carries *reason_code* (#2830).
 
-    :func:`_reason_code_column` compared to it, written as an ``OR`` so that an index serves each side (#6880).
+    :func:`reason_code_column` compared to it, written as an ``OR`` so that an index serves each side (#6880).
     """
     wanted = reason_code.strip()
     recorded = CtemSignal.decision["reason_code"].as_string()
@@ -2205,7 +2215,7 @@ async def count_signals(
     columns = {
         "trigger_path": CtemSignal.trigger_path,
         "state": _counted_state_column(),
-        "reason_code": _reason_code_column(),
+        "reason_code": reason_code_column(),
         "source": CtemSignal.source_provider,
         "decided_hour": _decided_hour_column(),
         "case_state": _case_state_column(),

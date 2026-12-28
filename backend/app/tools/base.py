@@ -15,6 +15,7 @@ import inspect
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -395,17 +396,20 @@ class ToolNameResolver:
     A model-supplied tool name is accepted in three forms, tried in this order:
 
     1. the **exact** registered name;
-    2. a **reordered** variant — same lowercased alphanumeric tokens in another
+    2. a **declared alias** whose canonical is registered — the wrong-*word*
+       class (``list_`` for ``search_``) the token key cannot catch, and the
+       server-suffixed form of a server tool offered under its plain name.
+       Declared beats guessed: ``search_issues__jira`` is the ``search_issues``
+       of the server ``jira``, never a ``search_jira_issues`` that shares its
+       tokens.  The aliases are the ones the tools declare
+       (:attr:`ToolDefinition.aliases`, registered with :meth:`add` or passed
+       as *aliases*): a resolver over the model-facing SANITISED names must be
+       given the table translated into that space (:func:`visible_aliases`),
+       or a sanitisation collision routes the alias to the wrong tool;
+    3. a **reordered** variant — same lowercased alphanumeric tokens in another
        order (``jira_search_issues`` for ``search_jira_issues``) — but
        only when that token key belongs to EXACTLY ONE registered name, so a
-       collision can never silently route to the wrong tool;
-    3. a **declared alias** whose canonical is registered — the wrong-*word*
-       class (``list_`` for ``search_``) the token key cannot catch.  The
-       aliases are the ones the tools declare (:attr:`ToolDefinition.aliases`,
-       registered with :meth:`add` or passed as *aliases*): a resolver over
-       the model-facing SANITISED names must be given the table translated
-       into that space (:func:`visible_aliases`), or a sanitisation collision
-       routes the alias to the wrong tool.
+       collision can never silently route to the wrong tool.
 
     :class:`CompositeToolExecutor` (dispatch), :class:`ScopedToolExecutor`
     (the fail-closed allow-list) and the progressive-disclosure ``ToolGate``
@@ -448,6 +452,11 @@ class ToolNameResolver:
         self._names.add(name)
         self._keys.setdefault(normalize_tool_key(name), []).append(name)
 
+    def drop_aliases(self, name: str) -> None:
+        """Forget every alias of *name*, which stays registered: the tool behind it changed."""
+        for alias in [alias for alias, canonical in self._aliases.items() if canonical == name]:
+            del self._aliases[alias]
+
     def discard(self, name: str) -> None:
         """Unregister *name* with its token key and the aliases that point to it.
 
@@ -465,8 +474,7 @@ class ToolNameResolver:
             bucket[:] = [registered for registered in bucket if registered != name]
             if not bucket:
                 del self._keys[key]
-        for alias in [alias for alias, canonical in self._aliases.items() if canonical == name]:
-            del self._aliases[alias]
+        self.drop_aliases(name)
 
     def __contains__(self, name: object) -> bool:
         return name in self._names
@@ -483,17 +491,17 @@ class ToolNameResolver:
         """Map a model-supplied name to ``(canonical_name, how)`` or ``None``.
 
         ``how`` is ``"exact"``, ``"tokens"`` or ``"alias"`` — callers use it
-        only for logging.  An ambiguous token key resolves to ``None`` unless
-        a known alias rescues it: refusing is the whole point of rule 2.
+        only for logging.  An ambiguous token key resolves to ``None``:
+        refusing is the whole point of rule 3.
         """
         if requested in self._names:
             return requested, "exact"
-        matches = self.token_matches(requested)
-        if len(matches) == 1:
-            return matches[0], "tokens"
         canonical = self._aliases.get(requested)
         if canonical and canonical in self._names:
             return canonical, "alias"
+        matches = self.token_matches(requested)
+        if len(matches) == 1:
+            return matches[0], "tokens"
         return None
 
     def canonical(self, requested: str) -> str | None:
@@ -543,19 +551,57 @@ def _http_status_re(code: int, reason: str) -> re.Pattern[str]:
 _HTTP_429_RE = _http_status_re(429, "too many requests")
 
 
+# A rate limit said as a sentence or as an error code ("API rate limit exceeded",
+# "You have exceeded a secondary rate limit", "RATE_LIMITED"), not the bare noun
+# ("no page named rate limit"). Matched against lowercased text.
+_RATE_LIMIT_STATED_RE = re.compile(
+    r"too many requests|\brate[ _]limited\b|\brate_limit_(?:exceed|reach|hit|exhaust|error)"
+    r"|\brate[ _]limit\w*\b[^.\n]{0,80}\b(?:exceed|reach|hit|exhaust)"
+    r"|\b(?:exceed|reach|hit|exhaust)\w*\b[^.\n]{0,80}\brate[ _]limit"
+)
+
+
+def _names_rate_limit(text: str) -> bool:
+    """Whether *text* holds a 429 status or a rate-limit phrase, stated or quoted."""
+    lowered = text.lower()
+    return _HTTP_429_RE.search(lowered) is not None or any(kw in lowered for kw in _RATE_LIMIT_KEYWORDS)
+
+
+def _states_rate_limit(text: str) -> bool:
+    """Whether *text*, quoted by an error, itself says that a rate limit was met."""
+    lowered = text.lower()
+    return _HTTP_429_RE.search(lowered) is not None or _RATE_LIMIT_STATED_RE.search(lowered) is not None
+
+
 def is_rate_limit_error(content: str) -> bool:
-    """Return True when *content* looks like a rate-limit failure.
+    """Return True when *content* states a rate-limit failure.
 
     Rate limits are transient — the right reaction is to stop retrying and
     wait, not to change the call parameters or the credential.
 
+    What the error only repeats does not count (#7036), read as
+    :func:`is_auth_failure_result` reads it: a quoted value or the action it was
+    asked for (``no page matches 'rate limit'``), and below the first line of an
+    ``Error: `` result the content it shows (indented, or behind ``|`` or
+    ``>``). A provider detail it quotes counts only when it says that the limit
+    was met.
+
     :func:`is_auth_or_permission_error` excludes rate-limit messages
     internally, so callers may run the two classifiers in either order.
     """
-    lowered = content.lower()
-    if _HTTP_429_RE.search(lowered):
-        return True
-    return any(kw in lowered for kw in _RATE_LIMIT_KEYWORDS)
+    if not _names_rate_limit(content):
+        return False
+    text = _without_caller_values(
+        content.strip(),
+        names_failure=_names_rate_limit,
+        status_re=_HTTP_429_RE,
+        states_failure=_states_rate_limit,
+    )
+    if text.lower().startswith(FAILURE_LEAD):
+        first, *below = text.split("\n")
+        text = "\n".join([first, *(line for line in below if line and not line[0].isspace() and line[0] not in "|>")])
+    statement, detail, _marker = _split_error_statement(text.lower())
+    return _names_rate_limit(statement) or _states_rate_limit(detail)
 
 
 _AUTH_FAILURE_KEYWORDS = frozenset(
@@ -781,6 +827,25 @@ _HINT_SEPARATOR = " \u2014 "
 _PROVIDER_GRAPHQL_LEAD_RE = re.compile(r"^error:\s*[\w .-]{1,40}?\s*graphql error:\s*")
 _PROVIDER_GRAPHQL_MARKER = "provider-graphql"
 _GRAPHQL_MESSAGE_VALUE_RE = re.compile(r"""['"]message['"]\s*:\s*['"]([^'"\n]*)""")
+# What a failure text repeats from its caller, on one line: a quoted value (a
+# branch, a path, a title; an apostrophe inside a word opens nothing) and the
+# action ``format_http_error`` / ``format_network_error`` write unquoted
+# ("... while trying to <action>.", "... the request to <action> — ...").
+_QUOTED_VALUE_RE = re.compile(r"(?<!\w)(?P<quote>['\"`])(?P<value>[^\n]{1,400}?)(?P=quote)(?!\w)")
+_CALLER_ACTION_RE = re.compile(
+    r"(?P<lead>\b(?:while trying|the request) to )(?P<action>[^\n]+?)(?=\.(?:\s|$)|\s[(\-\u2013\u2014]|:\s|\n|$)",
+    re.IGNORECASE,
+)
+# A quoted value is the upstream's own message, not the caller's, when the text
+# before it makes it a status (``_http_status_re``: "Client error '401
+# Unauthorized' for url ...") or when it ends what a colon introduces
+# (``{"message": "Bad credentials"}``).
+_COLON_BEFORE_RE = re.compile(r"[:=]\s*$")
+_VALUE_ENDS_CLAUSE_RE = re.compile(r"\s*(?:$|[\]}),;.\n])")
+# A failure the platform wrote inside a line, after a label ("- ada: Error: ...",
+# "Failed (1): <id>: GraphQL error in '...': ...").
+_EMBEDDED_FAILURE_RE = re.compile(r"(?:^|:\s+)(?=error:\s|" + _GRAPHQL_ERROR_KIND + ")")
+_LIST_MARKER_RE = re.compile(r"^[-*\u2022]\s+")
 
 
 def _graphql_messages(detail: str) -> list[str]:
@@ -789,6 +854,47 @@ def _graphql_messages(detail: str) -> list[str]:
     messages."""
     messages = _GRAPHQL_MESSAGE_VALUE_RE.findall(detail) or detail.split("; ")
     return [m.strip() for m in messages if m.strip()]
+
+
+def _states_failure_as_message(value: str) -> bool:
+    """Whether a quoted *value* reads as a failure message (``Bad credentials``,
+    ``401 Unauthorized``), not as a name holding the word
+    (``unauthorized-webhooks``)."""
+    lowered = value.strip().lower()
+    if not (" " in lowered or lowered.rstrip(".!").isalnum()):
+        return False
+    return lowered.startswith("401") or _AUTH_FAILURE_LEAD_RE.match(lowered) is not None
+
+
+def _without_caller_values(
+    text: str,
+    *,
+    names_failure: Callable[[str], bool] = is_auth_or_permission_error,
+    status_re: re.Pattern[str] = _HTTP_401_RE,
+    states_failure: Callable[[str], bool] = _states_failure_as_message,
+) -> str:
+    """*text* with the failure words it only repeats from its caller blanked, lengths kept.
+
+    A failure names what it was asked for: ``no file 'docs/invalid token.md'``
+    says nothing about the credential (#7005). The failure read is the auth one
+    by default; :func:`is_rate_limit_error` passes its own three tests (#7036).
+    """
+
+    def _blank_quoted(match: re.Match[str]) -> str:
+        value = match["value"]
+        if not names_failure(value):
+            return match[0]
+        before = text[max(0, match.start() - 40) : match.start()]
+        if any(status.start() < len(before) for status in status_re.finditer((before + match[0]).lower())):
+            return match[0]
+        if _COLON_BEFORE_RE.search(before) and _VALUE_ENDS_CLAUSE_RE.match(text, match.end()) and states_failure(value):
+            return match[0]
+        return match["quote"] + "\u2026" * len(value) + match["quote"]
+
+    def _blank_action(match: re.Match[str]) -> str:
+        return match["lead"] + "\u2026" * len(match["action"])
+
+    return _CALLER_ACTION_RE.sub(_blank_action, _QUOTED_VALUE_RE.sub(_blank_quoted, text))
 
 
 def _split_error_statement(lowered: str) -> tuple[str, str, str | None]:
@@ -806,12 +912,15 @@ def _split_error_statement(lowered: str) -> tuple[str, str, str | None]:
                 return hint, messages[:at], "graphql"
             start = at + 1
         return "", messages, "graphql"
+    # ``format_http_error`` writes its marker on the first line; one further
+    # down belongs to the content that line introduces.
+    first_line = lowered.partition("\n")[0]
     cut: tuple[int, int, str | None] | None = None
     for marker in _QUOTED_DETAIL_MARKERS:
-        at = lowered.find(marker)
+        at = first_line.find(marker)
         if at != -1 and (cut is None or at < cut[0]):
             cut = (at, at + len(marker), marker)
-    fallback = _FALLBACK_STATEMENT_RE.search(lowered)
+    fallback = _FALLBACK_STATEMENT_RE.search(first_line)
     if fallback and (cut is None or fallback.end() - 1 < cut[0]):
         cut = (fallback.end() - 1, fallback.end(), None)
     if cut is None:
@@ -824,12 +933,15 @@ def _states_auth_failure(text: str) -> bool:
     :func:`is_auth_or_permission_error`) IS the auth failure: error-prefixed,
     leading with the phrase, or one short line that leads with it after a
     ``"<Provider>: "`` label or opens with a failure statement.  For an
-    error-prefixed text the phrase must be in the error's own statement; the
-    upstream detail it quotes counts only when the detail itself states the
-    failure."""
+    error-prefixed text the phrase must be in the error's own statement, its
+    first line; a line below it, or the upstream detail it quotes, counts only
+    when it states the failure itself."""
     if looks_like_tool_error(text):
         statement, detail, marker = _split_error_statement(text.lower())
-        if statement and is_auth_or_permission_error(statement):
+        first, _, below = statement.partition("\n")
+        if first and is_auth_or_permission_error(first):
+            return True
+        if any(_line_states_auth_failure(line) for line in below.split("\n")):
             return True
         detail = detail.strip()
         if not detail or not is_auth_or_permission_error(detail):
@@ -846,6 +958,23 @@ def _states_auth_failure(text: str) -> bool:
     if len(text) > _AUTH_MESSAGE_MAX_CHARS or "\n" in text:
         return False
     return bool(_AUTH_FAILURE_LABELLED_RE.match(first_line) or _AUTH_FAILURE_STATEMENT_RE.match(first_line))
+
+
+def _line_states_auth_failure(line: str) -> bool:
+    """Whether a lowercased *line* below an error's first one states an auth
+    failure: it leads with the phrase, opens with a failure statement, or
+    carries a failure the platform wrote after a label. An indented line, or
+    one behind a ``|`` or ``>``, is content the error shows, never its
+    statement (#7005)."""
+    if not line or line[0].isspace() or line[0] in "|>" or not is_auth_or_permission_error(line):
+        return False
+    line = _LIST_MARKER_RE.sub("", line).strip()
+    embedded = _EMBEDDED_FAILURE_RE.search(line)
+    if embedded:
+        return _states_auth_failure(line[embedded.end() :])
+    if _AUTH_FAILURE_LEAD_RE.match(line):
+        return True
+    return len(line) <= _AUTH_MESSAGE_MAX_CHARS and _AUTH_FAILURE_STATEMENT_RE.match(line) is not None
 
 
 def _auth_json_message(stripped: str) -> bool:
@@ -867,7 +996,7 @@ def _auth_json_message(stripped: str) -> bool:
             isinstance(value, str)
             and len(value) <= _AUTH_MESSAGE_MAX_CHARS
             and is_auth_or_permission_error(value)
-            and _states_auth_failure(value.strip())
+            and _states_auth_failure(_without_caller_values(value.strip()))
         ):
             return True
     return False
@@ -888,7 +1017,8 @@ def is_auth_failure_result(content: str) -> bool:
     provider's GraphQL error counts only when a server message it quotes
     states the failure, also behind a short ``"<Section>: "`` label (#4134);
     so does a single-line ``Error: ...`` statement behind such a label (#4765).
-    A result that merely contains the words is data.
+    A result that merely contains the words is data, and so is a value the
+    failure repeats from its caller (a branch, a path, a title, #7005).
     Used for the ``is_error`` stamp (via :func:`is_error_shaped_result`) and
     by the agent loop to choose the auth cooldown for a failed call; any
     other caller that classifies rendered tool messages as a whole should use
@@ -896,7 +1026,9 @@ def is_auth_failure_result(content: str) -> bool:
     """
     if not content or not is_auth_or_permission_error(content):
         return False
-    stripped = content.strip()
+    if _auth_json_message(content.strip()):
+        return True
+    stripped = _without_caller_values(content.strip())
     wrapped = _RAISED_ERROR_WRAPPER_RE.match(stripped)
     if wrapped:
         message = stripped[wrapped.end() :].split("\n\n", 1)[0].strip()
@@ -914,7 +1046,7 @@ def is_auth_failure_result(content: str) -> bool:
         if not looks_like_tool_error(message) and _AUTH_FAILURE_STATEMENT_RE.match(lowered):
             return True
         return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(_HTTP_401_RE.search(lowered))
-    if _states_auth_failure(stripped) or _auth_json_message(stripped):
+    if _states_auth_failure(stripped):
         return True
     labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)
     if labelled:
@@ -1143,6 +1275,31 @@ class WriteReadBack:
     shown_arguments: tuple[str, ...] = ()
     overlap_tool: str = ""
     overlap_window: tuple[str, str] = ("start_datetime", "end_datetime")
+
+
+@dataclass(frozen=True)
+class StartsTest:
+    """A tool whose call starts, resumes or arranges an attack simulation on live systems (#6849).
+
+    Read by ``services/launch_consent``, which decides per turn what lets such a call run.
+    """
+
+    #: True: outside a fleet whose validation gate waits, the tool runs as any other write. False: a
+    #: person's approval of the very call, or a lifted fleet gate, is needed on every surface.
+    unattended: bool = False
+    #: The argument that makes the call a launch; empty when every call is one.
+    when: str = ""
+    #: What a call leaving that argument out does.
+    by_default: bool = False
+
+    def launches(self, arguments: Any) -> bool:
+        """Whether a call with *arguments* starts a test (arguments that cannot be read do)."""
+        if not self.when or not isinstance(arguments, Mapping):
+            return True
+        value = arguments.get(self.when)
+        if value is None:
+            return self.by_default
+        return str(value).strip().lower() not in ("", "false", "0", "no")
 
 
 @dataclass(frozen=True)
@@ -1391,7 +1548,10 @@ class ToolDefinition:
     #: after every write that took effect except its own, as it does for a
     #: read, so run, edit, run is never an identical repeat (#175). A resumed
     #: turn's repeat of such a call is probed (``landed_probe``) when it is
-    #: made, never answered from the verdict read at the resume (#6767).
+    #: made, never answered from the verdict read at the resume (#6767). Made
+    #: next to other calls, it is probed once they run beside it: the probe
+    #: waits, bounded, for the writes of its round, as the call itself does
+    #: (#7003).
     recheck_after_write: bool = False
     landed_probe: Callable[[Mapping[str, Any]], Awaitable[str | bool | None]] | None = field(
         default=None, compare=False, repr=False
@@ -1424,6 +1584,8 @@ class ToolDefinition:
     #: (an integration's spec or credentials): the loop reloads its tool list
     #: through the caller's refresher at the end of that step (#1874).
     changes_tool_surface: bool = False
+    #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
+    starts_test: StartsTest | None = None
 
 
 def declared_cosmetic_arguments(definitions: Iterable[ToolDefinition] | None) -> dict[str, frozenset[str]]:
@@ -1475,6 +1637,9 @@ def call_keeps_cached_reads(definition: ToolDefinition | None, arguments: Mappin
 
 #: Seconds a landed probe may take before the guard holds the repeat back as before.
 LANDED_PROBE_TIMEOUT = 15.0
+#: The same for a tool that checks what other writes change: its probe first waits for the writes of its round
+#: (at most 60 s, ``sandbox_workspace.session.SETTLE_TIMEOUT_SECONDS``).
+RECHECK_PROBE_TIMEOUT = 60.0 + LANDED_PROBE_TIMEOUT
 
 
 async def probe_landed(definition: ToolDefinition | None, arguments: Mapping[str, Any] | None) -> str | bool | None:
@@ -1486,9 +1651,10 @@ async def probe_landed(definition: ToolDefinition | None, arguments: Mapping[str
     """
     if definition is None or definition.landed_probe is None:
         return None
+    timeout = RECHECK_PROBE_TIMEOUT if definition.recheck_after_write else LANDED_PROBE_TIMEOUT
     try:
         verdict = await asyncio.wait_for(
-            definition.landed_probe(arguments if isinstance(arguments, Mapping) else {}), LANDED_PROBE_TIMEOUT
+            definition.landed_probe(arguments if isinstance(arguments, Mapping) else {}), timeout
         )
     except Exception:
         logger.warning("landed_probe of tool '%s' failed; the repeat is held back", definition.name, exc_info=True)
@@ -1597,6 +1763,9 @@ class ToolResult:
         failure_kind: What stopped the call (:class:`FailureKind`), when the
             tool's error carries it: a caller that decides on a retry reads
             it here, never in the words of *content*. ``None``: not known.
+        not_run: Why the call was answered without running, set by the loop
+            alone (``in_flight_landed``, ``in_flight_repeat``): its message
+            carries it as ``ChatMessage.not_run``. Empty: the tool ran.
         attachment_sentence: The sentence of *content*, exactly as written
             there, that says a file of *files* is attached to the result.
             True only while the model is sent the file: the loop cuts it when
@@ -1624,6 +1793,7 @@ class ToolResult:
     agent_tool_scope: str | None = None
     auth_failure_recorded: str = ""
     failure_kind: FailureKind | None = None
+    not_run: str = ""
     attachment_sentence: str = ""
 
 
@@ -3261,6 +3431,16 @@ def shadowed_server_tool_name(name: str, source: str) -> str:
     return f"{name[: 64 - len(suffix)]}{suffix}"
 
 
+def _server_suffix_alias(definition: ToolDefinition) -> str | None:
+    """The suffixed name of a server tool offered under its plain one, as a model writes it (#7025).
+
+    ``None`` when the length cap cuts the tool's own name: two tools of the
+    server could then share it.
+    """
+    suffixed = shadowed_server_tool_name(definition.name, definition.source)
+    return sanitize_tool_name(suffixed) if suffixed.startswith(f"{definition.name}__") else None
+
+
 class RenamedToolExecutor:
     """Runs a tool offered under another name on the executor that knows its own (#3946).
 
@@ -3280,6 +3460,11 @@ class RenamedToolExecutor:
     def file_context(self, ctx: FileContext | None) -> None:
         if hasattr(self._inner, "file_context"):
             self._inner.file_context = ctx
+
+    @property
+    def bound_servers(self) -> Mapping[str, str]:
+        """The run's MCP servers the wrapped executor knows (``MCPManager.bound_servers``)."""
+        return getattr(self._inner, "bound_servers", None) or {}
 
     def original_name(self, name: str) -> str:
         """The server's own name of the tool offered as *name*."""
@@ -3332,6 +3517,9 @@ class CompositeToolExecutor:
         # Exact / reordered / alias resolution for ``execute_tool``.
         # Maintained in ``add_tools`` — the only path that mutates ``_executors``.
         self.name_resolver = ToolNameResolver()
+        #: The MCP servers bound to the run, id -> ``mcp:<name>``, those that
+        #: offer no tool included: a suffix two of them share names neither.
+        self._bound_servers: dict[str, str] = {}
         self.file_context: FileContext | None = None
         # Optional per-tool approval gate. None = no gating, which is
         # what every path that has not opted in gets.
@@ -3355,6 +3543,8 @@ class CompositeToolExecutor:
         self._consent_screens: dict[str, ConsentScreen] = {}
         self._consent_approved: set[str] = set()
         self._consent_spent: set[str] = set()
+        # Calls this turn may not make, decided on their arguments: see ``refuse_calls``.
+        self._call_refusals: dict[str, Callable[[ToolCall], str | None]] = {}
         # Functions the agent carries that this turn leaves out on purpose:
         # name -> why. See ``withhold``.
         self._withheld: dict[str, str] = {}
@@ -3443,7 +3633,11 @@ class CompositeToolExecutor:
         (#3946), its description naming the server, so an administrator of
         that instance can still configure it; logged once per server and
         name set (#3767): the same server is bound on every chat turn.
+
+        A server tool that keeps its plain name also answers to the suffixed
+        one, as an alias (:meth:`_declare_server_aliases`, #7025).
         """
+        self._note_bound_servers(definitions, executor)
         shadowed: dict[str, list[str]] = {}
         renamed: list[ToolDefinition] = []
         originals: dict[str, str] = {}
@@ -3473,6 +3667,8 @@ class CompositeToolExecutor:
             if not is_new:
                 # Replace existing: remove old definition, add new one
                 self._definitions = [d for d in self._definitions if d.name != defn.name]
+                # The replaced tool's aliases name it, not the one taking its name.
+                self.name_resolver.drop_aliases(defn.name)
                 logger.debug("Tool '%s' replaced (source: %s)", defn.name, defn.source)
             self._executors[defn.name] = executor
             self._definitions.append(defn)
@@ -3489,6 +3685,7 @@ class CompositeToolExecutor:
         if renamed:
             # Offered under the server-suffixed name, run under the server's own (#3946).
             self.add_tools(renamed, RenamedToolExecutor(executor, originals))
+        self._declare_server_aliases()
         # A sub-executor's refused names are never offered, so they reach no
         # registry above: keep their message so a call is answered with it,
         # and their reason so ``load_tools`` names them withheld (#3610).
@@ -3508,6 +3705,51 @@ class CompositeToolExecutor:
         on_composite = getattr(executor, "on_composite", None)
         if callable(on_composite):
             on_composite(self)
+
+    def _note_bound_servers(self, definitions: list[ToolDefinition], executor: ToolExecutor) -> None:
+        """Record the MCP servers behind a batch: the ones *executor* says the run binds, else its tools' own."""
+        declared = getattr(executor, "bound_servers", None)
+        if isinstance(declared, Mapping) and declared:
+            self._bound_servers.update({key: f"mcp:{name}" for key, name in declared.items()})
+            return
+        for defn in definitions:
+            if _is_mcp_server_tool(defn):
+                self._bound_servers[defn.entity_id or defn.source] = defn.source
+
+    def _declare_server_aliases(self) -> None:
+        """Let each server tool offered under its plain name answer to ``<name>__<server slug>`` too (#7025).
+
+        A model that sees some tools of a server suffixed (#3946) suffixes the
+        others alike. The alias is declared only when it can mean that one tool
+        of that one server: never when two bound servers share the slug (its
+        words in another order included), when a registered tool has the name,
+        when two tools would share it, or when the cap cuts the tool's name. A
+        call is then refused rather than run on a server the model may not
+        mean. Recomputed after every change, so the loading order never matters.
+        """
+        if not self._bound_servers:
+            return
+        slugs = {source: normalize_tool_key(_server_slug(source)) for source in self._bound_servers.values()}
+        bound = Counter(slugs[source] for source in self._bound_servers.values())
+        candidates: dict[int, str] = {}
+        for index, defn in enumerate(self._definitions):
+            # A tool already offered suffixed is known to its server by another name.
+            if _is_mcp_server_tool(defn) and not isinstance(self._executors[defn.name], RenamedToolExecutor):
+                alias = _server_suffix_alias(defn)
+                if alias is not None:
+                    candidates[index] = alias
+        claims = Counter(candidates.values())
+        for index, alias in candidates.items():
+            defn = self._definitions[index]
+            certain = bound[slugs.get(defn.source, ())] == 1 and claims[alias] == 1 and alias not in self._executors
+            aliases = tuple(a for a in defn.aliases if a != alias) + ((alias,) if certain else ())
+            if aliases == defn.aliases:
+                continue
+            self._definitions[index] = replace(defn, aliases=aliases)
+            self._ingest_definitions.pop(defn.name, None)
+            self._workset_definitions.pop(defn.name, None)
+            self.name_resolver.drop_aliases(defn.name)
+            self.name_resolver.add(defn.name, aliases)
 
     def _move_server_tool_to_alias(self, name: str) -> None:
         """Offer the server tool registered as *name* under ``<name>__<server slug>`` (#3946)."""
@@ -3549,6 +3791,7 @@ class CompositeToolExecutor:
             self._workset_definitions.pop(name, None)
             self.name_resolver.discard(name)
         self._definitions = [d for d in self._definitions if d.name not in gone]
+        self._declare_server_aliases()
 
     @property
     def all_tools(self) -> list[ToolDefinition]:
@@ -3646,6 +3889,15 @@ class CompositeToolExecutor:
         for name in tool_names:
             self._consent_screens[name] = screen
         self._consent_approved |= set(approved_call_ids or ())
+
+    def refuse_calls(self, tool_names: Iterable[str], refusal: Callable[[ToolCall], str | None]) -> None:
+        """Answer a call of *tool_names* with the text *refusal* gives for it, instead of running it.
+
+        For a call that needs a person's approval where the turn can ask nobody. Unlike ``withhold``
+        the tool stays offered: *refusal* answers ``None`` for a call that may run.
+        """
+        for name in tool_names:
+            self._call_refusals[name] = refusal
 
     async def prepare_consent(self, calls: list[ToolCall]) -> None:
         """Let the consent screens of *calls* load what they decide on.
@@ -3846,6 +4098,10 @@ class CompositeToolExecutor:
             # canonical name, so a recovered name cannot route around it.
             call = replace(call, name=canonical)
             executor = self._executors[canonical]
+
+        call_refusal = self._call_refusals.get(call.name)
+        if call_refusal is not None and (refused := call_refusal(call)):
+            return ToolResult(tool_call_id=call.id, content=refused, is_error=True)
 
         # Approval gate. Deliberately placed AFTER name resolution: a
         # reordered or aliased name must not be able to route around gating, so

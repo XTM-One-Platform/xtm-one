@@ -1731,6 +1731,7 @@ FindingSort = Literal["finding", "kind", "severity", "state", "source", "first_s
 #: The kind and severity filters of the asset and asset group findings tables (#5284), as the table offers them.
 FindingKindFilter = Literal["vulnerability", "misconfiguration", "code_flaw", "secret", "exposure"]
 FindingSeverityFilter = Literal["critical", "high", "medium", "low"]
+FindingStateFilter = Literal["open", "fixed", "ignored", "deleted"]
 
 
 async def _findings_reader(db: AsyncSession, user: User) -> None:
@@ -1743,7 +1744,7 @@ async def _findings_reader(db: AsyncSession, user: User) -> None:
 @router.get("/assets/{asset_id}/findings")
 async def list_asset_findings(
     asset_id: uuid.UUID,
-    state: list[Literal["open", "fixed"]] = Query(default=[]),
+    state: list[FindingStateFilter] = Query(default=[]),
     kind: list[FindingKindFilter] = Query(default=[]),
     severity: list[FindingSeverityFilter] = Query(default=[]),
     q: str = Query(default="", max_length=100),
@@ -1756,7 +1757,7 @@ async def list_asset_findings(
 ) -> dict[str, Any]:
     """One page of the exposure findings on one inventory asset (#5204): open first, newest sighting first.
 
-    ``state`` narrows the page and its ``total``; ``counts`` (open, fixed) stay those of the whole asset.
+    ``state`` narrows the page and its ``total``; ``counts`` (one per state) stay those of the whole asset.
     """
     from sqlalchemy import select
 
@@ -1795,7 +1796,7 @@ async def list_asset_findings(
 @router.get("/asset-groups/{group_id}/findings")
 async def list_asset_group_findings(
     group_id: uuid.UUID,
-    state: list[Literal["open", "fixed"]] = Query(default=[]),
+    state: list[FindingStateFilter] = Query(default=[]),
     kind: list[FindingKindFilter] = Query(default=[]),
     severity: list[FindingSeverityFilter] = Query(default=[]),
     q: str = Query(default="", max_length=100),

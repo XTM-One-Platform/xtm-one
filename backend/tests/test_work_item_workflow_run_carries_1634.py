@@ -153,7 +153,7 @@ def poll(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return "tok"
 
     async def reader(
-        repo: str, workflow: str, after: str, branch: str | None, title: str | None, tok: str
+        repo: str, workflow: str, after: str, branch: str | None, title: str | None, tok: str, any_conclusion: bool
     ) -> dict[str, Any] | None:
         store["reads"].append(after)
         later = [r for r in store["runs"] if r["created_at"] >= after]

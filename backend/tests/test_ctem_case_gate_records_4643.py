@@ -69,6 +69,14 @@ def _resolve(
     return gates.resolve(history or [], rows, open_items=gates.open_gate_items(items))
 
 
+def test_a_gate_filed_for_another_platform_is_named_by_its_own_title() -> None:
+    item = _item(NEW, "10:00", key="validation")
+    (own,) = _resolve([item], [])
+    assert own["title"] is None  # the page's own label of the gate
+    (launch,) = _resolve([{**item, "payload": {"validation_launch": {"provider": "attackiq"}}}], [])
+    assert launch["key"] == own["key"] and launch["title"] == "Decision validation"
+
+
 def _remediation(records: list[dict[str, Any]]) -> dict[str, Any]:
     return next(r for r in records if r["key"] == REMEDIATION)
 

@@ -984,10 +984,15 @@ class ModelAnnouncementCatalogsResponse(BaseModel):
 
 
 class OAuthDefaultRequest(BaseModel):
+    """One provider's OAuth default. On a stored default, a field left out or blank keeps its stored value."""
+
     provider: str  # microsoft | google | github | slack | ...
-    client_id: str
-    client_secret: str
+    # Both required on a new default (the route answers 422).
+    client_id: str | None = None
+    client_secret: str | None = None
     extra_config: dict[str, str] | None = None  # e.g. {"tenant_id": "..."}
+    # Stored extra-config keys to remove: an empty field never removes one.
+    remove_extra_keys: list[str] = Field(default_factory=list)
 
     # The client secret may come from a vault; the JSON extra config may not.
     _vault_references = vault_reference_validator("client_secret")
@@ -1000,8 +1005,9 @@ class OAuthDefaultResponse(BaseModel):
     has_client_id: bool
     has_client_secret: bool
     has_extra_config: bool
-    # Secret extra-config keys holding a stored value (names only, never the
-    # value): the form sends the mask for one left empty, which keeps it.
+    # Extra-config keys holding a stored value, and the secret ones among them:
+    # names only, never a value, so the form can say which fields are set.
+    stored_extra_keys: list[str] = Field(default_factory=list)
     stored_secret_keys: list[str] = Field(default_factory=list)
     created_at: str
     updated_at: str

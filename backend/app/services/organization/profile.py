@@ -1820,7 +1820,7 @@ async def hydrated_profile(
     assets: list[AssetEntry] = []
     for value in asset_rows:
         try:
-            assets.append(_asset_entry({k: v for k, v in value.items() if k != "software"}))
+            assets.append(shared_asset_entry({k: v for k, v in value.items() if k != "software"}))
         except ValueError:
             continue  # a record a newer release wrote with a field this one does not know
     groups: list[AssetGroupEntry] = []
@@ -1851,7 +1851,7 @@ _HYDRATED_MAX = 4
 _SHARED_ASSETS: weakref.WeakValueDictionary[bytes, AssetEntry] = weakref.WeakValueDictionary()
 
 
-def _asset_entry(row: dict[str, Any]) -> AssetEntry:
+def shared_asset_entry(row: dict[str, Any]) -> AssetEntry:
     """#6299: the shared asset entry of a record's *row*. Read-only: other profiles hold the same object.
 
     A row without an external id gets an entry of its own: a save writes the id it gives the row back on the

@@ -114,7 +114,10 @@ def test_the_tenable_sync_source_is_on_path_1_on_by_default_and_bound_when_conne
     assert ("tenable", "sync") in sources.sync_pairs({"tenable": {"i-1"}})
     assert ctem_signals.provider_name("tenable") == "Tenable"
     assert set(ctem_scanner_findings.READERS) == {
-        s.provider for s in sources.PATH_SOURCES["new_vulnerability"] if s.kind == "sync"
+        s.provider
+        for s in sources.PATH_SOURCES["new_vulnerability"]
+        # A provider declaring its own scheduled read is read there, not from the inventory sync (#6849).
+        if s.kind == "sync" and s.provider not in sources.SCHEDULED_READERS
     } - {"cloudflare", "prisma_cloud"}  # Defender: its own reader since #5219; Cloudflare: the crypto read
     # (#3976); Prisma Cloud: the workload vulnerability alerts of ctem_prisma_alerts (#3929)
 

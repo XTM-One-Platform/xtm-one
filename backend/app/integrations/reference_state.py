@@ -76,19 +76,20 @@ def commit_containment_readers() -> dict[str, CommitContainmentReader]:
     return dict(_CONTAINMENT_READERS)
 
 
-#: ``(repo, workflow, after, branch, title_contains, token)`` -> the first successful run of
-#: *workflow* in *repo* created at or after *after* (ISO 8601 UTC), on *branch* when given,
-#: whose display title holds *title_contains* when given (#34), as
-#: ``{"id", "url", "created_at", "updated_at", "head_sha"}``; ``None`` when there is
+#: ``(repo, workflow, after, branch, title_contains, token, any_conclusion)`` -> the first
+#: successful run of *workflow* in *repo* created at or after *after* (ISO 8601 UTC), on *branch*
+#: when given, whose display title holds *title_contains* when given (#34), or with
+#: *any_conclusion* the first one that ended, failed or cancelled included (#7018), as
+#: ``{"id", "url", "created_at", "updated_at", "head_sha", "conclusion"}``; ``None`` when there is
 #: none yet or it cannot be read. A work item blocked on a ``workflow_run`` reference
 #: (a release run that deploys a change merged in another repository).
-WorkflowRunReader = Callable[[str, str, str, str | None, str | None, str], Awaitable[dict[str, object] | None]]
+WorkflowRunReader = Callable[[str, str, str, str | None, str | None, str, bool], Awaitable[dict[str, object] | None]]
 
 _WORKFLOW_RUN_READERS: dict[str, WorkflowRunReader] = {}
 
 
 def register_workflow_run_reader(provider: str, reader: WorkflowRunReader) -> None:
-    """Register *provider*'s successful workflow run reader. Idempotent (last wins)."""
+    """Register *provider*'s workflow run reader. Idempotent (last wins)."""
     _WORKFLOW_RUN_READERS[provider] = reader
 
 
@@ -136,3 +137,21 @@ def register_pull_request_ci_reader(provider: str, reader: PullRequestCiReader) 
 def pull_request_ci_readers() -> dict[str, PullRequestCiReader]:
     """Every registered pull request CI reader, by provider."""
     return dict(_PULL_REQUEST_CI_READERS)
+
+
+#: ``(event, token)`` -> the delivered ``dequeued`` *event* dated with the code host's own
+#: removal time, ``None`` when it cannot be read. Only a delivery is dated: it proves the
+#: removal, the read never decides whether there was one (#7031).
+QueueRemovalDater = Callable[[PullRequestEvent, str], Awaitable[PullRequestEvent | None]]
+
+_QUEUE_REMOVAL_DATERS: dict[str, QueueRemovalDater] = {}
+
+
+def register_queue_removal_dater(provider: str, dater: QueueRemovalDater) -> None:
+    """Register *provider*'s merge queue removal dater. Idempotent (last wins)."""
+    _QUEUE_REMOVAL_DATERS[provider] = dater
+
+
+def queue_removal_daters() -> dict[str, QueueRemovalDater]:
+    """Every registered merge queue removal dater, by provider."""
+    return dict(_QUEUE_REMOVAL_DATERS)

@@ -803,14 +803,16 @@ def _apply_dequeued(binding: dict[str, Any], event: PullRequestEvent) -> CiCompl
 
     GitHub sends no CI event when it drops a pull request from its merge queue
     (failed queue checks, a conflict in the group): the item waiting on the
-    merge would wait forever. The removal time keys the dispatch, so a
-    redelivery is dropped and a second removal of the same head wakes again.
+    merge would wait forever. The delivery's id keys the dispatch (the removal
+    time without one): a redelivery carries the same id and is dropped, and a
+    second removal of the same head carries another and wakes again, even when
+    both are given the same time (#7031).
     """
     if binding.get("state", "open") != "open":
         return None
     ci = dict(binding.get("ci") or {}) if isinstance(binding.get("ci"), dict) else {}
     sha = event.head_sha or ci.get("head_sha") or binding.get("head_sha")
-    key = f"{sha or '?'}:{DEQUEUED_CONCLUSION}:{event.closed_at or event.conclusion or ''}"
+    key = f"{sha or '?'}:{DEQUEUED_CONCLUSION}:{event.delivery_id or event.closed_at or event.conclusion or ''}"
     dispatched = list(ci.get("dispatched") or [])
     if key in dispatched:
         ci["dropped"] = int(ci.get("dropped") or 0) + 1
@@ -2047,12 +2049,14 @@ async def handle_pull_request_event(event: PullRequestEvent) -> dict:
     """
     from app.core.database import async_session
     from app.services.work_item_blocked_refs import release_blocked_on_refs, surface_on_dequeue
+    from app.services.work_item_queue_removals import date_delivered_removal
 
     released: dict = {}
     if event.kind in ("closed", "issue_closed"):
         # The items blocked on this pull request or issue go back to the queue.
         released = await release_blocked_on_refs(event)
     elif event.kind == "dequeued":
+        event = await date_delivered_removal(event)
         # The items blocked on its merge by reference alone: no closing will come (#397).
         released = await surface_on_dequeue(event)
     if event.kind == "issue_closed":

@@ -32,6 +32,7 @@ import pathlib
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 
 import structlog
@@ -2028,9 +2029,9 @@ async def _add_widget_mcp_servers(
     from app.services.builtin_tools.loaders import scoped_mcp_tools
     from app.services.vault import SecretUnavailableError
 
-    for srv in servers:
-        if not srv.enabled:
-            continue
+    enabled = [srv for srv in servers if srv.enabled]
+    mcp_manager.declare_servers({str(srv.id): srv.name for srv in enabled})
+    for srv in enabled:
         try:
             runtime = await build_mcp_runtime(srv)
         except SecretUnavailableError:
@@ -2047,7 +2048,10 @@ async def _add_widget_mcp_servers(
             logger.info("MCP server %s left out of public chat: %s", srv.id, format_exception_message(exc))
             continue
         # The agent's own tool scope on this server holds here too.
-        composite.add_tools(scoped_mcp_tools(tools, allowed_tools, str(srv.id)), mcp_manager)
+        composite.add_tools(
+            scoped_mcp_tools(tools, allowed_tools, str(srv.id)),
+            mcp_manager.executor_for(runtime),
+        )
 
 
 async def _run_public_agent_turn(
@@ -2411,6 +2415,12 @@ async def _run_public_agent_turn(
 
         logger.exception("Could not install the approval gate for public chat; gating every tool call instead")
         composite.set_approval_gate(make_fail_closed_gate(_public_gate_outcomes))
+
+    # Nobody can approve on the embed: a tool that starts an attack simulation is refused (#6849).
+    from app.services.fleet_autonomy import turn_fleet_id
+    from app.services.launch_consent import hold_launches
+
+    await hold_launches(db, composite, partial(turn_fleet_id, db, agent, None), can_ask=False)
 
     scoped_executor = ScopedToolExecutor(composite, effective_tools)
 

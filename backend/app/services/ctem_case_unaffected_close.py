@@ -566,6 +566,7 @@ async def _open_at_source(
     and the date of its evidence. The third (#6749) is when a source last said the case product's finding fixed, on
     the assets no source holds one open on: the date the case's table reads (``_proof_at``).
     """
+    from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_asset_table import is_case_product
     from app.services.ctem_case_assets import asset_key
@@ -594,7 +595,9 @@ async def _open_at_source(
         closed_at = None
         if not now.open and is_case_product(named_as, labels):
             by_rule = now.judgement.at if now.judgement and now.judgement.settled else None
-            closed_at = _aware(by_rule or getattr(now.row, "last_seen_at", None))
+            # #6858: a source that ignored or deleted the finding never said it fixed.
+            dropped = getattr(now.row, "state", None) in UNFIXED_STATES
+            closed_at = _aware(by_rule or (None if dropped else getattr(now.row, "last_seen_at", None)))
         for signal in by_pair.get((provider.lower(), str(row.external_id)), ()):
             for name in map(asset_key, _given(signal, named)):
                 if now.open:
@@ -623,6 +626,7 @@ async def _moved_past(
     (``ctem_version_verdict.moved_past``): the rule of the case's table, so the page and this pass agree. *named* are the
     names of the signals: a device that shares its name is read on its own findings (#6688).
     """
+    from app.models.exposure_finding import UNFIXED_STATES
     from app.models.exposure_finding import ExposureFinding as F
     from app.services.ctem_case_assets import asset_key
     from app.services.ctem_case_versions import system_reading
@@ -649,6 +653,8 @@ async def _moved_past(
     closed: dict[str, list[str | None]] = {}
     still_open: set[str] = set()
     for row in views(found.scalars().all(), by_pair):
+        if row.state in UNFIXED_STATES:
+            continue  # #6858: ignored or deleted at its source, never closed on a build
         for name in by_pair.get((str(row.source_provider or "").lower(), str(row.external_id)), ()):
             closed.setdefault(name, []).append(row.installed_version)
             if row.state == "open":

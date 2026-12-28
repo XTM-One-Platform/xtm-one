@@ -27,7 +27,7 @@ _DECLARED = {"list_github_issues": "search_github_issues"}
 
 
 def test_tool_name_resolver_is_the_single_definition_of_accepted_call_forms():
-    """Exact, unambiguous reordered tokens, known alias — in that order; an
+    """Exact, declared alias, unambiguous reordered tokens — in that order; an
     ambiguous token key resolves to nothing.  Shared by the executors and the
     progressive-disclosure gate so they can never disagree on a call."""
     resolver = ToolNameResolver(["search_jira_issues"])

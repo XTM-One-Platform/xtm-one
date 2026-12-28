@@ -156,4 +156,20 @@ describe("signal source link", () => {
     expect(evidence).not.toHaveTextContent("origin");
     expect(evidence).not.toHaveTextContent("baseline_pass_at");
   });
+
+  // #6849 (UX round 1, B3): the ids a finding is re-tested with stay on the signal, never on screen.
+  it("never draws the internal ids of a validation platform's finding", async () => {
+    get.mockResolvedValue({
+      ...regression,
+      evidence: { summary: "Log4Shell", integration_id: "id-integration", weakness_uuid: "id-weakness", pentest: "id-pentest", simulation_id: "id-simulation", run: "id-run", before: "id-before", finding_url: "https://portal.example/w" },
+    });
+    renderWithProviders(
+      <MemoryRouter initialEntries={[`/ctem/signals?signal=${ID}`]}>
+        <SignalTraceBody id={ID} />
+      </MemoryRouter>,
+    );
+    const evidence = within(await screen.findByTestId("ctem-signal-facts")).getByTestId("ctem-signal-evidence");
+    expect(evidence).toHaveTextContent("https://portal.example/w");
+    expect(evidence).not.toHaveTextContent(/id-(integration|weakness|pentest|simulation|run|before)/);
+  });
 });

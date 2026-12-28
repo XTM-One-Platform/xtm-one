@@ -38,11 +38,14 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.integrations.providers.opencti.cvss import opencti_cvss
 from app.services.ctem_case_issue_fold import SOURCE_ENTRY_EVIDENCE
 from app.services.ctem_exposure_read import PORT_FINDING_TYPES, host_key, parse_port_value
+
+if TYPE_CHECKING:
+    from app.services.exposure_findings import FindingRow
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +76,9 @@ AIKIDO_ISSUE_EVENTS: tuple[str, ...] = (
 )
 #: The Aikido deliveries that close the members an issue's signals hold on their case.
 AIKIDO_CLOSING_EVENTS: tuple[str, ...] = ("issue_closed",)
+#: #6858: an issue ignored there, and one that is no longer.
+AIKIDO_IGNORING_EVENTS: tuple[str, ...] = ("issue_ignored_manual",)
+AIKIDO_REOPENING_EVENTS: tuple[str, ...] = ("issue_unignored", "issue_unignored_manual")
 
 #: The GitHub Dependabot alert deliveries that record (or re-sight) the alert's signal (#1331, slice 2).
 DEPENDABOT_OPEN_EVENTS: tuple[str, ...] = (
@@ -713,10 +719,14 @@ def _aikido_bodies(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [b for b in (inner, payload) if isinstance(b, dict)]
 
 
-def aikido_issue_id(payload: Mapping[str, Any]) -> str:
-    """The Aikido issue id a delivery is about, ``""`` when it names none."""
+def aikido_issue_id(payload: Mapping[str, Any], *, exact: bool = False) -> str:
+    """The Aikido issue id a delivery is about, ``""`` when it names none.
+
+    Without its issue id, the id of its group or of the delivery; *exact* (#6858): neither.
+    """
     bodies = _aikido_bodies(payload)
-    return next((str(b[k]) for b in bodies for k in _AIKIDO_ID_KEYS if b.get(k) not in (None, "")), "")
+    keys = ("issue_id",) if exact else _AIKIDO_ID_KEYS
+    return next((str(b[k]) for b in bodies for k in keys if b.get(k) not in (None, "")), "")
 
 
 def _found_nothing(bodies: list[dict[str, Any]]) -> bool:
@@ -862,6 +872,9 @@ def finding_meta(finding: Any) -> dict[str, Any]:
     )
     if getattr(finding, "source", ""):
         meta["finding_source"] = finding.source
+    # #6867: what the loop guard reads (``delivery_is_xtm_one_authored``): a finding XTM One pushed comes back with it.
+    if getattr(finding, "origin", ""):
+        meta["finding_origin"] = finding.origin
     if getattr(finding, "tags", ()):
         meta["finding_tags"] = list(finding.tags)
     if getattr(finding, "severity", ""):
@@ -1807,7 +1820,11 @@ def records_event(provider: str, event_key: str) -> bool:
     A listener row names it, or it closes or reopens at source. The webhook routes queue such a delivery to the
     signal inbox instead of recording it on the request; any other one costs only the stamp.
     """
-    if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
+    if provider == "aikido" and event_key in (
+        *AIKIDO_CLOSING_EVENTS,
+        *AIKIDO_IGNORING_EVENTS,
+        *AIKIDO_REOPENING_EVENTS,
+    ):
         return True
     if provider == "github" and event_key in (
         *DEPENDABOT_CLOSING_EVENTS,
@@ -1863,6 +1880,14 @@ def finding_asset(fields: Mapping[str, Any], subject_kind: str) -> str:
     return str(fields.get("ref") or "").strip()
 
 
+def delivered_finding(fields: Mapping[str, Any], *, trigger_path: str, subject_kind: str) -> FindingRow | None:
+    """The finding the signal fields of one delivery carry (pure), ``None`` when they name no asset or no finding."""
+    from app.services.exposure_findings import from_signal_fields
+
+    asset = finding_asset(fields, subject_kind)
+    return from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path) if asset else None
+
+
 async def _keep_finding(
     db: Any,
     organization_id: Any,
@@ -1878,9 +1903,9 @@ async def _keep_finding(
 ) -> bool:
     """Write the finding one delivery carries to the exposure findings layer (#4642); never raises.
 
-    A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay
-    (#3193) writes nothing: the finding was kept when it was first delivered. ``False`` when nothing
-    was written (no asset, a replay). The caller checked the integration's intake.
+    A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay (#3193) writes
+    nothing: what a source still lists is read by its own pass (``exposure_finding_states``, #6867). ``False`` when
+    nothing was written (no asset, a replay). The caller checked the integration's intake.
 
     #5820, #6863: the asset is :func:`finding_asset`; a vulnerability, threat or identity signal whose evidence names
     no asset writes nothing (it stays a signal).
@@ -1889,10 +1914,7 @@ async def _keep_finding(
 
     if replay:
         return False
-    asset = finding_asset(fields, subject_kind)
-    if not asset:
-        return False
-    finding = exposure_findings.from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path)
+    finding = delivered_finding(fields, trigger_path=trigger_path, subject_kind=subject_kind)
     if finding is None:
         return False
     done = await exposure_findings.record(
@@ -1903,6 +1925,8 @@ async def _keep_finding(
         integration_id=integration_id,
         rows={finding.asset_key: [finding]},
         close_gone=False,
+        # An issue group's id stands on every asset of the group.
+        one_asset=not fields.get("one_of_several"),
     )
     if done.written and used:
         await exposure_findings.mark_used(
@@ -2007,6 +2031,16 @@ async def note_event(
         lap = record_step("delivery stamp", lap)
     if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
         await _close_at_source(provider, aikido_issue_id(payload))
+        return False
+    if provider == "aikido" and event_key in (*AIKIDO_IGNORING_EVENTS, *AIKIDO_REOPENING_EVENTS):
+        # #6858: a delivery naming only an issue group says nothing of one finding. A replay may predate a later state.
+        issue_id = aikido_issue_id(payload, exact=True)
+        if replay or not integration_id:
+            return False
+        if event_key in AIKIDO_IGNORING_EVENTS:
+            await end_at_source(provider, issue_id, state="ignored", integration_id=integration_id)
+        else:
+            await reopen_at_source(provider, issue_id, integration_id=integration_id)
         return False
     if provider == "github" and event_key in DEPENDABOT_CLOSING_EVENTS:
         await _close_dependabot(event_key, payload, integration_id)
@@ -2434,6 +2468,22 @@ async def _reopen_at_source(
     provider: str, external_id: str, *, note: str | None = None, session_factory: Any = None
 ) -> int:
     """Reopen the closed case members of the signals *provider* recorded for *external_id*; never raises (#4363)."""
+    return await reopen_at_source(provider, external_id, note=note, session_factory=session_factory) or 0
+
+
+async def reopen_at_source(
+    provider: str,
+    external_id: str,
+    *,
+    integration_id: str | None = None,
+    note: str | None = None,
+    session_factory: Any = None,
+) -> int | None:
+    """An object open again at its source: its closed case members reopen; how many, ``None`` when it failed.
+
+    #6858: *integration_id* is given when no delivery records the finding again: its row is then set open here, and
+    only the members a source close closed reopen.
+    """
     if not external_id:
         return 0
     from app.core.database import async_session
@@ -2446,6 +2496,19 @@ async def _reopen_at_source(
             if primary is None:
                 return 0
             pending = ctem_case_loop.PendingEvents()
+            if integration_id is not None:
+                from datetime import UTC, datetime
+
+                from app.services.exposure_finding_issues import reopen_issues
+
+                await reopen_issues(
+                    db,
+                    organization_id=primary.id,
+                    provider=provider,
+                    issue_id=external_id,
+                    integration_id=integration_id,
+                    now=datetime.now(UTC),
+                )
             reopened = await ctem_case_loop.reopen_signal_members(
                 db,
                 organization_id=primary.id,
@@ -2453,20 +2516,35 @@ async def _reopen_at_source(
                 external_id=external_id,
                 events=pending,
                 note=note,
+                source_closed_only=integration_id is not None,
             )
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             return reopened
     except Exception:
         logger.warning("CTEM case members of %s %s not reopened", provider, external_id, exc_info=True)
-        return 0
+        return None
 
 
 async def _close_at_source(provider: str, external_id: str, *, note: str | None = None) -> int:
-    """Close the case members of the signals *provider* recorded for *external_id*; never raises.
+    """Close the case members of the signals *provider* recorded for *external_id*; never raises."""
+    return await end_at_source(provider, external_id, note=note) or 0
 
-    How many members were closed. A case whose last open member closes is
-    resolved on a provider re-scan validation (CTEM-25); *note* names the evidence (#4207).
+
+async def end_at_source(
+    provider: str,
+    external_id: str,
+    *,
+    state: str = "fixed",
+    integration_id: str | None = None,
+    note: str | None = None,
+    session_factory: Any = None,
+) -> int | None:
+    """An object its source closed: its case members close and its finding ends; how many members, ``None`` on failure.
+
+    A case whose last open member closes is resolved on a provider re-scan validation (CTEM-25); *note* names the
+    evidence (#4207). #6858: *state* is what the object became (``fixed``, ``ignored``, ``deleted``), and
+    *integration_id* the integration whose credential read it.
     """
     if not external_id:
         return 0
@@ -2475,7 +2553,7 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
     from app.services.organizations import primary_for_signal
 
     try:
-        async with async_session() as db:
+        async with (session_factory or async_session)() as db:
             primary = await primary_for_signal(db, f"a {provider} closing at source")
             if primary is None:
                 return 0
@@ -2487,14 +2565,22 @@ async def _close_at_source(provider: str, external_id: str, *, note: str | None 
                 external_id=external_id,
                 events=pending,
                 note=note,
+                state=state,
             )
-            # #5229: the exposure finding the source closed is fixed too, so a destination withdraws it.
+            # #5229: the exposure finding the source closed ends too, so a destination withdraws it.
             from app.services.exposure_findings import mark_fixed_at_source
 
-            await mark_fixed_at_source(db, organization_id=primary.id, provider=provider, external_ids=[external_id])
+            await mark_fixed_at_source(
+                db,
+                organization_id=primary.id,
+                provider=provider,
+                external_ids=[external_id],
+                state=state,
+                integration_id=integration_id,
+            )
             await db.commit()
             await ctem_case_loop.publish_pending(pending)
             return closed
     except Exception:
         logger.warning("CTEM case members of %s %s not closed", provider, external_id, exc_info=True)
-        return 0
+        return None

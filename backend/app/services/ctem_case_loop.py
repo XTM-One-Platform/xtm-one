@@ -3061,6 +3061,15 @@ OBSERVED_AT_SKEW = timedelta(hours=1)
 VALIDATION_SCOPES: tuple[str, ...] = ("case_assets", "default", "sample", "custom")
 
 
+def _run_of(validations: list[dict[str, Any]], entry: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The run a validation of the same reference was launched as (#6849), newest first."""
+    for v in reversed(validations):
+        if isinstance(v, dict) and v.get("provider") == entry["provider"] and v.get("ref") == entry["ref"]:
+            found = v.get("run")
+            return found if isinstance(found, Mapping) else None
+    return None
+
+
 def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     """*validations* with *entry* written once per ``(provider, ref)`` (#1692), and whether it repeats.
 
@@ -3320,12 +3329,18 @@ async def record_validation(
     partial_scenario: dict[str, Any] | None = None,
     protocol_mismatch: str | None = None,
     open_ports: list[str] | None = None,
+    run: Mapping[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``run`` (#6849): what the platform needs to read the run it launched for the case
+    (``ctem.validation.retest``), kept on the pending entry and on the final one of the same reference. An
+    entry of a validation platform other than the native one is ``validation`` evidence whatever the
+    writer said, never a source re-scan, and ``mitigation_only`` when that platform tests controls.
 
     ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
     the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
@@ -3396,6 +3411,13 @@ async def record_validation(
         raise rules.CaseRuleError(f"unknown validation result {result!r}")
     if not (provider or "").strip() or not (ref or "").strip():
         raise rules.CaseRuleError("a validation reference needs its provider and its id")
+    from app.services.ctem.validation.contract import platform_of
+
+    platform = platform_of(provider)
+    if platform is not None and not platform.native:
+        evidence_type = VALIDATION_EVIDENCE if evidence_type != EXPOSURE_EVIDENCE else evidence_type
+        kind = "retest" if (kind or "").strip() == RESCAN_KIND else kind
+        mitigation_only = mitigation_only or platform.controls_only
     now = now or datetime.now(UTC)
     at = now.isoformat()
     entry: dict[str, Any] = {
@@ -3407,6 +3429,9 @@ async def record_validation(
         "mitigation_only": bool(mitigation_only),
         "note": cut_whole(note or "", VALIDATION_NOTE_MAX) or None,
     }
+    known_run = run or _run_of(case.validations or [], entry)
+    if known_run:
+        entry["run"] = dict(known_run)
     if (protocol_mismatch or "").strip():
         entry["protocol_mismatch"] = cut_whole(protocol_mismatch or "", VALIDATION_DETAIL_MAX)
     if open_ports and result == "failed":
@@ -4835,6 +4860,7 @@ async def close_signal_members(
     events: PendingEvents | None = None,
     now: datetime | None = None,
     note: str | None = None,
+    state: str = "fixed",
 ) -> int:
     """The source closed its object: close the case members of the signals it recorded for it.
 
@@ -4844,11 +4870,15 @@ async def close_signal_members(
     any validation. A case already closed, or with members still open, only
     records the closed member. #6580: a member other signals folded into closes once
     the source closed every one of them; until then a note says how many it waits for. *note* (#4207): the evidence the close read (the
-    version pinned and the commit), written on the event and the validation. The caller commits.
+    version pinned and the commit), written on the event and the validation. #6858: *state* is what the object became;
+    one ignored or deleted proves no fix, so a case that closes with it is resolved ``closed_at_source``, with no
+    validation, and an accepted risk stays. The caller commits.
     """
     if not (provider or "").strip() or not (external_id or "").strip():
         return 0
     now = now or datetime.now(UTC)
+    if note is None and state != "fixed":
+        note = f"closed at source, {state} there: {provider} {external_id}"
     signals = (
         (
             await db.execute(
@@ -4869,7 +4899,7 @@ async def close_signal_members(
     # Each signal is marked first: two of one source object may stand behind one member (#6580).
     fresh = {s.id for s in signals if not (s.decision or {}).get(issue_fold.CLOSED_AT_SOURCE)}
     for signal in signals:
-        issue_fold.mark_source_state(signal, closed_at=now)
+        issue_fold.mark_source_state(signal, closed_at=now, state=state)
     await db.flush()
     for signal in signals:
         case_id = signal.case_id
@@ -4911,6 +4941,8 @@ async def close_signal_members(
         )
         await db.flush()
         case = await locked_case(db, case_id)
+        if case is not None and case.state == "accepted_risk" and state != "fixed":
+            continue  # #6858: nothing proves the accepted risk is gone
         if case is not None and case.state == "accepted_risk":
             # #6841: what a person accepted as a risk is fixed: the case resolves, the accepted risk ends with it.
             from app.services.ctem_accepted_risk_fixed import close_if_fixed
@@ -4930,6 +4962,21 @@ async def close_signal_members(
             # still read below the fix keeps the case as it is, the rescan stored inconclusive.
             hold = await source_close_hold(db, case)
             written = (note or "closed at source")[:300]
+            if unfixed := await issue_fold.case_ended_unfixed(db, case.id):
+                if hold:
+                    db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+                    continue
+                from app.services.ctem_accepted_risk_fixed import resolve
+
+                if state == "fixed":
+                    written = f"closed at source, another finding of the case {unfixed} there"
+                await resolve(db, case, now=now, evidence=written, kind=rules.CLOSED_AT_SOURCE_KIND, events=events)
+                continue
+            passed_before = any(
+                (v.get("provider"), v.get("ref"), v.get("result")) == (provider, external_id, "passed")
+                for v in case.validations or ()
+                if isinstance(v, dict)
+            )
             await record_validation(
                 db,
                 case,
@@ -4944,6 +4991,11 @@ async def close_signal_members(
             )
             if hold:
                 db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
+            elif passed_before and case.state in OPEN_STATES:
+                # #6858: closed, reopened and closed again: the same reference is a repeat and moves nothing (#1692).
+                from app.services.ctem_accepted_risk_fixed import resolve
+
+                await resolve(db, case, now=now, evidence=written, events=events)
     return closed
 
 
@@ -5007,12 +5059,17 @@ async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
 
     The newest state event moved it to ``resolved`` as the system, and the newest validation
     entry is a passing :data:`RESCAN_KIND`. A person's close (accepted risk, a resolve by hand)
-    or a check that proved the fix is never undone by a source reopening its object.
+    or a check that proved the fix is never undone by a source reopening its object. #6858: a case whose findings the
+    source ignored or deleted has no such entry; its state event says it closed at source.
     """
+    from app.services.ctem_source_reopen import SOURCE_CLOSE
+
     if case.state != "resolved":
         return False
     validations = [v for v in (case.validations or []) if isinstance(v, dict)]
-    if not validations or validations[-1].get("kind") != RESCAN_KIND or validations[-1].get("result") != "passed":
+    rescan = bool(validations) and validations[-1].get("kind") == RESCAN_KIND
+    unfixed = case.resolution_kind == rules.CLOSED_AT_SOURCE_KIND
+    if not unfixed and not (rescan and validations[-1].get("result") == "passed"):
         return False
     last = (
         await db.execute(
@@ -5022,7 +5079,9 @@ async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
             .limit(1)
         )
     ).scalar_one_or_none()
-    return last is not None and last.to_value == "resolved" and last.actor == rules.SYSTEM_ACTOR
+    if last is None or last.to_value != "resolved" or last.actor != rules.SYSTEM_ACTOR:
+        return False
+    return not unfixed or str(last.evidence or "").startswith(SOURCE_CLOSE)
 
 
 async def reopen_signal_members(
@@ -5132,9 +5191,13 @@ async def record_source_contradiction(
     external_id: str,
     reason: str,
     evidence: Mapping[str, Any] | None = None,
+    kind: str = SOURCE_CONTRADICTION,
     now: datetime | None = None,
 ) -> int:
     """The source closed its object but the code says otherwise: keep the members open, tell the case (#4207).
+
+    *kind* ``note`` (#6849): the source says something of its object that proves no fix (no longer observed), told
+    the same way, once per *evidence* too: the same words about another run are news.
 
     One :data:`SOURCE_CONTRADICTION` event per open member of the signals *provider*
     recorded for *external_id*; nothing closes and the case state does not move. A member
@@ -5176,29 +5239,30 @@ async def record_source_contradiction(
         if member is None:
             continue
         issue = f"{SIGNAL_SOURCE}:{signal.id}"
-        last_reason = (
+        stored = json.dumps(dict(evidence or {}), default=str)[:2000]
+        last = (
             await db.execute(
-                select(CtemCaseEvent.reason)
+                select(CtemCaseEvent.reason, CtemCaseEvent.evidence)
                 .where(
                     CtemCaseEvent.case_id == signal.case_id,
-                    CtemCaseEvent.kind == SOURCE_CONTRADICTION,
+                    CtemCaseEvent.kind == kind,
                     CtemCaseEvent.issue == issue,
                 )
                 .order_by(CtemCaseEvent.at.desc())
                 .limit(1)
             )
-        ).scalar_one_or_none()
-        if last_reason == reason[:300]:
+        ).one_or_none()
+        if last is not None and last.reason == reason[:300] and (kind != "note" or last.evidence == stored):
             continue
         db.add(
             _event(
                 signal.case_id,
                 rules.SYSTEM_ACTOR,
-                SOURCE_CONTRADICTION,
+                kind,
                 now,
                 issue=issue,
                 reason=reason[:300],
-                evidence=json.dumps(dict(evidence or {}), default=str)[:2000],
+                evidence=stored,
             )
         )
         written += 1

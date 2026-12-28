@@ -5,9 +5,11 @@
 A rule written for one product - a table of its releases, a regular expression on
 its name, ``names_macos`` - fixes the incident that revealed it and sends every
 other product down another path. This guard reads every ``ctem_*.py`` and
-``exposure_*.py`` module of ``app/`` and refuses the name of a product, an operating
-system, a framework or a vendor in a module table, a regular expression, a
-comparison, a text test, or the name of a function, a class or a constant.
+``exposure_*.py`` module of ``app/``, the ``services/ctem/`` package and the
+``signals.py`` and ``retest.py`` of each provider package, and refuses the name of a
+product, an operating system, a framework or a vendor in a module table, a regular
+expression, a comparison, a text test, or the name of a function, a class or a
+constant. A provider package may name its own source.
 
 What replaces such a rule: the ranges and the fixes the sources state, the release
 lines seen in the data, CPE and purl fields. When they do not decide, the answer is
@@ -30,8 +32,6 @@ from collections import Counter
 import pytest
 
 from tests import app_sources, product_rules
-
-GUARDED_PREFIXES = ("ctem_", "exposure_")
 
 #: Filigran's own platforms are parts of this product, not products it reads about.
 OWN_PLATFORMS = frozenset({"filigran ai", "openaev", "opencrq", "opencti"})
@@ -81,10 +81,13 @@ VOCABULARIES: dict[tuple[str, str], str] = {
 }
 
 _TIME = "time windows, not the operating system"
+_FIELD = "the fields portal_url and portal_op_state of the platform's own answer"
 #: ``(module, name)`` where the word means something else.
 OTHER_MEANINGS: dict[tuple[str, str], str] = {
     ("agents/ctem_ai_security.py", "mitre atlas"): "the public knowledge base of attacks on AI systems",
     ("agents/ctem_third_party_risk.py", "acme"): "an invented company, in the example of a schema",
+    ("integrations/providers/horizon3/retest.py", "portal"): _FIELD,
+    ("integrations/providers/horizon3/signals.py", "portal"): _FIELD,
     ("services/builtin_tools/ctem_admin.py", "windows"): _TIME,
     ("services/ctem_case_delete.py", "flow"): "the platform's own flows",
     ("services/ctem_case_loop.py", "someone"): "the pronoun, a vendor in a fixture",
@@ -119,7 +122,7 @@ def _kept(module: str, found: product_rules.Finding) -> bool:
         return True
     if (module, found.holder) in VOCABULARIES or (module, found.name) in OTHER_MEANINGS:
         return True
-    return kind == "provider" and module in SOURCE_ADAPTERS
+    return kind == "provider" and (module in SOURCE_ADAPTERS or found.name in product_rules.own_names(module))
 
 
 def _left(module: str, rows: list[product_rules.Finding], *, sources: bool) -> list[product_rules.Finding]:
@@ -132,7 +135,7 @@ def guarded() -> dict[str, list[product_rules.Finding]]:
     return {
         app_sources.relative(path): product_rules.findings(app_sources.tree(path))
         for path in app_sources.python_files()
-        if path.name.startswith(GUARDED_PREFIXES)
+        if product_rules.is_guarded(app_sources.relative(path))
     }
 
 
@@ -224,3 +227,18 @@ def test_an_adapter_names_its_source_but_no_product() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'macos'"))
     assert {r.name for r in rows if not _kept("services/ctem_wiz_findings.py", r)} == {"macos"}
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
+
+
+def test_a_source_read_on_the_schedule_reads_its_catalog_name() -> None:
+    from app.services.ctem_signals import provider_name
+
+    names = [provider_name(key) for key in ("horizon3", "picus", "attackiq")]
+    assert names == ["Horizon3 NodeZero", "Picus Security", "AttackIQ"]
+
+
+def test_a_provider_package_names_its_own_source_alone() -> None:
+    rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'picus' or x == 'macos'"))
+    module = "integrations/providers/picus/signals.py"
+    assert product_rules.is_guarded(module)
+    assert {r.name for r in rows if not _kept(module, r)} == {"wiz", "macos"}
+    assert {r.name for r in rows if not _kept("services/ctem/sources/reads.py", r)} == {"wiz", "picus", "macos"}

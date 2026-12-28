@@ -114,7 +114,7 @@ const DECLARED_GATE_ACTIONS = [
 const CTEM_GATE_EFFECTS: Readonly<Record<string, string>> = {
   "Close at scoping as not relevant": "When it runs alone, a case proven not relevant at scoping closes without a person.",
   "Validate: create or launch an OpenAEV scenario or atomic test":
-    "When it runs alone, OpenAEV scenarios and atomic tests are created and launched without a person.",
+    "When it runs alone, OpenAEV scenarios and atomic tests, and tests on the other validation platforms, are launched without a person.",
   "Review: an analyst checks the threat package": "When it runs alone, the fleet requests the coverage without an analyst's review.",
   "Decide: choose the remediation option": "When it runs alone, the recommended option is applied and logged as decided by policy.",
   "Mobilize: create the tickets, notify the owners, hand over the prepared change":

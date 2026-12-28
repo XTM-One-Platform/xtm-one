@@ -14,6 +14,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,6 +30,7 @@ from app.services import ctem_case_loop as case_loop
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_ticketing as tk
+from app.services.ctem_ticket_contract import TicketingError
 from app.services.organization import profile as oc
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_ctem_ticketing import FakeAdapter
@@ -171,6 +173,79 @@ async def test_the_pass_opens_nothing_and_replays_and_a_lost_case_write_keep_one
             assert [t["key"] for t in case.tickets] == ["ITS-1"]
 
 
+async def test_the_creation_is_on_the_row_before_the_tracker_is_called_and_a_lost_answer_opens_no_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#6871: another worker reads the creation while the tracker answers; a cut run leaves it on the case."""
+    adapter = FakeAdapter()
+    create = adapter.create
+    seen: list[dict[str, Any]] = []
+    async with _database() as sessions:
+        async with sessions() as session:
+            org_id, case_id = await _mobilized_case(session)
+        _declare(monkeypatch, org_id, adapter)
+
+        async def _cut(draft: Any) -> None:
+            made = await create(draft)
+            stamped = replace(made, created_at=(NOW + timedelta(seconds=1)).isoformat(), referenced=True)
+            adapter.tickets[made.key] = stamped
+            async with sessions() as other:
+                seen.extend((await other.get(CtemCase, case_id)).tickets)
+                assert await _ticket_events(other, case_id) == []
+            raise RuntimeError("the worker was stopped")
+
+        monkeypatch.setattr(adapter, "create", _cut)
+        with pytest.raises(RuntimeError):
+            await _mobilize(sessions, case_id)
+        assert [t["sync"]["attempted_at"] for t in seen] == [NOW.isoformat()] and seen[0]["key"] == ""
+        monkeypatch.setattr(adapter, "create", create)
+
+        for minutes in (1, 6):
+            async with sessions() as session:
+                await tk.sync_cases(session, now=NOW + timedelta(minutes=minutes))
+                await session.commit()
+        async with sessions() as session:
+            case = await session.get(CtemCase, case_id)
+            assert [(t["key"], t["sync"]["origin"]) for t in case.tickets] == [("ITS-1", "created")]
+            assert adapter.created == 1 and len(await _ticket_events(session, case_id)) == 1
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_what_is_written_on_the_case_while_the_tracker_answers_is_kept(
+    monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """#6871: the commit before the creation gives the row lock back, so the case is read again after the answer."""
+    adapter = FakeAdapter()
+    create = adapter.create
+    reference = {"integration": "manual", "key": "CHG-7", "url": None, "status": "open", "at": NOW.isoformat()}
+    async with _database() as sessions:
+        async with sessions() as session:
+            org_id, case_id = await _mobilized_case(session)
+        _declare(monkeypatch, org_id, adapter)
+
+        async def _meanwhile(draft: Any) -> Any:
+            async with sessions() as other:
+                case = await case_loop.locked_case(other, case_id)
+                assert case is not None
+                case.tickets = [*case.tickets, reference]
+                case.state = "resolved"
+                await other.commit()
+            if refused:
+                raise TicketingError("the project refused the ticket", refused=True)
+            return await create(draft)
+
+        monkeypatch.setattr(adapter, "create", _meanwhile)
+        async with sessions() as session:
+            held = await case_loop.locked_case(session, case_id)
+            assert held is not None
+            await tk.sync_one(session, held, create=True, by_person=True, now=NOW)
+            await session.commit()
+        async with sessions() as session:
+            case = await session.get(CtemCase, case_id)
+            assert {t["key"] for t in case.tickets} == {"CHG-7", "" if refused else "ITS-1"}
+            assert case.state == "resolved"
+
+
 async def test_ticket_done_asks_the_retest_once_and_the_case_stays_open(monkeypatch):
     adapter = FakeAdapter()
     async with _database() as sessions:
@@ -246,7 +321,8 @@ async def test_a_case_leaves_a_shared_ticket_and_the_others_keep_it(monkeypatch)
         async with sessions() as session:
             case = await session.get(CtemCase, first_id)
             left = tk.correlation_of(case)
-            assert left in tracker.issues["ITS-1"].labels
+            # The label a release before #6871 wrote for this case.
+            tracker.issues["ITS-1"].labels.append(left)
             answer = await tk.sync_one(session, case, recreate=True, by_person=True, now=NOW)
             assert answer["action"] == "created" and answer["ticket"]["key"] == "ITS-2"
             await session.commit()

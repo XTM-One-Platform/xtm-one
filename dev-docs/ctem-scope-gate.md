@@ -554,7 +554,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    prefetch's resolve: every decision ran a cold resolve. The memo is now keyed
    on `resolve_facts(facts)`, the facts with the fields `gate.resolve` never
    reads reset (`_RESOLVE_IGNORED_FACTS`), and the prefetch starts the resolve
-   of the facts it read (a fixed version included) inside its own bound. The
+   of the facts it read (a fixed version included) inside its own bound.
+   #6299: the key holds a digest of those facts (`_facts_digest`), never their
+   text, which spells out up to `EVIDENCE_INVENTORY_ROWS_MAX` inventory records
+   per signal. The records are the entries the profile's list shares
+   (`shared_asset_entry`), one object however many signals name it. The
    outcome's `phases` also carry `rows_prepared` (the rows the decision step
    got) and the slowest row's seconds, `slowest_row` and
    `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
@@ -578,6 +582,25 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    whose subject was not read in time is `deferred` (never failed, no attempt);
    a read that failed for another reason leaves its rows to their own read.
    The signals each row sees, and the decision rules, are unchanged.
+   #7007: on a device the limit never cuts before the match. The one descent
+   reads the device's signals and sorts first those whose stored text may name
+   the finding of a row (`_may_be_same_finding`: `named_cves` for a CVE, a
+   pattern on the evidence for the rest), and the exact rule runs on them. The
+   per-row read runs the same statement under the same time bound, reads on
+   when a page is full of look-alikes, and raises
+   `RelatedReadUnfinishedError` (the row waits) rather than decide on a part.
+   #7021: on demand, that row alone is left as it was (state, decision, and the
+   ports `evaluate` had just written on it) and the rest of the page is decided.
+   `evaluate_open` and `triage_page` answer `undecided` (count), `undecided_ids`
+   and `undecided_note`; such a row is in no `evaluated` or `matched`, and
+   `next_cursor` moves past it, so a caller that loops always ends and evaluates
+   the named ids again. `preview` counts a case with such a signal under
+   `undecided` (`undecided_case_ids`), never `would_close` or `stay`. One signal
+   (`POST /ctem-signals/{id}/evaluate`) answers 503, and `evaluate_ctem_signals`
+   "Not evaluated", with nothing changed. The OpenAEV relabel puts the old label
+   back (`undecided`), so a later run still finds the signal.
+   The cost follows the signals of that device: 0.6 s for 20,000 of them with
+   5 KB of evidence each on a test database.
    #4409 sixth reopen: with the bulk read answering in about a second, the
    prefetch still held its whole window on one row: a CVE that OpenCTI relates
    to hundreds of Software names made each `gate.resolve` scan every pair of
@@ -637,15 +660,39 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    case key stays `patch:vulnerability/<cve>`, so the CVE from OpenCTI and
    the GitHub repository advisory of the same CVE share one case. No match
    leaves the subject `subject_unresolved` as before.
-3. **Lenses**: the organization's other signals on the same subject (same
-   kind and reference, any recorder, any path) are counted with this one.
+3. **Lenses**: the organization's other signals about the same finding are
+   counted with this one, any recorder the reading rule allows (#933). A
+   signal a person dismissed never counts.
+   On a subject that is the finding itself (a CVE, a threat, an account, a
+   package), that is every signal of the same kind and reference, any path.
+   #7007: a device (`subject_kind` `asset`) carries many findings at once, so
+   its signals are compared on what they name (`services/ctem/scoping/same_finding.py`):
+   - a signal that names a CVE (or an advisory, with no CVE) is related by a
+     shared one and by nothing else: two CVEs of one product are two
+     findings, and a flaw named on one side only is another finding. A CVE a
+     coverage gap cites is context (#4815) and relates nothing;
+   - with no flaw on either side, whatever the trigger path: the same finding
+     id in one source (`exposure_findings.finding_key`, #6859), then the same
+     port (the protocols compared when both are stated), then the same
+     service. Two different checks of one source are two findings, even on
+     one port. `new_port` or `port` is the finding; `ports` beside it lists
+     what else the host answers on;
+   - the same product, on the same trigger path only;
+   - a signal that names none of these is related to nothing.
+
+   The source's own object id (`source_external_id`) is not a finding id
+   here: on a device signal it is often the id of the device.
+   The same list gives the lenses, the proofs, the contradictions and the
+   tests that skip the flaw checks. The device's other signals are kept in the
+   record as `inputs.context_signals` and weigh nothing. A stored decision
+   keeps what it counted until the signal is next decided.
    Confidence: `high` when a test proved it (path `proven_exploitable` or
    `mitigation_regression`, a verdict `exposed`, `exploitable` or `proven`,
    or a KEV flag) or three lenses saw it; `medium` for two lenses; `low` for
    one.
 4. **Outcome**:
    - `discarded`: a verdict `not_exposed`, `not_affected`, `false_positive`
-     or `fixed` on this signal or another on the same subject, or a policy
+     or `fixed` on this signal or another about the same finding, or a policy
      exclusion (product, asset group or tag);
    - `to_validate`: nothing in the profile resolves the subject ("new, to
      validate");
@@ -854,7 +901,7 @@ Stored as `decision` on the signal (version 1), with the state:
 ```json
 {
   "version": 1,
-  "inputs": {"trigger_path", "lens", "subject": {"kind", "ref"}, "source_provider", "verdict", "cves", "related_signals": ["<id>", ... at most 10], "related_signals_total"},
+  "inputs": {"trigger_path", "lens", "subject": {"kind", "ref"}, "source_provider", "verdict", "cves", "related_signals": ["<id>", ... at most 10], "related_signals_total", "context_signals": ["<id>", ... at most 10], "context_signals_total"},
   "reconcile": {"keys", "assets", "asset_groups", "primary_assets_named", "products", "lenses", "confidence", "proven", "exploited_in_wild", "contradicted_by"},
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],

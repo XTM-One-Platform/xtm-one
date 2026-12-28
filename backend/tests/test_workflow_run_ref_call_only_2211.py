@@ -73,7 +73,7 @@ def _fake(monkeypatch: pytest.MonkeyPatch, *, runs: list, file_text: str | None)
 async def test_a_call_only_workflow_with_no_run_is_a_read_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake(monkeypatch, runs=[], file_text=CALL_ONLY)
     with pytest.raises(LookupError, match="workflow_call"):
-        await rs.read_successful_workflow_run(
+        await rs.read_first_workflow_run(
             "opencrq-platform/opencrq", "ci-docker-build.yml", "2026-11-21T22:00:00Z", None, None, "t"
         )
 
@@ -82,7 +82,7 @@ async def test_a_call_only_workflow_with_no_run_is_a_read_failure(monkeypatch: p
 @pytest.mark.parametrize("file_text", [CALLED_AND_PUSHED, None])
 async def test_a_workflow_that_runs_on_its_own_or_unreadable_waits(monkeypatch: pytest.MonkeyPatch, file_text) -> None:
     _fake(monkeypatch, runs=[], file_text=file_text)
-    found = await rs.read_successful_workflow_run("o/n", "release.yml", "2026-11-21T22:00:00Z", "main", None, "t")
+    found = await rs.read_first_workflow_run("o/n", "release.yml", "2026-11-21T22:00:00Z", "main", None, "t")
     assert found is None
 
 
@@ -90,5 +90,5 @@ async def test_a_workflow_that_runs_on_its_own_or_unreadable_waits(monkeypatch: 
 async def test_a_workflow_with_runs_is_never_read_for_its_triggers(monkeypatch: pytest.MonkeyPatch) -> None:
     run = {"conclusion": "failure", "created_at": "2026-11-22T00:00:00Z"}
     asked = _fake(monkeypatch, runs=[run], file_text=CALL_ONLY)
-    assert await rs.read_successful_workflow_run("o/n", "ci.yml", "2026-11-21T22:00:00Z", None, None, "t") is None
+    assert await rs.read_first_workflow_run("o/n", "ci.yml", "2026-11-21T22:00:00Z", None, None, "t") is None
     assert not any("/contents/" in u for u in asked)

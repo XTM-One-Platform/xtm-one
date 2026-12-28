@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -81,6 +82,7 @@ from app.models.workset import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.user import User
@@ -1902,6 +1904,37 @@ async def purge_workset(db: AsyncSession, workset: Workset) -> None:
         await db.execute(delete(KnowledgeBase).where(KnowledgeBase.id == kb_id))
 
 
+#: How long one sweep keeps starting purges, in seconds. It runs inside the
+#: scheduler tick, so a backlog waits for the next hourly pass past it; a purge
+#: already started is finished.
+SWEEP_BUDGET_SECONDS = 30.0
+
+
+async def _purge_if_due(workset_id: uuid.UUID, due: ColumnElement[bool], now: datetime) -> str | None:
+    """Purge one workset in a transaction of its own, if it is still *due*.
+
+    Returns the count it goes under (``expired`` or ``resolved``), or ``None``
+    when it was left: gone, renewed or written to since the sweep listed it, or
+    held by a writer right now (that one is in use; the next pass reads it again).
+    """
+    from app.core.database import async_session
+
+    async with async_session() as db:
+        workset = (
+            await db.execute(select(Workset).where(Workset.id == workset_id).with_for_update(skip_locked=True))
+        ).scalar_one_or_none()
+        if workset is None:
+            return None
+        # A statement of its own, after the lock: a condition on the locking
+        # SELECT would read the items as they were before it.
+        if await db.scalar(select(Workset.id).where(Workset.id == workset_id, due)) is None:
+            return None
+        reason = "expired" if workset.expires_at is not None and workset.expires_at < now else "resolved"
+        await purge_workset(db, workset)
+        await db.commit()
+    return reason
+
+
 async def sweep_worksets(*, resolved_after: timedelta | None, limit: int = 200) -> dict:
     """Purge worksets past their retention. Returns what it removed.
 
@@ -1922,8 +1955,13 @@ async def sweep_worksets(*, resolved_after: timedelta | None, limit: int = 200) 
     fortnightly job, and deleting it on inactivity would silently make the next
     run start cold — the opposite of what a `flow`-scoped corpus is for.
 
-    Capped per call and oldest-first, like the other autonomous sweeps, so a
-    backlog is drained over several ticks rather than monopolising one.
+    Capped per call and oldest-first, like the other autonomous sweeps, and
+    bounded in time (``SWEEP_BUDGET_SECONDS``), so a backlog is drained over
+    several passes rather than monopolising one.
+
+    Each workset is purged in a transaction of its own (#7006): one that cannot
+    be deleted is logged and left, and neither undoes the purges before it nor
+    stops the ones after it.
     """
     from app.core.database import async_session
 
@@ -1951,20 +1989,36 @@ async def sweep_worksets(*, resolved_after: timedelta | None, limit: int = 200) 
         )
         due.append((Workset.status == WORKSET_RESOLVED_STATUS) & (anchor < now - resolved_after) & ~written_after)
 
-    purged = {"resolved": 0, "expired": 0}
+    is_due = or_(*due)
     async with async_session() as db:
-        rows = (
-            (await db.execute(select(Workset).where(or_(*due)).order_by(Workset.updated_at.asc()).limit(page)))
+        # Ids only: a loaded row would not survive the rollback of a failed purge.
+        listed = (
+            (await db.execute(select(Workset.id).where(is_due).order_by(Workset.updated_at.asc()).limit(page)))
             .scalars()
             .all()
         )
-        # Id order, the order the automatic pass locks several worksets in.
-        for workset in sorted(rows, key=lambda row: row.id):
-            expired = workset.expires_at is not None and workset.expires_at < now
-            await purge_workset(db, workset)
-            purged["expired" if expired else "resolved"] += 1
-        if rows:
-            await db.commit()
+
+    purged = {"resolved": 0, "expired": 0}
+    # Id order, started one workset further every hour: a purge that fails
+    # slowly can use the whole budget, and always first it would keep the
+    # others from ever being reached.
+    ids = sorted(listed)
+    first = int(now.timestamp() // 3600) % len(ids) if ids else 0
+    ids = ids[first:] + ids[:first]
+    started = time.monotonic()
+    for position, workset_id in enumerate(ids, start=1):
+        try:
+            reason = await _purge_if_due(workset_id, is_due, now)
+        except Exception as exc:
+            logger.error(
+                "Workset retention sweep: workset %s was not purged: %s", workset_id, format_exception_message(exc)
+            )
+        else:
+            if reason is not None:
+                purged[reason] += 1
+        if position < len(ids) and time.monotonic() - started >= SWEEP_BUDGET_SECONDS:
+            logger.info("Workset retention sweep: out of time, %d due workset(s) left", len(ids) - position)
+            break
     return purged
 
 

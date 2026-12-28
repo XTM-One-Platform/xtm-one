@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
-  EXTRA_CONFIG_MASK,
   domainList,
   extraConfigPatch,
   EXTRA_FIELD_NAME_MAX,
@@ -18,7 +17,6 @@ import {
   hasInvalidExtraField,
   isFieldName,
   isSecretExtraKey,
-  maskedStoredSecrets,
   splitExtraFieldLabel,
 } from "./extra-fields.ts";
 
@@ -213,15 +211,6 @@ test("the form refuses to save while a typed field breaks its rule, and prefills
   assert.equal(hasInvalidExtraField({ daily_limit: "5000" }, specs), true);
   assert.equal(hasInvalidExtraField({ daily_limit: "50", allowed_domains: "example.com" }, specs), false);
   assert.deepEqual(extraFieldDefaults(specs), { daily_limit: "50" });
-});
-
-test("a stored secret starts as the mask, so saving the form untouched keeps it", () => {
-  assert.deepEqual(maskedStoredSecrets(["webhook_secret"]), { webhook_secret: EXTRA_CONFIG_MASK });
-});
-
-test("nothing stored starts empty", () => {
-  assert.deepEqual(maskedStoredSecrets([]), {});
-  assert.deepEqual(maskedStoredSecrets(undefined), {});
 });
 
 test("the edit form's patch removes, as null, every stored key the form dropped", () => {

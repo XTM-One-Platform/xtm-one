@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from app.integrations import reference_state
-from app.integrations.providers.github.reference_state import first_successful_run
+from app.integrations.providers.github.reference_state import first_run
 from app.services import work_item_blocked_refs as refs_mod
 from app.services.work_item_blocked_refs import (
     BlockedRefError,
@@ -163,7 +163,7 @@ def test_the_first_successful_run_after_the_time_is_picked():
             {"id": 4, "conclusion": "failure", "created_at": "2026-11-06T01:00:00Z"},
         ]
     }
-    run = first_successful_run(data, AFTER)
+    run = first_run(data, AFTER)
     assert run == {
         "id": 2,
         "url": "u2",
@@ -171,6 +171,7 @@ def test_the_first_successful_run_after_the_time_is_picked():
         "updated_at": None,
         "head_sha": "ab",
         "display_title": None,
+        "conclusion": "success",
     }
 
 
@@ -192,18 +193,18 @@ def test_title_contains_skips_the_main_run_of_a_release_workflow() -> None:
             },
         ]
     }
-    first = first_successful_run(data, AFTER)
+    first = first_run(data, AFTER)
     assert first is not None and first["id"] == 4
-    tagged = first_successful_run(data, AFTER, "refs/tags/")
+    tagged = first_run(data, AFTER, "refs/tags/")
     assert tagged is not None and tagged["id"] == 5 and tagged["display_title"] == "Release refs/tags/v1"
-    assert first_successful_run(data, AFTER, "refs/tags/v2") is None
+    assert first_run(data, AFTER, "refs/tags/v2") is None
 
 
 def test_no_successful_run_after_the_time_answers_none():
     old = {"workflow_runs": [{"id": 1, "conclusion": "success", "created_at": "2026-11-05T00:00:00Z"}]}
-    assert first_successful_run(old, AFTER) is None
-    assert first_successful_run({"message": "Not Found"}, AFTER) is None
-    assert first_successful_run("nope", AFTER) is None
+    assert first_run(old, AFTER) is None
+    assert first_run({"message": "Not Found"}, AFTER) is None
+    assert first_run("nope", AFTER) is None
 
 
 def test_github_registers_its_workflow_run_reader():
@@ -276,7 +277,13 @@ def poll(monkeypatch):
         return "tok"
 
     async def reader(
-        repo: str, workflow: str, after: str, branch: str | None, title_contains: str | None, tok: str
+        repo: str,
+        workflow: str,
+        after: str,
+        branch: str | None,
+        title_contains: str | None,
+        tok: str,
+        any_conclusion: bool,
     ) -> dict[str, Any] | None:
         store["reads"].append((repo, workflow, after, branch, title_contains))
         return store["run"]
@@ -350,7 +357,6 @@ def test_a_successful_run_names_its_file_and_its_id() -> None:
     [{"conclusion": "failure"}, {"status": "in_progress", "conclusion": None}, {"run_key": "check_suite:1"}],
 )
 def test_a_run_not_successful_or_not_a_workflow_names_nothing(extra: dict) -> None:
-    assert refs_mod.delivered_workflow_names(_delivery(**extra)) == frozenset()
     assert refs_mod.named_by_workflow_run([_wf()], _delivery(**extra)) == []
 
 
@@ -469,7 +475,7 @@ async def test_a_workflow_github_does_not_know_is_a_read_failure_not_no_run_yet(
 
     monkeypatch.setattr(_common, "safe_request", not_found)
     with pytest.raises(LookupError, match=r"workflow relase\.yml not found in o/r"):
-        await gh.read_successful_workflow_run("o/r", "relase.yml", AFTER, None, None, "tok")
+        await gh.read_first_workflow_run("o/r", "relase.yml", AFTER, None, None, "tok")
 
 
 async def test_another_error_still_answers_none(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -480,7 +486,7 @@ async def test_another_error_still_answers_none(monkeypatch: pytest.MonkeyPatch)
         return SimpleNamespace(status_code=502), "GitHub: Bad Gateway (502)"
 
     monkeypatch.setattr(_common, "safe_request", server_error)
-    assert await gh.read_successful_workflow_run("o/r", "release.yml", AFTER, None, None, "tok") is None
+    assert await gh.read_first_workflow_run("o/r", "release.yml", AFTER, None, None, "tok") is None
 
 
 async def test_an_unknown_workflow_is_told_on_the_item_at_the_write(

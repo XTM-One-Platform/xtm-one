@@ -146,6 +146,7 @@ HAND_GATED: dict[str, str] = {
     "download_microsoft_file": _DOWNLOAD_REASON,
     "download_microsoft_meeting_recording": _DOWNLOAD_REASON,
     "download_netsuite_file": _DOWNLOAD_REASON,
+    "download_nodezero_report": _DOWNLOAD_REASON,
     "download_notion_file": _DOWNLOAD_REASON,
     "download_odoo_attachments": _DOWNLOAD_REASON,
     "download_onepassword_file": _DOWNLOAD_REASON,

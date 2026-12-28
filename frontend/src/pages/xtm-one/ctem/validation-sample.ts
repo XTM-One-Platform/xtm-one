@@ -101,14 +101,25 @@ export function namedRunGroups(order: readonly string[] | undefined): string[] {
   return (order ?? []).map((g) => g.trim()).filter((g) => g && !RAW_ID.test(g));
 }
 
+/** What a validation says of its machines: it ran on them, it runs on them, or nobody confirmed that it started (#6849). */
+export type ValidationProgress = "done" | "running" | "unconfirmed";
+
+/** The progress of a validation reference: `run.state` is written by a re-test launched from the case (#6849). */
+export function validationProgress(v: { result: string; run?: { state?: string } | null }): ValidationProgress {
+  if (v.result !== "pending") return "done";
+  return v.run?.state === "unknown" || v.run?.state === "launching" ? "unconfirmed" : "running";
+}
+
 /**
  * Where a validation ran: "Validated on 1 asset (sample: Windows sample)". A validation recorded before the scope
  * fields (#3050) that names its groups reads "Scope not recorded (groups: A, B)"; null when it names neither. The
- * label names the group or the sample; without one, the scope word alone.
+ * label names the group or the sample; without one, the scope word alone. One without a result never reads as
+ * validated: "Runs on 1 asset", or "Planned on 1 asset" while its start is not confirmed (#6849).
  */
 export function validationScopeLine(
   v: { asset_count?: number; scope?: string; scope_label?: string; run_order?: readonly string[] },
   t_i18n: (key: string, values?: Record<string, string | number>) => string,
+  progress: ValidationProgress = "done",
 ): string | null {
   if (typeof v.asset_count !== "number") {
     const groups = namedRunGroups(v.run_order);
@@ -127,7 +138,18 @@ export function validationScopeLine(
   } else if (known) {
     where = t_i18n(SCOPE_LABEL[known]);
   }
+  const count = v.asset_count;
+  if (progress === "running") {
+    return where
+      ? t_i18n("{count, plural, =0 {Runs on no asset ({where})} one {Runs on # asset ({where})} other {Runs on # assets ({where})}}", { count, where })
+      : t_i18n("{count, plural, =0 {Runs on no asset} one {Runs on # asset} other {Runs on # assets}}", { count });
+  }
+  if (progress === "unconfirmed") {
+    return where
+      ? t_i18n("{count, plural, =0 {Planned on no asset ({where})} one {Planned on # asset ({where})} other {Planned on # assets ({where})}}", { count, where })
+      : t_i18n("{count, plural, =0 {Planned on no asset} one {Planned on # asset} other {Planned on # assets}}", { count });
+  }
   return where
-    ? t_i18n("{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}", { count: v.asset_count, where })
-    : t_i18n("{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}", { count: v.asset_count });
+    ? t_i18n("{count, plural, =0 {Validated on no asset ({where})} one {Validated on # asset ({where})} other {Validated on # assets ({where})}}", { count, where })
+    : t_i18n("{count, plural, =0 {Validated on no asset} one {Validated on # asset} other {Validated on # assets}}", { count });
 }

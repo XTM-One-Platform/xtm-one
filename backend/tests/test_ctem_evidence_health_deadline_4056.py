@@ -242,15 +242,25 @@ async def test_a_cancelled_pass_keeps_its_last_batch_cursor_and_gives_the_slot_b
 
     recorded: list[str] = world["recorded"]
     original = ctem_signals.record_signal
+    mid_batch = asyncio.Event()
 
-    async def _slow(db: Any, **kw: Any) -> tuple[object, bool]:
+    async def _stuck(db: Any, **kw: Any) -> tuple[object, bool]:
         if len(recorded) >= 60:
-            await asyncio.sleep(60)
+            mid_batch.set()
+            await asyncio.Event().wait()
         return await original(db, **kw)
 
-    monkeypatch.setattr(ctem_signals, "record_signal", _slow)
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(health.scheduled_pass(_Db(), deadline=10_000.0), timeout=0.5)  # type: ignore[arg-type]
+    monkeypatch.setattr(ctem_signals, "record_signal", _stuck)
+    # Cancelled once the pass is known to be mid-batch, never after a wall-clock delay: a slow runner
+    # could spend that delay before the first batch was committed.
+    running = asyncio.ensure_future(health.scheduled_pass(_Db(), deadline=10_000.0))  # type: ignore[arg-type]
+    reached = asyncio.ensure_future(mid_batch.wait())
+    await asyncio.wait({running, reached}, return_when=asyncio.FIRST_COMPLETED)
+    reached.cancel()
+    assert mid_batch.is_set(), "the pass ended before its second batch"
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
     redis: FakeRedis = world["redis"]
     assert health._CADENCE_SLOT_KEY not in redis.data
     cursor = json.loads(redis.data[health._CURSOR_KEY])

@@ -19,9 +19,11 @@ import importlib
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from app.services import ctem_case_loop as case_loop
+from app.services.ctem_ticket_ownership import RemoteBody
 
 #: The rank of each severity in a priority scheme read highest first.
 SEVERITY_RANK = {"P1": 0, "P2": 1, "P3": 2}
@@ -61,12 +63,21 @@ class TicketingError(Exception):
         fix: str = "check the ticketing integration in Settings",
         fix_code: str = "check_integration",
         fields: Sequence[str] = (),
+        refused: bool = False,
     ):
         super().__init__(message)
         self.fix = fix
         self.fix_code = fix_code if fix_code in fix_codes() else "check_integration"
         #: The fields the system refused, when it named them, #4483.
         self.fields = tuple(fields)
+        #: #6871: the system answered no, so nothing was written. Without it (no answer, an error of the system) a
+        #: ticket may exist all the same.
+        self.refused = refused
+
+
+def is_refusal(status: int | None) -> bool:
+    """Whether the HTTP *status* of a write says that nothing was written (#6871): a 4xx, a request timeout aside."""
+    return status is not None and 400 <= status < 500 and status != 408
 
 
 @dataclass(frozen=True)
@@ -111,6 +122,11 @@ class RemoteTicket:
     refused: tuple[str, ...] = ()
     #: The ticket's title as the system holds it now (#6695), ``""`` when the answer does not carry it.
     title: str = ""
+    #: When the ticket was created (#6871), as the system writes it, ``""`` when the answer does not carry it.
+    created_at: str = ""
+    #: Whether the ticket itself names the reference :meth:`TicketingAdapter.find_all` looked for (#6871), a label
+    #: alone is not enough.
+    referenced: bool = False
 
 
 class TicketingAdapter(Protocol):
@@ -118,7 +134,11 @@ class TicketingAdapter(Protocol):
 
     provider: ClassVar[str]
 
-    async def find(self, correlation: str) -> RemoteTicket | None: ...
+    async def find_all(self, references: Sequence[str], *, since: datetime | None = None) -> list[RemoteTicket]:
+        """Every ticket that carries one of *references* (#6871), those created before *since* left out when it is
+        given. Each system is searched its own way; a search that cannot be read whole raises, it never answers less.
+        """
+        ...
 
     async def create(self, draft: TicketDraft) -> RemoteTicket: ...
 
@@ -138,6 +158,23 @@ class OffersFields(Protocol):
     async def field_options(self, issue_type: str, field_ids: Sequence[str] = ()) -> dict[str, Any] | None: ...
 
     async def assignable_users(self, query: str = "", account_id: str = "") -> list[dict[str, str]] | None: ...
+
+
+@runtime_checkable
+class KeepsLabels(Protocol):
+    """An adapter whose tickets carry labels, on which releases before #6871 wrote one per case.
+
+    A system that also keeps a list of the labels in use offers ``drop_labels(key, names)``: it deletes from that list
+    the ones no ticket carries any more.
+    """
+
+    async def read_labels(self, key: str) -> list[str]: ...
+
+    async def read_body(self, key: str) -> RemoteBody: ...
+
+    async def add_labels(self, key: str, labels: Sequence[str]) -> None: ...
+
+    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None: ...
 
 
 # --- Rules shared by the adapters ------------------------------------------------
@@ -281,6 +318,9 @@ class TicketingProvider:
     takes_mapped_fields: bool = False
     #: Whether the stored assignee is already the name people know the account by (#5394): no lookup needed.
     assignee_is_name: bool = False
+    #: Whether the reference lives in a field of its own that people do not write (#6871), so that a ticket carrying
+    #: it proves the sync opened it. A label or a line of the description can be typed by anyone: it proves nothing.
+    private_reference: bool = False
     #: Whether every ticket key of the system names its repository (:meth:`repository_of_key`), so a key that
     #: names none is never one of its tickets.
     keys_name_repository: bool = False

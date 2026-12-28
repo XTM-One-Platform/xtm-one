@@ -15,20 +15,22 @@ export function findingStateColumn<T extends FindingStateFields>(t_i18n: (key: s
     key: "state",
     // The finding's state, never the case's.
     header: "Finding state",
-    hint: t_i18n("Open while its source still reports it; fixed once the source no longer lists it or names it resolved."),
+    hint: t_i18n(
+      "Open while its source still reports it; fixed once the source no longer lists it or names it resolved; ignored or deleted when the source dropped it, which proves no fix.",
+    ),
     cell: (f) => <FindingStateChip finding={f} />,
     sortValue: (f) => findingStateRank(f.state),
     csv: (f) => f.state,
   };
 }
 
-/** An ordinal scale (open, then fixed): the filter keeps that order. */
+/** An ordinal scale (open, ignored, deleted, then fixed): the filter keeps that order. */
 export function findingStateFilter<T>(t_i18n: (key: string) => string): DataTableFilter<T> {
   return {
     key: "state",
     label: "Finding state",
     options: (Object.keys(FINDING_STATE_LABEL) as FindingState[]).map((value) => ({ value, label: t_i18n(FINDING_STATE_LABEL[value]) })),
-    // Ordinal scale: open, then fixed (the lifecycle order).
+    // Ordinal scale: open first, fixed last (the lifecycle order).
     ordered: true,
   };
 }

@@ -21,7 +21,8 @@ import pytest
 from app.services import ctem_accepted_risk_fixed, ctem_case_asset_retire, ctem_case_unaffected_close
 from app.services import ctem_case_loop as loop
 from app.services import ctem_sweep_round as rounds
-from tests.test_ctem_pass_deadlines_4063 import _Db, _Redis, _steps
+from tests.test_ctem_pass_deadlines_4063 import _Clock, _Db, _Redis, _steps
+from tests.test_ctem_pass_deadlines_4063 import clock as clock
 from tests.test_ctem_pass_deadlines_4063 import redis as redis
 
 CURSOR = loop.SWEEP_STEP_KEY.format(vertical="cyber")
@@ -48,7 +49,8 @@ def _passes(monkeypatch: pytest.MonkeyPatch, seen: list[tuple[str, uuid.UUID | N
 
 
 async def _sweep(db: Any = None, deadline: float | None = 60) -> dict[str, int]:
-    at = None if deadline is None else time.monotonic() + deadline
+    # On the clock the sweep reads: a test that takes the ``clock`` fixture moves it.
+    at = None if deadline is None else loop.time.monotonic() + deadline
     session: Any = db or _Db()
     return await loop.sweep(session, events=loop.PendingEvents(), deadline=at)
 
@@ -96,18 +98,18 @@ async def test_a_step_cut_then_followed_by_the_others_goes_on_in_the_sweep_that_
 
 
 async def test_a_pass_that_ends_its_list_past_the_deadline_is_not_cut(
-    monkeypatch: pytest.MonkeyPatch, redis: _Redis
+    monkeypatch: pytest.MonkeyPatch, redis: _Redis, clock: _Clock
 ) -> None:
     redis.kv[CURSOR] = f"{RETIRED + 1}:next"
     _steps(monkeypatch, [])
     _passes(monkeypatch, [])
 
     async def slow(*_a: Any, **_k: Any) -> int:
-        time.sleep(0.2)
+        clock.advance(20)
         return 0
 
     monkeypatch.setattr(ctem_accepted_risk_fixed, "close_fixed_acceptances", slow)
-    assert "stopped_at_step" not in await _sweep(deadline=0.1)
+    assert "stopped_at_step" not in await _sweep(deadline=10)
     assert CURSOR not in redis.kv
 
 

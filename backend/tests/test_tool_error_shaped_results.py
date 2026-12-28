@@ -354,6 +354,86 @@ def test_a_real_auth_failure_behind_a_quoted_detail_still_counts(content):
     assert is_auth_failure_result(content) is True
 
 
+_CONFLICT = "Error: merging 'main' into 'feature' of o/r conflicts, so nothing was merged."
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # Content an error shows below its first line, quoted by the tool or not.
+        *(
+            f"{_CONFLICT}\n{prefix}{line}"
+            for prefix in ("", "    | ")
+            for line in (
+                'raise HTTPException(status_code=401, detail="no")',
+                'detail = "Unauthorized"',
+                'raise ValueError("Invalid token")',
+                'logger.error("Unauthorized")',
+            )
+        ),
+        f"{_CONFLICT}\n    | Unauthorized: the token was rejected",
+        f"{_CONFLICT}\n    | - 422. Detail: Unauthorized",
+        # The caller's own value, quoted in the first line.
+        "Error: merging 'main' into 'fix/unauthorized-webhooks' of o/r conflicts, so nothing was merged.",
+        "Error: no file 'tests/test_invalid token.py' in o/r.",
+        'Error: no issue titled "Bob\'s access denied page" in o/r.',
+        "Error: no such branch: 'unauthorized-webhooks'",
+        "Error: no page titled '401 Unauthorized' in the space.",
+        "Error: draft `invalid token` was not validated.",
+        # The same value in the action the platform's formatters write unquoted.
+        _formatted(404, {}, "GitHub", "compare main...fix/unauthorized-webhooks in o/r"),
+        _formatted(502, {}, "GitHub", "read docs/invalid token.md in o/r"),
+        _formatted(409, {"message": "locked"}, "GitHub", "update branch fix/unauthorized-webhooks"),
+        _formatted(400, {"message": "no"}, "GitHub", "update branch fix/unauthorized-webhooks"),
+        # Raised instead of returned.
+        "Error executing tool 'read': failed to read 'docs/unauthorized.md': not found",
+    ],
+)
+def test_what_an_error_quotes_is_not_an_auth_failure(content: str) -> None:
+    """#7005: still an error, never a rejected credential."""
+    assert is_auth_failure_result(content) is False
+    assert is_error_shaped_result(content) is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "Error: GitHub API error: 401",
+        "Error: GitHub API error: 401\nCheck the token of the integration.",
+        # Stated below the first line.
+        "Error: the request failed.\nGitHub API error: 401 Bad credentials",
+        "Error:\n401 Unauthorized",
+        # The shapes the platform's own tools write below their first line.
+        "Error: nobody was added to the team.\nNot added:\n- ada@example.test: " + _formatted(401, {}, "Acme", "add"),
+        "Error: no transcript.\nThe recording gave no transcript either: " + _formatted(403, {}, "Acme", "list files"),
+        format_bulk_outcome(
+            "Added",
+            "add",
+            "to c1",
+            [],
+            [
+                "b: "
+                + _describe_graphql_failure(
+                    [{"message": "You must be logged in to do this."}],
+                    *_operation_names(_OPENCTI_READ),
+                    _OPENCTI_READ,
+                )
+            ],
+        ),
+        # A quoted value that is the upstream's own message or status.
+        "Error: Client error '401 Unauthorized' for url 'https://api.example.test/x'",
+        "Error: the request failed: {'message': 'Bad credentials'}",
+        'Error: the request failed: {"statusCode": 401, "path": "/x"}',
+        'Error: the request failed: {"status": "401"}',
+        # The caller's value beside a real rejection.
+        _formatted(403, {}, "GitHub", "read branch 'fix/unauthorized-webhooks'"),
+    ],
+)
+def test_a_stated_rejection_is_still_an_auth_failure(content: str) -> None:
+    assert is_auth_failure_result(content) is True
+    assert is_error_shaped_result(content) is True
+
+
 def test_a_quoted_auth_word_does_not_change_the_is_error_stamp():
     """Only the AUTH verdict reads the statement: the 404 is still an error."""
     assert is_error_shaped_result(_JIRA_404_QUOTING_401) is True

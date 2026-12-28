@@ -257,7 +257,7 @@ def is_rate_limited_response(resp: Any) -> bool:
 
 
 def _requested_wait_seconds(resp: Any) -> float | None:
-    """The wait a rate-limited 403 asks for, unclamped; ``None`` when its headers give none.
+    """The wait a rate-limited answer asks for, unclamped; ``None`` when its headers give none.
 
     ``Retry-After`` in seconds, else the time left until ``X-RateLimit-Reset``
     (an epoch) once the quota is spent.
@@ -328,7 +328,11 @@ def format_http_error(resp: httpx.Response, provider: str, action: str) -> str:
         hint = f" {detail}" if detail else ""
         return f"Error: {provider} rejected the request to {action} — validation error.{hint}"
     if status == 429:
-        return f"Error: {provider} rate limit exceeded while trying to {action}. Wait a moment and try again."
+        # ``Retry-After`` alone: a 429 comes from any provider, and what they put
+        # in ``X-RateLimit-Reset`` (seconds left, an epoch, milliseconds) differs.
+        wait = _requested_wait_seconds(resp) if _response_header(resp, "Retry-After") else None
+        advice = f"Try again in {math.ceil(wait)} seconds." if wait else "Wait a moment and try again."
+        return f"Error: {provider} rate limit exceeded while trying to {action}. {advice}"
     if status >= 500:
         return f"Error: {provider} server error ({status}) while trying to {action}.{SERVER_OUTAGE_HINT}"
 

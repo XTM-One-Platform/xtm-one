@@ -8135,6 +8135,23 @@ async def run_agent_chat(
                 ),
             )
 
+            # A tool that starts an attack simulation runs only on the person's approval of the
+            # call or the lifted validation gate of the fleet this turn acts for (#6849).
+            from app.services.fleet_autonomy import turn_fleet_id as _launch_fleet_id
+            from app.services.launch_consent import hold_launches
+
+            await hold_launches(
+                db,
+                composite,
+                functools.partial(_launch_fleet_id, db, agent, _visited_agents),
+                can_ask=request_approval is not None or approvals_out is not None,
+                approved_call_ids=(
+                    _resumed_approvals(resume_proposals, resume_decisions)
+                    if resume_proposals and resume_decisions is not None
+                    else approved_call_ids
+                ),
+            )
+
             async def _grant_chat_standing_approval(proposal: dict, decision: dict | None) -> None:
                 """Persist the preference behind a chat's "Yes, always".
 
@@ -8940,13 +8957,10 @@ async def run_agent_chat(
                                 }
                             )
                         if not _fin_result.is_error:
-                            from app.llm.base import ChatResponse as _FinResp
-
-                            response = _FinResp(
-                                content=_fin_result.content,
-                                model=response.model,
-                                usage=getattr(response, "usage", None),
-                            )
+                            # Only the text is the step's. How the loop ended
+                            # (its stop reason, the tasks it still waits on)
+                            # stays on the response for the caller (#7033).
+                            response.content = _fin_result.content
                             logger.info(
                                 "Pipeline FINALIZE succeeded: %d chars",
                                 len(_fin_result.content),

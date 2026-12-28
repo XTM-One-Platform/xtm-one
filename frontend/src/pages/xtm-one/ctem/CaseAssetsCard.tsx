@@ -272,7 +272,10 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
   // A closed case waits for nothing: it says so, and what it leaves to act on, on the case and beside it (#6724).
   if (table.closing?.closed || checks?.closed) {
     const own = checks ? checks.unproven : (table.closing?.case_left ?? 0);
+    // #6858: its source dropped the finding there: nothing to act on, and no fix either.
+    const dropped = table.closing?.case_dropped ?? 0;
     const closed = (n: Figure): string => {
+      if (own === 0 && dropped > 0) return t_i18n("The case is closed.");
       if (checks)
         return own > 0
           ? t_i18n(
@@ -287,13 +290,20 @@ function ClosingLine({ table }: { table: CtemCaseAssetTable }) {
           )
         : t_i18n("Every device of the case is fixed, not affected or accepted: the case is closed.");
     };
+    const withDropped = (n: Figure): string =>
+      dropped > 0
+        ? t_i18n(
+            "{count, plural, one {{closes} The source ignored or deleted the finding on {shown} device: nothing proves it fixed there.} other {{closes} The source ignored or deleted the finding on {shown} devices: nothing proves it fixed there.}}",
+            { count: dropped, shown: n(dropped), closes: closed(n) },
+          )
+        : closed(n);
     const withLeft = (n: Figure): string =>
       left > 0
         ? t_i18n(
             "{count, plural, one {{closes} {shown} device not on this case is still to act on.} other {{closes} {shown} devices not on this case are still to act on.}}",
-            { count: left, shown: n(left), closes: closed(n) },
+            { count: left, shown: n(left), closes: withDropped(n) },
           )
-        : closed(n);
+        : withDropped(n);
     return (
       <div className="flex flex-col gap-0.5" data-testid="ctem-case-asset-closing" data-closed="true">
         <p>

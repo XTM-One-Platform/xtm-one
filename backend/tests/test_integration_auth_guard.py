@@ -173,6 +173,68 @@ def test_rejected_after_reads_by_direct_record() -> None:
     assert guard.coverage_record()["degraded"] is True
 
 
+@pytest.mark.parametrize(
+    ("after_refresh", "advice", "other"),
+    [(False, "Re-authorize the integration(s)", "could not refresh"), (True, "could not refresh", "Re-authorize")],
+)
+def test_the_advice_for_a_credential_rejected_after_reads(after_refresh: bool, advice: str, other: str) -> None:
+    """#7005: only a credential the platform tried to refresh gets the refresh line."""
+    guard = IntegrationAuthGuard()
+    guard.note_call("github")
+    guard.note_answer("github")
+    guard.record("github", "merge_github_branch", "Error: GitHub API error: 401", after_refresh=after_refresh)
+    notice = guard.coverage_notice()
+    assert advice in notice
+    assert other not in notice
+
+
+_CONFLICT = "Error: merging 'main' into 'feature' of o/r conflicts, so nothing was merged."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _CONFLICT + '\n    | raise HTTPException(status_code=401, detail="no")',
+        _CONFLICT + '\nraise HTTPException(status_code=401, detail="no")',
+        "Error: merging 'main' into 'fix/unauthorized-webhooks' of o/r conflicts, so nothing was merged.",
+    ],
+)
+async def test_an_error_quoting_a_401_leaves_the_integration_callable(answer: str) -> None:
+    """#7005: the run that met a merge conflict still holds a working credential."""
+    defs = [_defn("merge_github_branch", "github"), _defn("get_github_file", "github")]
+    guard, inner, executor = _guarded({"merge_github_branch": answer, "get_github_file": "text"}, defs)
+
+    await executor.execute_tool(ToolCall(id="1", name="merge_github_branch", arguments={}))
+    after = await executor.execute_tool(ToolCall(id="2", name="get_github_file", arguments={}))
+
+    assert inner.calls == ["merge_github_branch", "get_github_file"]
+    assert after.content == "text"
+    assert guard.failures() == []
+    assert guard.coverage_notice() == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Error: GitHub API error: 401",
+        "Error: GitHub API error: 401\nCheck the token of the integration.",
+        "Error: the request failed.\nGitHub API error: 401 Bad credentials",
+    ],
+)
+async def test_a_real_rejection_still_closes_the_integration(answer: str) -> None:
+    defs = [_defn("merge_github_branch", "github"), _defn("get_github_file", "github")]
+    guard, inner, executor = _guarded({"merge_github_branch": answer, "get_github_file": "text"}, defs)
+
+    await executor.execute_tool(ToolCall(id="1", name="merge_github_branch", arguments={}))
+    after = await executor.execute_tool(ToolCall(id="2", name="get_github_file", arguments={}))
+
+    assert inner.calls == ["merge_github_branch"]
+    assert after.refused
+    assert guard.failures_of("github") == "401"
+
+
 @pytest.mark.asyncio
 async def test_valid_tokens_leave_no_flag() -> None:
     defs = [_defn("list_opencti_reports", "opencti")]

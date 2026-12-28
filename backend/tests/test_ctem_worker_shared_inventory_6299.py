@@ -198,7 +198,7 @@ def _rows(count: int, *, seen: int = 0) -> list[dict[str, Any]]:
 
 
 def _profile(rows: list[dict[str, Any]]) -> org_context.OrganizationProfile:
-    assets = [org_context._asset_entry(row) for row in rows]
+    assets = [org_context.shared_asset_entry(row) for row in rows]
     return org_context.OrganizationProfile(name="Example").model_copy(update={"assets_exposure": assets})
 
 
@@ -212,7 +212,7 @@ def test_a_record_write_costs_the_written_asset_alone() -> None:
 
 def test_an_asset_without_an_external_id_is_never_shared() -> None:
     """A save writes the id it gives such a row back on its entry: another profile must not see it."""
-    first, second = (org_context._asset_entry({"name": "typed", "external_id": ""}) for _ in range(2))
+    first, second = (org_context.shared_asset_entry({"name": "typed", "external_id": ""}) for _ in range(2))
     first.external_id = "given-by-the-save"
     assert second.external_id == ""
 
@@ -220,7 +220,7 @@ def test_an_asset_without_an_external_id_is_never_shared() -> None:
 def test_an_asset_entry_nobody_holds_is_released() -> None:
     gc.collect()
     before = len(org_context._SHARED_ASSETS)
-    entry = org_context._asset_entry({"name": "released", "external_id": "released-6299"})
+    entry = org_context.shared_asset_entry({"name": "released", "external_id": "released-6299"})
     assert len(org_context._SHARED_ASSETS) == before + 1
     del entry
     gc.collect()
@@ -240,7 +240,7 @@ def test_the_key_index_is_shared_until_a_key_changes() -> None:
 
 def test_the_key_index_digest_names_every_field_the_index_reads() -> None:
     read: set[str] = set()
-    entry = org_context._asset_entry(_rows(1)[0])
+    entry = org_context.shared_asset_entry(_rows(1)[0])
 
     class _Spy:
         def __getattr__(self, name: str) -> Any:

@@ -144,6 +144,10 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort(row("b", "no_data", { state_at: "2026-11-01T00:00:00Z" }))).toBe("silent");
     expect(noDataShort(row("c", "no_data", { state_at: null }))).toBe("no_source");
     expect(noDataShort(row("d", "exposed"))).toBeNull();
+    // #6858: dropped at its source, neither exposed nor fixed.
+    const ignored = row("e", "no_data", { in_inventory: false, sources: [{ ...row("e", "exposed").sources[0], state: "ignored" }] });
+    expect(noDataShort(ignored)).toBe("ignored");
+    expect(sourceStateLabel(ignored.sources[0])).toBe("Ignored (finding)");
   });
 
   it("says several inventory assets carry the name, never that one computer runs what is read (#6705)", () => {
@@ -869,6 +873,19 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
       draw(two({ closing: closing({ closed: true, case_left, added_left }) }));
       expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(`What closes this case: ${said}`);
       expect(screen.queryByTestId("ctem-case-asset-closing-decision")).toBeNull();
+    });
+
+    it.each([
+      [0, 1, 0, "The case is closed. The source ignored or deleted the finding on 1 device: nothing proves it fixed there."],
+      [
+        1,
+        2,
+        1,
+        "The case is closed, but 1 device of the case is still to act on. The source ignored or deleted the finding on 2 devices: nothing proves it fixed there. 1 device not on this case is still to act on.",
+      ],
+    ])("says a source dropped the finding, never that it is left to act on, %i left, %i dropped, %i beside it (#6858)", (case_left, case_dropped, added_left, said) => {
+      draw(two({ closing: closing({ closed: true, case_left, case_dropped, added_left }) }));
+      expect(screen.getByTestId("ctem-case-asset-closing").textContent).toBe(`What closes this case: ${said}`);
     });
 
     it.each([

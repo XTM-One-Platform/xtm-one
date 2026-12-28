@@ -26,7 +26,8 @@ Every reader writes first, then routes:
   before the routing check.
 - Webhook deliveries through `ctem_signal_listeners.note_event`: the intake is
   checked first, the routing next; the finding the delivery carries is written
-  either way (`_keep_finding`), a resync replay writes nothing. The asset is the
+  either way (`_keep_finding`), a resync replay writes nothing: what a source still
+  lists is read by its own pass (#6867, below). The asset is the
   one the evidence names (`finding_asset`). A vulnerability, a threat or an
   identity (an address, an account) is what the signal is about, never an asset
   (`REF_IS_NO_ASSET`, #5820, #6863): with no asset in its evidence, the delivery
@@ -54,11 +55,18 @@ the most severe one still open (`external_id`), and `other_issues` maps the id o
 each other open one to its facts. Null, the usual case: one issue only.
 
 - A delivery adds its issue to the row; a whole read replaces the row's issues.
-- An issue its source closed leaves the row, which is fixed with its last one
-  (`mark_fixed_at_source`).
+- An issue its source closed leaves the row, which ends with its last one
+  (`mark_fixed_at_source`). `ended_issues` keeps what each became, so the row is
+  `fixed` only when all of them were, and one that opens again comes back to it
+  (`reopen_issues`).
 - An issue read under another key (an advisory that got its CVE, a key an older
   build wrote) takes its row with it before anything is closed: same id, same
   first sighting, never a false fix.
+- An issue delivered under another asset key (#6867: an asset renamed at the source or
+  attached after the first delivery, a value an older build read no host in) takes its
+  row to it (`record(one_asset=True)`): same id, first sighting and last use, and its
+  inventory link is resolved again. When the asset has that finding already, the two
+  rows become one. A whole read, and a delivery about an issue group, never do.
 - Read a finding by issue id with `of_signals`, then `views`: the row is answered
   with the version, product and severity of the issue asked, not its lead's.
 
@@ -84,6 +92,65 @@ close alone: `covers` tells `record` which issue ids the read speaks of
 row (`exposure_finding_issues.keep_uncovered`). A 404 on the secret scanning
 list is "not read", never "no secret". That list is asked with
 `hide_secret=true` and only `SECRET_ALERT_FIELDS` of an alert are kept.
+
+### Findings delivered one by one (#6858)
+
+A source with no full read never says what is missing. Its provider declares how
+its findings end (`register_finding_states`, `app/integrations/finding_states.py`):
+
+| Declared | Providers | How a finding ends |
+| --- | --- | --- |
+| `module` | Aikido, OpenAEV | The hourly check reads its state at the source. |
+| `closed_read` | Wiz | A pass of its own reads the closed ones. |
+| neither | OpenCTI | Nothing closes it, and the Sources page says so. |
+
+`tests/test_exposure_finding_states_6858.py` fails for a listener provider that is
+read whole by no reader and declares nothing.
+
+- **The check** (`services/exposure_finding_states`, background pass `exposure
+  finding states`) gives the reader the findings of one integration, reads with
+  that integration's credential, and writes the states through the paths a closing
+  or a reopening delivery takes (`end_at_source`, `reopen_at_source`), so the case
+  members follow. At most `MAX_READS` findings are read by id per integration and
+  run; the run, its counts by state and the finding the next one goes on after are
+  kept in `exposure_intake.state` under `state_check`.
+- **The rule of a reader**: a finding ends on the source's own word about it. Being
+  absent from a list only makes it read by its id. A failed read, an unknown id or an
+  answer about another flaw changes nothing. Aikido issue ids and issue group ids share
+  one number range, so an answer counts only when it names the finding's CVE, rule,
+  package or file. OpenAEV's 404 is a deletion only for an identity that lists findings.
+- **Ignored and deleted** are states of their own: they prove no fix. The finding
+  leaves `open`, destinations withdraw it, but its case is resolved
+  `closed_at_source` with no passed validation, an accepted risk stays, and the case's
+  asset table reads `no_data`. Once the case is closed such a device is not counted as
+  still to act on: `closing.case_dropped` counts it, and the sentence says no fix is
+  proven. Every findings table sorts its state as `FINDING_STATES` lists it. A snoozed
+  issue stays open.
+- **Deliveries** go first when they come: Aikido `issue.ignored.manual`,
+  `issue.unignored` and `issue.unignored.manual`; OpenAEV `finding_updated` and
+  `finding_deleted`, written as OpenAEV reads the finding then.
+
+### The open findings a source lists (#6867)
+
+A webhook tells of a finding once. One older than the findings layer, or whose delivery
+was lost, was never stored, and a stored one never got a newer last seen. A reader that
+lists the open findings hands them over (`StateRead.listed`, `lists_open` in its
+declaration: OpenAEV), each as the delivery its webhook would have made, so the same
+check writes them with the mapping of a live delivery (`keep_listed`). The first pass is
+the backfill.
+
+- **Findings only**: no signal, no case, nothing stamped used. Nothing while the intake is
+  off. An added source, not paused, is read even when it holds no finding yet.
+- **Dates are the source's** (`finding_first_seen`, `finding_last_seen`): the first one only
+  moves earlier, the last one only later. The findings by day show them on their real day.
+- **Only what changed is written** (missing, another asset or key, other dates), each asset
+  in a transaction of its own. The others are stamped `listed_at`, at most every 6 hours.
+- **A cut list closes nothing** and goes on at the next run (`listed_after` in the run).
+  OpenAEV's is sorted on the creation time, which no scan moves.
+- **What XTM One pushed is not a finding of the source.** OpenAEV answers `finding_origin`,
+  set when the finding is created, and `finding_observation`: one XTM One created is
+  skipped on every path while it is `PASSIVE`, and is OpenAEV's own once a simulation
+  proved it (`ACTIVE`). A copy already stored is deleted, never marked fixed.
 
 ### A source that drops a silent device's findings (#6632)
 
@@ -138,7 +205,8 @@ The state follows the source both ways: `fixed` with a `fixed_at` when a
 complete read no longer lists the finding or when the source names it
 resolved (`mark_fixed_at_source`) or a current record settles it, `open` again
 with `fixed_at` cleared when a read reports it again (the upsert writes `state` and `fixed_at` from the read).
-Nothing else writes `fixed`: there is no time-based close. Every findings
+Nothing else writes `fixed`: there is no time-based close. `fixed_at` holds the end
+of an `ignored` or `deleted` finding too; the API answers it as `ended_at`. Every findings
 table of the frontend draws this state through one shared column
 (`pages/xtm-one/ctem/finding-state.tsx`, "Finding state"): visible by
 default, sorted open first, exported, filtered, `fixed_at` in the chip's
@@ -152,7 +220,8 @@ destination took it). The `exposure findings retention` background pass
 `EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them), but
 only the ones on no inventory asset (#5204): a finding linked to an asset is
 kept whatever its age (it still moves to `fixed`), and one whose link was never
-resolved is kept until the linker has tried it.
+resolved is kept until the linker has tried it. A source that dates its findings may
+still list one it last detected long ago: `listed_at` keeps it (#6867).
 
 The same pass then deletes the findings older builds stored on the subject of an
 OpenCTI signal (#6863, `ctem_signal_listeners.delete_subject_findings`): written

@@ -73,6 +73,7 @@ import httpx
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
+from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.http import (
     app_token_cache_key,
     format_entity_list,
@@ -88,6 +89,8 @@ from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
+# ctem_wiz_findings reads the resolved findings too.
+register_finding_states("wiz", FindingStates(closed_read=True))
 # #3925: new after #2436 and mirror no default-on source: off until switched on.
 register_signal_sources(
     "wiz",

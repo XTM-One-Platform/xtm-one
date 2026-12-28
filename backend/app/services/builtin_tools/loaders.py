@@ -41,7 +41,8 @@ if TYPE_CHECKING:
     # tool emits ``$output_files``). The actual runtime ``ToolResult``
     # symbol is still imported lazily inside the function body to keep
     # the import graph for the common fast path unchanged.
-    from app.tools.base import ToolResult
+    from app.tools.base import CompositeToolExecutor, ToolExecutor, ToolResult
+    from app.tools.mcp_client import MCPServerRuntime
 
 # ── MCP tool loading ─────────────────────────────────────────────────────────
 
@@ -213,7 +214,7 @@ def scoped_mcp_tools(tools: list, allowed_tools: dict | None, server_id: str) ->
 async def load_mcp_tools(
     db: AsyncSession,
     mcp_ids: list,
-    composite: object,
+    composite: CompositeToolExecutor,
     allowed_tools: dict | None = None,
     artifact_scope: object | None = None,
     acting_user_id: object | None = None,
@@ -294,10 +295,12 @@ async def load_mcp_tools(
         import dataclasses as _dc
 
         mcp_manager = MCPManager(artifact_scope=artifact_scope)
+        mcp_manager.declare_servers({server_id: srv.name for server_id, srv in mcp_servers.items()})
 
         # Separate cached (instant) from uncached (needs network connect).
-        _uncached: list[tuple[str, object]] = []  # (mcp_id_str, runtime)
-        _cached_results: list[tuple[str, list]] = []  # (mcp_id_str, tools)
+        _uncached: list[tuple[str, MCPServerRuntime]] = []  # (mcp_id_str, runtime)
+        # (mcp_id_str, tools, the executor of that server alone)
+        _cached_results: list[tuple[str, list[ToolDefinition], ToolExecutor]] = []
 
         for mcp_id in mcp_ids:
             srv = mcp_servers.get(str(mcp_id))
@@ -318,7 +321,7 @@ async def load_mcp_tools(
                 continue
             if srv.discovered_tools:
                 tools = mcp_manager.register_cached_server(runtime, srv.discovered_tools)
-                _cached_results.append((str(mcp_id), tools))
+                _cached_results.append((str(mcp_id), tools, mcp_manager.executor_for(runtime)))
             else:
                 _uncached.append((str(mcp_id), runtime))
 
@@ -338,8 +341,8 @@ async def load_mcp_tools(
                 *(mcp_manager.connect_server(rt) for _, rt in _uncached),
                 return_exceptions=True,
             )
-            for (mid_str, rt), result in zip(_uncached, _connect_results, strict=True):
-                if isinstance(result, _aio.CancelledError):
+            for (mid_str, rt), connected in zip(_uncached, _connect_results, strict=True):
+                if isinstance(connected, _aio.CancelledError):
                     # A CancelledError does not mean the server is
                     # unreachable (the connect task can be cancelled by an
                     # overall run cancellation/timeout) — recording it would
@@ -347,25 +350,25 @@ async def load_mcp_tools(
                     # WARNING would be misleading noise during cancellations.
                     logger.info("MCP connect cancelled for %s", mid_str)
                     continue
-                if isinstance(result, Exception):
-                    logger.warning("MCP connect failed for %s: %s", mid_str, result)
+                if isinstance(connected, BaseException):
+                    logger.warning("MCP connect failed for %s: %s", mid_str, connected)
                     # Same Redis key the connection's failure tracking uses
                     # (MCPServerRuntime.failure_key) so the duration lookup
                     # addresses the timestamp the connect attempt just wrote.
                     hours = await get_mcp_failure_hours(rt.failure_key)
                     mcp_manager.record_failed_server(rt.name, hours=hours)
                     continue
-                _cached_results.append((mid_str, result))
+                _cached_results.append((mid_str, connected, mcp_manager.executor_for(rt)))
 
         exposed = False
-        for mid_str, tools in _cached_results:
+        for mid_str, tools, server_executor in _cached_results:
             tools = scoped_mcp_tools(tools, allowed_tools, mid_str)
             # Deduplicate namespaced tool variants (e.g. tool___ns__server__perm)
             # that duplicate a base tool from the same server, preventing LLM
             # confusion when both are presented as callable tools.
             tools = _deduplicate_namespaced_tools(tools)
             tools = [_dc.replace(t, entity_id=mid_str) for t in tools]
-            composite.add_tools(tools, mcp_manager)
+            composite.add_tools(tools, server_executor)
             exposed = exposed or bool(tools)
         if exposed:
             # Reads the resource links those tools return.

@@ -1783,7 +1783,9 @@ export interface OAuthDefault {
   has_client_id: boolean;
   has_client_secret: boolean;
   has_extra_config: boolean;
-  /** Secret extra-config keys holding a stored value (names only). */
+  /** Extra-config keys holding a stored value (names only). */
+  stored_extra_keys?: string[];
+  /** The secret ones among them. */
   stored_secret_keys?: string[];
   created_at: string;
   updated_at: string;

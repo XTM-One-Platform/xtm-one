@@ -690,7 +690,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 row = await signals.get_signal(db, sid, organization_id=org_id, recorded_by=None)
                 if row is None:
                     return "No such signal."
-                decision = await scope_gate.evaluate_one(db, row, evaluator_id=user.id, events=pending)
+                try:
+                    decision = await scope_gate.evaluate_one(db, row, evaluator_id=user.id, events=pending)
+                except scope_gate.RelatedReadUnfinishedError:
+                    await db.rollback()
+                    return f"Not evaluated: {scope_gate.RELATED_UNREAD_NOTE}"
                 if decision is None:
                     return "Refused: this signal opened a case; the case step owns it now. Nothing was evaluated."
                 await db.commit()

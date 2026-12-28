@@ -50,12 +50,13 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.signal_sources import ProviderSignals, signal_sources
@@ -328,6 +329,11 @@ ONE_DEVICE_EVENTS: Mapping[str, str] = _DeclaredView(
 #: #6672: the module that reads what a finding of each provider sits on (``ctem_finding_subject``).
 SUBJECT_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.finding_subject for p, signals in declared.items() if signals.finding_subject}
+)
+
+#: #6849: the module that reads each provider on the CTEM schedule (``services/ctem/sources/reads``).
+SCHEDULED_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.scheduled_read for p, signals in declared.items() if signals.scheduled_read}
 )
 
 
@@ -812,8 +818,28 @@ async def last_deliveries(db: AsyncSession, providers: Any) -> dict[tuple[str, s
     return {(provider, integration_id): at.isoformat() for provider, integration_id, at in rows}
 
 
+async def _added_integration_ids(db: AsyncSession, organization_id: Any) -> list[uuid.UUID]:
+    """The integrations the organization added as signal sources (#6998); none on a read failure.
+
+    Every CTEM right already reads their name and state (``ctem_added_sources.list_sources``), so the status of a
+    path counts them for a reader who cannot open them.
+    """
+    from app.services import ctem_added_sources as added
+
+    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    out: list[uuid.UUID] = []
+    try:
+        for ref in await added.load_sources(db, organization_id):
+            if ref.provider in providers and ref.integration_id and ref.integration_id != OAUTH_DEFAULT_INTEGRATION:
+                out.append(uuid.UUID(ref.integration_id))
+    except Exception:
+        logger.warning("CTEM signal sources: added sources not read, the caller's integrations apply", exc_info=True)
+        return []
+    return out
+
+
 async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, list[dict[str, Any]]]:
-    """Per provider of a signal source, the integrations its sources read, visible to the caller (#2736).
+    """Per provider of a signal source, the integrations its sources read: the caller's, and the added ones (#2736).
 
     One entry each: ``id``, ``name``, ``status`` (the integration's), ``webhook_secret_set`` (a
     delivery is trusted with a signal only when signed with it) and ``last_delivery_at`` (the ISO
@@ -821,30 +847,33 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
     whose OAuth default app is configured also lists that app under
     :data:`OAUTH_DEFAULT_INTEGRATION`: the provider-level webhook route delivers on it. #6860: ``webhooks``
     (:func:`managed_webhooks`) and ``read_gaps`` (the last findings read's), read per source by :func:`path_sources`.
+    #6998: an added integration the caller cannot open names no organization and no repository: its webhooks read
+    under its own name and its read gaps are left out.
     """
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
     from app.models.oauth_default import OAuthDefault
     from app.services.exposure_findings import last_runs
+    from app.services.organizations import get_primary
     from app.services.trigger_provisioning import webhook_secret_state
 
     providers = sorted({s.provider for sources in PATH_SOURCES.values() for s in sources})
+    primary = await get_primary(db)
+    added = await _added_integration_ids(db, primary.id) if primary is not None else []
+    visible = await integration_visible_filter(db, user_id)
     rows = (
-        (
-            await db.execute(
-                select(Integration)
-                .where(Integration.provider.in_(providers), await integration_visible_filter(db, user_id))
-                .order_by(Integration.created_at)
-            )
+        await db.execute(
+            select(Integration, visible.label("visible"))
+            .where(Integration.provider.in_(providers), or_(visible, Integration.id.in_(added)))
+            .order_by(Integration.created_at)
         )
-        .scalars()
-        .all()
-    )
+    ).all()
     delivered = await last_deliveries(db, providers)
     runs = await last_runs(db)
     out: dict[str, list[dict[str, Any]]] = {}
-    for integration in rows:
+    for integration, own in rows:
         state = await webhook_secret_state(integration)
+        webhooks = managed_webhooks(integration)
         out.setdefault(integration.provider, []).append(
             {
                 "id": str(integration.id),
@@ -852,8 +881,8 @@ async def provider_integrations(db: AsyncSession, user_id: Any) -> dict[str, lis
                 "status": integration.status,
                 "webhook_secret_set": state.startswith("set"),
                 "last_delivery_at": delivered.get((integration.provider, str(integration.id).lower())),
-                "webhooks": managed_webhooks(integration),
-                "read_gaps": (runs.get(str(integration.id).lower()) or {}).get("gaps") or {},
+                "webhooks": webhooks if own else [{**w, "target": integration.name} for w in webhooks],
+                "read_gaps": ((runs.get(str(integration.id).lower()) or {}).get("gaps") or {}) if own else {},
             }
         )
     defaults = (await db.execute(select(OAuthDefault).where(OAuthDefault.provider.in_(providers)))).scalars().all()
@@ -938,9 +967,10 @@ async def platform_connected_ids(db: AsyncSession, providers: tuple[str, ...]) -
 async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     """The ``(provider, kind)`` pairs bound for the caller, and the passes ``off`` (module docstring).
 
-    Listeners are read on the integrations visible to the caller; the passes on
-    the platform's connected integrations (:func:`platform_connected_ids`), so
-    every role reads the same status for an organization-wide pass.
+    Listeners are read on the integrations visible to the caller and the ones the
+    organization added as signal sources (#6998); the passes on the platform's
+    connected integrations (:func:`platform_connected_ids`), so every role reads
+    the same status for an organization-wide pass.
     """
     from app.api.v1.helpers import integration_visible_filter
     from app.models.integration import Integration
@@ -949,12 +979,14 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     from app.services.organizations import get_primary
 
     providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    primary = await get_primary(db)
+    added = await _added_integration_ids(db, primary.id) if primary is not None else []
     rows = (
         await db.execute(
             select(Integration.id, Integration.provider).where(
                 Integration.provider.in_(providers),
                 Integration.status == "connected",
-                await integration_visible_filter(db, user_id),
+                or_(await integration_visible_filter(db, user_id), Integration.id.in_(added)),
             )
         )
     ).all()
@@ -965,7 +997,6 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
     # #2642: the inventory evaluation reads XTM One's own records: no integration, always on.
     bound.add(INVENTORY_PASS)
 
-    primary = await get_primary(db)
     if primary is not None:
         attack_surface = attack_surface_providers()
         platform = await platform_connected_ids(db, attack_surface + EVIDENCE_HEALTH_PROVIDERS)

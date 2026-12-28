@@ -7130,7 +7130,9 @@ async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | 
     """Re-read the ticketing premise of a Mobilize decision on Re-check (#4421) and commit when it lifted.
 
     Answers the item's previous status when the card was cancelled (the loop
-    opened the ticket), else ``None`` and nothing is written: the ask goes on.
+    opened the ticket), else ``None``: the ask goes on. The premise read opens
+    the ticket, which commits (#6871), so no savepoint holds it: whatever it
+    did is committed or rolled back here, then *item* is read and locked again.
     """
     from app.services import ctem_mobilize_premise as premise
 
@@ -7139,19 +7141,22 @@ async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | 
     from app.core.config import settings as app_settings
     from app.services import ctem_case_loop as case_loop
 
-    previous = str(item.status)
+    if premise.filed_premise(item) is None:
+        return None
+    previous, item_id = str(item.status), item.id
     pending = case_loop.PendingEvents()
     try:
-        async with db.begin_nested():
-            outcome = await premise.recheck(
-                db, item, base_url=getattr(app_settings, "frontend_url", "") or "", now=now, events=pending
-            )
+        outcome = await premise.recheck(
+            db, item, base_url=getattr(app_settings, "frontend_url", "") or "", now=now, events=pending
+        )
+        await db.commit()
     except Exception:
-        logger.warning("Re-check of Mobilize decision %s: premise read failed", item.id, exc_info=True)
-        return None
+        logger.warning("Re-check of Mobilize decision %s: premise read failed", item_id, exc_info=True)
+        await db.rollback()
+        outcome = {}
     if outcome.get("outcome") != "lifted":
+        await db.refresh(item, with_for_update=True)
         return None
-    await db.commit()
     await case_loop.publish_pending(pending)
     return previous
 
@@ -7223,6 +7228,10 @@ async def ask_work_item(
                 await publish_transition(wid, previous_status=lifted, note=None)
                 view = await _read_back(work_item_id, user_id=user_id, writer=writer)
                 return {"item": view, "agent": {"id": str(agent.id), "name": agent.name}, "via": "premise"}
+            # The item was let go while its premise was read (#6871): what was true of it is asked again.
+            agent = await db.get(Agent, agent_id)
+            if agent is None or item.status in WORK_ITEM_TERMINAL_STATUSES or ask_pending(item, now):
+                raise WorkItemAskRefusedError("this work item changed while it was read: open it again")
         # A live run already holds the item: it keeps its claim and reads the
         # ask as a steer; unclaiming it or starting a run would work the item
         # twice (the claim model, #12040). The claim is released only by its
@@ -9421,9 +9430,12 @@ async def _complete_case_ask(
     in OpenCRQ and its recurrence (``ctem_control_measurement``, #2369). A
     remediation or mobilize card names the hosts its case's validations ran on
     and how each was chosen (``ctem_case_assets``, #2395). Any other item's ask
-    is returned as given.
+    is returned as given, and so is the card of a launch on another validation platform (#6849): the platform
+    wrote it from the machines of that launch, which no option can change.
     """
-    if not ask:
+    from app.services.ctem_copy_simulation import LAUNCH_KEY
+
+    if not ask or (isinstance(payload, dict) and payload.get(LAUNCH_KEY)):
         return ask
     from app.services import ctem_case_assets, ctem_control_measurement, ctem_gate_options, ctem_validation_scenario
     from app.services.ctem_version_match import complete_gate_ask

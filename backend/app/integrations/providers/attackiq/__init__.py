@@ -31,6 +31,7 @@ Django REST Framework envelope ``{count, next, previous, results}``.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -41,8 +42,42 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.integrations.signal_sources import SignalSource, register_signal_sources
+from app.integrations.validation_platforms import ValidationPlatform, register_validation_platform
+from app.tools.base import CallableToolExecutor, StartsTest, ToolDefinition
 from app.tools.effects import Effects
+
+from . import endpoints
+
+register_validation_platform(
+    ValidationPlatform(
+        "attackiq",
+        "AttackIQ",
+        module=f"{__name__}.retest",
+        launch_tool="run_attackiq_assessment",
+        controls_only=True,
+    )
+)
+
+# #6849: off until an administrator includes them, as every source added since #2436.
+register_signal_sources(
+    "attackiq",
+    SignalSource(
+        "proven_exploitable",
+        "sync",
+        "The AttackIQ read finds an assessment whose attack was not prevented on an asset",
+        default_on=False,
+        measures=False,
+    ),
+    SignalSource(
+        "mitigation_regression",
+        "sync",
+        "The AttackIQ read finds an attack that was prevented before and no longer is",
+        default_on=False,
+        measures=False,
+    ),
+    scheduled_read=f"{__name__}.signals",
+)
 
 _PROVIDER = "AttackIQ"
 _DEFAULT_TIMEOUT = 30
@@ -132,17 +167,12 @@ def _detail(resp: dict | list | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_tools(
-    token: str,
-    executor: CallableToolExecutor,
-    **_kwargs: Any,
-) -> list[ToolDefinition]:
-    """Build AttackIQ tools.
+#: ``(method, path, action, params=, json_body=) -> (body, error)`` of one AttackIQ tenant.
+Api = Callable[..., Awaitable[tuple[dict[str, Any] | list[Any] | None, str | None]]]
 
-    ``token`` is the compound ``base_url||api_token`` assembled by
-    ``integration_tools._get_token`` from the integration's stored tenant URL
-    and account API token.
-    """
+
+def api_client(token: str) -> Api:
+    """The request helper of one AttackIQ tenant, from its compound ``base_url||api_token``."""
     base_url, api_token = parse_compound_token(token, 2)
     base_url = (base_url or "").rstrip("/")
     headers = {
@@ -195,6 +225,22 @@ def build_tools(
             except Exception:
                 return {}, None
 
+    return _api
+
+
+def build_tools(
+    token: str,
+    executor: CallableToolExecutor,
+    **_kwargs: Any,
+) -> list[ToolDefinition]:
+    """Build AttackIQ tools.
+
+    ``token`` is the compound ``base_url||api_token`` assembled by
+    ``integration_tools._get_token`` from the integration's stored tenant URL
+    and account API token.
+    """
+    _api = api_client(token)
+
     # ══════════════════════════════════════════════════════════════════════
     # 0. ASSESSMENTS (projects)
     # ══════════════════════════════════════════════════════════════════════
@@ -214,7 +260,7 @@ def build_tools(
             params["search"] = search
         if ordering:
             params["ordering"] = ordering
-        resp, err = await _api("get", "/v1/assessments", "list assessments", params=params)
+        resp, err = await _api("get", endpoints.ASSESSMENTS, "list assessments", params=params)
         if err:
             return err
 
@@ -236,7 +282,7 @@ def build_tools(
         """Get full detail of an AttackIQ assessment by ID."""
         resp, err = await _api(
             "get",
-            f"/v1/assessments/{assessment_id}",
+            endpoints.assessment(assessment_id),
             f"get assessment {assessment_id}",
         )
         if err:
@@ -266,7 +312,7 @@ def build_tools(
         """Check whether an AttackIQ assessment is currently running on-demand."""
         resp, err = await _api(
             "get",
-            f"/v1/assessments/{assessment_id}/is_on_demand_running",
+            endpoints.running(assessment_id),
             f"get execution status for assessment {assessment_id}",
         )
         if err:
@@ -295,7 +341,7 @@ def build_tools(
         }
         resp, err = await _api(
             "get",
-            f"/v1/public/assessment/{assessment_id}/runs",
+            endpoints.runs(assessment_id),
             f"list runs for assessment {assessment_id}",
             params=params,
         )
@@ -324,7 +370,7 @@ def build_tools(
         """
         resp, err = await _api(
             "post",
-            f"/v1/assessments/{assessment_id}/run_all",
+            endpoints.launch(assessment_id),
             f"run assessment {assessment_id}",
             json_body={},
         )
@@ -375,7 +421,7 @@ def build_tools(
                 return "Error: 'assessment_id' is required for action 'activate'."
             resp, err = await _api(
                 "post",
-                f"/v1/assessments/{assessment_id}/activate",
+                f"{endpoints.assessment(assessment_id)}/activate",
                 f"activate assessment {assessment_id}",
                 json_body={},
             )
@@ -388,7 +434,7 @@ def build_tools(
                 return "Error: both 'name' and 'template_id' are required for action 'create_from_template'."
             resp, err = await _api(
                 "post",
-                "/v1/assessments/project_from_template",
+                f"{endpoints.ASSESSMENTS}/project_from_template",
                 "create assessment from template",
                 json_body={"project_name": name, "template": template_id},
             )
@@ -413,7 +459,7 @@ def build_tools(
                 )
             resp, err = await _api(
                 "post",
-                f"/v1/assessments/{assessment_id}/update_defaults",
+                f"{endpoints.assessment(assessment_id)}/update_defaults",
                 f"update defaults for assessment {assessment_id}",
                 json_body=body,
             )
@@ -426,7 +472,7 @@ def build_tools(
             return "Error: 'assessment_id' is required for action 'delete'."
         _resp, err = await _api(
             "delete",
-            f"/v1/assessments/{assessment_id}",
+            endpoints.assessment(assessment_id),
             f"delete assessment {assessment_id}",
         )
         if err:
@@ -450,7 +496,7 @@ def build_tools(
         }
         resp, err = await _api(
             "get",
-            "/v1/tests",
+            endpoints.TESTS,
             f"list tests for assessment {assessment_id}",
             params=params,
         )
@@ -472,7 +518,7 @@ def build_tools(
 
     async def get_attackiq_test(test_id: str) -> str:
         """Get full detail of an AttackIQ test (master job) by ID."""
-        resp, err = await _api("get", f"/v1/tests/{test_id}", f"get test {test_id}")
+        resp, err = await _api("get", endpoints.test(test_id), f"get test {test_id}")
         if err:
             return err
         if not resp:
@@ -500,7 +546,7 @@ def build_tools(
         """Get the pass/fail/detected outcome counts for an AttackIQ test."""
         resp, err = await _api(
             "get",
-            f"/v1/tests/{test_id}/get_status",
+            f"{endpoints.test(test_id)}/get_status",
             f"get status for test {test_id}",
         )
         if err:
@@ -603,7 +649,7 @@ def build_tools(
             params["assessment_results"] = "true"
         if search:
             params["search"] = search
-        resp, err = await _api("get", "/v1/results", "list results", params=params)
+        resp, err = await _api("get", endpoints.RESULTS, "list results", params=params)
         if err:
             return err
 
@@ -627,7 +673,7 @@ def build_tools(
 
     async def get_attackiq_result(result_id: str) -> str:
         """Get full detail of a single AttackIQ result by ID."""
-        resp, err = await _api("get", f"/v1/results/{result_id}", f"get result {result_id}")
+        resp, err = await _api("get", f"{endpoints.RESULTS}/{result_id}", f"get result {result_id}")
         if err:
             return err
         if not resp:
@@ -723,7 +769,7 @@ def build_tools(
             params["project"] = assessment_id
             resp, err = await _api(
                 "get",
-                "/v1/tests",
+                endpoints.TESTS,
                 f"list assets for assessment {assessment_id}",
                 params=params,
             )
@@ -1146,6 +1192,7 @@ def build_tools(
             },
             source=src,
             priority=1,
+            starts_test=StartsTest(unattended=True),
         ),
         ToolDefinition(
             name="manage_attackiq_assessment",

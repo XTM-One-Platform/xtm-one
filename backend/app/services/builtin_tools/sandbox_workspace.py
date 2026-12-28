@@ -3219,11 +3219,16 @@ def build_sandbox_workspace_tools(
             return _error(outcome.text.removeprefix("Error: "))
         return outcome.text
 
-    async def _settle() -> str:
-        """Wait for the workspace writes, then the commits, of this tool round; a line for the answer when it waited."""
+    async def _round_settled() -> tuple[float, int, float, int]:
+        """Wait for the workspace writes, then the commits, of this tool round: the seconds and the ones left of each."""
         waited, left = await session.settled()
         # One bound for both: a commit of the round waits for the same edits before it reads its change set.
         held, commits = await session.commits_settled(SETTLE_TIMEOUT_SECONDS - waited)
+        return waited, left, held, commits
+
+    async def _settle() -> str:
+        """Wait for the writes and the commits of this tool round; a line for the answer when it waited."""
+        waited, left, held, commits = await _round_settled()
         lines: list[str] = []
         if left:
             lines.append(
@@ -3639,7 +3644,9 @@ def build_sandbox_workspace_tools(
         return bool(arguments.get("run_id")) and not arguments.get("stop")
 
     async def _run_command_landed(arguments: Mapping[str, Any]) -> str | bool | None:
-        return await jobs.landed(session, arguments)
+        # As the command itself does: the edits and commits of the round first, then the files (#7003).
+        _waited, left, _held, commits = await _round_settled()
+        return await jobs.landed(session, arguments, settled=not left and not commits)
 
     async def _rebase_landed(arguments: Mapping[str, Any]) -> str | bool | None:
         return await jobs.rebase_landed(session, arguments)

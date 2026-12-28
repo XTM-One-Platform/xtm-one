@@ -38,7 +38,8 @@ def _payload(reason: str) -> dict[str, Any]:
         "pull_request": {
             "number": 7,
             "merged": False,
-            "updated_at": REMOVED_AT,
+            # Older than the removal: GitHub does not move it when a pull request leaves the queue (#7031).
+            "updated_at": "2026-11-25T09:00:00Z",
             "html_url": "https://github.com/Acme/Widget/pull/7",
             "head": {"ref": "feat/x", "sha": SHA},
         },
@@ -47,7 +48,7 @@ def _payload(reason: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("reason", ["FAILED_CHECKS", "CI_FAILURE", "CI_TIMEOUT"])
 def test_a_check_failure_removal_carries_the_read_of_its_queue_run(reason: str) -> None:
-    event = parse_github_pull_request_event("pull_request.dequeued", _payload(reason))
+    event = parse_github_pull_request_event("pull_request.dequeued", _payload(reason), REMOVED_AT)
     assert event is not None
     hint = event.extra["queue_run_hint"]
     # No status filter: a run stopped at its first failed job reads cancelled, not failure (#6663).
@@ -64,14 +65,14 @@ def test_a_check_failure_removal_carries_the_read_of_its_queue_run(reason: str) 
 
 @pytest.mark.parametrize("reason", ["MERGE_CONFLICT", "MANUAL", "BRANCH_PROTECTION_FAILURE"])
 def test_a_removal_that_is_no_check_failure_carries_no_run_hint(reason: str) -> None:
-    event = parse_github_pull_request_event("pull_request.dequeued", _payload(reason))
+    event = parse_github_pull_request_event("pull_request.dequeued", _payload(reason), REMOVED_AT)
     assert event is not None
     assert "queue_run_hint" not in event.extra
     assert queue_run_hint(REPO, 7, reason.lower(), REMOVED_AT) is None
 
 
 def test_the_wake_and_the_surfaced_note_quote_the_run_hint() -> None:
-    event = parse_github_pull_request_event("pull_request.dequeued", _payload("FAILED_CHECKS"))
+    event = parse_github_pull_request_event("pull_request.dequeued", _payload("FAILED_CHECKS"), REMOVED_AT)
     assert event is not None
     bound = wipr.bind_pull_request({}, repo="Acme/Widget", number=7, head_branch="feat/x", head_sha=SHA)
     _, out = wipr.apply_pull_request_event(bound, event, NOW)
@@ -102,7 +103,7 @@ def _timeline_event(reason: str, created_at: str) -> PullRequestEvent:
 
 @pytest.mark.parametrize("reason", ["FAILED_CHECKS", "CI_FAILURE", "CI_TIMEOUT"])
 def test_a_removal_read_from_the_timeline_carries_the_same_run_hint(reason: str) -> None:
-    delivered = parse_github_pull_request_event("pull_request.dequeued", _payload(reason))
+    delivered = parse_github_pull_request_event("pull_request.dequeued", _payload(reason), REMOVED_AT)
     assert delivered is not None
     read = _timeline_event(reason, REMOVED_AT)
     assert read.extra["queue_run_hint"] == delivered.extra["queue_run_hint"]

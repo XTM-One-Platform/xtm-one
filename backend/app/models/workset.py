@@ -359,6 +359,13 @@ class WorksetItem(Base):
         # Near-duplicate grouping, and the corroboration count derived from it.
         Index("ix_workset_items_cluster", "workset_id", "cluster_id"),
         Index("ix_workset_items_document", "knowledge_document_id"),
+        # The other references with an ON DELETE action. PostgreSQL applies it
+        # once per deleted row with a query on the referencing column, so one
+        # with no index scans this whole table per deleted item, file or agent
+        # (#7006: the purge of one workset timed out, every hour).
+        Index("ix_workset_items_duplicate_of", "duplicate_of"),
+        Index("ix_workset_items_file_attachment", "file_attachment_id"),
+        Index("ix_workset_items_claimed_by_agent", "claimed_by_agent_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -175,6 +175,27 @@ describe("CaseValidation", () => {
     expect(screen.getByTestId("ctem-case-validation-run").querySelector('[data-tone="green"]')).toBeNull();
   });
 
+  it("says a re-test its platform left open is inconclusive, never passed, with no version hint (#6849)", () => {
+    const row = {
+      ...SAFE,
+      provider: "attackiq",
+      result: "inconclusive" as const,
+      reported_result: "passed" as const,
+      conclusive: false,
+      evidence_type: "validation",
+      run: { state: "running", reported: "inconclusive" },
+    };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[row]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-result").textContent).toBe("Inconclusive");
+    expect(screen.queryByTestId("ctem-case-validation-hint")).toBeNull();
+  });
+
+  it("says the start of a re-test is not confirmed when its platform gave no answer (#6849)", () => {
+    const row = { ...SAFE, provider: "picus", result: "pending" as const, run: { state: "unknown" } };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[row]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-result").textContent).toBe("Start not confirmed");
+  });
+
   it("keeps a bare Inconclusive with no hint when the reported word or the evidence type is absent", () => {
     renderWithProviders(<CaseValidation caseId="c1" validations={[{ ...SAFE, result: "inconclusive" }]} history={[]} />);
     expect(screen.getByTestId("ctem-case-validation-result").textContent).toBe("Inconclusive");

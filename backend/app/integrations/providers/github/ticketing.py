@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 from urllib.parse import quote
 
@@ -20,12 +22,21 @@ from app.services.ctem_ticket_contract import (
     TicketingAdapter,
     TicketingError,
     TicketingProvider,
+    is_refusal,
     sync_maps,
 )
-from app.services.ctem_ticket_ownership import CORRELATION_LABEL_PREFIX, RemoteBody, refresh_parts
+from app.services.ctem_ticket_ownership import (
+    CORRELATION_LABEL_PREFIX,
+    TICKET_LABEL,
+    RemoteBody,
+    references_in,
+    refresh_parts,
+)
 
 #: GitHub refuses the body of an issue or of a comment past 65,536 characters.
 TEXT_LIMIT = 65_000
+#: #6871: the most pages of 100 issues one search reads. A longer list fails the search, it is never cut.
+MAX_SEARCH_PAGES = 100
 _ISSUE_URL = re.compile(r"^https?://github\.com/([^/\s]+/[^/\s]+)/(?:issues|pull)/(\d+)", re.IGNORECASE)
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 
@@ -60,7 +71,7 @@ def github_status(issue: dict[str, Any], status_map: dict[str, str] | None = Non
 
 
 class GitHubIssuesAdapter:
-    """GitHub issues as a ticketing system (#5153): the correlation is a label, the key ``owner/name#N``.
+    """GitHub issues as a ticketing system (#5153): the reference is a line of the issue, the key ``owner/name#N``.
 
     The repository is the target's fixed repository, or (``finding`` mode) the one
     the caller passes for the case. Done is a closed issue (completed), cancelled a
@@ -99,9 +110,17 @@ class GitHubIssuesAdapter:
             headers = gh._json_headers(headers)
         async with self._client() as client:
             resp, err = await gh.safe_request(
-                client, method, f"{gh.GITHUB_API}/{path}", gh._PROVIDER, action, headers=headers, **kwargs
+                client,
+                method,
+                f"{gh.GITHUB_API}/{path}",
+                gh._PROVIDER,
+                action,
+                headers=headers,
+                expected_statuses=set(),
+                **kwargs,
             )
         if err or resp is None:
+            refused = is_refusal(resp.status_code if resp is not None else None)
             text = err or f"GitHub did not answer to {action}"
             low = text.lower()
             if "404" in low or "not found" in low:
@@ -109,14 +128,18 @@ class GitHubIssuesAdapter:
                     text,
                     fix="fix the ticketing repository: it does not exist or the integration cannot read it",
                     fix_code="fix_ticketing_project",
+                    refused=refused,
                 )
             if "403" in low:
                 raise TicketingError(
                     text,
                     fix="grant the GitHub integration the issues write permission on the repository",
                     fix_code=CREATE_PERMISSION_CODE,
+                    refused=refused,
                 )
-            raise TicketingError(text, fix="reconnect the GitHub integration", fix_code="check_integration")
+            raise TicketingError(
+                text, fix="reconnect the GitHub integration", fix_code="check_integration", refused=refused
+            )
         return resp.json() if getattr(resp, "content", b"") else {}
 
     def _remote(self, issue: dict[str, Any]) -> RemoteTicket:
@@ -127,6 +150,7 @@ class GitHubIssuesAdapter:
             status=status,
             external_status=external,
             title=str(issue.get("title") or ""),
+            created_at=str(issue.get("created_at") or ""),
         )
 
     def _issue_path(self, key: str) -> str:
@@ -152,20 +176,45 @@ class GitHubIssuesAdapter:
             )
         return TargetCheck(ok=True)
 
-    async def find(self, correlation: str) -> Any:
-        rows = await self._call(
-            "get",
-            f"repos/{self.repository}/issues",
-            "find the CTEM issue",
-            params={"labels": correlation, "state": "all", "per_page": 1},
+    async def _labelled(self, label: str, since: datetime | None) -> list[dict[str, Any]]:
+        """Every issue carrying *label*, open or closed, no pull request (#6871); updated after *since* when given."""
+        params: dict[str, Any] = {"labels": label, "state": "all", "per_page": 100}
+        if since is not None:
+            # GitHub reads the date of the last update: an issue created since is always among them.
+            params["since"] = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        found: list[dict[str, Any]] = []
+        for page in range(1, MAX_SEARCH_PAGES + 1):
+            rows = await self._call(
+                "get", f"repos/{self.repository}/issues", "find the CTEM issue", params={**params, "page": page}
+            )
+            rows = rows if isinstance(rows, list) else []
+            found += [row for row in rows if not row.get("pull_request")]
+            if len(rows) < 100:
+                return found
+        raise TicketingError(
+            f"more than {MAX_SEARCH_PAGES * 100} issues of {self.repository} carry the label {label}",
+            fix="send the tickets to another repository",
+            fix_code="fix_ticketing_project",
         )
-        return self._remote(rows[0]) if isinstance(rows, list) and rows else None
+
+    async def find_all(self, references: Sequence[str], *, since: datetime | None = None) -> list[RemoteTicket]:
+        """#6871: the issues with the sync's label whose body names a reference, and those a former label names."""
+        wanted = {reference.lower() for reference in references}
+        found = {
+            issue.get("number"): replace(self._remote(issue), referenced=True)
+            for issue in await self._labelled(TICKET_LABEL, since)
+            if wanted & references_in(str(issue.get("body") or ""))
+        }
+        for reference in references:
+            for issue in await self._labelled(reference, since):
+                found.setdefault(issue.get("number"), self._remote(issue))
+        return list(found.values())
 
     async def create(self, draft: Any) -> Any:
         body: dict[str, Any] = {
             "title": draft.title,
             "body": draft.description,
-            "labels": list(dict.fromkeys([*draft.labels, draft.correlation])),
+            "labels": list(dict.fromkeys(draft.labels)),
         }
         if draft.assignee or self.assignee:
             body["assignees"] = [draft.assignee or self.assignee]
@@ -201,7 +250,7 @@ class GitHubIssuesAdapter:
         await self._call("patch", self._issue_path(key), f"rename {key}", json={"title": title})
 
     async def read_body(self, key: str) -> RemoteBody:
-        """#6448: the issue body as it is now, and whether the issue carries a correlation label of the sync."""
+        """#6448: the issue body as it is now, and whether the issue carries a label the sync wrote before #6871."""
         issue = await self._call("get", self._issue_path(key), f"read the body of {key}")
         labels = [label.get("name") if isinstance(label, dict) else label for label in issue.get("labels") or []]
         return RemoteBody(
@@ -236,16 +285,39 @@ class GitHubIssuesAdapter:
         if wanted:
             await self._call("post", f"{self._issue_path(key)}/labels", f"label {key}", json={"labels": wanted})
 
-    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
-        """#6692: give the issue *reference*, then take the labels *left* off it; any other label stays."""
+    async def read_labels(self, key: str) -> list[str]:
+        """The labels of the issue *key*."""
         issue = await self._call("get", self._issue_path(key), f"read the labels of {key}")
-        labels = [str(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
-        if reference and reference not in labels:
-            await self.add_labels(key, [reference])
+        return [str(x.get("name") if isinstance(x, dict) else x) for x in issue.get("labels") or []]
+
+    async def release_marks(self, key: str, left: Sequence[str], reference: str) -> None:
+        """#6692: take the labels *left* off the issue; any other label stays.
+
+        *reference* is on no label (#6871): the description names it.
+        """
+        labels = await self.read_labels(key)
         for label in dict.fromkeys(left):
             if label in labels:
                 path = f"{self._issue_path(key)}/labels/{quote(label, safe='')}"
                 await self._call("delete", path, f"unlabel {key}")
+
+    async def drop_labels(self, key: str, names: Sequence[str]) -> None:
+        """#6871: delete the labels *names* from the repository of the issue *key*, those another issue carries aside.
+
+        *key* itself does not count: the list may still show it with the label it just lost.
+        """
+        self._issue_path(key)
+        repo, number = parse_key(key)
+        for name in names:
+            params = {"labels": name, "state": "all", "per_page": 2}
+            rows = await self._call("get", f"repos/{repo}/issues", f"read who uses {name}", params=params)
+            if not isinstance(rows, list) or any(row.get("number") != number for row in rows):
+                continue
+            try:
+                await self._call("delete", f"repos/{repo}/labels/{quote(name, safe='')}", f"delete the label {name}")
+            except TicketingError as exc:
+                if exc.fix_code != "fix_ticketing_project":  # already gone
+                    raise
 
     async def read_status(self, key: str) -> Any:
         return self._remote(await self._call("get", self._issue_path(key), f"read {key}"))

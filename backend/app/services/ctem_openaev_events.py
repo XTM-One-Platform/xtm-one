@@ -917,6 +917,36 @@ def case_frames(
     return frames
 
 
+async def note_finding_state(event: str, finding_id: str, integration_id: str) -> None:
+    """#6858: close or reopen the finding a verified delivery says changed, on what OpenAEV reads of it now.
+
+    Never raises. One that cannot be read keeps its state: the hourly check (``exposure_finding_states``) reads it again.
+    """
+    from urllib.parse import quote
+
+    from app.integrations.providers.openaev._common import parse_finding
+    from app.services.ctem_signal_listeners import end_at_source, reopen_at_source
+
+    if not finding_id:
+        return
+    try:
+        body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
+    except Exception:
+        logger.warning("OpenAEV finding %s not read for its state", finding_id, exc_info=True)
+        return
+    if body is GONE:
+        if event == "finding_deleted":
+            await end_at_source(PROVIDER, finding_id, state="deleted", integration_id=integration_id)
+        return
+    finding = parse_finding(body) if isinstance(body, dict) else None
+    if finding is None or finding.id != finding_id:
+        return
+    if finding.closed:
+        await end_at_source(PROVIDER, finding_id, integration_id=integration_id)
+    elif finding.status == "OPEN":
+        await reopen_at_source(PROVIDER, finding_id, integration_id=integration_id)
+
+
 async def note_event(
     event: str, payload: Mapping[str, Any], *, verified: bool, integration_id: str | None = None
 ) -> int:
@@ -934,6 +964,8 @@ async def note_event(
     from app.services.ctem_loop_stream import publish_case_updates
     from app.services.platform_events import publish
 
+    if integration_id and event in ("finding_updated", "finding_deleted"):
+        await note_finding_state(event, delivered(payload).get("resource_id", ""), integration_id)
     # #6698: a held signal has no case, so a finished scan is noted on it apart from the cases below.
     await ctem_exposure_hold.note_finished_scan(event, payload, integration_id=integration_id)
     try:

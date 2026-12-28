@@ -1,6 +1,6 @@
 # Services – Developer Guide
 
-Business logic and background work; API routes stay thin and call it. Grep the service map before writing a helper: most rules have ONE owning module.
+Business logic and background work; API routes stay thin and call it. Grep the service map before writing a helper.
 
 ## Where to look
 
@@ -50,8 +50,8 @@ Business logic and background work; API routes stay thin and call it. Grep the s
 
 ## Adding a new service
 
-Async, `db: AsyncSession` param, `logging.getLogger(__name__)`; called from routes or services. Add its row to the matching `backend-services-*.md`.
+Async, `db: AsyncSession` param, `logging.getLogger(__name__)`; called from routes or services. Add its row to the matching `backend-services-*.md`. CTEM: `ctem/<subject>/`, a vendor in its provider package (`test_ctem_layout.py`).
 
 ## Tests
 
-The tripwires above fail the build on a bypass; `test_builtin_tools_facade.py` pins the `builtin_tools` re-exports; `test_quota_global_postgres.py` runs quota on real PostgreSQL + Redis.
+`test_builtin_tools_facade.py` pins the `builtin_tools` re-exports; `test_quota_global_postgres.py` runs quota on real PostgreSQL + Redis.

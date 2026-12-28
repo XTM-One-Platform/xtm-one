@@ -292,6 +292,8 @@ interface CtemCaseValidation {
   running_versions?: { asset?: string | null; product?: string | null; version?: string | null }[];
   /** "active" (it probed the asset) or "passive"; absent when the writer did not say. */
   source_mode?: string | null;
+  /** #6849: a re-test launched from the case; `state` "unknown" or "launching": the platform did not confirm its start; `reported`: what it answered. */
+  run?: { state?: string; reported?: string } | null;
 }
 
 /** A member issue the caller sees. */
@@ -810,8 +812,8 @@ export interface CtemCaseDetectionRule {
   outcome: string | null;
 }
 
-/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, or (#6632) it stopped listing the finding with no proof of a fix. */
-export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed";
+/** #6307: the live state of the asset at one source: Open, Fixed, the source could not be read, (#6632) it stopped listing the finding with no proof of a fix, or (#6858) it ignored or deleted it. */
+export type CtemCaseAssetSourceState = "open" | "fixed" | "unread" | "not_proven" | "listed" | "ignored" | "deleted";
 
 export interface CtemCaseAssetSource {
   provider: string;
@@ -887,7 +889,7 @@ export interface CtemCaseAssetOtherProduct {
   sources: CtemCaseAssetSource[];
   installed_version: string | null;
   fixed_version: string | null;
-  state: "exposed" | "not_proven" | "fixed";
+  state: "exposed" | "not_proven" | "ignored" | "deleted" | "fixed";
 }
 
 /** #6338: the newest conclusive reading a retest made on the device, when one did. */
@@ -947,6 +949,8 @@ interface CtemCaseAssetClosing {
   /** The case is closed: it waits for nothing. `case_left` is how many of its own devices are still to act on all the same. */
   closed?: boolean;
   case_left?: number;
+  /** #6858: on a closed case, its devices whose source ignored or deleted the finding: nothing to act on, no fix proven. */
+  case_dropped?: number;
   /** #6385: the devices of the case past the read's cap: no row lists them and nothing read them. */
   not_listed?: number;
 }
@@ -1195,7 +1199,7 @@ export interface CtemCaseGateRecipient {
  */
 export interface CtemCaseGateRecord {
   key: string;
-  /** A decision outside the gate catalog (#2782): its work item's title, the name the page shows. */
+  /** Its work item's title, the name the page shows: a decision outside the gate catalog (#2782), or a re-test on another platform (#6849). */
   title?: string | null;
   phase: string | null;
   status: CtemCaseGateStatus;

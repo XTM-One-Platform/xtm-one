@@ -2945,8 +2945,8 @@ is an organization lesson that applies to the later cases it covers.
 CTEM_TICKET_PATH_RULE = (
     "\n- One ticket path: CTEM tickets are opened, synced, moved to another team (move_to) and adopted "
     "from a ticket written elsewhere (adopt_url) only through sync_ctem_case_ticket, so every ticket "
-    "carries the xtm-ctem and correlation labels, the same Why / Evidence / Steps / Done when body and "
-    "the case link, and the case status and re-test follow it. Never write a CTEM ticket with a "
+    "carries the xtm-ctem label, the same Why / Evidence / Steps / Done when body with its XTM One "
+    "reference and the case link, and the case status and re-test follow it. Never write a CTEM ticket with a "
     "tracker's own issue or comment tool (GitHub, Jira, ServiceNow). When the sync cannot do what the "
     "person asked, say so on the case with the sync's answer and record it as a platform gap, instead "
     "of writing the ticket by hand."
@@ -3437,6 +3437,24 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "whose payload names excluded_inject_ids re-runs without those injects (an accept excludes the "
     "failed steps only, #5646), and one whose payload names excluded_injectors without the injects of "
     "those injectors."
+)
+#: A finding another validation platform raised is re-tested there (#6849, services/ctem/validation/retest.py):
+#: the tool files the decision itself, from the scope it read, when the gate waits.
+CTEM_PLATFORM_RETEST_RULE = (
+    "A finding another validation platform raised can be re-tested on that platform: "
+    "retest_ctem_case with the case id lists those findings, and with one of them starts the test or files "
+    "its decision (`ctem:validation:` followed by the case id) itself: never file or rewrite that decision. "
+    "The default platform it names stays the first choice when it can prove the case; prefer the platform "
+    "that raised the finding when it alone can repeat the check. A launch reported as unknown is never "
+    "started again."
+)
+#: The result of such a re-test, and what it proves.
+CTEM_PLATFORM_RESULT_RULE = (
+    "An event carrying `validation` instead of `openaev` is a re-test on that platform: write its result "
+    "with record_ctem_case_validation, the event's provider and ref, evidence_type validation; an "
+    "inconclusive one as passed with conclusive false, which leaves the case open. A pass that shows a "
+    "control stopping the attack is mitigation_only, never a fix, and a patch or upgrade case still needs "
+    "its version evidence."
 )
 #: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
 #: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
@@ -3953,6 +3971,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "validation, weakness false, never failed; its note is short markdown: one bold outcome line, "
             "then at most 5 bullets of the facts that decide it, no raw ids, no code statuses) and "
             "move the case's work item to its next step. "
+            + CTEM_PLATFORM_RESULT_RULE
+            + " "
             + CTEM_EXPOSURE_SOURCE_RULE
             + " "
             + CTEM_EXECUTION_FAILURE_RULE
@@ -4106,7 +4126,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "injects minus the excluded injects and those of the excluded injectors, and says so on the case; "
             "an inject refused for its platform is reported on the case, never retargeted. "
             + CTEM_ONE_OFF_ATOMIC_RULE
-            + " Write the "
+            + " A validation gate whose payload names validation_launch covers one re-test on that platform: "
+            "call retest_ctem_case with the case id and its finding, and launch nothing else. "
+            "Write the "
             "scope, the assets, the injects launched and "
             "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
             "record_ctem_case_validation. Reject and close "
@@ -4493,6 +4515,8 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             + " When the gate runs, "
             "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. "
             + CTEM_ONE_OFF_ATOMIC_RULE
+            + " "
+            + CTEM_PLATFORM_RETEST_RULE
             + " Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "

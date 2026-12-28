@@ -115,7 +115,7 @@ def test_the_tools_are_served_with_the_suite_and_described():
     for name in ("list_oauth_defaults", "upsert_oauth_default", "delete_oauth_default"):
         assert name in by_name and name in handlers
         assert "Administrators only" in by_name[name].description
-    assert by_name["upsert_oauth_default"].input_schema["required"] == ["provider", "client_id", "client_secret"]
+    assert by_name["upsert_oauth_default"].input_schema["required"] == ["provider"]
     assert by_name["delete_oauth_default"].input_schema["required"] == ["provider"]
 
 
@@ -182,6 +182,29 @@ def test_a_masked_secret_extra_key_keeps_its_stored_value(tools):
     )
     app = asyncio.run(admin_oauth_app(tools.db, "defender"))
     assert app.extra_config == {"signing_secret": TENANT_SECRET, "tenant_id": "fabrikam"}
+
+
+def test_one_field_is_edited_or_removed_alone(tools):
+    from app.services.integration_state import admin_oauth_app
+
+    tools.call(
+        "upsert_oauth_default",
+        provider="defender",
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+        extra_config={"tenant_id": "contoso"},
+    )
+    answer = tools.call("upsert_oauth_default", provider="defender", extra_config={"signing_secret": TENANT_SECRET})
+    _no_secret_in(answer)
+    assert json.loads(answer)["saved"]["stored_extra_keys"] == ["signing_secret", "tenant_id"]
+    app = asyncio.run(admin_oauth_app(tools.db, "defender"))
+    assert app.client_id == CLIENT_ID and app.client_secret == CLIENT_SECRET
+    assert app.extra_config == {"tenant_id": "contoso", "signing_secret": TENANT_SECRET}
+    assert tools.audits[-1]["details"]["changed_fields"] == ["signing_secret"]
+
+    tools.call("upsert_oauth_default", provider="defender", remove_extra_keys=["signing_secret"])
+    app = asyncio.run(admin_oauth_app(tools.db, "defender"))
+    assert app.client_secret == CLIENT_SECRET and app.extra_config == {"tenant_id": "contoso"}
 
 
 def test_delete_removes_the_default_and_a_missing_one_is_a_404(tools):

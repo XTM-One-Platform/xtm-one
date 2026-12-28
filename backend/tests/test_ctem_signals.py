@@ -423,7 +423,7 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
         return SimpleNamespace(id=ORG)
 
     async def _close(
-        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any = None
+        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, **_kw: Any
     ) -> int:
         asked.append((provider, external_id))
         return 1 if external_id == before["external_id"] else 0
@@ -1068,6 +1068,7 @@ async def test_the_paths_name_their_sources_status_and_30_day_activity(client: A
         ("sentinelone", "sync", False),
         ("wiz", "listener", False),
         ("prisma_cloud", "sync", False),
+        ("horizon3", "sync", False),
     }
     assert paths["code_flaw"]["status"] == "not_connected"
     assert paths["stale_asset"]["count_30d"] == 1 and paths["stale_asset"]["last_signal_at"]

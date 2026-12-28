@@ -41,6 +41,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.core.module_versions import RegisteredVersionFn
+from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.http import parse_compound_token
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -66,6 +67,9 @@ from .security_coverage import register as register_security_coverage
 from .workspaces import register as register_workspaces
 
 logger = logging.getLogger(__name__)
+
+# A leaked account, a sighting or a vulnerability has no closed state in OpenCTI.
+register_finding_states("opencti", FindingStates())
 
 __all__ = ["_format_entity", "_format_relationship", "build_tools"]
 

@@ -49,7 +49,7 @@ A worked minimal example: a triage member and a reporting member. The orchestrat
 - **Inbox filters** on a `work_item` trigger: `correlation_prefix` (one prefix per member), `priority_min`, `max_concurrent_runs` (up to 10 items in parallel, urgent first).
 - **Blocked is black or white.** A blocked item has an owner and one of these, else the write is refused:
   - `blocked_on`: the work items it waits for; it reopens when all are done (`blocked_on_release_on`: `done`, `passed` for a check that passed, `deployed` for the build carrying its pull request);
-  - `blocked_on_refs`: a `pull_request` or `issue` (`release_on` `merged`, `closed` or `merged_or_closed`), a `deployment` (`deployed`: the build carries the merge), a `workflow_run` (`succeeded`: a later green run);
+  - `blocked_on_refs`: a `pull_request` or `issue` (`release_on` `merged`, `closed` or `merged_or_closed`), a `deployment` (`deployed`: the build carries the merge), a `workflow_run` (`succeeded`: a later green run; `terminal`: its end, red or green);
   - `needs_human` with a complete `ask` card for a named person (section 7).
   `blocked_reason` is context, not a blocker. To defer, use `not_before`, not blocked.
 - **What the platform does for you, so you do not re-check by hand**: it releases an item when its blockers are met (`work_item.released`); it surfaces an item whose pull request closed unmerged, back to open with the reason; it breaks a wait cycle (`work_item.wait_cycle`); after repeated inbox runs that ended without completing an item it parks it on a decision card (`work_item.release_exhausted`); it raises `work_item.needs_human` when an item starts waiting for a person; it releases the claims of a run that ended (`run.orphaned`).
