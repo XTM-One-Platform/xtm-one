@@ -8,14 +8,14 @@
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CallCount } from "@/components/audit-logs/CallCount";
-import { TimeRangePill } from "@/components/audit-logs/TimeRangePill";
 import { WebhookCallGaps } from "@/components/audit-logs/WebhookCallList";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
+import { TimeRangePill } from "@/components/ui/time-range-pill";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWebhookCalls } from "@/hooks/api/useMiscApi";
 import { useFormatter } from "@/i18n";
-import { WEBHOOK_CALL_KEYS, readAuditLogParams, writeAuditLogRange } from "@/lib/audit-log-table-state";
-import { hasDateRange } from "@/lib/date-range";
+import { WEBHOOK_CALL_KEYS, readAuditLogParams } from "@/lib/audit-log-table-state";
+import { hasDateRange, writeDateRange } from "@/lib/date-range";
 import { WEBHOOK_CALLS_PATH, WEBHOOK_VERDICT_LABELS, type WebhookSender, webhookCallDates, webhookSenderLabel } from "@/lib/webhook-calls";
 
 /** The most addresses the API lists. */
@@ -76,14 +76,14 @@ export function WebhookSenderList() {
       options: VERDICTS.map((verdict) => ({ value: verdict, label: t_i18n(WEBHOOK_VERDICT_LABELS[verdict]) })),
     },
   ];
-  const onRange = (next: typeof range) => setSearchParams((prev) => writeAuditLogRange(prev, "", next), { replace: true });
+  const onRange = (next: typeof range) => setSearchParams((prev) => writeDateRange(prev, "", next), { replace: true });
 
   /** Every filter of the page in one write; the sort and the page size stay. */
   const clearAll = () =>
     setSearchParams((prev) => new URLSearchParams([...prev].filter(([key]) => /(sort|dir|size)$/.test(key))), { replace: true });
 
   const open = (sender: WebhookSender) => {
-    const params = writeAuditLogRange(new URLSearchParams(), "", range);
+    const params = writeDateRange(new URLSearchParams(), "", range);
     params.set("address", sender.address ?? "");
     navigate(`${WEBHOOK_CALLS_PATH}?${params}`);
   };
@@ -98,7 +98,7 @@ export function WebhookSenderList() {
       compactSearch
       filtersInPill
       filters={filters}
-      filterPills={<TimeRangePill value={range} onChange={onRange} />}
+      filterPills={<TimeRangePill value={range} onChange={onRange} testId="audit-logs-time-range" />}
       externalFilterCount={hasDateRange(range) ? 1 : 0}
       onClearAll={clearAll}
       totalAll={data?.senders_total}

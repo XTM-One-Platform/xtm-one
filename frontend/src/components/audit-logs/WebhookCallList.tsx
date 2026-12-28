@@ -9,13 +9,13 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { CallCount } from "@/components/audit-logs/CallCount";
-import { TimeRangePill } from "@/components/audit-logs/TimeRangePill";
 import { Badge } from "@/components/ui/badge";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { filterPillClass } from "@/components/ui/filter-pill";
 import { InfoTip } from "@/components/ui/info-tip";
+import { TimeRangePill } from "@/components/ui/time-range-pill";
 import { useToolbarCompact } from "@/components/ui/toolbar-compact-context";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWebhookCalls } from "@/hooks/api/useMiscApi";
@@ -27,11 +27,10 @@ import {
   clearAuditLogFilters,
   readAuditLogParams,
   WEBHOOK_CALL_KEYS,
-  writeAuditLogRange,
   writeAuditLogTable,
 } from "@/lib/audit-log-table-state";
 import { type DataTableState, storedPageSize } from "@/lib/data-table-state";
-import { hasDateRange } from "@/lib/date-range";
+import { hasDateRange, writeDateRange } from "@/lib/date-range";
 import { exactCount } from "@/lib/number-format";
 import { formatBytes } from "@/lib/utils";
 import {
@@ -349,7 +348,7 @@ export function WebhookCallList() {
         compactSearch
         filters={filters}
         filtersInPill
-        filterPills={<TimeRangePill value={range} onChange={(next) => write(writeAuditLogRange(searchParams, "", next))} />}
+        filterPills={<TimeRangePill value={range} onChange={(next) => write(writeDateRange(searchParams, "", next))} testId="audit-logs-time-range" />}
         toolbarLead={
           linked.length > 0 ? (
             <span className="flex items-center gap-2">
