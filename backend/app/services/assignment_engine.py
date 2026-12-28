@@ -36,12 +36,12 @@ import random
 import re
 import time
 import uuid as _uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
 from sqlalchemy import and_, func, not_, or_, select, text, update
@@ -92,7 +92,6 @@ from app.services import (
     event_batching,
     event_coalescing,
     event_run_dedup,
-    webhook_deliveries,
 )
 from app.services.agent_posts import set_posting_assignment
 from app.services.agentic_executions import (
@@ -172,7 +171,7 @@ from app.services.orchestration_engine import (
     queued_deadline,
 )
 from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebuild_bound_builtin_groups
-from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor
+from app.tools.base import FileContext, HumanInputRequestedError, ScopedToolExecutor, storing_files_as
 from app.tools.effects import Effects
 from app.tools.wait_policy import WaitPolicy
 
@@ -644,7 +643,6 @@ async def _skip_duplicate_event_run(
     from app.services.assignment_helpers import resolve_hide_runs
     from app.services.integration_event_filters import record_filter_reasons, record_filtered_events
 
-    webhook_deliveries.note_duplicate()
     key = trigger_context.get(event_run_dedup.DEDUP_KEY_CONTEXT, "")
     now = datetime.now(UTC)
     run = AssignmentRun(
@@ -6392,7 +6390,7 @@ async def execute_assignment_run(
             _run_file_owner_id = _resolve_run_file_owner_id(run)
 
             # Gather tools via MCP + custom tools
-            composite = CompositeToolExecutor()
+            composite = CompositeToolExecutor(agent_id=agent.id)
             mcp_manager = None
             integration_notice = ""
             # The agent's deprecated handovers: the run goes without them and says so.
@@ -9541,13 +9539,14 @@ async def execute_assignment_run(
             if code_images:
                 from app.services.code_interpreter import inject_code_images
 
-                run.result_summary = await inject_code_images(
-                    run.result_summary or "",
-                    code_images,
-                    db=db,
-                    user_id=_run_file_owner_id or "",
-                    assignment_run_id=str(run.id),
-                )
+                with storing_files_as(agent.id):
+                    run.result_summary = await inject_code_images(
+                        run.result_summary or "",
+                        code_images,
+                        db=db,
+                        user_id=_run_file_owner_id or "",
+                        assignment_run_id=str(run.id),
+                    )
             if run_charts or "[[CHART:" in (run.result_summary or "").upper():
                 from app.services.chat_charts import inject_charts
 
@@ -11030,7 +11029,7 @@ async def trigger_assignment(
     # on): the run is served by the models it names, reopened by its worker.
     from app.llm.provider_access import with_models_pin
 
-    trigger_context = webhook_deliveries.with_call(with_models_pin(trigger_context))
+    trigger_context = with_models_pin(trigger_context)
 
     # Defense-in-depth: reject disabled assignments/agents early
     if not assignment.enabled:
@@ -11241,7 +11240,6 @@ async def trigger_assignment(
             trigger_context=trigger_context,
             extra_delay_seconds=extra_delay_seconds,
         )
-        webhook_deliveries.link_run(trigger_context, run_id)
 
         return run_id
 
@@ -11805,27 +11803,6 @@ async def _drop_delivery_over_quota(
     return True
 
 
-def _linked_to_webhook_call[**P](
-    trigger: Callable[P, Awaitable[QueuedTriggerResult]],
-) -> Callable[P, Awaitable[QueuedTriggerResult]]:
-    """*trigger*, the run it started, queued or joined linked to the webhook call that brought it."""
-
-    @functools.wraps(trigger)
-    async def linked(*args: P.args, **kwargs: P.kwargs) -> QueuedTriggerResult:
-        trigger_context: Any = webhook_deliveries.with_call(
-            cast("dict[str, Any] | None", kwargs.get("trigger_context"))
-        )
-        kwargs["trigger_context"] = trigger_context
-        result = await trigger(*args, **kwargs)
-        # "ok" is linked by ``trigger_assignment``; a duplicate's run only records the refusal.
-        if result.run_id and result.status in ("queued", "coalesced", "steered"):
-            webhook_deliveries.link_run(trigger_context, result.run_id)
-        return result
-
-    return linked
-
-
-@_linked_to_webhook_call
 async def trigger_or_queue_assignment(
     assignment: Assignment,
     agent: Agent,

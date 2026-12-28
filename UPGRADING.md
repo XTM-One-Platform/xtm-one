@@ -5,13 +5,13 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
-## Inbound webhook calls are recorded
+## The shared webhook address serves GitHub and LinkedIn with an OAuth default only
 
-**The migration `w7136whcalls1` runs by itself: it creates two empty tables, `webhook_calls` and `webhook_call_counts`. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.
+**No migration. Action needed only if you configured `/api/hooks/providers/<provider>` by hand.**
 
-- **Personal data**: a sender address can identify a person. The calls are kept as long as the audit log, 90 days by default: `Audit log retention (days)` in **Settings > Observability** (30 to 3650) applies to both. Set it to match your data protection policy.
-- **Behind a proxy**: the address is the caller's only when `TRUST_PROXY_HEADERS` is set for that proxy.
-- **Database size**: refused and unverified calls, and those that started a run, have a row each; other verified calls are counted per hour. In one hour, at most `WEBHOOK_CALLS_MAX_ROWS_PER_HOUR` calls (10,000 by default) of each of four kinds get a row; the rest is counted.
+- **What changes**: `/api/hooks/providers/<provider>` serves GitHub and LinkedIn only, and only when an OAuth default is configured for that provider. It answers `404` otherwise. Other integrations receive their events on their own address or by polling, as before. GitHub and LinkedIn with an OAuth default need no change.
+- **Action**: if you configured this address by hand, for another service or with no OAuth default, use the address shown on your integration or assignment. For Slack events, that is `/api/v1/integrations/notifications/slack`, shown in `Settings` > `Integrations` > `OAuth Defaults`.
+- **Security Audit**: `integrations.provider_webhook_unverified` and `integrations.provider_webhook_verified` now name GitHub and LinkedIn only, and only with an OAuth default.
 
 ## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
 
