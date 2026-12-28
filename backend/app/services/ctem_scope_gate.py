@@ -116,7 +116,9 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: no fix read is never complete: the signals a re-sighting parked without their fix are decided again.
 #: 6750: a version is compared with the affected ranges the sources state, then with the fix of its own release line,
 #: by one rule for every product (``ctem_version_verdict``): a release name is no proof of a patch level.
-VERSION_RULE = 6750
+#: 7110: a one-word reference that ends a longer product of the same flaw gives no version verdict, below the fix or
+#: not affected, on another product's label.
+VERSION_RULE = 7110
 #: #5238: the ``reason_code`` of a CVE whose every reached asset runs a version proven not affected.
 VERSION_NOT_AFFECTED_CODE = "version_not_affected"
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).

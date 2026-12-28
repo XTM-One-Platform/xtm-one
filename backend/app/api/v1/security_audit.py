@@ -50,12 +50,26 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, Text, and_, case, cast, exists, func, literal, literal_column, not_, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Text,
+    and_,
+    case,
+    cast,
+    exists,
+    func,
+    literal,
+    literal_column,
+    not_,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,7 +88,7 @@ from app.core.config import settings
 from app.core.csp import permissive_frame_ancestor_sources
 from app.core.database import get_db
 from app.core.email_domains import parse_allowed_domains
-from app.core.json_sql import json_unparseable, jsonb_has_key, when_json_parseable
+from app.core.json_sql import json_unparseable, jsonb_field, jsonb_has_key, when_json_parseable
 from app.core.proxy_headers import effective_forwarded_allow_ips, trusted_proxy_entries
 from app.core.redis import redis_client
 from app.core.registration_token import (
@@ -82,7 +96,7 @@ from app.core.registration_token import (
     registration_token_state,
 )
 from app.core.secret_refs import holds_secret_reference
-from app.core.security import UnusableSecretError, decrypt_stored_value
+from app.core.security import UnusableSecretError, decrypt_stored_value, decrypt_value
 from app.core.security_controls import (
     UNREADABLE_ROW,
     configured_custom_tool_sandbox,
@@ -125,6 +139,7 @@ from app.models.assignment import (
 )
 from app.models.audit_log import AuditLog
 from app.models.channel_bot import ChannelBot
+from app.models.ctem_signal_source import CtemSignalSource
 from app.models.custom_tool import CustomTool
 from app.models.evaluation import Evaluation
 from app.models.flow import FLOW_STATUS_ACTIVE, Flow
@@ -148,6 +163,8 @@ from app.services import security_audit_finding_states as finding_states
 from app.services._sandbox_utils import ALWAYS_BLOCKED_MODULES
 from app.services.assignment_pause import owner_not_deactivated
 from app.services.csp_reports import RecentViolations, recent_violations
+from app.services.flow_runner import find_trigger_nodes
+from app.services.graph_notification_auth import GRAPH_NOTIFICATION_PATH, legacy_graph_subscription_assignments
 from app.services.hitl_whitelist import ACTION_ADD
 from app.services.integration_notification_auth import (
     NO_CLIENT_SECRET,
@@ -155,6 +172,7 @@ from app.services.integration_notification_auth import (
     NO_WEBHOOK_SECRET,
     PROVIDER_WEBHOOK_PATH,
 )
+from app.services.integration_state import UNREADABLE_ADMIN_CLIENT_ID, uses_admin_oauth_app
 from app.services.output_schema_validation import references_another_document
 from app.services.registered_platform_origins import registered_platforms_may_frame
 from app.services.runners import RUNNER_INLINE_TEXT_BYTES
@@ -165,6 +183,7 @@ from app.services.slack_notification_auth import (
     load_slack_signing_secrets,
 )
 from app.services.tool_effects_index import known_tool_type
+from app.services.vault import reveal_json_field
 from app.tools.approval import platform_gates_tools
 
 logger = logging.getLogger(__name__)
@@ -194,6 +213,18 @@ class FindingReopening(BaseModel):
     dismissal: FindingDismissal | None = None
 
 
+class FindingObject(BaseModel):
+    """One object a finding asks the administrator to open."""
+
+    kind: Literal["integration", "assignment", "flow", "channel_bot"]
+    # ``None`` for an object that is no longer stored: nothing to name, nothing to open.
+    id: str | None = None
+    name: str | None = None
+    type: str | None = None  # the provider, as the catalog names it
+    field: str | None = None  # the field to fill in, as its form names it
+    path_to_block: str | None = None  # the URL path to block when no field can protect it
+
+
 class AuditFinding(BaseModel):
     # ``<category>.<name>``, the same from one run to the next: titles embed
     # counts, so they cannot identify a finding. Every finding built in this
@@ -205,6 +236,9 @@ class AuditFinding(BaseModel):
     title: str
     description: str
     recommendation: str | None = None
+    # The objects it is about: the first ones listed, ``objects_total`` counts them all.
+    objects: list[FindingObject] = Field(default_factory=list)
+    objects_total: int = 0
     # The id of the control the finding reports on, a registered one
     # (tests/test_security_controls.py).
     control: str | None = None
@@ -323,6 +357,8 @@ async def _check_encryption(findings: list[AuditFinding]) -> None:
 
 #: How many configurations a finding names; the others are counted.
 _CONFIG_NAMES_SHOWN = 5
+#: The same for the webhooks that accept events without a secret: each one is to be fixed.
+_WEBHOOK_NAMES_SHOWN = 50
 
 
 @dataclass(frozen=True)
@@ -340,6 +376,12 @@ class _StoredWebhookConfig:
 
 def _provider_name(provider: str) -> str:
     return str(PROVIDER_CATALOG.get(provider, {}).get("name") or provider)
+
+
+def _catalog_value(provider: str, key: str) -> object:
+    """What the integration catalog entry of *provider* declares under *key*, ``None`` when nothing."""
+    entry = PROVIDER_CATALOG.get(provider)
+    return entry.get(key) if isinstance(entry, dict) else None
 
 
 async def _stored_webhook_configs(db: AsyncSession) -> list[_StoredWebhookConfig]:
@@ -392,6 +434,12 @@ def _listed(labels: list[str]) -> str:
     shown = ", ".join(labels[:_CONFIG_NAMES_SHOWN])
     hidden = len(labels) - _CONFIG_NAMES_SHOWN
     return f"{shown} and {hidden} more" if hidden > 0 else shown
+
+
+def _integration_object(row: Row[Any] | Integration, **what_to_do: str | None) -> FindingObject:
+    return FindingObject(
+        kind="integration", id=str(row.id), name=row.name, type=_provider_name(row.provider), **what_to_do
+    )
 
 
 def _refused_webhook_configs(configs: list[_StoredWebhookConfig]) -> tuple[list[str], list[str], list[str]]:
@@ -3462,17 +3510,18 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
         AuditFinding(
             id="channels.teams_graph_notifications_unverified",
             category="channels",
-            severity="warning",
+            severity="info",
             title="Teams channel notifications are accepted unverified",
             description=(
                 f"{_TEAMS_GRAPH_NOTIFICATION_PATH} still acts on a Microsoft Graph notification that does "
                 "not prove the subscription recorded for its channel whenever earlier releases acted on it: "
                 "the channel's clientState under another subscription id or tenant, or the recorded "
                 "subscription id when the clientState can no longer be decrypted. A notification for a "
-                "channel with no subscription record is refused." + _teams_graph_health_text(health)
+                "channel with no subscription record is refused. The clientState and the subscription id are long "
+                "random values." + _teams_graph_health_text(health)
             ),
             recommendation=(
-                "To refuse every unverified notification, "
+                "Requiring the full proof is optional extra protection. To refuse every unverified notification, "
                 + where_to_set("integration_notifications_require_verification", "true")
                 + ". The next subscription maintenance pass then replaces the subscriptions whose clientState "
                 "is not recorded or cannot be decrypted, and the follow-ups a refused notification held back are "
@@ -3798,6 +3847,15 @@ async def _check_shared_personal_credentials(db: AsyncSession, findings: list[Au
     )
 
 
+#: A webhook reached only through such an address is reported as ``info``, one at a predictable address as ``warning``.
+_RANDOM_ID_ADDRESS = "Each address holds a long random id, so only a sender given the address can use it."
+_KEEP_ADDRESS_PRIVATE = "Keep each address private. A secret is optional extra protection."
+
+_HOW_TO_SIGN_ASSIGNMENTS = (
+    "open each assignment, edit its trigger and save it: saving creates its webhook secret and shows it with the URL."
+)
+
+
 async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """Check assignment security."""
     # Both counts are computed in SQL (COUNT + conditional SUM with a JSON
@@ -3826,6 +3884,8 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
         1 for config in await _unparsed_trigger_configs(db, "webhook") if config.get("webhook_secret") in (None, "")
     )
 
+    named = await _secretless_webhook_assignments(db) if secretless > 0 else []
+
     if webhook_assignments > 0:
         findings.append(
             AuditFinding(
@@ -3840,9 +3900,8 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
                     "authenticated by URL path only."
                 ),
                 recommendation=(
-                    "Keep webhook URLs secret and ensure every webhook "
-                    "assignment has a webhook_secret configured (new webhook "
-                    "assignments generate one automatically)."
+                    "Keep webhook URLs private. A webhook secret is optional extra "
+                    "protection (new webhook assignments generate one automatically)."
                 ),
                 control="assignments.webhook_require_secret",
             )
@@ -3861,9 +3920,11 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
                     "secret the sender signs with."
                 ),
                 recommendation=(
-                    "Configure a webhook_secret in each assignment's trigger settings, or disable the "
+                    f"To trigger them again, {_HOW_TO_SIGN_ASSIGNMENTS} Give the sending service that secret. Disable the "
                     "assignments that no longer receive deliveries."
                 ),
+                objects=named,
+                objects_total=secretless,
                 control="assignments.webhook_require_secret",
             )
         )
@@ -3872,18 +3933,16 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
             AuditFinding(
                 id="assignments.webhook_without_secret",
                 category="assignments",
-                severity="warning",
+                severity="info",
                 title=f"{secretless} webhook-triggered assignment(s) without a webhook secret",
-                description=(
-                    "These assignment webhook endpoints accept unsigned requests: anyone who "
-                    "discovers the assignment UUID can trigger agentic execution with the "
-                    "agent's full tool set."
-                ),
+                description=f"These assignments accept a delivery without checking who sent it. {_RANDOM_ID_ADDRESS}",
                 recommendation=(
-                    "Configure a webhook_secret in each assignment's trigger settings (new "
-                    "webhook assignments generate one automatically). To reject secretless "
-                    "webhook deliveries, " + where_to_set("webhook_require_secret", "true") + "."
+                    f"{_KEEP_ADDRESS_PRIVATE} To add one, {_HOW_TO_SIGN_ASSIGNMENTS} Give the sending service that "
+                    "secret: from then on, a sender that does not send it is refused. To refuse every delivery "
+                    "to an assignment without a secret, " + where_to_set("webhook_require_secret", "true") + "."
                 ),
+                objects=named,
+                objects_total=secretless,
                 control="assignments.webhook_require_secret",
             )
         )
@@ -3898,6 +3957,23 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
                 control="assignments.webhook_require_secret",
             )
         )
+
+
+async def _secretless_webhook_assignments(db: AsyncSession) -> list[FindingObject]:
+    """The first enabled webhook assignments without a secret; those SQL cannot parse are left out."""
+    rows = (
+        await db.execute(
+            select(Assignment.id, Assignment.name)
+            .where(
+                Assignment.enabled.is_(True),
+                Assignment.trigger_type == "webhook",
+                _sql_can_parse(func.coalesce(Assignment.trigger_config["webhook_secret"].as_string(), "") == ""),
+            )
+            .order_by(Assignment.name, Assignment.id)
+            .limit(_WEBHOOK_NAMES_SHOWN)
+        )
+    ).all()
+    return [FindingObject(kind="assignment", id=str(row.id), name=row.name) for row in rows]
 
 
 def _config_text(key: str):
@@ -4012,6 +4088,19 @@ async def _unparsed_trigger_configs(db: AsyncSession, trigger_type: str) -> list
     return configs
 
 
+async def _integration_objects(db: AsyncSession, integration_ids: tuple[str, ...]) -> list[FindingObject]:
+    """These integrations by name, those no longer stored last."""
+    rows = (
+        await db.execute(
+            select(Integration.id, Integration.name, Integration.provider)
+            .where(Integration.id.in_(integration_ids))
+            .order_by(Integration.name, Integration.id)
+        )
+    ).all()
+    stored = {str(row.id): _integration_object(row) for row in rows}
+    return [*stored.values(), *(FindingObject(kind="integration") for iid in integration_ids if iid not in stored)]
+
+
 async def _check_integration_notifications(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """Check that the shared Slack events endpoint authenticates its sender."""
     slack_assignments = (
@@ -4082,6 +4171,7 @@ async def _check_integration_notifications(db: AsyncSession, findings: list[Audi
             )
         )
     elif slack_assignments > 0 and state.unknown:
+        without_secret = await _integration_objects(db, state.unknown)
         findings.append(
             AuditFinding(
                 id="integrations.slack_integrations_unverified",
@@ -4091,11 +4181,13 @@ async def _check_integration_notifications(db: AsyncSession, findings: list[Audi
                 description=(
                     f"{slack_assignments} active assignment(s) are triggered by new Slack "
                     f"messages, and {len(state.unknown)} Slack integration(s) have no "
-                    f"signing secret stored for their Slack app: {SLACK_NOTIFICATION_PATH} "
-                    "still accepts events for them without a verified signature, as before "
+                    "signing secret stored for their Slack app: "
+                    f"{SLACK_NOTIFICATION_PATH} still accepts events for them without a verified signature, as before "
                     "signatures were checked, so anyone who can reach that URL can post "
                     "events that trigger their assignments."
                 ),
+                objects=without_secret[:_WEBHOOK_NAMES_SHOWN],
+                objects_total=len(without_secret),
                 recommendation=(
                     f"{SLACK_SIGNATURE_SETUP_HINT} To refuse every unverified delivery, "
                     + where_to_set("integration_notifications_require_verification", "true")
@@ -4439,6 +4531,463 @@ async def _check_provider_webhook_verification(db: AsyncSession, findings: list[
                     if without_default
                     else []
                 )
+            ),
+            control="integrations.notifications_require_verification",
+        )
+    )
+
+
+_INTEGRATION_WEBHOOK_PATH = "/api/hooks/integrations"
+#: The fields a channel bot's webhook checks its caller with, as the bot form names them.
+_CHANNEL_FIELD_NAMES = {
+    "client_id": "App ID / Client ID",
+    "app_secret": "App secret",
+    "webhook_secret_token": "Webhook secret token",
+    "project_number": "Project number",
+    "public_key": "Public key",
+}
+
+
+async def _integrations_events_can_reach(db: AsyncSession) -> tuple[dict[str, list[object]], set[str]]:
+    """What a delivery to an integration's own webhook URL can act on.
+
+    The bindings, per provider, of the enabled agents with an enabled assignment on that
+    provider whose owner is active (what ``receive_integration_webhook`` triggers), and
+    the ids of the integrations an enabled signal source listens on. An agent whose
+    bindings PostgreSQL cannot parse is left out, as the route skips it. An upper bound:
+    an event selection no delivery can match is counted too.
+    """
+    rows = (
+        await db.execute(
+            select(
+                Assignment.trigger_type,
+                cast(Assignment.trigger_config, Text).label("config_text"),
+                cast(Agent.integration_bindings, Text).label("bindings_text"),
+            )
+            .join(Agent, Agent.id == Assignment.agent_id)
+            .where(
+                Assignment.enabled.is_(True),
+                Assignment.trigger_type.in_(("integration_event", "webhook")),
+                Agent.enabled.is_(True),
+                owner_not_deactivated(),
+                not_(json_unparseable(Agent.integration_bindings)),
+            )
+            .distinct()
+        )
+    ).all()
+    bound: dict[str, list[object]] = {}
+    for row in rows:
+        config = _decoded_json(row.config_text)
+        provider = jsonb_field(config, "path" if row.trigger_type == "webhook" else "provider")
+        if not isinstance(provider, str) or not provider:
+            continue
+        ids = jsonb_field(_decoded_json(row.bindings_text), provider)
+        if ids:
+            bound.setdefault(provider, []).append(ids)
+    listening = (
+        await db.execute(select(CtemSignalSource.integration_id).where(CtemSignalSource.enabled.is_(True)).distinct())
+    ).scalars()
+    return bound, {str(integration_id) for integration_id in listening.all()}
+
+
+def _accepts_events_without_a_secret(provider: str, extra_config_enc: str | None) -> bool:
+    """Whether the integration webhook accepts an unsigned event of this integration.
+
+    The reading of its gate (``_verify_integration_signature``): a configuration or a
+    secret that cannot be used refuses every delivery.
+    """
+    try:
+        return stored_webhook_secret(provider, decrypt_webhook_config(extra_config_enc)) is None
+    except (UnreadableWebhookConfigError, UnusableSecretError):
+        return False
+
+
+def _webhook_secret_field(provider: str) -> str | None:
+    """The name of the field the integration page offers for the secret, ``None`` when it offers none."""
+    key = webhook_adapter(provider).webhook_secret_key
+    fields = _catalog_value(provider, "extra_fields")
+    label = fields.get(key) if isinstance(fields, dict) else None
+    if not label:
+        return None
+    name = str(label).split(" (")[0]
+    # A label written as a sentence ("Meta Cloud API: ...") names no field: the key does.
+    return key.replace("_", " ").capitalize() if ":" in name else name
+
+
+async def _check_integration_webhooks(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """Integrations whose own webhook URL accepts an event no secret proves.
+
+    ``/api/hooks/integrations/<id>`` and its ``/assignments/`` and ``/signal-sources/``
+    forms verify a delivery with the secret stored on the integration and accept it when
+    none is stored. A provider whose ``WebhookAdapter`` has a gate or a receiver proves its own
+    deliveries first: on every URL, or on the integration's URL and not on the
+    per-assignment one. Only an integration an event can act on is named. Deliveries are
+    not changed here.
+    """
+    bound, listening = await _integrations_events_can_reach(db)
+    if not bound and not listening:
+        return
+    rows = (
+        await db.execute(
+            select(
+                Integration.id,
+                Integration.name,
+                Integration.provider,
+                Integration.client_id_enc,
+                Integration.extra_config_enc,
+                Integration.uses_admin_oauth_credentials,
+            )
+            .where(or_(Integration.provider.in_(sorted(bound)), Integration.id.in_(sorted(listening))))
+            .order_by(Integration.name, Integration.id)
+        )
+    ).all()
+    reached = [
+        row
+        for row in rows
+        if str(row.id) in listening or any(jsonb_has_key(ids, str(row.id)) for ids in bound.get(row.provider, ()))
+    ]
+    if not reached:
+        return
+    default_client_ids = {
+        row.provider: row.client_id_enc
+        for row in (
+            await db.execute(
+                select(OAuthDefault.provider, OAuthDefault.client_id_enc).where(
+                    OAuthDefault.provider.in_(sorted({row.provider for row in reached}))
+                )
+            )
+        ).all()
+    }
+
+    def _sort_out() -> tuple[list[FindingObject], list[FindingObject], list[FindingObject]]:
+        """Decrypts each stored value: CPU-bound."""
+        admin_client_ids: dict[str, object] = {}
+        for provider, client_id_enc in default_client_ids.items():
+            try:
+                admin_client_ids[provider] = decrypt_value(client_id_enc)
+            except Exception:
+                admin_client_ids[provider] = UNREADABLE_ADMIN_CLIENT_ID
+        with_field: list[FindingObject] = []
+        without_field: list[FindingObject] = []
+        assignment_url_only: list[FindingObject] = []
+        for row in reached:
+            adapter = webhook_adapter(row.provider)
+            if adapter.assignment_gate is not None or not _accepts_events_without_a_secret(
+                row.provider, row.extra_config_enc
+            ):
+                continue
+            path = f"{_INTEGRATION_WEBHOOK_PATH}/{row.id}"
+            if adapter.receive is not None or adapter.gate is not None:
+                assignment_url_only.append(_integration_object(row, path_to_block=f"{path}/assignments/"))
+                continue
+            field = _webhook_secret_field(row.provider)
+            # The integration page leaves the webhook secret out for one on the OAuth default's app.
+            on_admin_app = adapter.webhook_secret is None and uses_admin_oauth_app(
+                row.uses_admin_oauth_credentials, row.client_id_enc, admin_client_ids.get(row.provider)
+            )
+            if field and not on_admin_app:
+                with_field.append(_integration_object(row, field=field))
+            else:
+                without_field.append(_integration_object(row, path_to_block=path))
+        return with_field, without_field, assignment_url_only
+
+    with_field, without_field, assignment_url_only = await asyncio.to_thread(_sort_out)
+    unverified = [*with_field, *without_field, *assignment_url_only]
+    if not unverified:
+        findings.append(
+            AuditFinding(
+                id="integrations.integration_webhooks_verified",
+                category="integrations",
+                severity="pass",
+                title="Every integration webhook in use checks its sender",
+                description=(
+                    f"An event posted to {_INTEGRATION_WEBHOOK_PATH}/<integration id> that can start an agent or record a "
+                    "signal must carry the proof stored on the integration."
+                ),
+            )
+        )
+        return
+    advice = [_KEEP_ADDRESS_PRIVATE]
+    if with_field:
+        advice.append(
+            "To add one, open an integration listed with a field to fill in and enter there the secret the sending "
+            "service signs with: events without it are then refused."
+        )
+    if without_field or assignment_url_only:
+        advice.append(
+            "An integration listed with a path to block has no field for a secret on that path: if nothing you set "
+            "up posts there, you can block it at your reverse proxy."
+        )
+    if assignment_url_only:
+        advice.append(
+            "A path ending in /assignments/ is the only one without a check for its integration, whose own URL checks "
+            "its sender."
+        )
+    findings.append(
+        AuditFinding(
+            id="integrations.integration_webhooks_unverified",
+            category="integrations",
+            severity="info",
+            title=f"{len(unverified)} integration(s) accept webhook events without a secret",
+            description=(
+                "No secret is stored for the webhook URL of these integrations, or for the URL of one of their "
+                "assignments or signal sources, so an event posted there is accepted without checking who sent "
+                f"it. {_RANDOM_ID_ADDRESS}"
+            ),
+            recommendation=" ".join(advice),
+            objects=unverified[:_WEBHOOK_NAMES_SHOWN],
+            objects_total=len(unverified),
+        )
+    )
+
+
+async def _check_flow_webhooks(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """Active flows whose webhook trigger holds no secret.
+
+    Activation creates one, so only a flow given its webhook trigger while it was already
+    active holds none. ``receive_flow_webhook`` then accepts an unsigned delivery, unless
+    ``WEBHOOK_REQUIRE_SECRET`` refuses it.
+    """
+    rows = (
+        await db.execute(
+            select(Flow.id, Flow.name, Flow.graph)
+            .where(
+                Flow.status == FLOW_STATUS_ACTIVE,
+                func.coalesce(Flow.webhook_secret, "") == "",
+                owner_not_deactivated(Flow),
+            )
+            .order_by(Flow.name, Flow.id)
+        )
+    ).all()
+    secretless = [
+        FindingObject(kind="flow", id=str(row.id), name=row.name)
+        for row in rows
+        if any(
+            str((node.get("config") or {}).get("path") or "").strip().strip("/")
+            for node in find_trigger_nodes(row.graph or {}, "trigger.webhook")
+        )
+    ]
+    if not secretless:
+        # Only activation writes the secret, for a flow with a webhook trigger.
+        signed = (
+            await db.execute(
+                select(func.count(Flow.id)).where(
+                    Flow.status == FLOW_STATUS_ACTIVE, func.coalesce(Flow.webhook_secret, "") != ""
+                )
+            )
+        ).scalar() or 0
+        if signed:
+            findings.append(
+                AuditFinding(
+                    id="assignments.flow_webhook_secrets_configured",
+                    category="assignments",
+                    severity="pass",
+                    title="Every active flow with a webhook trigger has a webhook secret",
+                    description=f"{signed} active flow(s) hold a webhook secret, which each event must prove.",
+                    control="assignments.webhook_require_secret",
+                )
+            )
+        return
+    refused = bool(security_option("webhook_require_secret"))
+    findings.append(
+        AuditFinding(
+            id="assignments.flow_webhook_without_secret",
+            category="assignments",
+            severity="info",
+            title=f"{len(secretless)} active flow(s) with a webhook trigger and no webhook secret",
+            description=(
+                f"{option_reference('webhook_require_secret')} is on, so every event sent to these flows is refused."
+                if refused
+                else f"These flows accept webhook events without checking who sent them. {_RANDOM_ID_ADDRESS}"
+            ),
+            objects=secretless[:_WEBHOOK_NAMES_SHOWN],
+            objects_total=len(secretless),
+            recommendation=(
+                ("To trigger them again, " if refused else f"{_KEEP_ADDRESS_PRIVATE} To add one, ")
+                + "deactivate each flow and activate it again: activation creates its webhook secret and shows it "
+                "with the URL. Give the sending service that secret."
+            ),
+            control="assignments.webhook_require_secret",
+        )
+    )
+
+
+async def _bot_webhook_field_is_empty(bot: ChannelBot, field: str) -> bool:
+    """Whether the field *bot*'s webhook proves its caller with is empty.
+
+    An unreadable configuration is not empty: the webhook refuses every call then.
+    """
+    if field == "client_id":
+        return not bot.client_id_enc
+    if not bot.extra_config_enc:
+        return True
+    try:
+        extra = await reveal_json_field(bot, "extra_config_enc") or {}
+    except Exception:
+        return False
+    return not extra.get(field)
+
+
+async def _check_channel_bot_webhooks(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """Connected channel bots, and integrations served by a channel webhook, that accept a call nothing proves.
+
+    ``ChannelProfile.webhook_check_field`` and ``channel_webhook_check`` of the
+    integration catalog name the field each webhook checks its caller with; a bot type
+    without one refuses every unproven call.
+    """
+    bots = (
+        (
+            await db.execute(
+                select(ChannelBot).where(ChannelBot.status == "connected").order_by(ChannelBot.name, ChannelBot.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    profiles = {profile.bot_provider: profile for profile in channel_profiles().values()}
+    checked = 0
+    unverified: list[FindingObject] = []
+    for bot in bots:
+        profile = profiles.get(bot.provider)
+        field = profile.webhook_check_field if profile else ""
+        if profile is None or not field:
+            continue
+        checked += 1
+        if await _bot_webhook_field_is_empty(bot, field):
+            unverified.append(
+                FindingObject(
+                    kind="channel_bot",
+                    id=str(bot.id),
+                    name=bot.name,
+                    type=profile.label,
+                    field=_CHANNEL_FIELD_NAMES[field],
+                )
+            )
+    for provider in PROVIDER_CATALOG:
+        check = _catalog_value(provider, "channel_webhook_check")
+        if not isinstance(check, dict):
+            continue
+        integrations = (
+            (
+                await db.execute(
+                    select(Integration)
+                    .where(Integration.provider == provider, Integration.status == "connected")
+                    .order_by(Integration.name, Integration.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for integration in integrations:
+            try:
+                extra = await reveal_json_field(integration, "extra_config_enc") or {}
+            except Exception as exc:
+                # The webhook hands an unreadable integration nothing.
+                logger.warning(
+                    "Security audit: cannot read integration %s: %s", integration.id, format_exception_message(exc)
+                )
+                continue
+            if not str(extra.get(check["in_use"]) or "").strip():
+                continue
+            checked += 1
+            if not extra.get(check["field"]):
+                unverified.append(_integration_object(integration, field=_CHANNEL_FIELD_NAMES[check["field"]]))
+    if unverified:
+        findings.append(
+            AuditFinding(
+                id="channels.webhook_unverified",
+                category="channels",
+                severity="warning",
+                title=(f"{len(unverified)} messaging webhook(s) accept messages without checking who sent them"),
+                description=(
+                    "These webhooks check their caller only once one field is filled in, and it is empty: anyone "
+                    "who can reach the URL can post a message in the name of another person."
+                ),
+                recommendation="Open each one, edit it and fill in the field named next to it.",
+                objects=unverified[:_WEBHOOK_NAMES_SHOWN],
+                objects_total=len(unverified),
+            )
+        )
+    elif checked:
+        findings.append(
+            AuditFinding(
+                id="channels.webhooks_verified",
+                category="channels",
+                severity="pass",
+                title="Every channel bot webhook checks its caller",
+                description="Each connected bot holds what its webhook needs to prove a message comes from its platform.",
+            )
+        )
+
+
+async def _check_graph_subscription_records(db: AsyncSession, findings: list[AuditFinding]) -> None:
+    """Microsoft Graph subscriptions recorded without a ``clientState``, whose notifications nothing proves."""
+    if security_option("integration_notifications_require_verification"):
+        return  # refused, whatever is recorded
+    try:
+        async with asyncio.timeout(_REDIS_PING_TIMEOUT_SECONDS):
+            recorded, assignment_ids = await legacy_graph_subscription_assignments(await redis_client())
+    except Exception as exc:
+        logger.warning("Security audit: cannot read the Graph subscriptions: %s", format_exception_message(exc))
+        findings.append(
+            AuditFinding(
+                id="integrations.graph_subscriptions_unread",
+                category="integrations",
+                severity="info",
+                title="The Microsoft Graph subscriptions could not be checked",
+                description=(
+                    "Redis did not answer in time, so this report does not say whether a subscription to "
+                    f"{GRAPH_NOTIFICATION_PATH} is recorded without its proof."
+                ),
+                recommendation="Run the audit again once Redis answers.",
+                control="integrations.notifications_require_verification",
+            )
+        )
+        return
+    if not assignment_ids:
+        if recorded:
+            findings.append(
+                AuditFinding(
+                    id="integrations.graph_subscriptions_verified",
+                    category="integrations",
+                    severity="pass",
+                    title="Every Microsoft Graph subscription is recorded with its proof",
+                    description=(
+                        f"{recorded} subscription(s) are recorded with a clientState, which a notification to "
+                        f"{GRAPH_NOTIFICATION_PATH} must carry."
+                    ),
+                    control="integrations.notifications_require_verification",
+                )
+            )
+        return
+    names = {
+        str(row.id): row.name
+        for row in (
+            await db.execute(select(Assignment.id, Assignment.name).where(Assignment.id.in_(assignment_ids)))
+        ).all()
+    }
+    fed = [
+        *(FindingObject(kind="assignment", id=iid, name=names[iid]) for iid in assignment_ids if iid in names),
+        *(FindingObject(kind="assignment") for iid in assignment_ids if iid not in names),
+    ]
+    findings.append(
+        AuditFinding(
+            id="integrations.graph_subscriptions_unverified",
+            category="integrations",
+            severity="info",
+            title=f"Microsoft Graph notifications are accepted unverified for {len(fed)} assignment(s)",
+            description=(
+                "The subscriptions feeding these assignments are recorded without a clientState, as earlier "
+                f"releases did, so {GRAPH_NOTIFICATION_PATH} accepts a notification for them on the subscription "
+                "id alone, a long random id that Microsoft Graph sends with each notification."
+            ),
+            objects=fed[:_WEBHOOK_NAMES_SHOWN],
+            objects_total=len(fed),
+            recommendation=(
+                "Keep the subscription ids private. A clientState is optional extra protection: to add one, recreate "
+                "the subscription with it and delete the old one. To refuse every notification without one, "
+                + where_to_set("integration_notifications_require_verification", "true")
+                + "."
             ),
             control="integrations.notifications_require_verification",
         )
@@ -6400,12 +6949,15 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_oauth_token_url_policy(db, findings)
     await _check_oauth_token_dev_origins(findings)
     await _check_integration_notifications(db, findings)
+    await _check_integration_webhooks(db, findings)
+    await _check_graph_subscription_records(db, findings)
     await _check_agents(db, findings)
     await _check_tool_result_guard(db, findings)
     await _check_agent_tool_admin_access(db, findings)
     await _check_agent_output_schemas(db, findings)
     await _check_tool_approvals(db, findings, platform_row)
     await _check_channel_bots(db, findings)
+    await _check_channel_bot_webhooks(db, findings)
     await _check_teams_graph_notifications(db, findings)
     await _check_public_widget(db, findings)
     widget_uploads = await _check_public_widget_uploads(db, findings)
@@ -6417,6 +6969,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_runners(db, findings)
     await _check_relays(db, findings)
     await _check_assignments(db, findings)
+    await _check_flow_webhooks(db, findings)
     await _check_trigger_integration_delivery(db, findings)
     _check_platform_config_before_sign_in(findings)
     await _check_assignment_unbound_integrations(db, findings)

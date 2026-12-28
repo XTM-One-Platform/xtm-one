@@ -85,7 +85,10 @@ assignment's drop reasons.
 The tool is called through the same executors a run builds for the agent, so
 the check can never read more than the agent could. Its result is read from
 ``ToolResult.structured`` (a tool that serves gate checks sets it), else from
-its text when that text is JSON.
+its text when that text is JSON. A result the tool marks ``partial`` (more
+pages, a cut line, an approximate count) never skips the run on what it does
+not show: a condition it does not meet is then not evaluated, unless the part
+read settles it (``settled_by_part``, #7083).
 
 Everything that writes the setting (the assignments REST API, the agent-builder
 ``create_assignment`` / ``update_assignment`` tools) parses it here.
@@ -425,6 +428,22 @@ def condition_met(data: Any, condition: Any) -> bool:
     return any(isinstance(value, str) and needle in value.casefold() for value in values)
 
 
+def settled_by_part(data: Any, condition: Any) -> bool:
+    """Whether *condition*, not met on the partial result *data*, stays so whatever the rest holds.
+
+    What was read is real, so a record found settles ``empty``, a value of the
+    list settles ``none_in``, and one settles ``not_in``. A number is an
+    estimate and settles nothing.
+    """
+    if condition == "empty":
+        return isinstance(data, (list, dict)) and bool(data)
+    if not isinstance(condition, dict):
+        return False
+    if "none_in" in condition:
+        return True
+    return "not_in" in condition and bool(_resolve(data, _path_segments(condition["path"]) or []))
+
+
 def describe_condition(condition: Any) -> str:
     """The condition as one short line, for the run record and ``get_assignment``."""
     if isinstance(condition, dict):
@@ -736,6 +755,17 @@ async def run_activation_check(
     if condition_met(data, condition):
         return ActivationCheckOutcome(
             True, f"Gate check {tool} passed ({describe_condition(condition)})", preview=preview, arguments=arguments
+        )
+    if result.partial and not settled_by_part(data, condition):
+        return ActivationCheckOutcome(
+            True,
+            f"Gate check {tool} not evaluated",
+            error=(
+                f"{tool} gave a partial or approximate result that does not meet the condition "
+                f"({describe_condition(condition)}): what it left out could"
+            ),
+            preview=preview,
+            arguments=arguments,
         )
     return ActivationCheckOutcome(
         False,

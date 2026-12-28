@@ -68,7 +68,7 @@ export function useActivityStream() {
     es.addEventListener(SESSION_EXPIRED_CODE, (event) => {
       disposed = true;
       es.close();
-      endSession(streamSessionEndReason((event as MessageEvent<string>).data));
+      endSession(streamSessionEndReason((event as MessageEvent<string>).data), token);
     });
 
     es.onmessage = (event) => {

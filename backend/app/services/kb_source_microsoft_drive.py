@@ -24,15 +24,13 @@ from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.providers.microsoft import GRAPH_API
 from app.models.knowledge_base import KnowledgeBase
-from app.services.kb_helpers import enqueue_documents
 from app.services.kb_source_reader import KBSource, SyncRequest, SyncResult
 from app.services.kb_sync import (
     MAX_DRIVE_FILE_SIZE_BYTES,
     KBSyncConfigError,
-    _delete_stale_documents,
+    SyncWriter,
     _get_integration_token,
-    _recount_kb_stats,
-    _upsert_document,
+    is_gone,
 )
 
 logger = logging.getLogger(__name__)
@@ -383,6 +381,7 @@ async def sync_microsoft_drive(
     sync_source_id: str | None = None,
     folder_paths: list[str] | None = None,
     exclude: list[str] | None = None,
+    statement_timeout_secs: int | None = None,
 ) -> list[str]:
     """Sync files from OneDrive or SharePoint into a knowledge base (full-refresh).
 
@@ -408,14 +407,22 @@ async def sync_microsoft_drive(
         exclude: Folders and files left out (:func:`drive_item_excluded`): an
             excluded folder is never walked, an excluded file never imported,
             and a document imported before is removed as stale.
+        statement_timeout_secs: The raised ``statement_timeout`` of each
+            transaction of the sync; None keeps the pool's.
 
     Returns list of all synced document IDs.
     """
     token = await _get_integration_token(db, user_id, "microsoft", integration_id=integration_id)
     headers = {"Authorization": f"Bearer {token}"}
 
-    all_doc_ids: set[str] = set()
-    embed_doc_ids: list[str] = []
+    writer = SyncWriter(
+        db,
+        kb,
+        "drive",
+        item_label="Drive file",
+        sync_source_id=sync_source_id,
+        statement_timeout_secs=statement_timeout_secs,
+    )
     excluded_patterns = _drive_scope_list(exclude)
 
     async def _start(path: str) -> tuple[str, str]:
@@ -501,6 +508,11 @@ async def sync_microsoft_drive(
                     if size > MAX_DRIVE_FILE_SIZE_BYTES:
                         continue
 
+                    # Use the parent path in the filename to avoid collisions
+                    relative_dir = _drive_relative_dir(item)
+                    display_name = f"{relative_dir}/{name}" if relative_dir else name
+                    web_url = item.get("webUrl", "")
+
                     try:
                         item_id = item.get("id")
                         download_url = item.get("@microsoft.graph.downloadUrl")
@@ -512,10 +524,11 @@ async def sync_microsoft_drive(
                                 headers=headers,
                                 follow_redirects=True,
                             )
-                            raw = dl_resp.content
                         else:
                             dl_resp = await client.get(download_url)
-                            raw = dl_resp.content
+                        # Without it the body of a 429 or a 500 is read as the file.
+                        dl_resp.raise_for_status()
+                        raw = dl_resp.content
 
                         from app.services.chunking import (
                             extract_text_from_file_async,
@@ -530,38 +543,21 @@ async def sync_microsoft_drive(
                         if warning:
                             logger.warning("OneDrive sync: %s may be incomplete: %s", name, warning)
 
-                        # Use the parent path in the filename to avoid collisions
-                        relative_dir = _drive_relative_dir(item)
-                        display_name = f"{relative_dir}/{name}" if relative_dir else name
-
-                        web_url = item.get("webUrl", "")
-                        async with db.begin_nested():
-                            doc, needs_embed = await _upsert_document(
-                                db,
-                                kb,
-                                display_name,
-                                content,
-                                "drive",
-                                source_url=web_url,
-                                sync_source_id=sync_source_id,
-                                extraction_warning=warning,
-                            )
-                            if doc:
-                                all_doc_ids.add(str(doc.id))
-                                if needs_embed:
-                                    embed_doc_ids.append(str(doc.id))
-
                     except Exception as e:
                         logger.warning("Failed to sync Drive file %s: %s", name, format_exception_message(e))
+                        if not is_gone(e):
+                            writer.unread(web_url, filename=display_name)
+                        continue
 
-    deleted = await _delete_stale_documents(db, kb, "drive", all_doc_ids, sync_source_id=sync_source_id)
-    await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
-    await db.commit()
-    await enqueue_documents(embed_doc_ids)
+                    await writer.add(
+                        display_name, display_name, content, source_url=web_url, extraction_warning=warning
+                    )
+
+    deleted = await writer.finish()
 
     if deleted:
         logger.info("OneDrive sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
-    return list(all_doc_ids)
+    return list(writer.synced_ids)
 
 
 class MicrosoftDriveSource(KBSource):
@@ -584,6 +580,7 @@ class MicrosoftDriveSource(KBSource):
                 sync_source_id=request.source_id,
                 folder_paths=config.get("folder_paths"),
                 exclude=config.get("exclude"),
+                statement_timeout_secs=request.statement_timeout_secs,
             )
         )
 

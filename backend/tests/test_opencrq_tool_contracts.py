@@ -708,10 +708,16 @@ READS = {
         [
             # crq-indicators/crq-indicators-router.ts: getWhatIfResults input is {riskScenarioId}
             _sent("crqIndicators.getWhatIfResults", {"riskScenarioId": SCENARIO}),
+            # crq-indicators/crq-indicators-router.ts: getFigureFamilyDates input is {riskScenarioId}
+            _sent("crqIndicators.getFigureFamilyDates", {"riskScenarioId": SCENARIO}),
             # controls/capability/control-capabilities-router.ts: getControlCapabilities, no input
             _sent("controlCapabilities.getControlCapabilities"),
         ],
-        ("crqIndicators.getWhatIfResults", "controlCapabilities.getControlCapabilities"),
+        (
+            "crqIndicators.getWhatIfResults",
+            "crqIndicators.getFigureFamilyDates",
+            "controlCapabilities.getControlCapabilities",
+        ),
         (
             "Control upgrade what-if results (2, largest ALE reduction first):",
             "control d9d1969b-3111-50f8-8a4e-b491f2a7ec3b (coverage upgrade): "

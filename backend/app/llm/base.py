@@ -1620,7 +1620,8 @@ class ChatMessage:
     seen_at_iteration: int | None = None
     # Why the agent loop answered this TOOL call itself instead of running it:
     # ``"budget"`` for a call the per-run tool-call budget cut,
-    # ``"loop_breaker"`` for a refused repeat, ``"coalesced"`` for an
+    # ``"loop_breaker"`` for a refused repeat, ``"cooldown"`` for a tool still
+    # cooling down, ``"coalesced"`` for an
     # update merged into an earlier call of its round. Set by the loop at the
     # append and kept by ``serialize_messages``; ``None`` for a result a tool
     # returned and on every other role. What usage tracking and the tool-result
@@ -2464,6 +2465,10 @@ class BaseLLMProvider(ABC):
         """
         return self.max_tools
 
+    async def takes_tool_references(self, model: str | None) -> bool:
+        """Whether a request to *model* sends loaded tools as references (:mod:`app.llm.tool_references`)."""
+        return False
+
     async def serves_chat_model(self, model: str) -> bool:
         """Whether a chat call to *model* may succeed here, as far as known.
 
@@ -3143,3 +3148,9 @@ async def provider_max_tools(provider: object, model: str | None) -> int:
     if inspect.iscoroutinefunction(lookup):
         return await lookup(model)
     return getattr(provider, "max_tools", BaseLLMProvider.max_tools)
+
+
+async def provider_takes_tool_references(provider: object, model: str | None) -> bool:
+    """``provider.takes_tool_references(model)``, duck-typed as :func:`provider_max_tools`; no by default."""
+    lookup = getattr(provider, "takes_tool_references", None)
+    return inspect.iscoroutinefunction(lookup) and await lookup(model) is True

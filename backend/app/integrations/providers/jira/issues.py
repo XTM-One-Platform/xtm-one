@@ -24,6 +24,7 @@ from ._common import (
     clamp,
     comment_body,
     format_issue,
+    issue_records,
     jira_request,
     list_field_notes,
     named_fields,
@@ -160,19 +161,47 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
             return err
         data = resp.json()
         issues = data.get("issues", [])
+        token = data.get("nextPageToken")
+        # A later page, or a page Jira says is not the last, is not all that matches.
+        more = bool(token or next_page_token or data.get("isLast") is False)
         if not issues:
-            return f"No issues found for JQL: {effective_jql}"
+            return ToolResult(
+                tool_call_id="",
+                content=f"No issues found for JQL: {effective_jql}",
+                # An answer without its list says nothing: never "no issue".
+                structured=[] if isinstance(data.get("issues"), list) else None,
+                partial=more,
+            )
         named = named_fields(fields_value)
         lines = [f"Found {len(issues)} issue(s):"]
         for issue in issues:
             lines.append(format_issue(issue, named=named))
         lines.extend(list_field_notes(issues, named))
-        token = data.get("nextPageToken")
         if token:
             lines.append(f'\n[More results available - pass next_page_token="{token}"]')
-        return "\n\n".join(lines)
+        records, incomplete = issue_records(issues, named)
+        return ToolResult(tool_call_id="", content="\n\n".join(lines), structured=records, partial=more or incomplete)
 
-    async def count_jira_issues(jql: str) -> str:
+    async def _nothing_matches(jql: str) -> bool | None:
+        """Whether a one-row search of *jql* finds no issue; ``None`` when it cannot tell."""
+        resp, err = await jira_request(
+            "post",
+            f"{api}/search/jql",
+            f"confirm no issue matches JQL: {jql}",
+            headers=headers,
+            json={"jql": jql, "maxResults": 1, "fields": ["id"]},
+        )
+        if err or resp is None:
+            return None
+        data = resp.json()
+        issues = data.get("issues")
+        if not isinstance(issues, list):
+            return None
+        if issues:
+            return False
+        return None if data.get("nextPageToken") or data.get("isLast") is False else True
+
+    async def count_jira_issues(jql: str) -> str | ToolResult:
         """Return the approximate number of issues matching a JQL query.
 
         The enhanced /search/jql endpoint does not return a total, so use this
@@ -190,7 +219,21 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         if err:
             return err
         count = resp.json().get("count")
-        return f"Approximately {count} issue(s) match: {jql.strip()}"
+        # The count is an estimate: a gate check would skip its run on a wrong
+        # 0, so a 0 is one only once a search finds nothing either (#7083).
+        number = count if isinstance(count, int) and not isinstance(count, bool) else None
+        confirmed = False
+        if number == 0:
+            nothing = await _nothing_matches(jql.strip())
+            confirmed = nothing is True
+            if not confirmed:
+                number = 1 if nothing is False else None
+        return ToolResult(
+            tool_call_id="",
+            content=f"Approximately {count} issue(s) match: {jql.strip()}",
+            structured=number,
+            partial=not confirmed,
+        )
 
     async def get_jira_issue(issue_key: str) -> str:
         """Get full details of an issue: all fields (incl. custom), comments, transitions.

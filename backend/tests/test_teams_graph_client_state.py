@@ -2177,7 +2177,7 @@ async def test_the_audit_says_nothing_without_a_teams_bot(redis):
     assert findings == []
 
 
-async def test_the_audit_warns_by_default_and_counts_what_cannot_be_proven(client, redis, reads):
+async def test_the_audit_reports_by_default_and_counts_what_cannot_be_proven(client, redis, reads):
     from app.core.security_options import where_to_set
 
     _audit_channels(redis)
@@ -2186,7 +2186,7 @@ async def test_the_audit_warns_by_default_and_counts_what_cannot_be_proven(clien
     [finding] = await _audit(redis)
     assert (finding.id, finding.severity, finding.category) == (
         "channels.teams_graph_notifications_unverified",
-        "warning",
+        "info",
         "channels",
     )
     assert finding.control == "integrations.notifications_require_verification"
@@ -2215,5 +2215,5 @@ async def test_the_audit_still_reports_when_redis_does_not_answer(monkeypatch):
     findings: list = []
     await security_audit._check_teams_graph_notifications(_TeamsBotsDb(1), findings)
     [finding] = findings
-    assert finding.severity == "warning"
+    assert finding.severity == "info"
     assert "could not be read" in finding.description

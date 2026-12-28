@@ -50,6 +50,7 @@ import { ReplySuggestionsCard } from "@/pages/profile/ReplySuggestionsCard";
 import { WaitingWorkItemsNotifyCard } from "@/pages/profile/WaitingWorkItemsNotifyCard";
 import { HealthOptOutRow } from "@/pages/profile/HealthOptOutRow";
 import { PersonalApiKeys } from "@/pages/profile/PersonalApiKeys";
+import { AuthorizedApplicationsCard } from "@/pages/profile/AuthorizedApplicationsCard";
 import { MyMemoryConsolidations } from "@/pages/profile/MemoryConsolidations";
 import { AgentAccountsSection } from "@/pages/profile/agent-accounts/AgentAccountsSection";
 import { PhonesSection } from "@/pages/profile/PhonesSection";
@@ -1687,6 +1688,8 @@ function MCPEndpointProfileSection() {
           </div>
         </CardContent>
       </Card>
+
+      <AuthorizedApplicationsCard />
 
       {/* Platform Tools MCP Server (this instance's own surface) */}
       {showXtmMcpCard && xtmServer && (

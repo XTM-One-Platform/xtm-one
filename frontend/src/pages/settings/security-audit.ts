@@ -272,7 +272,7 @@ export function fold(text: string): string {
 
 /**
  * Whether every word of `query` appears in the finding: its title, text,
- * recommendation, id, category and severity as the API names them, plus
+ * recommendation, named objects, id, category and severity as the API names them, plus
  * `extra` (the labels the screen shows for it, which are translated).
  */
 function matchesQuery(finding: SecurityAuditFinding, query: string, extra = ""): boolean {
@@ -283,6 +283,7 @@ function matchesQuery(finding: SecurityAuditFinding, query: string, extra = ""):
       finding.title,
       finding.description,
       finding.recommendation ?? "",
+      ...(finding.objects ?? []).flatMap((object) => [object.name, object.type, object.field, object.path_to_block]),
       finding.id ?? "",
       finding.category,
       finding.severity,

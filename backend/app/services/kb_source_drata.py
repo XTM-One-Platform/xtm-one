@@ -25,14 +25,12 @@ from app.core.utils import format_exception_message
 from app.integrations.providers.drata import DEFAULT_BASE_URL, resolve_base_url
 from app.models.integration import Integration
 from app.models.knowledge_base import KnowledgeBase
-from app.services.kb_helpers import enqueue_documents
 from app.services.kb_source_reader import KBSource, SyncRequest, SyncResult
 from app.services.kb_sync import (
     MAX_FILENAME_LENGTH,
-    _delete_stale_documents,
+    SyncWriter,
     _get_integration_token,
-    _recount_kb_stats,
-    _upsert_document,
+    _is_permanent_http_status,
 )
 from app.services.vault import reveal_json_field
 
@@ -101,6 +99,7 @@ async def sync_drata_policies(
     integration_id: str | None = None,
     *,
     sync_source_id: str | None = None,
+    statement_timeout_secs: int | None = None,
 ) -> list[str]:
     """Sync policies from Drata into a knowledge base (full-refresh).
 
@@ -112,6 +111,8 @@ async def sync_drata_policies(
         integration_id: Explicit integration to use (optional).
         sync_source_id: The :class:`KBSyncSource` behind this sync, owner
             of the documents it imports.
+        statement_timeout_secs: The raised ``statement_timeout`` of each
+            transaction of the sync; None keeps the pool's.
 
     Returns list of all synced document IDs.
     """
@@ -124,8 +125,14 @@ async def sync_drata_policies(
     if not statuses:
         statuses = ["ACTIVE"]
 
-    all_doc_ids: set[str] = set()
-    embed_doc_ids: list[str] = []
+    writer = SyncWriter(
+        db,
+        kb,
+        "drata",
+        item_label="Drata policy",
+        sync_source_id=sync_source_id,
+        statement_timeout_secs=statement_timeout_secs,
+    )
 
     # Resolve region-specific base URL from the integration's extra_config
     drata_base_url = DEFAULT_BASE_URL
@@ -173,6 +180,13 @@ async def sync_drata_policies(
             if not policy_id:
                 continue
 
+            # Use a stable source_url
+            source_url = f"https://app.drata.com/policy-center/{policy_id}"
+
+            filename = f"{policy_name}.md"
+            if len(filename) > MAX_FILENAME_LENGTH:
+                filename = filename[:147] + ".md"
+
             try:
                 # Build policy metadata header
                 owner = policy.get("owner", {})
@@ -196,11 +210,16 @@ async def sync_drata_policies(
                 # Try to fetch the HTML content of the current version
                 body_content = ""
                 if current_version_id:
+                    # A fetch that may work next time fails the policy: its
+                    # document keeps the text it has, instead of losing it to
+                    # the placeholder below.
+                    content_resp = await client.get(
+                        f"{drata_base_url}/policies/{policy_id}/policy-versions/{current_version_id}",
+                        headers={**headers, "Accept": "text/html"},
+                    )
+                    if content_resp.status_code >= 400 and not _is_permanent_http_status(content_resp.status_code):
+                        content_resp.raise_for_status()
                     try:
-                        content_resp = await client.get(
-                            f"{drata_base_url}/policies/{policy_id}/policy-versions/{current_version_id}",
-                            headers={**headers, "Accept": "text/html"},
-                        )
                         if content_resp.status_code == 200:
                             content_type = content_resp.headers.get("content-type", "")
                             if "text/html" in content_type:
@@ -222,35 +241,13 @@ async def sync_drata_policies(
                                 body_content = version_data.get("description", "")
                     except Exception as e:
                         logger.warning(
-                            "Failed to fetch content for policy %s version %s: %s",
+                            "Failed to read the content of policy %s version %s: %s",
                             policy_id,
                             current_version_id,
                             format_exception_message(e),
                         )
 
                 content = "\n".join(meta_lines) + (body_content or "(Policy content not available)")
-
-                # Use a stable source_url
-                source_url = f"https://app.drata.com/policy-center/{policy_id}"
-
-                filename = f"{policy_name}.md"
-                if len(filename) > MAX_FILENAME_LENGTH:
-                    filename = filename[:147] + ".md"
-
-                async with db.begin_nested():
-                    doc, needs_embed = await _upsert_document(
-                        db,
-                        kb,
-                        filename,
-                        content,
-                        "drata",
-                        source_url=source_url,
-                        sync_source_id=sync_source_id,
-                    )
-                    if doc:
-                        all_doc_ids.add(str(doc.id))
-                        if needs_embed:
-                            embed_doc_ids.append(str(doc.id))
 
             except Exception as e:
                 logger.warning(
@@ -259,22 +256,24 @@ async def sync_drata_policies(
                     policy_name,
                     format_exception_message(e),
                 )
+                # Listed as a policy a moment ago: it still exists.
+                writer.unread(source_url, filename=filename)
+                continue
 
-    deleted = await _delete_stale_documents(db, kb, "drata", all_doc_ids, sync_source_id=sync_source_id)
-    await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
-    await db.commit()
-    await enqueue_documents(embed_doc_ids)
+            await writer.add(f"{policy_id} ({policy_name})", filename, content, source_url=source_url)
+
+    deleted = await writer.finish()
 
     if deleted:
         logger.info("Drata sync: removed %d stale document(s) from KB '%s'", deleted, kb.name)
     logger.info(
         "Drata sync for KB '%s': %d policies total, %d new/updated, %d removed",
         kb.name,
-        len(all_doc_ids),
-        len(embed_doc_ids),
+        len(writer.synced_ids),
+        len(writer.changed_ids),
         deleted,
     )
-    return list(all_doc_ids)
+    return list(writer.synced_ids)
 
 
 class DrataSource(KBSource):
@@ -292,6 +291,7 @@ class DrataSource(KBSource):
                 statuses=statuses or None,
                 integration_id=request.integration_id,
                 sync_source_id=request.source_id,
+                statement_timeout_secs=request.statement_timeout_secs,
             )
         )
 

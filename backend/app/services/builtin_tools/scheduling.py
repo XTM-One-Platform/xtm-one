@@ -30,13 +30,16 @@ are ``services/scheduled_work_items.py``'s; the run is
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.utils import format_exception_message
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
 
 from ._shared import logger
+
+if TYPE_CHECKING:
+    from app.services.fleet_oversight import OversightTurn
 
 SCHEDULE_TOOL = "schedule_work_item"
 LIST_TOOL = "list_scheduled_work_items"
@@ -164,8 +167,12 @@ def build_scheduling_tools(
     pinned_integrations: dict[str, str] | None = None,
     item_sink: list[str] | None = None,
     caller_is_person: bool = False,
+    oversight: OversightTurn | None = None,
 ) -> tuple[list[ToolDefinition], CallableToolExecutor]:
     """The four scheduling tools of *agent_id*, acting for *user_id*.
+
+    *oversight*: the turn may cancel any person's action when *user_id* is an
+    administrator (``fleet_oversight.administrator_writer``, read at each cancel).
 
     *caller_is_person* is true in a turn a person asked in chat: the default
     of ``notify``. A one-off an agent schedules during a run (an assignment
@@ -282,12 +289,19 @@ def build_scheduling_tools(
             + [_describe_item(item, tz_name) for item in items]
         )
 
-    async def _cancel(work_item_id: str) -> str:
+    async def _cancel(work_item_id: str, reason: str = "") -> str:
         full_id, refused = await _full_item_id(work_item_id, user_id)
         if refused:
             return refused
+        from app.services.fleet_oversight import administrator_writer
+
         try:
-            item = await swi.cancel_scheduled_work_item(full_id, user_id=user_id, agent_id=agent_id)
+            item = await swi.cancel_scheduled_work_item(
+                full_id,
+                user_id=user_id,
+                agent_id=agent_id,
+                administrator=await administrator_writer(oversight, reason=reason),
+            )
         except swi.ScheduledWorkItemError as exc:
             return f"Error: {exc}"
         if item is None:
@@ -423,11 +437,12 @@ def build_scheduling_tools(
             description=(
                 "Cancel a scheduled one-off action before it runs: nothing runs and no "
                 "run is created. Also one an agent you hand work to scheduled, or a "
-                "blocked or missed one of the person's agents."
+                "blocked or missed one of the person's agents, and any person's for "
+                "an administrator (audited, with the reason)."
             ),
             input_schema={
                 "type": "object",
-                "properties": {"work_item_id": {"type": "string"}},
+                "properties": {"work_item_id": {"type": "string"}, "reason": {"type": "string"}},
                 "required": ["work_item_id"],
             },
             source=_SOURCE,

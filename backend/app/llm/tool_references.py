@@ -49,12 +49,17 @@ def takes_tool_references(model: str | None) -> bool:
     return key.startswith("claude-") and _OLDER_CLAUDE.match(key) is None
 
 
+def route_takes_references(route: str, model: str | None) -> bool:
+    """Whether *model* takes references on *route*, which has not refused them lately."""
+    return takes_tool_references(model) and _refused_until.get((route, model or ""), 0.0) <= time.monotonic()
+
+
 def plan_references(
     messages: Iterable[ChatMessage], tools: Sequence[ToolDefinition] | None, route: str, model: str
 ) -> References:
     """The tools each ``load_tools`` result of *messages* references, each tool at
     its first result only. Empty when *model* or *route* does not take references."""
-    if not tools or not takes_tool_references(model) or _refused_until.get((route, model), 0.0) > time.monotonic():
+    if not tools or not route_takes_references(route, model):
         return {}
     unplaced = {tool.name for tool in tools}
     plan: dict[int, list[str]] = {}

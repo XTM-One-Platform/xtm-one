@@ -73,6 +73,8 @@ async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Any]:
             session.add_all(
                 [
                     _signal(org, "old-rule", decided),
+                    # #7110: a version above the fix of another product was discarded under the rule 6750.
+                    _signal(org, "rule-6750", decided, rule=6750),
                     _signal(org, "this-rule", decided, rule=gate.VERSION_RULE),
                     _signal(org, "dismissed", decided, code=store.DISMISSED_CODE),
                     _signal(org, "rolled-back", decided, evidence={"rolled_back": "2026-12-01"}),
@@ -114,7 +116,7 @@ async def test_an_old_rule_discard_is_decided_again(world: Any, monkeypatch: pyt
 
     monkeypatch.setattr(store, "evaluate", evaluate)
     await _run(sessions, now)
-    assert sorted(seen) == ["held", "old-rule"]
+    assert sorted(seen) == ["held", "old-rule", "rule-6750"]
     rows = await _rows(sessions)
     assert (rows["old-rule"].state, (rows["old-rule"].decision or {})["reason_code"]) == (
         "to_validate",
