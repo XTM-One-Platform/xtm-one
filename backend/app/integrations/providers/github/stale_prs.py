@@ -316,6 +316,7 @@ def register(
         ToolDefinition(
             name="list_github_prs_needing_update",
             effects=Effects.READ,
+            answers_data=True,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(

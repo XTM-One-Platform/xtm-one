@@ -872,6 +872,7 @@ def build_evaluation_tools(
         ToolDefinition(
             name="list_evaluations",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description="List evaluations visible to the admin, optionally filtered by text and agent.",
             input_schema={
@@ -889,6 +890,7 @@ def build_evaluation_tools(
         ToolDefinition(
             name="get_evaluation",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description="Get one evaluation configuration and metadata by evaluation UUID.",
             input_schema={
@@ -905,6 +907,7 @@ def build_evaluation_tools(
         ToolDefinition(
             name="list_evaluation_runs",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description="List recent runs for one evaluation with optional status filtering.",
             input_schema={
@@ -926,6 +929,7 @@ def build_evaluation_tools(
         ToolDefinition(
             name="get_evaluation_run_values",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description="Read one evaluation run and return run-level + per-result numeric values.",
             input_schema={
@@ -988,6 +992,7 @@ def build_evaluation_tools(
         ToolDefinition(
             name="get_placebo_comparison",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description=(
                 "Read a placebo comparison of an evaluation (the latest when no comparison_id is given): its "
@@ -1035,6 +1040,7 @@ def build_evaluation_tools(
         ToolDefinition(
             name="get_agent_feedback",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description=(
                 "Read the human feedback on an agent's work, for the people who manage the agent: thumbs up "

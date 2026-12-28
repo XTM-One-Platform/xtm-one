@@ -144,6 +144,21 @@ async def test_null_still_clears_every_nullable_field():
 
 
 @pytest.mark.asyncio
+async def test_the_answer_names_a_check_tool_that_answers_text():
+    """Saved, and named on the read of one assignment; a list never names it (#7083)."""
+    async with _temp_database("asg_null") as sessionmaker:
+        user, assignment_id = await _seed(sessionmaker)
+
+        await _put(sessionmaker, user, assignment_id, {"activation_check": {"tool": "list_agents"}})
+
+        stored = await _stored(sessionmaker, assignment_id)
+        assert stored.activation_check["tool"] == "list_agents"
+        one = assignments_api._to_response(stored, user=user, name_text_tools=True)
+        assert one.activation_check_text_tools == ["list_agents"]
+        assert assignments_api._to_response(stored, user=user).activation_check_text_tools == []
+
+
+@pytest.mark.asyncio
 async def test_a_null_trigger_leaves_a_legacy_secretless_webhook_alone():
     """A null the loop skipped is not a trigger edit, so no secret is minted (it
     would switch the sender to signature-required); a real edit still mints."""

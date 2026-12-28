@@ -1490,6 +1490,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ToolDefinition(
             name="list_microsoft_calendar_events",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List Outlook calendar events between two dates. Supports both "
                 "past and future events. Defaults to the next 7 days when no "

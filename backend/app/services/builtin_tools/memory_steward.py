@@ -179,6 +179,7 @@ def build_memory_steward_tools(run_id: str | None = None) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_memory_lanes",
             effects=Effects.READ,
+            answers_data=True,
             source=_SOURCE,
             description=(
                 "List the memory lanes Platform Health may consolidate: one per agent (its own memory) and "
@@ -223,6 +224,7 @@ def build_memory_steward_tools(run_id: str | None = None) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_memory_consolidations",
             effects=Effects.READ,
+            answers_data=True,
             source=_SOURCE,
             description=(
                 "Count the memory consolidations applied over a recent window, per operation (merge, "

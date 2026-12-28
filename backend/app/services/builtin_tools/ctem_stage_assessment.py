@@ -139,6 +139,7 @@ def build_ctem_stage_assessment_tools(*, user_id: str) -> tuple[list[ToolDefinit
         ToolDefinition(
             name=STAGE_ASSESSMENT_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Your CTEM stage assessments, newest first; history>1 adds older ones (trend). "
                 "remediation is the Mobilization Analyst's stage."

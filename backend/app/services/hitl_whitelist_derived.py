@@ -65,6 +65,9 @@ logger = logging.getLogger(__name__)
 #: turn, per run, twice per ``GET /hitl-whitelist``.
 _PROVIDER_EFFECTS_CACHE: dict[str, Mapping[str, ToolEffects]] = {}
 
+#: ``{provider: its tools declared ToolDefinition.answers_data}``, filled by the same pass.
+_PROVIDER_DATA_TOOLS: dict[str, frozenset[str]] = {}
+
 #: ``{provider: monotonic deadline}`` for providers whose builder raised. Before
 #: the deadline the provider contributes nothing and is not retried; after it,
 #: one call retries it. Bounded staleness in the safe direction: its reads keep
@@ -180,8 +183,15 @@ def provider_tool_effects() -> dict[str, Mapping[str, ToolEffects]]:
             continue
         derived[provider] = {d.name: effects_of(d) for d in definitions if getattr(d, "name", None)}
         _PROVIDER_EFFECTS_CACHE[provider] = derived[provider]
+        _PROVIDER_DATA_TOOLS[provider] = frozenset(d.name for d in definitions if d.answers_data)
         _PROVIDER_RETRY_AFTER.pop(provider, None)
     return derived
+
+
+def provider_data_tools() -> Mapping[str, frozenset[str]]:
+    """``{provider: its tools whose answer can carry data}``, as their definitions declare it."""
+    provider_tool_effects()
+    return _PROVIDER_DATA_TOOLS
 
 
 def provider_read_tools() -> dict[str, frozenset[str]]:
@@ -201,6 +211,7 @@ def reset_cache() -> None:
     """Drop the memoised providers. For tests, which change the classifier."""
     global _CHANNEL_BOT_NAMES_CACHE
     _PROVIDER_EFFECTS_CACHE.clear()
+    _PROVIDER_DATA_TOOLS.clear()
     _PROVIDER_RETRY_AFTER.clear()
     _CHANNEL_BOT_NAMES_CACHE = None
 

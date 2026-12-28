@@ -193,6 +193,7 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
         ToolDefinition(
             name=LIST_FINDINGS_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "One page of the organization's exposure findings (vulnerabilities, misconfigurations, code "
                 "flaws, secrets read from the scanners), newest sighting first, with the total and "
@@ -226,6 +227,7 @@ def build_ctem_finding_tools(*, user_id: str) -> tuple[list[ToolDefinition], Cal
         ToolDefinition(
             name=GET_FINDING_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description="One exposure finding by id, every field. Administrators only.",
             input_schema={
                 "type": "object",

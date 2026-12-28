@@ -787,6 +787,7 @@ def build_flow_builder_tool(
         ToolDefinition(
             name="get_node_catalog",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The flow node library: every node kind with its ports, "
                 "config fields, published output variables ({{refs}}), plus "
@@ -821,6 +822,7 @@ def build_flow_builder_tool(
         ToolDefinition(
             name="get_flow",
             effects=Effects.READ,
+            answers_data=True,
             description="Fetch one flow with its full graph JSON.",
             input_schema={
                 "type": "object",
@@ -832,6 +834,7 @@ def build_flow_builder_tool(
         ToolDefinition(
             name="get_flow_examples",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Seeded educational example flows. Without `name`: the list. "
                 "With `name`: that example's full graph — a few-shot template "

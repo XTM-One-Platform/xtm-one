@@ -665,6 +665,24 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
         "condition": "non_empty",
     }
     assert "Gate check: list_work_items(" in created.content
+    assert "Warning: the gate check" not in created.content
+
+    warned = await executor.execute_tool(
+        ToolCall(
+            id="2b",
+            name="create_assignment",
+            arguments={
+                "agent_id": str(agent_id),
+                "name": "Agent watch",
+                "prompt": "p",
+                "trigger_type": "schedule",
+                "trigger_config": '{"cron": "* * * * *"}',
+                "activation_check": '{"tool": "list_agents"}',
+            },
+        )
+    )
+    assert added[-1].activation_check["tool"] == "list_agents"  # saved, with the warning
+    assert "Warning: the gate check calls list_agents" in warned.content
 
     assignment_id = uuid.uuid4()
     stored = {
@@ -694,7 +712,18 @@ async def test_the_builder_creates_and_clears_a_check(monkeypatch):
         )
     )
     assert "activation_check (tool gate)" in cleared.content
+    assert "Warning" not in cleared.content
     assert stored[assignment_id].activation_check is None
+
+    updated = await executor.execute_tool(
+        ToolCall(
+            id="4",
+            name="update_assignment",
+            arguments={"assignment_id": str(assignment_id), "activation_check": '{"tool": "list_agents"}'},
+        )
+    )
+    assert stored[assignment_id].activation_check["tool"] == "list_agents"
+    assert "Warning: the gate check calls list_agents" in updated.content
 
 
 async def test_get_assignment_lists_the_gate_stages_and_the_delivery(monkeypatch):

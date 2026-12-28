@@ -418,6 +418,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ToolDefinition(
             name=SIGNALS_SETTINGS_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The CTEM signals settings: signal sources, attack surface pass, evidence health, owned "
                 "domains, address ranges, and the intelligence policy (PIRs with their bars)."
@@ -427,6 +428,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ToolDefinition(
             name=CASES_SETTINGS_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The CTEM cases settings: prioritization policy (rules, exclusions, accepted risks), case "
                 "attention weights, default owner, recompute, ticket behaviors, validation groups, reachability "
@@ -474,6 +476,7 @@ def build_ctem_settings_tools(*, user_id: str) -> tuple[list[ToolDefinition], Ca
         ToolDefinition(
             name=INVENTORY_SUMMARY_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The inventory in numbers: assets, groups and software, assets by category, criticality "
                 "and internet exposure, and each inventory sync with its last run."

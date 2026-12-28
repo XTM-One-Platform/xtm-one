@@ -230,6 +230,7 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ToolDefinition(
             name="read_github_file",
             effects=Effects.READ,
+            answers_data=True,
             source=_SOURCE,
             description=("The first 64 KB of a repository file at a commit, as text (or that it is binary)."),
             input_schema={
@@ -245,6 +246,7 @@ def github_dataset_tools(user_id: str) -> tuple[list[ToolDefinition], dict[str, 
         ToolDefinition(
             name="preview_github_dataset_conversion",
             effects=Effects.READ,
+            answers_data=True,
             source=_SOURCE,
             description=(
                 "Run a conversion script over repository files and check its dataset as the import would, storing "

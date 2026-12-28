@@ -354,6 +354,7 @@ DEFINITIONS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="list_improvements",
         effects=Effects.READ,
+        answers_data=True,
         source=_SOURCE,
         description=(
             "List improvement proposals: their type, target, status, the verdict of the experiment they "

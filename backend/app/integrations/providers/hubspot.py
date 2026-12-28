@@ -2418,6 +2418,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="search_hubspot_contacts",
             effects=Effects.READ,
+            answers_data=True,
             personal_records=True,
             description=(
                 "Search, filter, and list HubSpot contacts. Each line: name, email, company, job title, lifecycle stage, "
@@ -2588,6 +2589,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="search_hubspot_companies",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Search, filter, and list HubSpot companies. Each line: name, domain, industry, country, lifecycle "
                 "stage, owner (name), created, plus the properties named in properties. "
@@ -2766,6 +2768,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="search_hubspot_deals",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Search, filter, and list HubSpot deals. Returns name, amount, stage, pipeline, and close date. "
                 "Supports free-text search, structured property filters, and sorting by any property. "
@@ -3122,6 +3125,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="search_hubspot_tickets",
             effects=Effects.READ,
+            answers_data=True,
             priority=0,
             description=(
                 "Search and filter HubSpot support tickets. Supports free-text search, structured property filters "

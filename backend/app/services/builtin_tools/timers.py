@@ -175,6 +175,7 @@ def build_timer_tools(
         ToolDefinition(
             name=LIST_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description="List this agent's timers.",
             input_schema={
                 "type": "object",

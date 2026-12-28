@@ -239,6 +239,7 @@ def register(
         ToolDefinition(
             name="query_github_graphql",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Run a read-only GraphQL query against the GitHub GraphQL API: query operations and fragments "
                 "only. A mutation or subscription is refused before anything is sent, so the tool stays available "

@@ -140,6 +140,7 @@ from app.models.assignment import (
 from app.models.general_assistant_config import clamp_max_iterations
 from app.models.user import User
 from app.services.access_requests import close_run_action_requests, open_run_action_requests
+from app.services.assignment_activation_check import text_only_tools
 from app.services.assignment_pause import (
     actor_display_name,
     ensure_not_emergency_stopped,
@@ -881,6 +882,7 @@ async def create_assignment(
         agent=agent,
         user_group_ids=user_group_ids,
         owner_paused=await _owner_paused(db, assignment, user),
+        name_text_tools=True,
     )
 
 
@@ -3849,6 +3851,7 @@ async def get_assignment(
         agent=agent,
         user_group_ids=user_group_ids,
         owner_paused=await _owner_paused(db, assignment, user),
+        name_text_tools=True,
     )
 
 
@@ -4421,6 +4424,7 @@ async def update_assignment(
         agent=agent_row,
         user_group_ids=user_group_ids,
         owner_paused=await _owner_paused(db, assignment, user),
+        name_text_tools=True,
     )
 
 
@@ -4730,7 +4734,9 @@ def _to_response(
     agent: Agent | None = None,
     user_group_ids: list[str] | None = None,
     owner_paused: bool = False,
+    name_text_tools: bool = False,
 ) -> AssignmentResponse:
+    """*w* as the API answers it; *name_text_tools* on the reads of one assignment, never on a list."""
     webhook_url = None
     integration_webhook_url = None
 
@@ -4767,6 +4773,7 @@ def _to_response(
         ),
         activation_prompt=w.activation_prompt,
         activation_check=(w.activation_check if isinstance(getattr(w, "activation_check", None), dict) else None),
+        activation_check_text_tools=text_only_tools(getattr(w, "activation_check", None)) if name_text_tools else [],
         prompt=w.prompt,
         delay=w.delay,
         tool_sources=w.tool_sources,

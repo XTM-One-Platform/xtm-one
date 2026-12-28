@@ -903,6 +903,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PURGE_READ_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=("Admin: CTEM purge counts, resync routes/windows, last job."),
             input_schema={"type": "object", "properties": {}},
             source=_SOURCE,
@@ -964,6 +965,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=COUNT_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description="Admin: CTEM signal counts by group_by.",
             input_schema={
                 "type": "object",
@@ -985,6 +987,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description="Admin: CTEM pass outcomes; since/until history; inbox queue.",
             input_schema={
                 "type": "object",
