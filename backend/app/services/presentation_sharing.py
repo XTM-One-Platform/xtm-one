@@ -121,14 +121,17 @@ async def apply_sharing(
         apply_group_share_fields,
         apply_user_share_fields,
         handle_company_managed_toggle,
+        share_grants_held,
         wants_access_restriction,
     )
     from app.services.roi_chat_records import record_sharing
     from app.services.share_principals import grant_snapshot, grants_audit
 
     before = grant_snapshot(entity)
+    # The group step writes first: the caller's own tier is read from these.
+    grants_before = share_grants_held(entity)
     was_published = bool(getattr(entity, "is_company_managed", False))
-    await apply_group_share_fields(db, entity, changes, partial=True)
+    await apply_group_share_fields(db, entity, changes, partial=True, acting_user_id=user.id)
     # ``agent_field=None``: agents never bind decks or videos by id.
     await handle_company_managed_toggle(
         db,
@@ -138,7 +141,9 @@ async def apply_sharing(
         agent_field=None,
         keep_grants=wants_access_restriction(changes, entity),
     )
-    await apply_user_share_fields(db, entity, changes, partial=True)
+    await apply_user_share_fields(
+        db, entity, changes, partial=True, acting_user_id=user.id, grants_before=grants_before
+    )
     audit = grants_audit(before, entity)
     if not was_published and bool(getattr(entity, "is_company_managed", False)):
         audit["added_groups"] = [*audit["added_groups"], "company"]

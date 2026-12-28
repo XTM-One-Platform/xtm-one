@@ -1096,7 +1096,7 @@ async def update_flow(
     if body.tags is not None:
         flow.tags = body.tags
     flow.status = _resolve_status(body.status, flow.status)
-    await apply_group_share_fields(db, flow, body, partial=True)
+    await apply_group_share_fields(db, flow, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(db, user, flow, body.is_company_managed, agent_field=None)
     await apply_owner_transfer(

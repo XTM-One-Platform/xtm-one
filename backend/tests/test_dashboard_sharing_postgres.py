@@ -25,10 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import deps
-from app.api.v1 import custom_dashboards, settings
+from app.api.v1 import custom_dashboards, prompts, settings
 from app.core.database import get_db
 from app.models.custom_dashboard import CustomDashboard, CustomDashboardVersion
 from app.models.group import Group, GroupMember
+from app.models.prompt import Prompt
 from app.models.user import User
 from app.services.custom_dashboard_spec import validate_spec
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -50,6 +51,7 @@ async def _client(session_factory, user_id: uuid.UUID) -> AsyncIterator[httpx.As
     app = FastAPI()
     app.include_router(custom_dashboards.router, prefix="/api/v1/custom-dashboards")
     app.include_router(settings.router, prefix="/api/v1/settings")
+    app.include_router(prompts.router, prefix="/api/v1/prompts")
 
     async def _get_db():
         async with session_factory() as db:
@@ -221,6 +223,97 @@ async def test_sharing_is_changed_by_editors_and_a_revoked_share_stops_at_once()
     assert after.status_code == 404
     # Sharing writes no revision.
     assert kept == (1, False)
+
+
+@pytest.mark.parametrize("who", ["editor", "member"])
+async def test_an_editor_shares_at_their_own_level_and_never_above(who) -> None:
+    """A ``config`` grantee, by user or group, still adds people and groups; ``manage`` is not theirs to give."""
+    async with _world() as (scratch, ids):
+        async with scratch.sessions() as db:
+            before = await db.get(CustomDashboard, ids["dashboard"])
+            people, tiers = list(before.shared_user_ids), dict(before.shared_user_permissions)
+            groups, group_tiers = list(before.shared_group_ids), dict(before.shared_group_permissions)
+        stranger = str(ids["stranger"])
+        async with _client(scratch.sessions, ids[who]) as client:
+            above = [
+                {"shared_user_permissions": {**tiers, str(ids["editor"]): "config_with_chats"}},
+                {"shared_group_permissions": {**group_tiers, str(ids["group"]): "config_with_chats"}},
+                {
+                    "shared_user_ids": [*people, stranger],
+                    "shared_user_permissions": {**tiers, stranger: "config_with_chats"},
+                },
+            ]
+            refused = [await client.put(_url(ids, suffix="/sharing"), json=body) for body in above]
+            async with scratch.sessions() as db:
+                untouched = await db.get(CustomDashboard, ids["dashboard"])
+                stored = (untouched.shared_user_permissions, untouched.shared_group_permissions)
+            # The whole form, the manager's stronger grant included, with one more editor.
+            shared = await client.put(
+                _url(ids, suffix="/sharing"),
+                json={
+                    "shared_user_ids": [*people, stranger],
+                    "shared_user_permissions": {**tiers, stranger: "config"},
+                    "shared_group_ids": groups,
+                    "shared_group_permissions": group_tiers,
+                },
+            )
+    assert [answer.status_code for answer in refused] == [403, 403, 403]
+    assert stored == (tiers, group_tiers)
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["shared_user_permissions"] == {**tiers, stranger: "config"}
+
+
+@pytest.mark.parametrize("who", ["owner", "manager", "lead"])
+async def test_a_manager_and_the_owner_still_give_the_strongest_level(who) -> None:
+    """One write that moves the lead's own right from their group to a person is still theirs to make."""
+    async with _world() as (scratch, ids):
+        stranger = str(ids["stranger"])
+        async with _client(scratch.sessions, ids[who]) as client:
+            given = await client.put(
+                _url(ids, suffix="/sharing"),
+                json={
+                    "shared_user_ids": [stranger],
+                    "shared_user_permissions": {stranger: "config_with_chats"},
+                    "shared_group_ids": [],
+                },
+            )
+        async with scratch.sessions() as db:
+            stored = await db.get(CustomDashboard, ids["dashboard"])
+    assert given.status_code == 200, given.text
+    assert stored.shared_user_permissions == {stranger: "config_with_chats"}
+
+
+@pytest.mark.parametrize(("who", "status"), [("lead", 200), ("member", 403)])
+async def test_a_catalog_object_follows_the_same_rule_when_a_right_moves_from_a_group_to_a_person(
+    who: str, status: int
+) -> None:
+    """The catalog routes write groups, then people: the caller's level is the one held before both."""
+    async with _world() as (scratch, ids):
+        stranger = str(ids["stranger"])
+        async with scratch.sessions() as db:
+            board = await db.get(CustomDashboard, ids["dashboard"])
+            prompt = Prompt(
+                user_id=ids["owner"],
+                name="Weekly brief",
+                content="Write the brief",
+                shared_group_ids=board.shared_group_ids,
+                shared_group_permissions=board.shared_group_permissions,
+            )
+            db.add(prompt)
+            await db.commit()
+            prompt_id = prompt.id
+        async with _client(scratch.sessions, ids[who]) as client:
+            moved = await client.put(
+                f"/api/v1/prompts/{prompt_id}",
+                json={
+                    "shared_group_ids": [],
+                    "shared_user_ids": [stranger],
+                    "shared_user_permissions": {stranger: "config_with_chats"},
+                },
+            )
+    assert moved.status_code == status, moved.text
+    if status == 200:
+        assert moved.json()["shared_user_permissions"] == {stranger: "config_with_chats"}
 
 
 async def test_every_write_is_a_version_and_a_restore_is_a_new_revision() -> None:

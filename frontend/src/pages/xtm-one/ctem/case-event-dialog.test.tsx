@@ -83,6 +83,15 @@ describe("CaseEventDialog", () => {
     expect(within(dialog).queryByTestId("ctem-case-event-what")).toBeNull();
   });
 
+  it("draws a set-apart note from its content, a device name never read as markdown (#7056)", () => {
+    const reason = "set apart #4331: no affected product read on these members";
+    const dialog = open(row(ev({ kind: "note", to: "lab_*a*_1, lab-silent", reason, headline: reason })), "Set apart");
+    expect(within(dialog).getByTestId("ctem-case-event-note").textContent).toBe(
+      "Set apart because the inventory lists no affected product on these devices: lab_*a*_1, lab-silent",
+    );
+    expect(dialog.textContent).not.toContain("#4331");
+  });
+
   it("renders a note as markdown and never runs its HTML (#4361)", () => {
     const dialog = open(row(ev({ kind: "note", reason: "**Done**\n- a\n- b\n\n<script>alert(1)</script>" })), "Added a note");
     const note = within(dialog).getByTestId("ctem-case-event-note");

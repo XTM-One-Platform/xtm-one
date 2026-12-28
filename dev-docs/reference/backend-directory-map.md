@@ -71,6 +71,7 @@ backend/
 │   │   ├── totp.py          ← The one RFC 6238 implementation: browser profile sign-ins, a TOTP seed read from a vault, the 1Password integration's code tool
 │   │   ├── undeclared_proxy.py ← A reverse proxy whose client address the audit trail cannot read
 │   │   ├── url_identity.py  ← The identity an http(s) URL names, compared the RFC 3986 way
+│   │   ├── user_destinations.py ← Where a URL a person or an agent gave may lead (`USER_URLS_PUBLIC_ONLY`)
 │   │   ├── utils.py         ← Shared helpers (slugify, validate_slug, parse_delay, markdown_to_slack, safe_uuid, is_valid_uuid, cron validation, secret masking, client address)
 │   │   ├── worker_process.py ← What a worker process started for CPU work needs from its first moment
 │   │   └── xtm_auth.py      ← Cross-platform Ed25519 JWKS authentication

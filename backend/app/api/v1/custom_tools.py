@@ -50,6 +50,7 @@ from app.api.v1.helpers import (
     package_origin_custom_tool_ids,
     require_admin_for_company_managed,
     resolve_owner_names,
+    share_grants_held,
     source_managed_custom_tool_error,
     user_visible_filter,
     user_visible_query,
@@ -404,8 +405,9 @@ async def update_custom_tool(
         tool.enabled = body.enabled
     if body.hide_from_chat is not None:
         tool.hide_from_chat = body.hide_from_chat
+    grants_before = share_grants_held(tool)
     # Group sharing
-    await apply_group_share_fields(db, tool, body, partial=True)
+    await apply_group_share_fields(db, tool, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
@@ -418,7 +420,7 @@ async def update_custom_tool(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, tool, body, partial=True)
+    await apply_user_share_fields(db, tool, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

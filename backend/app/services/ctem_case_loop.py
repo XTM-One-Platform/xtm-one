@@ -7188,28 +7188,21 @@ def set_apart_note(names: list[str], last: str | None) -> str | None:
 async def _record_set_apart(db: AsyncSession, case: CtemCase, signals: list[Any], *, now: datetime) -> int:
     """#4331: one ``note`` event naming the members of a patch case no affected product runs on, when it changed.
 
-    The members are the inventory assets the attached signals name; one is set apart when the
-    inventory holds it, lists software on it and reads none of the case's products there (the case page
-    shows it apart).
+    #7056: the members are those the case's table sets apart, read by its own rule
+    (``ctem_case_unaffected_close.set_apart_members``), so the history and the table name the same devices. A read that
+    is not whole writes nothing: the next pass does.
     Nothing is removed from the signal links. Answers 1 when a note was written. Never raises.
     """
-    from app.services import ctem_case_assets, ctem_case_owner
+    from app.services import ctem_case_unaffected_close as unaffected_close
     from app.services import ctem_case_versions as case_versions
 
-    names = list(dict.fromkeys(n for s in signals for n in ctem_case_owner.asset_names(s)))
-    if not names or not case_versions.patch_products(case):
+    if not case_versions.patch_products(case):
         return 0
     try:
-        resolved = await ctem_case_assets.resolve_names(db, case.organization_id, names)
-        running = await case_versions.patch_versions(db, case, with_devices=True)
-        if resolved is None or running is None or running.get(case_versions.GATE_NOT_READ):
-            return 0
-        devices = set((running.get("devices") or {}).keys())
-        unseen = [hit for hit in resolved.values() if hit["asset_id"] not in devices]
-        # #6772: a member the inventory lists no software on is not set apart: nothing was read there.
-        known = await case_versions.assets_with_known_software(db, case, [str(hit["asset_id"]) for hit in unseen])
-        apart = sorted(str(hit["name"]) for hit in unseen if str(hit["asset_id"]) in known)
         async with db.begin_nested():
+            apart = await unaffected_close.set_apart_members(db, case, signals)
+            if apart is None:
+                return 0
             last = (
                 await db.execute(
                     select(CtemCaseEvent.to_value)
