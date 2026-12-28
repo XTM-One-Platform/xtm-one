@@ -7,8 +7,18 @@ import { LoginPage } from './model/login.page';
 // ---------------------------------------------------------------------------
 
 test.describe('Auth — logout', () => {
+  // Signing out ends the session on the server, so each test signs in to a
+  // session of its own: ending the one every spec shares (auth.setup.ts) would
+  // sign the rest of the shard out.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test.beforeEach(async ({ page }) => {
+    const loginPage = new LoginPage(page);
+    await loginPage.goto();
+    await loginPage.login();
+  });
+
   test('should log out and redirect to /login', async ({ page }) => {
-    // Already authenticated via storageState; go to dashboard first.
     await page.goto('/');
     await expect(page).toHaveURL('/');
 
