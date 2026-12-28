@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { useToast } from "@/components/ui/toast";
 import { SettingsField, focusFirstInvalidField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useAuthConfig } from "@/hooks/api/useAuthApi";
 import { useProviderCatalog } from "@/hooks/api/useIntegrationApi";
@@ -27,6 +28,7 @@ import { useOAuthDefaults, useUpsertOAuthDefault, useDeleteOAuthDefault } from "
 import { COPY_FEEDBACK_DELAY } from "@/lib/constants";
 import { useFormatter } from "@/i18n";
 import { oauthDefaultWebhookPath } from "@/lib/slack-events";
+import type { OAuthDefault } from "@/types";
 
 // ---------------------------------------------------------------------------
 // OAuth Defaults Management (admin section)
@@ -46,8 +48,12 @@ const EVENT_HUB_NAMESPACE_PLACEHOLDER = "contoso-security.servicebus.windows.net
 const EVENT_HUB_CONSUMER_GROUP_PLACEHOLDER = "$Default";
 const APP_URL_PLACEHOLDER = "https://flow.example.com";
 
+// Long enough to read how many integrations wait for a new sign-in.
+const REAUTHORIZE_TOAST_MS = 15_000;
+
 export function OAuthDefaultsSection() {
   const { t_i18n } = useFormatter();
+  const { toast } = useToast();
   const { data: oauthDefaults } = useOAuthDefaults();
   const { data: catalog } = useProviderCatalog("integration");
   const { data: authConfig } = useAuthConfig();
@@ -90,6 +96,28 @@ export function OAuthDefaultsSection() {
     setSaveAttempted(false);
   };
 
+  // What the save did to the integrations already on this app.
+  const reportSaved = (saved: OAuthDefault) => {
+    const toReauthorize = saved.integrations_to_reauthorize ?? 0;
+    const updated = saved.integrations_updated ?? 0;
+    if (toReauthorize > 0) {
+      toast({
+        title: t_i18n("OAuth defaults saved"),
+        description: t_i18n("{count, plural, one {# integration must sign in again with the new app.} other {# integrations must sign in again with the new app.}}", { count: toReauthorize }),
+        variant: "warning",
+        durationMs: REAUTHORIZE_TOAST_MS,
+      });
+      return;
+    }
+    toast({
+      title: t_i18n("OAuth defaults saved"),
+      description: updated > 0
+        ? t_i18n("{count, plural, one {# integration now uses them.} other {# integrations now use them.}}", { count: updated })
+        : undefined,
+      variant: "success",
+    });
+  };
+
   const handleSave = () => {
     if (!configuring) return;
     if (clientIdMissing || clientSecretMissing) {
@@ -111,7 +139,12 @@ export function OAuthDefaultsSection() {
       closeForm();
       return;
     }
-    upsert.mutate({ provider: configuring, ...changes }, { onSuccess: closeForm });
+    upsert.mutate({ provider: configuring, ...changes }, {
+      onSuccess: (saved) => {
+        closeForm();
+        reportSaved(saved);
+      },
+    });
   };
 
   // A short translated label, a helper line and an info bubble for every extra
@@ -415,7 +448,9 @@ export function OAuthDefaultsSection() {
                         id={`oauth-default-${provider.provider}-client-id`}
                         label={t_i18n("Client ID")}
                         helper={clientIdStored
-                          ? t_i18n("A client ID is stored. Leave empty to keep it.")
+                          ? clientId.trim()
+                            ? t_i18n("A different client ID is another app: the integrations using this default must sign in again.")
+                            : t_i18n("A client ID is stored. Leave empty to keep it.")
                           : t_i18n("The client ID of the OAuth app registered at {provider}.", { provider: provider.name })}
                         info={t_i18n("Found in the app registration at {provider}, often named Client ID, Application ID or App ID. Every user who connects {provider} signs in through this app. When no default is saved, each user registers their own OAuth app.", { provider: provider.name })}
                         error={clientIdError}

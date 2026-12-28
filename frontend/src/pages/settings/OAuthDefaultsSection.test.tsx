@@ -3,7 +3,7 @@
 // a stored extra field is removed only by its Remove button.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { OAuthDefault, ProviderCatalogItem } from "@/types";
@@ -56,6 +56,9 @@ function openForm(key: string) {
 }
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
 const sent = () => upsert.mock.calls.map(([body]) => body);
+/** The server's answer to the save just sent. */
+const answer = (counts: Partial<OAuthDefault>) =>
+  act(() => upsert.mock.lastCall?.[1].onSuccess({ ...storedDefault("github"), ...counts }));
 
 describe("OAuthDefaultsSection", () => {
   beforeEach(() => {
@@ -123,6 +126,35 @@ describe("OAuthDefaultsSection", () => {
     expect(connectionString).toHaveAttribute("type", "password");
     fireEvent.click(form.getByRole("button", { name: "Show" }));
     expect(connectionString).toHaveAttribute("type", "text");
+  });
+
+  it.each([
+    [1, "1 integration must sign in again with the new app."],
+    [3, "3 integrations must sign in again with the new app."],
+  ])("warns before a new client ID, then says that %i must sign in again", async (count, message) => {
+    defaults = [storedDefault("github")];
+    const form = openForm("github");
+    const clientId = form.getByLabelText("Client ID", { selector: "input" });
+    expect(clientId).toHaveAccessibleDescription("A client ID is stored. Leave empty to keep it.");
+    type(clientId, "next-app");
+    expect(clientId).toHaveAccessibleDescription("A different client ID is another app: the integrations using this default must sign in again.");
+    fireEvent.click(form.getByRole("button", { name: "Save" }));
+    answer({ integrations_updated: 4, integrations_to_reauthorize: count });
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByTestId("oauth-default-form-github")).toBeNull();
+  });
+
+  it.each([
+    [1, "1 integration now uses them."],
+    [2, "2 integrations now use them."],
+  ])("says that a new secret reached %i without a new sign-in", async (count, message) => {
+    defaults = [storedDefault("github")];
+    const form = openForm("github");
+    type(form.getByLabelText("Client Secret", { selector: "input" }), "new-secret");
+    fireEvent.click(form.getByRole("button", { name: "Save" }));
+    answer({ integrations_updated: count, integrations_to_reauthorize: 0 });
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/must sign in again/)).toBeNull();
   });
 
   it("requires both credentials on a new default", () => {

@@ -1789,6 +1789,10 @@ export interface OAuthDefault {
   stored_extra_keys?: string[];
   /** The secret ones among them. */
   stored_secret_keys?: string[];
+  /** Answered by a save: the integrations on this app that took its credentials. */
+  integrations_updated?: number | null;
+  /** Those among them that must sign in again, the client ID having changed. */
+  integrations_to_reauthorize?: number | null;
   created_at: string;
   updated_at: string;
 }
