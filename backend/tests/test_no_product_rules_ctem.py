@@ -75,7 +75,6 @@ VOCABULARIES: dict[tuple[str, str], str] = {
         "integrations/providers/github/dependabot_close_guard.py",
         "is_declaration_manifest",
     ): "manifest file names of each ecosystem",
-    ("integrations/providers/entra/signals.py", "_GRAPH"): "address of the source's API",
     ("services/ctem_pqc_compliance.py", "REQUIREMENTS"): "the published requirements and their text",
     ("services/ctem_product_identity.py", "DISTRIBUTION_PREFIXES"): "package name prefixes of the distributions",
     ("services/ctem_product_identity.py", "ECOSYSTEM_TARGETS"): "purl types and the CPE target_sw words of each",
