@@ -37,7 +37,7 @@ import asyncio
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -572,7 +572,8 @@ async def _read(
     outcomes: Counter[str] = Counter()
     left_out = 0
     per_verdict = select(count.verdict, count.outcome, calls, rowless).where(*placed)
-    for verdict, outcome, counted, without_row in await db.execute(per_verdict.group_by(count.verdict, count.outcome)):
+    told: Sequence[Any] = (await db.execute(per_verdict.group_by(count.verdict, count.outcome))).all()
+    for verdict, outcome, counted, without_row in told:
         verdicts[verdict] += int(counted)
         outcomes[outcome] += int(counted)
         if kind_of(verdict, outcome) is not None:
@@ -624,7 +625,8 @@ async def _most_reached(db: AsyncSession, placed: list[Any]) -> dict[str, tuple[
         .order_by(calls.desc(), key)
         .limit(MAX_REACHED_CHOICES)
     )
-    return {str(name): (str(label or ""), int(value)) for name, label, value in await db.execute(query)}
+    rows: Sequence[Any] = (await db.execute(query)).all()
+    return {str(name): (str(label or ""), int(number)) for name, label, number in rows}
 
 
 def _page(

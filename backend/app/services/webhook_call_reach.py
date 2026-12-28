@@ -131,7 +131,7 @@ async def live(db: AsyncSession, keys: Iterable[str]) -> dict[str, dict[str, Any
             for (owner, _column), owner_id in zip(belongs, owner_ids, strict=True):
                 if owner_id is not None:
                     owners.append(f"{owner}:{owner_id}")
-                    wanted.setdefault(owner, set()).add(owner_id)
+                    wanted.setdefault(owner, set()).add(uuid.UUID(str(owner_id)))
             found[f"{kind}:{object_id}"] = {"name": str(label or "")[:MAX_NAME_CHARS], "owners": owners}
     return found
 
