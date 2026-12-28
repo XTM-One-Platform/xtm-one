@@ -12,8 +12,8 @@ from typing import Any
 
 from app.integrations.providers.opencrq.procedure_manifest import parse_manifest
 from app.integrations.providers.snyk import signals as snyk
+from app.integrations.providers.wiz import signals as wiz_findings
 from app.services import ctem_signal_listeners as listeners
-from app.services import ctem_wiz_findings as wiz_findings
 from app.services import exposure_distribution_opencrq as ev
 from app.services import exposure_findings as ef
 from app.services.inventory import outbound_opencrq as out

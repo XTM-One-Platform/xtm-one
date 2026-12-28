@@ -82,7 +82,7 @@ KNOWN_DEAD: dict[tuple[str, str], str] = {
     ("app/integrations/providers/socradar.py", "SOCRadarIntegration"): _BASE_INTEGRATION,
     ("app/integrations/providers/supabase.py", "SupabaseIntegration"): _BASE_INTEGRATION,
     ("app/integrations/providers/threatq.py", "ThreatQIntegration"): _BASE_INTEGRATION,
-    ("app/integrations/providers/wiz.py", "WizIntegration"): _BASE_INTEGRATION,
+    ("app/integrations/providers/wiz/__init__.py", "WizIntegration"): _BASE_INTEGRATION,
     ("app/integrations/providers/youtrack.py", "YouTrackIntegration"): _BASE_INTEGRATION,
 }
 
