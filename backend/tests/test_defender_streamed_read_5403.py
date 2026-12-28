@@ -12,7 +12,8 @@ from __future__ import annotations
 import tracemalloc
 from typing import Any
 
-from app.services import ctem_scanner_findings
+from app.integrations.providers.defender import findings as defender_findings
+from app.services.ctem.sources import scanner_findings
 from app.services.inventory.connectors import microsoft
 
 DEVICES = [f"{n:040x}" for n in range(10)]
@@ -83,7 +84,7 @@ async def test_the_export_is_read_page_by_page_never_held_whole() -> None:
     pages, per_page = 8, 500
     client = _Export(pages, per_page)
     tracemalloc.start()
-    read = await ctem_scanner_findings.read_defender("bearer", client=client)
+    read = await defender_findings.read_defender("bearer", client=client)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert read.error == "" and read.rows == pages * per_page
@@ -99,11 +100,11 @@ async def test_each_page_renews_the_run_lease() -> None:
     async def _hook(rows: int) -> None:
         seen.append(rows)
 
-    token = ctem_scanner_findings._ON_PAGE.set(_hook)
+    token = scanner_findings.ON_PAGE.set(_hook)
     try:
-        read = await ctem_scanner_findings.read_defender("bearer", client=_Export(3, 50))
+        read = await defender_findings.read_defender("bearer", client=_Export(3, 50))
     finally:
-        ctem_scanner_findings._ON_PAGE.reset(token)
+        scanner_findings.ON_PAGE.reset(token)
     assert read.error == "" and seen == [50, 100, 150]
 
 
@@ -111,27 +112,27 @@ async def test_a_failing_lease_hook_never_cuts_the_read() -> None:
     async def _hook(_rows: int) -> None:
         raise ConnectionError("redis gone")
 
-    token = ctem_scanner_findings._ON_PAGE.set(_hook)
+    token = scanner_findings.ON_PAGE.set(_hook)
     try:
-        read = await ctem_scanner_findings.read_defender("bearer", client=_Export(2, 20))
+        read = await defender_findings.read_defender("bearer", client=_Export(2, 20))
     finally:
-        ctem_scanner_findings._ON_PAGE.reset(token)
+        scanner_findings.ON_PAGE.reset(token)
     assert read.error == "" and read.rows == 40
 
 
 async def test_a_page_that_fails_mid_export_records_and_closes_nothing() -> None:
-    read = await ctem_scanner_findings.read_defender("bearer", client=_Export(4, 20, fail_at=2))
+    read = await defender_findings.read_defender("bearer", client=_Export(4, 20, fail_at=2))
     assert read.records == {} and "HTTP 500" in read.error
 
 
 async def test_a_next_link_already_followed_ends_the_read_with_an_error() -> None:
-    read = await ctem_scanner_findings.read_defender("bearer", client=_Export(4, 20, loop_at=1))
+    read = await defender_findings.read_defender("bearer", client=_Export(4, 20, loop_at=1))
     assert read.records == {} and microsoft.PAGE_LOOP in read.error
 
 
 async def test_an_export_past_the_row_cap_records_nothing(monkeypatch: Any) -> None:
     monkeypatch.setattr(microsoft, "MAX_VULNERABILITY_ROWS", 50)
-    read = await ctem_scanner_findings.read_defender("bearer", client=_Export(3, 20))
+    read = await defender_findings.read_defender("bearer", client=_Export(3, 20))
     assert read.records == {} and "cut at 50 rows" in read.error
 
 

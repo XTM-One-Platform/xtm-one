@@ -19,6 +19,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.integrations.providers.qualys import findings as qualys_findings
+from app.integrations.providers.rapid7 import findings as rapid7_findings
+from app.integrations.providers.tenable import findings as tenable_findings
 from app.services import (
     ctem_case_loop,
     ctem_code_findings,
@@ -28,7 +31,7 @@ from app.services import (
     ctem_source_reopen,
 )
 from app.services import ctem_signal_sources as sources
-from app.services.ctem.sources import schedule
+from app.services.ctem.sources import scanner_findings, schedule
 
 ORG = uuid.uuid4()
 ASSET = "5b4f2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
@@ -66,7 +69,7 @@ def _row(asset: str = ASSET, state: str = "OPEN", cves: list[str] | None = None,
 
 
 def test_each_cve_of_a_plugin_on_an_asset_is_one_finding_with_the_measured_versions() -> None:
-    found = ctem_scanner_findings.tenable_findings([_row(), _row()])
+    found = tenable_findings.tenable_findings([_row(), _row()])
     assert set(found) == {ASSET}
     keys = [f.external_id for f in found[ASSET]]
     assert keys == [f"{ASSET}:CVE-2023-0286:plugin-171079", f"{ASSET}:CVE-2023-0215:plugin-171079"]
@@ -77,17 +80,17 @@ def test_each_cve_of_a_plugin_on_an_asset_is_one_finding_with_the_measured_versi
 
 
 def test_a_fixed_finding_lists_its_asset_with_nothing_open_so_its_cve_closes() -> None:
-    found = ctem_scanner_findings.tenable_findings([_row(asset=OTHER, state="FIXED")])
+    found = tenable_findings.tenable_findings([_row(asset=OTHER, state="FIXED")])
     assert found == {OTHER: []}
 
 
 def test_a_plugin_without_a_cve_is_no_path_1_finding() -> None:
-    found = ctem_scanner_findings.tenable_findings([_row(cves=["not-a-cve"])])
+    found = tenable_findings.tenable_findings([_row(cves=["not-a-cve"])])
     assert found == {ASSET: []}
 
 
 def test_no_version_written_by_the_scanner_is_never_guessed() -> None:
-    (finding, *_rest) = ctem_scanner_findings.tenable_findings([_row(output="Banner: OpenSSL")])[ASSET]
+    (finding, *_rest) = tenable_findings.tenable_findings([_row(output="Banner: OpenSSL")])[ASSET]
     assert (finding.installed_version, finding.fixed_version) == ("", "")
     fields = ctem_scanner_findings.scanner_signal_fields(finding.as_record())
     assert fields is not None
@@ -95,7 +98,7 @@ def test_no_version_written_by_the_scanner_is_never_guessed() -> None:
 
 
 def test_a_finding_is_a_path_1_signal_on_the_cve_with_the_asset_identity() -> None:
-    (finding, *_rest) = ctem_scanner_findings.tenable_findings([_row()])[ASSET]
+    (finding, *_rest) = tenable_findings.tenable_findings([_row()])[ASSET]
     fields = ctem_scanner_findings.scanner_signal_fields(finding.as_record())
     assert fields is not None
     assert (fields["ref"], fields["label"]) == ("CVE-2023-0286", "CVE-2023-0286 on srv-db-01")
@@ -170,7 +173,7 @@ def pages(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     async def _page(rows: int) -> None:
         told.append(rows)
 
-    monkeypatch.setattr(ctem_scanner_findings, "_page_read", _page)
+    monkeypatch.setattr(scanner_findings, "page_read", _page)
     return told
 
 
@@ -183,7 +186,7 @@ async def test_the_tenable_read_runs_the_export_and_reads_every_chunk(pages: lis
             ("GET", "/chunks/2", _Resp(200, [_row(asset=OTHER, state="FIXED")])),
         ]
     )
-    read = await ctem_scanner_findings.read_tenable(TOKEN, client=client, sleep=_no_sleep)
+    read = await tenable_findings.read_tenable(TOKEN, client=client, sleep=_no_sleep)
     assert read.error == ""
     assert set(read.findings) == {ASSET, OTHER} and read.findings[OTHER] == []
     assert len(read.findings[ASSET]) == 2
@@ -196,24 +199,24 @@ async def test_the_tenable_read_runs_the_export_and_reads_every_chunk(pages: lis
 )
 async def test_a_failed_export_records_and_closes_nothing(status: _Resp) -> None:
     client = _Client([("POST", "/vulns/export", _Resp(200, {"export_uuid": "e-1"})), ("GET", "/status", status)])
-    read = await ctem_scanner_findings.read_tenable(TOKEN, client=client, sleep=_no_sleep)
+    read = await tenable_findings.read_tenable(TOKEN, client=client, sleep=_no_sleep)
     assert read.error and read.findings == {}
 
 
 async def test_a_cut_export_records_and_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ctem_scanner_findings, "MAX_CHUNKS", 1)
+    monkeypatch.setattr(tenable_findings, "MAX_CHUNKS", 1)
     client = _Client(
         [
             ("POST", "/vulns/export", _Resp(200, {"export_uuid": "e-1"})),
             ("GET", "/status", _Resp(200, {"status": "FINISHED", "chunks_available": [1, 2]})),
         ]
     )
-    read = await ctem_scanner_findings.read_tenable(TOKEN, client=client, sleep=_no_sleep)
+    read = await tenable_findings.read_tenable(TOKEN, client=client, sleep=_no_sleep)
     assert "cut" in read.error and read.findings == {}
 
 
 async def test_no_keys_reads_nothing() -> None:
-    read = await ctem_scanner_findings.read_tenable("https://cloud.tenable.com||ak||", client=_Client([]))
+    read = await tenable_findings.read_tenable("https://cloud.tenable.com||ak||", client=_Client([]))
     assert read.error and read.findings == {}
 
 
@@ -289,16 +292,16 @@ QUALYS_TOKEN = "https://qualysapi.qualys.eu||api_user||pw"
 
 
 def test_a_confirmed_open_qualys_detection_is_one_finding_per_cve_with_the_measured_versions() -> None:
-    hosts, next_id, error = ctem_scanner_findings.qualys_page(
+    hosts, next_id, error = qualys_findings.qualys_page(
         _qualys_page(
             _qualys_host("1001", _qualys_detection("376543"), _qualys_detection("376543", kind="Potential"))
             + _qualys_host("1002", _qualys_detection("376543", status="Fixed"))
         )
     )
     assert (next_id, error) == ("", "")
-    checks, kb_error = ctem_scanner_findings.qualys_checks(QUALYS_KB)
+    checks, kb_error = qualys_findings.qualys_checks(QUALYS_KB)
     assert kb_error == ""
-    found = ctem_scanner_findings.qualys_findings(hosts, checks)
+    found = qualys_findings.qualys_findings(hosts, checks)
     assert found["1002"] == []
     keys = [f.external_id for f in found["1001"]]
     assert keys == ["1001:CVE-2023-4045:qid-376543", "1001:CVE-2023-4046:qid-376543"]
@@ -313,17 +316,15 @@ def test_a_confirmed_open_qualys_detection_is_one_finding_per_cve_with_the_measu
 
 
 def test_a_qualys_detection_whose_qid_has_no_cve_is_no_path_1_finding() -> None:
-    hosts, _next, _err = ctem_scanner_findings.qualys_page(
-        _qualys_page(_qualys_host("1001", _qualys_detection("90882")))
-    )
-    checks, _kb_error = ctem_scanner_findings.qualys_checks(QUALYS_KB)
-    assert ctem_scanner_findings.qualys_findings(hosts, checks) == {"1001": []}
+    hosts, _next, _err = qualys_findings.qualys_page(_qualys_page(_qualys_host("1001", _qualys_detection("90882"))))
+    checks, _kb_error = qualys_findings.qualys_checks(QUALYS_KB)
+    assert qualys_findings.qualys_findings(hosts, checks) == {"1001": []}
 
 
 def test_an_unreadable_or_error_knowledgebase_answer_is_an_error_not_an_empty_index() -> None:
-    assert ctem_scanner_findings.qualys_checks("not xml") == ({}, "Qualys: KnowledgeBase answer unreadable")
+    assert qualys_findings.qualys_checks("not xml") == ({}, "Qualys: KnowledgeBase answer unreadable")
     error_page = "<SIMPLE_RETURN><RESPONSE><CODE>1965</CODE><TEXT>Rate limit</TEXT></RESPONSE></SIMPLE_RETURN>"
-    assert ctem_scanner_findings.qualys_checks(error_page) == ({}, "Qualys: KnowledgeBase API error 1965")
+    assert qualys_findings.qualys_checks(error_page) == ({}, "Qualys: KnowledgeBase API error 1965")
 
 
 @pytest.mark.parametrize(
@@ -346,15 +347,15 @@ async def test_a_bad_or_incomplete_knowledgebase_answer_records_and_closes_nothi
             ("GET", "/knowledge_base/vuln/", [_TextResp(200, kb)]),
         ]
     )
-    read = await ctem_scanner_findings.read_qualys(QUALYS_TOKEN, client=client)
+    read = await qualys_findings.read_qualys(QUALYS_TOKEN, client=client)
     assert read.error and read.findings == {}
 
 
 def test_a_qualys_error_or_an_entity_payload_is_refused() -> None:
     error_page = "<SIMPLE_RETURN><RESPONSE><CODE>2003</CODE><TEXT>Registration must be completed</TEXT></RESPONSE></SIMPLE_RETURN>"
-    assert ctem_scanner_findings.qualys_page(error_page)[2] == "Qualys: API error 2003"
+    assert qualys_findings.qualys_page(error_page)[2] == "Qualys: API error 2003"
     bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><HOST_LIST_VM_DETECTION_OUTPUT>&a;</HOST_LIST_VM_DETECTION_OUTPUT>'
-    assert ctem_scanner_findings.qualys_page(bomb)[2] == "Qualys: detection page unreadable"
+    assert qualys_findings.qualys_page(bomb)[2] == "Qualys: detection page unreadable"
 
 
 async def test_the_qualys_read_follows_every_page_then_reads_the_cves_of_each_qid(pages: list[int]) -> None:
@@ -371,7 +372,7 @@ async def test_the_qualys_read_follows_every_page_then_reads_the_cves_of_each_qi
             ("GET", "/knowledge_base/vuln/", [_TextResp(200, QUALYS_KB)]),
         ]
     )
-    read = await ctem_scanner_findings.read_qualys(QUALYS_TOKEN, client=client)
+    read = await qualys_findings.read_qualys(QUALYS_TOKEN, client=client)
     assert read.error == ""
     assert set(read.findings) == {"1001", "1002"} and read.findings["1002"] == []
     assert len(read.findings["1001"]) == 2
@@ -393,20 +394,20 @@ async def test_a_failed_qualys_page_records_and_closes_nothing() -> None:
             )
         ]
     )
-    read = await ctem_scanner_findings.read_qualys(QUALYS_TOKEN, client=client)
+    read = await qualys_findings.read_qualys(QUALYS_TOKEN, client=client)
     assert read.error and read.findings == {}
 
 
 async def test_a_cut_qualys_read_records_and_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ctem_scanner_findings, "MAX_PAGES", 1)
+    monkeypatch.setattr(scanner_findings, "MAX_PAGES", 1)
     page = _TextResp(200, _qualys_page(_qualys_host("1001", _qualys_detection("376543")), next_id="1002"))
     client = _SeqClient([("GET", "/vm/detection/", [page])])
-    read = await ctem_scanner_findings.read_qualys(QUALYS_TOKEN, client=client)
+    read = await qualys_findings.read_qualys(QUALYS_TOKEN, client=client)
     assert "cut" in read.error and read.findings == {}
 
 
 async def test_qualys_without_a_password_reads_nothing() -> None:
-    read = await ctem_scanner_findings.read_qualys("https://qualysapi.qualys.eu||api_user||", client=_SeqClient([]))
+    read = await qualys_findings.read_qualys("https://qualysapi.qualys.eu||api_user||", client=_SeqClient([]))
     assert read.error and read.findings == {}
 
 
@@ -459,7 +460,7 @@ R7_TOKEN = "https://eu.api.insight.rapid7.com||r7key"
 
 def test_a_new_or_same_insightvm_finding_is_one_finding_per_cve_with_the_measured_versions() -> None:
     checks = {"apache-log4j-core-cve-2021-44228": (["CVE-2021-44228"], "Apache Log4j Core: CVE-2021-44228")}
-    found = ctem_scanner_findings.rapid7_findings(
+    found = rapid7_findings.rapid7_findings(
         [_r7_asset(same=[_r7_vuln()]), _r7_asset(R7_OTHER, remediated=[_r7_vuln()])], checks
     )
     assert found[R7_OTHER] == []
@@ -491,7 +492,7 @@ async def test_the_rapid7_read_follows_the_cursor_then_reads_the_cves_of_each_vu
             ("POST", "/integration/vulnerabilities", [_Resp(200, R7_DEFINITIONS)]),
         ]
     )
-    read = await ctem_scanner_findings.read_rapid7(R7_TOKEN, client=client)
+    read = await rapid7_findings.read_rapid7(R7_TOKEN, client=client)
     assert read.error == ""
     assert set(read.findings) == {R7_ASSET, R7_OTHER} and read.findings[R7_OTHER] == []
     assert [f.cve for f in read.findings[R7_ASSET]] == ["CVE-2021-44228"]
@@ -522,7 +523,7 @@ async def test_an_incomplete_rapid7_definitions_answer_records_and_closes_nothin
             ("POST", "/integration/vulnerabilities", [_Resp(200, definitions)]),
         ]
     )
-    read = await ctem_scanner_findings.read_rapid7(R7_TOKEN, client=client)
+    read = await rapid7_findings.read_rapid7(R7_TOKEN, client=client)
     assert "missing" in read.error and read.findings == {}
 
 
@@ -536,7 +537,7 @@ async def test_a_rapid7_vulnerability_id_that_cannot_be_queried_records_and_clos
             )
         ]
     )
-    read = await ctem_scanner_findings.read_rapid7(R7_TOKEN, client=client)
+    read = await rapid7_findings.read_rapid7(R7_TOKEN, client=client)
     assert read.error and read.findings == {}
 
 
@@ -550,21 +551,19 @@ async def test_a_failed_rapid7_page_records_and_closes_nothing() -> None:
             )
         ]
     )
-    read = await ctem_scanner_findings.read_rapid7(R7_TOKEN, client=client)
+    read = await rapid7_findings.read_rapid7(R7_TOKEN, client=client)
     assert read.error and read.findings == {}
 
 
 async def test_a_cut_rapid7_read_records_and_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ctem_scanner_findings, "MAX_PAGES", 1)
+    monkeypatch.setattr(scanner_findings, "MAX_PAGES", 1)
     page = _Resp(200, {"data": [_r7_asset(new=[_r7_vuln()])], "metadata": {"cursor": "c2"}})
-    read = await ctem_scanner_findings.read_rapid7(
-        R7_TOKEN, client=_SeqClient([("POST", "/integration/assets", [page])])
-    )
+    read = await rapid7_findings.read_rapid7(R7_TOKEN, client=_SeqClient([("POST", "/integration/assets", [page])]))
     assert "cut" in read.error and read.findings == {}
 
 
 async def test_rapid7_without_an_api_key_reads_nothing() -> None:
-    read = await ctem_scanner_findings.read_rapid7("https://eu.api.insight.rapid7.com||", client=_SeqClient([]))
+    read = await rapid7_findings.read_rapid7("https://eu.api.insight.rapid7.com||", client=_SeqClient([]))
     assert read.error and read.findings == {}
 
 
@@ -624,7 +623,7 @@ def _wire(monkeypatch: pytest.MonkeyPatch, recorded: list[Any], closed: list[str
 
 
 def _records() -> dict[str, list[dict[str, Any]]]:
-    found = ctem_scanner_findings.tenable_findings([_row(), _row(asset=OTHER, state="FIXED")])
+    found = tenable_findings.tenable_findings([_row(), _row(asset=OTHER, state="FIXED")])
     return {asset: [f.as_record() for f in items] for asset, items in found.items()}
 
 
