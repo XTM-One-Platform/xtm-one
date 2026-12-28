@@ -258,10 +258,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # vulnerability findings (read_tenable, read_qualys, read_rapid7; #3927 S4: the EDR
         # vulnerability reads read_crowdstrike, Spotlight, and read_sentinelone, application CVEs).
         "services/ctem_scanner_findings.py",
-        # CTEM crypto inventory sync (#3976 S4a): each connected Wiz or CrowdStrike integration
-        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id);
-        # the token only reads certificates, keys and external assets (read_wiz, read_crowdstrike).
-        "services/ctem_crypto_sync.py",
+        # The one walk of every scheduled CTEM read (#7208): each connected integration the signal
+        # sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the token
+        # goes to the provider's own reader, which only reads.
+        "services/ctem/sources/connected.py",
         # CTEM Entra ID Protection sync (#3927 S3): each connected Entra ID integration the signal
         # sources drawer keeps on (entra:sync), for its owner (integration.user_id); the token only
         # reads the risky users and leaked-credentials detections (read_entra).

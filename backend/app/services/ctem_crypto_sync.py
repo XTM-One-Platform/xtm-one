@@ -484,31 +484,20 @@ def cloudflare_permission_refused(error: str) -> bool:
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected integration of *provider* and store its components once; the counts. Commits."""
-    from app.models.integration import Integration
     from app.services import ctem_crypto_store
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
+    from app.services.ctem.sources import connected
 
     counts = {"read": 0, "failed": 0, "components": 0}
     components: list[Any] = []
     partial = False
     reader = READERS[provider]
-    connected = await platform_connected_ids(db, (provider,))
-    taken_off = await excluded_integrations(db, organization_id)
-    for integration_id in sorted(connected.get(provider) or set()):
-        if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, provider, user_id=owner, integ=integration)
-        if not token:
+    async for source in connected.walk(db, provider, organization_id):
+        if not source.token:
             counts["failed"] += 1
             continue
-        read = await reader(str(token).strip())
+        read = await reader(source.token)
         if read.error:
-            logger.info("CTEM %s crypto read unread on %s: %s", provider, integration_id, read.error)
+            logger.info("CTEM %s crypto read unread on %s: %s", provider, source.integration_id, read.error)
             counts["failed"] += 1
             continue
         counts["read"] += 1
