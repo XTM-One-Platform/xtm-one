@@ -1053,6 +1053,72 @@ async def test_offers_list_each_earlier_version_once(details: str) -> None:
         assert "start date 2026-04-01" in answer
 
 
+def _approval(entity_type: str, entity_id: str) -> dict[str, object]:
+    approver = {"userId": "u-hm", "decision": "Approved"}
+    return {
+        "id": "apr-1",
+        "status": "Approved",
+        "entityType": entity_type,
+        "entityId": entity_id,
+        "steps": [{"approvalsRequired": 1, "approvers": [approver]}],
+    }
+
+
+async def _read_approvals(found: list[dict[str, object]], **arguments: str) -> tuple[str, FakeAshby]:
+    api = FakeAshby({"approval.list": found, "user.info": _user_info})
+    executor = _executor()
+    with fake_api(api):
+        answer = await call(executor, "list_ashby_approvals", **arguments)
+    return answer.content, api
+
+
+@pytest.mark.asyncio
+async def test_an_offer_id_without_approvals_says_the_version_id_is_needed() -> None:
+    answer, api = await _read_approvals([], entity_type="offer", entity_id="off-1")
+    assert answer == (
+        "No approvals found. Offer approvals are found by the offer's version id, "
+        'shown as "Latest version (ID: ...)" by get_ashby_offer.'
+    )
+    assert [endpoint for endpoint, _ in api.bodies] == ["approval.list"]
+    assert api.sent("approval.list")[0]["entityId"] == "off-1"
+
+
+@pytest.mark.asyncio
+async def test_an_offer_version_id_returns_its_approval_labelled_as_a_version() -> None:
+    answer, api = await _read_approvals([_approval("Offer", "ver-2")], entity_type="offer", entity_id="ver-2")
+    assert "**Approval** (ID: apr-1) - Approved | Offer version ver-2" in answer
+    assert "Hugo Manager <hugo@example.com> (ID: u-hm): Approved" in answer
+    assert "get_ashby_offer" not in answer
+    assert not api.sent("offer.info")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "label"), [("job", "Job"), ("opening", "Opening")])
+async def test_job_and_opening_approvals_keep_their_id_label_and_empty_answer(kind: str, label: str) -> None:
+    found, api = await _read_approvals([_approval(label, "ent-1")], entity_type=kind, entity_id="ent-1")
+    empty, _ = await _read_approvals([], entity_type=kind, entity_id="ent-1")
+    sent = api.sent("approval.list")[0]
+    assert (sent["entityType"], sent["entityId"]) == (kind, "ent-1")
+    assert f"| {label} ent-1" in found
+    assert empty == "No approvals found."
+
+
+@pytest.mark.asyncio
+async def test_no_offer_approvals_at_all_does_not_mention_the_version_id() -> None:
+    answer, _ = await _read_approvals([], entity_type="offer")
+    assert answer == "No approvals found."
+
+
+def test_the_offer_tools_say_where_versions_are_shown_and_which_id_approvals_take() -> None:
+    tools = {t.name: t for t in ashby.build_tools("ashby-test-key", _SafeIntegrationExecutor())}
+    offers = tools["list_ashby_offers"].description
+    assert "one line per earlier version" not in offers
+    assert "get_ashby_offer shows the earlier versions" in offers
+    entity_id = tools["list_ashby_approvals"].input_schema["properties"]["entity_id"]["description"]
+    assert "Latest version (ID: ...)" in entity_id
+    assert "not the offer id" in entity_id
+
+
 @pytest.mark.asyncio
 async def test_offer_details_refuse_an_unknown_value_and_files_in_status_mode() -> None:
     api = FakeAshby({})

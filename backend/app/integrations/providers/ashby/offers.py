@@ -329,9 +329,9 @@ def register(ctx: AshbyContext, executor: CallableToolExecutor) -> list[ToolDefi
         definition(
             "list_ashby_offers",
             "List Ashby offers with their offer and acceptance status, candidate, job, and "
-            "latest version (start date, salary, approval status, author, files), then one line per "
-            "earlier version. Filter by application, offer status, acceptance status, approval "
-            "status, creation time, decision time.",
+            "latest version (start date, salary, approval status, author, files); get_ashby_offer "
+            "shows the earlier versions. Filter by application, offer status, acceptance status, "
+            "approval status, creation time, decision time.",
             {
                 "application_id": id_schema("application", "only this application's offers"),
                 "offer_status": {"type": "string", "description": f"{statuses}: {', '.join(OFFER_STATUSES)}"},
