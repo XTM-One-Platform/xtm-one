@@ -304,7 +304,9 @@ Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
 
 Vulnerability scanners on one shared finding model (#3927, slice 2,
-`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
+`ctem_scanner_findings`, the reader of each vendor in
+`integrations/providers/<vendor>/findings.py`, their shared model in
+`services/ctem/sources/scanner_findings.py`): each scanner reader answers `ScannerFinding`s per
 scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
 MACs; the CVE; the scanner's check id; severity; the installed and fixed
 versions the scanner wrote in its own output, never guessed; first and last

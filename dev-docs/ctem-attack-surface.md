@@ -128,7 +128,8 @@ shape the tests record, never approximated.
 (`Port.tls`, a `TlsPosture`): protocol versions, the key exchange group the
 server picked, the post-quantum groups it accepts, the leaf key type and size,
 the signature algorithm and the CA keys of the presented chain (an ECDSA P-256
-authority is flagged `ca_p256`). Shodan: the banner's `ssl` block (`versions`,
+authority is flagged `ca_p256`). The record of each provider is read in its package
+(`integrations/providers/<provider>/crypto.py`). Shodan: the banner's `ssl` block (`versions`,
 a leading `-` for a refused one; `cert.pubkey`, `cert.sig_alg`; the chain PEMs
 parsed for their keys); it names no group. Censys: `tls.versions`,
 `tls.key_exchange_group`, `tls.pqc_groups`, `cert.parsed` and the chain keys of
@@ -256,7 +257,9 @@ the card says so and offers no export. The card never recomputes a status.
 ### Cryptographic inventories (CBOM, #3976)
 
 The discovery tools an organization already runs state more cryptography than
-the outside view: `services/ctem_crypto_inventory.py` (pure) turns each into
+the outside view: the parser of each, in its package
+(`integrations/providers/<vendor>/crypto.py`; CycloneDX in
+`services/ctem_crypto_inventory.py`, with the model and the rules, pure), gives
 `CryptoComponent` rows on the asset the source names (kind `algorithm`,
 `certificate`, `protocol` or `key`, name, key size, protocol, certificate,
 location) with a quantum verdict: `yes` for a public-key scheme Shor's algorithm
@@ -329,10 +332,12 @@ and source, and renders nothing when there is none.
 
 **Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
 the components of the same export's certificate, TLS and SSH plugin outputs
-(`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
-CrowdStrike are read by their own daily pass (`services/ctem_crypto_sync.py`,
-started on the scanner sync tick, a Redis slot per provider and an hour of
-backoff after a read that did not complete): Wiz with a `graphSearch` on
+(`tenable_crypto`, open rows only) after its findings are recorded. A provider
+that declares `crypto_read` (`app/integrations/signal_sources.py`) is read by the
+daily pass of `services/ctem_crypto_sync.py`, which names none (started on the
+scanner sync tick, a Redis slot per provider and an hour of backoff after a read
+that did not complete); the read is `read_crypto` of
+`integrations/providers/<vendor>/crypto.py`: Wiz with a `graphSearch` on
 `CERTIFICATE` and `ENCRYPTION_KEY` across every project, CrowdStrike with the
 Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
 then `/fem/entities/external-assets/v1`). Every connected integration of the

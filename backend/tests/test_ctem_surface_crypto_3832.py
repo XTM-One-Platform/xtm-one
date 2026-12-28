@@ -13,7 +13,9 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from app.integrations.providers.censys.crypto import censys_chain_fingerprints, from_censys
 from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
+from app.integrations.providers.shodan.crypto import from_shodan
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_signal_sources import SURFACE_READERS
@@ -105,7 +107,7 @@ def test_shodan_ssl_block_reads_versions_leaf_key_signature_and_chain() -> None:
         "cert": {"pubkey": {"type": "rsa", "bits": 2048}, "sig_alg": "sha256WithRSAEncryption"},
         "chain": ["leaf-pem-is-skipped", _pem(rsa_bits=2048), _pem(curve=ec.SECP256R1())],
     }
-    posture = crypto.from_shodan(ssl)
+    posture = from_shodan(ssl)
     assert posture is not None
     assert posture.versions == ("TLS 1.2", "TLS 1.3")
     assert (posture.leaf_key_type, posture.leaf_key_bits) == ("RSA", 2048)
@@ -114,11 +116,11 @@ def test_shodan_ssl_block_reads_versions_leaf_key_signature_and_chain() -> None:
     assert posture.ca_p256 is True
     # Shodan names no group and TLS 1.3 answered: the key exchange is a blind spot, never a claim.
     assert posture.kex_class == crypto.KEX_UNKNOWN
-    assert crypto.from_shodan(None) is None and crypto.from_shodan({}) is None
+    assert from_shodan(None) is None and from_shodan({}) is None
 
 
 def test_a_shodan_service_without_tls_1_3_is_classical_only() -> None:
-    posture = crypto.from_shodan({"versions": ["TLSv1.2"], "cert": {"pubkey": {"type": "dsa", "bits": 1024}}})
+    posture = from_shodan({"versions": ["TLSv1.2"], "cert": {"pubkey": {"type": "dsa", "bits": 1024}}})
     assert posture is not None and posture.kex_class == crypto.KEX_CLASSICAL
 
 
@@ -140,16 +142,16 @@ def test_censys_service_reads_the_stated_groups_and_never_claims_more() -> None:
             },
         },
     }
-    assert crypto.censys_chain_fingerprints(service) == ["bb"]
-    posture = crypto.from_censys(service, {"bb": "ECDSA-P256"})
+    assert censys_chain_fingerprints(service) == ["bb"]
+    posture = from_censys(service, {"bb": "ECDSA-P256"})
     assert posture is not None
     assert posture.kex_class == crypto.KEX_PQC
     assert posture.as_dict()["leaf_key"] == "ECDSA-P256"
     assert posture.ca_p256 is True
     # No pqc_groups field: Censys did not state it, so nothing is claimed either way.
-    bare = crypto.from_censys({"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP}})
+    bare = from_censys({"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP}})
     assert bare is not None and bare.kex_class == crypto.KEX_UNKNOWN
-    probed = crypto.from_censys(
+    probed = from_censys(
         {"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP, "pqc_groups": []}}
     )
     assert probed is not None and probed.kex_class == crypto.KEX_CLASSICAL

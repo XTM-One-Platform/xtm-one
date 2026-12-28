@@ -355,6 +355,19 @@ ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
 DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
 )
+#: #7208: the module that reads the cryptography of each provider (``ctem_crypto_sync``), in the order the reads start:
+#: the highest ``order`` first.
+CRYPTO_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {
+        p: signals.crypto_read
+        for p, signals in sorted(declared.items(), key=lambda row: -row[1].order)
+        if signals.crypto_read
+    }
+)
+#: #7208: the module that reads the findings each scanner lists per asset (``ctem_scanner_findings``).
+SCANNER_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.scanner_read for p, signals in declared.items() if signals.scanner_read}
+)
 #: #7208: the module that reads each provider's outside view (``ctem_attack_surface``), and each code host's
 #: repositories and findings (``inventory/connectors/code``), by declared order then provider key.
 SURFACE_READERS: Mapping[str, str] = _DeclaredView(

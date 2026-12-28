@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.integrations.providers.shodan.crypto import from_shodan
 from app.integrations.providers.shodan import _BASE_URL
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_attack_surface import (
@@ -231,7 +232,7 @@ class ShodanSurfaceReader:
                     str(match.get("product") or ""),
                     # #3832: the TLS posture the banner states (versions, leaf key, signature, chain),
                     # #3956: read on the address, so counted once per address and port.
-                    _located(crypto.from_shodan(match.get("ssl")), ip, "shodan", names, cert),
+                    _located(from_shodan(match.get("ssl")), ip, "shodan", names, cert),
                 )
             except (TypeError, ValueError):
                 continue
