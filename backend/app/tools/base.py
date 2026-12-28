@@ -1590,6 +1590,11 @@ class ToolDefinition:
     #: carry any product's data, so a run that called it concludes nothing about what it did not
     #: read (``integration_auth_guard.IntegrationAuthGuard.integration_reads``, #7067).
     own_records: bool = False
+    #: The tool's successful answer can carry data a gate check tests: ``ToolResult.structured``, or a
+    #: text that is one JSON document (``assignment_activation_check.structured_result``). A read that
+    #: does not say so is taken to answer plain text: a check on it is saved with a warning, since it
+    #: may never be evaluated and every run then starts (#7083).
+    answers_data: bool = False
     #: The tool starts an attack simulation (:class:`StartsTest`); ``None`` for every other tool.
     starts_test: StartsTest | None = None
 

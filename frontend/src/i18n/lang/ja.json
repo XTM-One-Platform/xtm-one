@@ -13157,6 +13157,8 @@
   "Tool check": "ツールチェック",
   "Runs when: {condition}": "実行条件: {condition}",
   "Called by the platform with no model call, before the gate prompt. A run whose check fails is skipped with no tokens spent.": "ゲートプロンプトの前に、モデルを呼び出さずにプラットフォームが実行します。チェックに失敗した実行はトークンを消費せずにスキップされます。",
+  "This check may never be evaluated": "このチェックは評価されない可能性があります",
+  "May answer plain text only: {tools}. The check is then not evaluated and every run starts. Use a tool that answers data, or a gate prompt.": "プレーンテキストのみを返す可能性があります: {tools}。その場合、チェックは評価されず、すべての実行が開始されます。データを返すツールまたはゲートプロンプトを使用してください。",
   "Read-only tool, e.g. list_work_items": "読み取り専用ツール (例: list_work_items)",
   "Tool arguments (JSON)": "ツールの引数 (JSON)",
   "Runs when the result is not empty": "結果が空でない場合に実行",
