@@ -104,7 +104,7 @@ export function McpClientsSection() {
       key: "kind",
       header: "Registered by",
       hint: "A client that registered itself chose its own name: nothing vouches for it.",
-      width: 180,
+      width: 156,
       hideable: true,
       cell: kindOf,
       sortValue: kindOf,
@@ -139,7 +139,8 @@ export function McpClientsSection() {
       key: "authorized",
       header: "Last authorization",
       hint: "The last time a person authorized it, as far as the audit log goes back.",
-      width: 180,
+      // The French header, the longest, stays whole.
+      width: 210,
       hideable: true,
       cell: (client) =>
         client.last_authorization ? timeCell(client.last_authorization.at, client.last_authorization.user_email) : t_i18n("None recorded"),
