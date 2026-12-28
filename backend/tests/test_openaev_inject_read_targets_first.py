@@ -5,7 +5,7 @@ An inject whose ``inject_content`` is large (a long command line, about 110 IPs)
 pushed ``manage_openaev_inject`` get past the read limit, and the cut marker
 fell before ``inject_asset_groups``: the relation the executor targets could
 not be read back. Inject reads now start with the targets line and put the
-bulky keys (content, documents, expectations, status) last in the JSON.
+bulky keys (status, expectations, contract, content, documents) last in the JSON.
 """
 
 from __future__ import annotations
