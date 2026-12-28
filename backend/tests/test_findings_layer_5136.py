@@ -66,7 +66,7 @@ class _Client:
 
 async def test_two_devices_with_their_cves_reach_the_read() -> None:
     """#5219: the findings reader, apart from the asset sync, reads every device of the export."""
-    from app.services import ctem_scanner_findings
+    from app.integrations.providers.defender import findings as defender_findings
 
     client = _Client(
         {
@@ -76,7 +76,7 @@ async def test_two_devices_with_their_cves_reach_the_read() -> None:
             "/machines": _Resp(200, {"value": [M1]}),
         }
     )
-    read = await ctem_scanner_findings.read_defender("t", client=client)
+    read = await defender_findings.read_defender("t", client=client)
     assert sorted(f["cve_id"] for f in read.records[M1["id"]]) == ["CVE-2026-0001", "CVE-2026-0002"]
     # A device the /machines list does not carry is kept with the name the export gives.
     assert [f["cve_id"] for f in read.records[M2["id"]]] == ["CVE-2026-0003"]

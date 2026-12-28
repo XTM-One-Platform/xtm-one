@@ -130,7 +130,7 @@ async def test_the_defender_asset_read_never_reads_the_vulnerability_export() ->
 
 
 async def test_the_findings_reader_reads_the_export_of_every_device() -> None:
-    from app.services import ctem_scanner_findings
+    from app.integrations.providers.defender import findings as defender_findings
 
     client = _Client(
         {
@@ -138,13 +138,13 @@ async def test_the_findings_reader_reads_the_export_of_every_device() -> None:
             "/machines": _Resp(200, {"value": [MACHINE]}),
         }
     )
-    read = await ctem_scanner_findings.read_defender("t", client=client)
+    read = await defender_findings.read_defender("t", client=client)
     assert read.error == "" and read.rows == 1
     assert [f["cve_id"] for f in read.records[MACHINE["id"]]] == ["CVE-2024-21626"]
 
 
 async def test_a_refused_vulnerability_export_records_and_closes_nothing() -> None:
-    from app.services import ctem_scanner_findings
+    from app.integrations.providers.defender import findings as defender_findings
 
     client = _Client(
         {
@@ -152,7 +152,7 @@ async def test_a_refused_vulnerability_export_records_and_closes_nothing() -> No
             "/machines": _Resp(200, {"value": [MACHINE]}),
         }
     )
-    read = await ctem_scanner_findings.read_defender("t", client=client)
+    read = await defender_findings.read_defender("t", client=client)
     assert read.records == {} and read.error
 
 

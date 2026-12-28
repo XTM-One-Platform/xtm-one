@@ -16,6 +16,8 @@ import pytest
 
 from app.core.config import settings
 from app.integrations.providers import crowdstrike as crowdstrike_provider
+from app.integrations.providers.crowdstrike import findings as crowdstrike_findings
+from app.integrations.providers.sentinelone import findings as sentinelone_findings
 from app.services import (
     ctem_case_loop,
     ctem_code_findings,
@@ -25,6 +27,7 @@ from app.services import (
     ctem_signals,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import scanner_findings
 
 ORG = uuid.uuid4()
 AID = "4f2d1c0b9a8e7d6c5b4a3f2e1d0c9b8a"
@@ -81,7 +84,7 @@ def _spotlight(aid: str = AID, status: str = "open", cve: str = "CVE-2024-3094",
 
 
 def test_an_open_spotlight_record_is_one_finding_with_the_version_the_sensor_measured() -> None:
-    found = ctem_scanner_findings.spotlight_findings([_spotlight(), _spotlight()])
+    found = crowdstrike_findings.spotlight_findings([_spotlight(), _spotlight()])
     assert set(found) == {AID}
     (finding,) = found[AID]
     assert finding.external_id == f"{AID}:CVE-2024-3094:spotlight"
@@ -96,12 +99,12 @@ def test_an_open_spotlight_record_is_one_finding_with_the_version_the_sensor_mea
 
 
 def test_a_closed_spotlight_record_lists_its_host_with_nothing_open_so_its_cve_closes() -> None:
-    found = ctem_scanner_findings.spotlight_findings([_spotlight(aid=OTHER_AID, status="closed")])
+    found = crowdstrike_findings.spotlight_findings([_spotlight(aid=OTHER_AID, status="closed")])
     assert found == {OTHER_AID: []}
 
 
 def test_a_reopened_spotlight_record_is_open_and_no_version_is_ever_guessed() -> None:
-    (finding,) = ctem_scanner_findings.spotlight_findings([_spotlight(status="reopen", apps=[])])[AID]
+    (finding,) = crowdstrike_findings.spotlight_findings([_spotlight(status="reopen", apps=[])])[AID]
     assert finding.is_open and finding.installed_version == ""
 
 
@@ -120,7 +123,7 @@ def pages(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     async def _page(rows: int) -> None:
         told.append(rows)
 
-    monkeypatch.setattr(ctem_scanner_findings, "_page_read", _page)
+    monkeypatch.setattr(scanner_findings, "page_read", _page)
     return told
 
 
@@ -134,7 +137,7 @@ async def test_the_spotlight_read_follows_every_after_cursor(monkeypatch: pytest
             ]
         }
     )
-    read = await ctem_scanner_findings.read_crowdstrike(TOKEN, client=client)
+    read = await crowdstrike_findings.read_crowdstrike(TOKEN, client=client)
     assert read.error == ""
     assert set(read.findings) == {AID, OTHER_AID} and read.findings[OTHER_AID] == []
     assert client.calls[1][2]["after"] == "next-1"
@@ -155,15 +158,15 @@ async def test_a_failed_spotlight_page_records_and_closes_nothing(
             ]
         }
     )
-    read = await ctem_scanner_findings.read_crowdstrike(TOKEN, client=client)
+    read = await crowdstrike_findings.read_crowdstrike(TOKEN, client=client)
     assert read.error and read.findings == {}
 
 
 async def test_a_cut_spotlight_read_records_and_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(crowdstrike_provider, "request_falcon_token", _bearer)
-    monkeypatch.setattr(ctem_scanner_findings, "MAX_PAGES", 1)
+    monkeypatch.setattr(scanner_findings, "MAX_PAGES", 1)
     page = _Resp(200, {"resources": [_spotlight()], "meta": {"pagination": {"after": "next-1"}}})
-    read = await ctem_scanner_findings.read_crowdstrike(
+    read = await crowdstrike_findings.read_crowdstrike(
         TOKEN, client=_SeqClient({"/spotlight/combined/vulnerabilities/v1": [page]})
     )
     assert "cut" in read.error and read.findings == {}
@@ -174,9 +177,9 @@ async def test_a_refused_falcon_token_reads_nothing(monkeypatch: pytest.MonkeyPa
         return None, 0
 
     monkeypatch.setattr(crowdstrike_provider, "request_falcon_token", _refused)
-    read = await ctem_scanner_findings.read_crowdstrike(TOKEN, client=_SeqClient({}))
+    read = await crowdstrike_findings.read_crowdstrike(TOKEN, client=_SeqClient({}))
     assert read.error and read.findings == {}
-    read = await ctem_scanner_findings.read_crowdstrike("us-1||client||", client=_SeqClient({}))
+    read = await crowdstrike_findings.read_crowdstrike("us-1||client||", client=_SeqClient({}))
     assert read.error and read.findings == {}
 
 
@@ -211,7 +214,7 @@ def _app_cve(agent_id: str = AGENT, cve: str = "CVE-2023-4863", **extra: Any) ->
 
 
 def test_an_application_cve_is_one_finding_per_agent_with_the_installed_version() -> None:
-    found = ctem_scanner_findings.sentinelone_findings(
+    found = sentinelone_findings.sentinelone_findings(
         [_agent(), _agent(QUIET_AGENT, "wks-hr-04")], [_app_cve(), _app_cve(), _app_cve(agent_id="unlisted")]
     )
     assert set(found) == {AGENT, QUIET_AGENT} and found[QUIET_AGENT] == []
@@ -238,7 +241,7 @@ async def test_the_sentinelone_read_follows_every_cursor_of_agents_and_cves(page
             "/installed-applications/cves": [_Resp(200, {"data": [_app_cve()], "pagination": {}})],
         }
     )
-    read = await ctem_scanner_findings.read_sentinelone(S1_TOKEN, client=client)
+    read = await sentinelone_findings.read_sentinelone(S1_TOKEN, client=client)
     assert read.error == ""
     assert set(read.findings) == {AGENT, QUIET_AGENT} and len(read.findings[AGENT]) == 1
     assert client.calls[1][2]["cursor"] == "a-2"
@@ -253,19 +256,19 @@ async def test_a_failed_sentinelone_cve_page_records_and_closes_nothing() -> Non
             "/installed-applications/cves": [_Resp(401, {"errors": [{"code": 4010010}]})],
         }
     )
-    read = await ctem_scanner_findings.read_sentinelone(S1_TOKEN, client=client)
+    read = await sentinelone_findings.read_sentinelone(S1_TOKEN, client=client)
     assert read.error and read.findings == {}
 
 
 async def test_a_cut_sentinelone_read_records_and_closes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ctem_scanner_findings, "MAX_PAGES", 1)
+    monkeypatch.setattr(scanner_findings, "MAX_PAGES", 1)
     client = _SeqClient({"/agents": [_Resp(200, {"data": [_agent()], "pagination": {"nextCursor": "a-2"}})]})
-    read = await ctem_scanner_findings.read_sentinelone(S1_TOKEN, client=client)
+    read = await sentinelone_findings.read_sentinelone(S1_TOKEN, client=client)
     assert "cut" in read.error and read.findings == {}
 
 
 async def test_sentinelone_without_a_token_reads_nothing() -> None:
-    read = await ctem_scanner_findings.read_sentinelone("https://acme.sentinelone.net||", client=_SeqClient({}))
+    read = await sentinelone_findings.read_sentinelone("https://acme.sentinelone.net||", client=_SeqClient({}))
     assert read.error and read.findings == {}
 
 
@@ -311,8 +314,8 @@ async def test_the_crowdstrike_vulnerability_sync_never_touches_its_crypto_inven
     async def _token(*_a: Any, **_kw: Any) -> str:
         return TOKEN
 
-    async def _reader(_token: str) -> ctem_scanner_findings.ScannerRead:
-        return ctem_scanner_findings.ScannerRead(findings={})
+    async def _reader(_token: str) -> scanner_findings.ScannerRead:
+        return scanner_findings.ScannerRead(findings={})
 
     async def _store(_db: Any, provider: str, *_a: Any, **_kw: Any) -> None:
         stored.append(provider)
@@ -377,7 +380,7 @@ async def test_a_spotlight_finding_records_path_1_inside_and_a_closed_one_closes
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", _close)
     monkeypatch.setattr(ctem_code_findings, "_publish_after_commit", lambda _db, _p: None)
     monkeypatch.setattr(sources, "excluded_sources", _excluded)
-    found = ctem_scanner_findings.spotlight_findings([_spotlight(), _spotlight(aid=OTHER_AID, status="closed")])
+    found = crowdstrike_findings.spotlight_findings([_spotlight(), _spotlight(aid=OTHER_AID, status="closed")])
     records = {asset: [f.as_record() for f in items] for asset, items in found.items()}
     counts = await ctem_code_findings.record_findings(
         _NestedDb(),  # type: ignore[arg-type]

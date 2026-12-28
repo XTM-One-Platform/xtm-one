@@ -12,7 +12,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from app.services import ctem_code_findings, ctem_scanner_findings
+from app.integrations.providers.defender import findings as defender_findings
+from app.services import ctem_code_findings
 from app.services import ctem_signal_listeners as listeners
 from app.services.inventory.connectors import code, microsoft
 
@@ -83,7 +84,7 @@ def test_defender_reader_keys_are_the_asset_sync_keys_and_close_nothing() -> Non
             "/machines": _Resp(200, {"value": [MACHINE]}),
         }
     )
-    read = asyncio.run(ctem_scanner_findings.read_defender("bearer", client=client))
+    read = asyncio.run(defender_findings.read_defender("bearer", client=client))
     assert read.error == ""
     stored = {f["external_id"] for f in synced[MACHINE["id"]]}
     current = {f["external_id"] for f in read.records[MACHINE["id"]]}
