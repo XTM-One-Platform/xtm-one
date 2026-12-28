@@ -558,6 +558,8 @@ The security audit reviews the configuration the platform runs with: encryption,
 
 "In use" means the audit sees something the protection would refuse or change right now: an embedded widget, a webhook assignment with no secret, a stored OAuth token URL on loopback, runner or MCP credentials issued while the platform is served over plain HTTP, the answers or tool results a connected prompt guard does not evaluate. While it is in use, a protection that is off is a `Warning`, one that only monitors is `Info`, one that is enforced is `Passed`. An opt-in protection off with nothing in use is `Info`: a deployment that changed nothing is not warned about it.
 
+The audit names every inbound webhook in use that accepts an event without checking who sent it. Each integration, assignment, flow and channel bot it lists links to its own page, with the field to fill in, or the path to block at your reverse proxy when it has no such field. The audit covers the webhook URL of an integration and of its assignments and signal sources, the provider webhooks of the OAuth defaults, Slack and LinkedIn events, webhook assignments, flows with a webhook trigger, channel bots (Telegram, WhatsApp, Discord, Google Chat, Teams), the numbers of WhatsApp integrations, and Microsoft Graph subscriptions recorded without their proof. It only reports: an event is still accepted while no secret is stored. Once a secret is stored, an event that does not prove it is refused.
+
 The page shows:
 
 - the overall posture: `At risk` while a critical finding remains, `Needs attention` while a warning remains, `Healthy` otherwise, and how many security controls are enforced (and how many only monitor);
