@@ -303,11 +303,6 @@ class _DeclaredView[V](Mapping[str, V]):
         return len(self._table())
 
 
-def _in_order(declared: Mapping[str, ProviderSignals]) -> list[str]:
-    """The providers, by declared order then key (pure)."""
-    return sorted(declared, key=lambda provider: (declared[provider].order, provider))
-
-
 def _path_table(declared: Mapping[str, ProviderSignals]) -> dict[str, tuple[Source, ...]]:
     """The sources of each path, by declared order then provider key; a provider keeps the order of its own (pure)."""
     rows = {path: list(_OWN_SOURCES.get(path, ())) for path in PATH_DESCRIPTIONS}
@@ -355,26 +350,13 @@ ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
 DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
 )
-#: #7208: the module that reads the cryptography of each provider (``ctem_crypto_sync``), in the order the reads start:
-#: the highest ``order`` first.
-CRYPTO_READERS: Mapping[str, str] = _DeclaredView(
-    lambda declared: {
-        p: signals.crypto_read
-        for p, signals in sorted(declared.items(), key=lambda row: -row[1].order)
-        if signals.crypto_read
-    }
-)
 #: #7208: the module that reads the findings each scanner lists per asset (``ctem_scanner_findings``).
 SCANNER_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.scanner_read for p, signals in declared.items() if signals.scanner_read}
 )
-#: #7208: the module that reads each provider's outside view (``ctem_attack_surface``), and each code host's
-#: repositories and findings (``inventory/connectors/code``), by declared order then provider key.
-SURFACE_READERS: Mapping[str, str] = _DeclaredView(
-    lambda declared: {p: declared[p].surface_read for p in _in_order(declared) if declared[p].surface_read}
-)
-CODE_HOSTS: Mapping[str, str] = _DeclaredView(
-    lambda declared: {p: declared[p].code_host for p in _in_order(declared) if declared[p].code_host}
+#: #7208: the module that reads the devices failing a control (``ctem_control_source_members``).
+CONTROL_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.control_members for p, signals in declared.items() if signals.control_members}
 )
 
 

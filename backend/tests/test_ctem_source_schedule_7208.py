@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import inspect
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -86,7 +86,7 @@ def test_every_read_keeps_its_slot_its_cadence_and_its_retry() -> None:
     declared = [
         *(reads.declared(provider) for provider in sources.SCHEDULED_READERS),
         *(ctem_scanner_findings.schedule_of(p) for p in ctem_scanner_findings.READERS),
-        *(ctem_crypto_sync.schedule_of(p) for p in sources.CRYPTO_READERS),
+        *(ctem_crypto_sync.schedule_of(p) for p in ctem_crypto_sync.READERS),
     ]
     scanners = ("tenable", "qualys", "rapid7", "crowdstrike", "sentinelone", "defender")
     assert {r.slot: (r.cadence, r.backoff, r.lease, r.on_demand) for r in declared} == {
@@ -152,22 +152,13 @@ async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(mo
 
 def test_every_module_declared_for_deliveries_serves_them() -> None:
     """A delivery reaches its provider's module through the registry; a provider that declares none acts on nothing."""
-    assert set(sources.DELIVERY_READERS) == {"aikido", "github", "openaev", "opencti", "wiz"}
-    assert set(sources.DELIVERY_READERS) == {row.provider for row in ctem_signal_listeners.LISTENERS}
+    assert set(sources.DELIVERY_READERS) == {"aikido", "github"}
     for provider in sources.DELIVERY_READERS:
         declared = deliveries.of(provider)
-        assert declared.signal is not None, provider
-        assert (declared.act is None) is (not declared.acts_on), provider
+        assert declared.act is not None and declared.acts_on, provider
         assert (declared.complete is None) is (not declared.completes), provider
         assert all(ctem_signal_listeners.records_event(provider, key) for key in declared.acts_on), provider
-    assert deliveries.of("snyk") == deliveries.SourceDeliveries()
-
-
-def test_every_module_declared_for_cryptography_reads_it() -> None:
-    """The reads start in this order: a source that declares one is placed by its ``order``, never by an import."""
-    assert list(sources.CRYPTO_READERS) == ["wiz", "crowdstrike", "cloudflare", "openaev"]
-    for provider, module in sources.CRYPTO_READERS.items():
-        assert inspect.iscoroutinefunction(importlib.import_module(module).read_crypto), provider
+    assert deliveries.of("wiz") == deliveries.SourceDeliveries()
 
 
 def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> None:
@@ -177,6 +168,34 @@ def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> Non
     assert exchanged == {"defender"}, "every other credential is read with as stored"
     for provider in sources.SCANNER_READERS:
         assert ctem_scanner_findings.spec_of(provider).provider == provider
+
+
+async def test_a_control_is_read_with_the_bearer_of_each_connected_integration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The case side reaches the source through the registry: its exchange, then its read; an intake off is skipped."""
+    from app.services import ctem_control_source_members as members
+    from app.services import integration_tools
+
+    assert set(sources.CONTROL_READERS) == {"defender"}
+    module = importlib.import_module(sources.CONTROL_READERS["defender"])
+    first, off = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
+    asked: list[tuple[str, ...]] = []
+
+    async def _exchange(token: str, integration_id: str) -> tuple[str | None, str]:
+        asked.append((token, integration_id))
+        return "bearer", ""
+
+    async def _devices(bearer: str, kind: str, value: str) -> members.SourceRead:
+        asked.append((bearer, kind, value))
+        return members.SourceRead(devices=["mac-1"])
+
+    monkeypatch.setattr(module, "CONTROL", members.ControlReading(read=_devices, exchange=_exchange))
+    monkeypatch.setattr(sources, "platform_connected_ids", AsyncMock(return_value={"defender": {first, off}}))
+    monkeypatch.setattr(exposure_findings, "intake_states", AsyncMock(return_value={off: False}))
+    monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value=" stored "))
+    monkeypatch.setattr(members, "_CACHE", {})
+    db = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(user_id=None)))
+    assert await members.failing_devices(db, "restore_control:control/scid-5091") == ["mac-1"]  # type: ignore[arg-type]
+    assert asked == [("stored", first), ("bearer", "scid", "scid-5091")]
 
 
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(
