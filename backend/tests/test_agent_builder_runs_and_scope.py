@@ -239,11 +239,15 @@ def test_list_runs_schema_exposes_filters_and_pagination():
         "agent_id",
         "assignment_id",
         "status",
+        "created_from",
+        "created_to",
         "search",
         "scope",
         "limit",
         "offset",
     } <= set(props)
+    # A bare end date leaves its own day out: the caller must read it before the call.
+    assert "midnight UTC" in props["created_to"]["description"]
     assert schema["required"] == []
 
 
@@ -785,7 +789,7 @@ async def test_list_runs_default_scope_applies_run_visibility(monkeypatch):
         _session_factory(
             created,
             execute_results=[
-                1,  # total count
+                [("completed", 1)],  # count per status
                 [run],  # page
                 [(agent_id, "Mail Desk")],  # agent names
                 [(wf_id, "Daily digest")],  # assignment names
@@ -822,7 +826,7 @@ async def test_list_runs_scope_all_admin_bypasses_run_visibility(monkeypatch):
         _session_factory(
             created,
             execute_results=[
-                1,  # total count
+                [("failed", 1)],  # count per status
                 [run],  # page
                 [(agent_id, "Someone else's agent")],  # agent names
             ],
@@ -856,7 +860,7 @@ async def test_list_runs_paginates_and_reports_remaining(monkeypatch):
         _session_factory(
             created,
             execute_results=[
-                5,  # total count
+                [("completed", 5)],  # count per status
                 [run],  # page
                 [(agent_id, "Mail Desk")],  # agent names
             ],
@@ -1134,7 +1138,7 @@ async def test_list_runs_search_statement_timeout_returns_guidance(monkeypatch):
     assert not result.is_error
     assert "The search for `rare-term` timed out" in result.content
     assert "Do not retry the same call" in result.content
-    assert "add agent_id, assignment_id" in result.content
+    assert "add agent_id, assignment_id, created_from, created_to" in result.content
     assert "status" not in result.content.split("Narrow it")[1].split(")")[0]
     assert "get_run" in result.content
 

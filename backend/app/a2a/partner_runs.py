@@ -39,6 +39,7 @@ from sqlalchemy import CTE, ColumnElement, cast, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 
 from app.a2a.partner_scope import PartnerPrincipal
+from app.services.run_window import RunWindow, count_runs_by_status, status_counts_line
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -203,6 +204,7 @@ async def list_partner_runs(
     *,
     agent_id: uuid.UUID | None = None,
     status: str = "",
+    window: RunWindow = RunWindow(),
     limit: int = 20,
     offset: int = 0,
 ) -> str:
@@ -216,10 +218,14 @@ async def list_partner_runs(
         query = query.where(AssignmentRun.agent_id == agent_id)
     if status:
         query = query.where(AssignmentRun.status == status)
+    query = query.where(*window.clauses())
 
     async with database.async_session() as db:
-        total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+        counts = await count_runs_by_status(db, query)
+        total = sum(counts.values())
         if not total:
+            if window.label:
+                return f"No runs of your tasks{window.label}.{window.note_line}"
             return "No runs of your tasks yet."
         rows = (
             await db.execute(
@@ -232,7 +238,10 @@ async def list_partner_runs(
         names = await _agent_names(db, {run.agent_id for run, _ in rows if run.agent_id})
 
     first, last = offset + 1, offset + len(rows)
-    parts = [f"Found {total} run(s) of your tasks, showing {first}-{last}, most recent first:\n"]
+    parts = [
+        f"Found {total} run(s) of your tasks{window.label}, showing {first}-{last}, most recent first:\n"
+        f"{status_counts_line(counts)}{window.note_line}\n"
+    ]
     for run, task_id in rows:
         is_answer = run.id in answered
         line = (
