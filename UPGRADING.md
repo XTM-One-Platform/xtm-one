@@ -5,13 +5,13 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
-## Inbound webhook calls are recorded
+## Before sign-in, the platform configuration answers only what the sign-in page needs
 
-**The migration `w7136whcalls1` runs by itself: it creates two empty tables, `webhook_calls` and `webhook_call_counts`. No action needed; every call accepted before is still accepted.** Audit logs > Webhook calls lists the calls received on the platform's webhook URLs, with the sender's IP address, for administrators only.
+**No migration. Action needed only if a monitor or a script reads `GET /api/v1/platform/config` without signing in.**
 
-- **Personal data**: a sender address can identify a person. The calls are kept as long as the audit log, 90 days by default: `Audit log retention (days)` in **Settings > Observability** (30 to 3650) applies to both. Set it to match your data protection policy.
-- **Behind a proxy**: the address is the caller's only when `TRUST_PROXY_HEADERS` is set for that proxy.
-- **Database size**: refused and unverified calls, and those that started a run, have a row each; other verified calls are counted per hour. In one hour, at most `WEBHOOK_CALLS_MAX_ROWS_PER_HOUR` calls (10,000 by default) of each of four kinds get a row; the rest is counted.
+- **What changes**: without a valid session or API key, this address answers the branding, the language, the license gate and the feature switches. The version, the instance ID, the license details, the quotas, the connection status of OpenCTI and OpenAEV and the `disable_*` switches come back empty or at their default. The answer keeps the same fields.
+- **Action**: a monitor that reads the version or the connection status from this address needs an API key, sent as `Authorization: Bearer <key>`. Until then it reads an empty version and `not_registered`.
+- **What keeps working**: the sign-in page keeps its branding, and signed-in people see no change. A probe that only checks that the platform is up uses `/api/health` or `/api/health/ready`, which need no key.
 
 ## The shared webhook address serves GitHub and LinkedIn with an OAuth default only
 
