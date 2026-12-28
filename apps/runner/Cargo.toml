@@ -99,7 +99,7 @@ hostname = "0.4"
 sysinfo = "0.33"
 iana-time-zone = "0.1"
 sys-locale = "0.3"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 
 # Full-desktop capture + synthetic input (feature = "desktop"). Optional so the
