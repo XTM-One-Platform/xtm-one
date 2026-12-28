@@ -23,7 +23,6 @@ open world.
 
 from __future__ import annotations
 
-import functools
 import hashlib
 from collections.abc import Mapping
 from typing import Any
@@ -66,7 +65,6 @@ _TITLE_WORDS = {
 }
 
 
-@functools.cache
 def _product_names() -> dict[str, str]:
     """How the Suite products are written, from the integration catalog."""
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
