@@ -41,16 +41,18 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.profile import channel_profiles
 from app.models.decision import SOURCE_TYPES, Decision, DecisionEvent
 from app.models.decision_hooks import answer_surface
+from app.services.decision_answer_links import LINK_SURFACES
 
 #: The surfaces an answer may name; anything else is recorded as ``router``.
 SURFACES: frozenset[str] = frozenset(
     {"router", "web", "inbox", "bell", "push", "mail"}
     # The in-place cards of the bots (S9, S10, S11, S12).
-    | {"teams_card", "slack_card", "whatsapp_card", "google_chat_card"}
-    # The channels an answer link (S9b, ``decision_answer_links``) is sent on.
-    | {"teams_chat", "teams_channel", "google_chat", "email"}
+    | {profile.decision_card_surface for profile in channel_profiles().values() if profile.decision_card_surface}
+    # The channels an answer link (S9b) is sent on.
+    | LINK_SURFACES
     # An agent an administrator delegated decision answering to (#2878).
     | {"delegate"}
     # The recipient answering in a chat with the item's owning agent (#4519).
@@ -113,6 +115,22 @@ def run_response(ask: dict[str, Any] | None, option: str | None, text: str | Non
         key = str(chosen["key"]) if chosen else key
         return f"{key}: {text.strip()}" if text and text.strip() else key
     return (text or "").strip()
+
+
+async def open_decision(db: AsyncSession, source_type: str, source_id: uuid.UUID | str) -> Decision | None:
+    """The open decision of a source (a run, a flow run, a work item), or ``None``."""
+    try:
+        sid = source_id if isinstance(source_id, uuid.UUID) else uuid.UUID(str(source_id))
+    except ValueError:
+        return None
+    return (
+        await db.execute(
+            select(Decision)
+            .where(Decision.source_type == source_type, Decision.source_id == sid, Decision.status == "open")
+            .order_by(Decision.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def _record_refusal(db: AsyncSession, row: Decision | None, user: Any, surface: str, exc: HTTPException) -> None:

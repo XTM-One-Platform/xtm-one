@@ -1943,8 +1943,10 @@ async def _lock_current(
 
 async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, assignment: Any, agent: Any) -> str:
     """Start (or note, or queue) one subscriber; what happened."""
+    from app.a2a.partner_scope import reopened_partner_scope
     from app.core.database import async_session
     from app.services.assignment_engine import duplicate_event_run, trigger_or_queue_assignment
+    from app.services.work_item import stored_partner_scope, withdraw_revoked_partner_item
 
     async with async_session() as db:
         # Dedupe first: an event a run already took is never noted or run again.
@@ -1971,14 +1973,22 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
         live = await _note_live_holder(db, sub.assignment_id, name, payload, pending=True)
         if live is not None:
             return f"noted for live run {live}"
-        result = await trigger_or_queue_assignment(
-            assignment,
-            agent,
-            payload={"trigger_type": TRIGGER_TYPE, **dict(payload)},
-            db=db,
-            trigger_context=context,
-            overflow=delivery_overflow(name),
-        )
+        scope = None
+        if payload.get("object_type") == "work_item":
+            item_id = str(payload.get("object_id"))
+            if await withdraw_revoked_partner_item(item_id):
+                return "not run: the exposure of the item's partner was revoked"
+            scope = await stored_partner_scope(item_id)
+        # A run about a partner's item acts on its text: it keeps its scope.
+        with reopened_partner_scope(scope):
+            result = await trigger_or_queue_assignment(
+                assignment,
+                agent,
+                payload={"trigger_type": TRIGGER_TYPE, **dict(payload)},
+                db=db,
+                trigger_context=context,
+                overflow=delivery_overflow(name),
+            )
     if result.status == "dropped" and is_re_raised_event(name) and getattr(result, "reason", None) is None:
         await _record_queue_full(sub.assignment_id)
         # #4021: its source raises it again within minutes, and the burst is surfaced.

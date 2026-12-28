@@ -41,6 +41,7 @@ What the process can rely on:
 - **Environment.** The process does not inherit the platform's configuration or secrets. It starts with a minimal environment (`PATH`, `HOME`, the locale and temporary-directory variables, `PYTHON*` variables) plus the variables you configured. A server that needs a proxy or a custom CA must be given the corresponding variables explicitly; `NODE_TLS_REJECT_UNAUTHORIZED` in particular is never passed through from the platform.
 - **Network.** `npx` and `uvx` download the package on first start, so the containers need access to the npm or PyPI registry (or your mirror). The first start, download included, must complete within the 60-second connection limit.
 - **Isolation.** The process runs with the permissions of the backend and worker, without a sandbox. Only run servers you trust, and prefer a remote transport for anything third-party.
+- **Who may add one.** Everyone who may add an MCP server, unless the deployment sets `STDIO_MCP_SERVERS_ADMIN_ONLY=true`: only administrators then add a stdio server or change its command, arguments or environment. The saved ones keep running.
 - **No relay.** A stdio server runs on the platform itself, so it cannot be routed through a relay group.
 
 ### Remote servers (Streamable HTTP or SSE)

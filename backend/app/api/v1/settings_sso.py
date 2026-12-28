@@ -36,7 +36,7 @@ from app.core.database import get_db
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import encrypt_value
 from app.core.sso_helpers import license_end_notice, row_in_force
-from app.models.sso_config import SSOConfig
+from app.models.sso_config import DEFAULT_OIDC_DISPLAY_NAME, SSOConfig
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.vault import ADMIN_PRINCIPAL
@@ -50,7 +50,7 @@ def _build_sso_response(row: "SSOConfig", base_url: str) -> SSOConfigResponse:
         # An administrator's page: the reference's readable location is theirs to see.
         vault_secrets=vault_status(row, ADMIN_PRINCIPAL),
         oidc_enabled=row.oidc_enabled,
-        oidc_display_name=row.oidc_display_name or "Microsoft",
+        oidc_display_name=row.oidc_display_name or DEFAULT_OIDC_DISPLAY_NAME,
         oidc_has_client_id=bool(row.oidc_client_id_enc),
         oidc_has_client_secret=bool(row.oidc_client_secret_enc),
         oidc_discovery_url=row.oidc_discovery_url or "",
@@ -154,7 +154,7 @@ async def update_sso_config(
         await require_agentic_ai_licensed(db)
 
     row.oidc_enabled = body.oidc_enabled
-    row.oidc_display_name = body.oidc_display_name or "Microsoft"
+    row.oidc_display_name = body.oidc_display_name or DEFAULT_OIDC_DISPLAY_NAME
     row.oidc_discovery_url = body.oidc_discovery_url
     row.oidc_authorization_url = body.oidc_authorization_url
     row.oidc_token_url = body.oidc_token_url

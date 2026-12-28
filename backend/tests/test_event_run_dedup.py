@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.services import event_poller
 from app.services import event_run_dedup as dedup
+from app.services import graph_event_polls
 
 MAIL = {"type": "integration_event", "provider": "microsoft", "event": "new_email", "message_id": "AAMkA"}
 CALENDAR = {"type": "integration_event", "provider": "microsoft", "event": "calendar_event_changed"}
@@ -55,10 +55,10 @@ def test_message_ids_lose_their_brackets_and_case(raw, expected):
 
 def test_one_mail_in_two_mailboxes_has_one_key():
     """The Graph id differs per mailbox; the Message-ID does not."""
-    service_account = event_poller.microsoft_mail_payload(
+    service_account = graph_event_polls.microsoft_mail_payload(
         {"id": "AAMk-service", "internetMessageId": "<ABC@mail.example>", "conversationId": "C1"}
     )
-    person = event_poller.microsoft_mail_payload(
+    person = graph_event_polls.microsoft_mail_payload(
         {"id": "AAMk-person", "internetMessageId": "<ABC@mail.example>", "conversationId": "C2"}
     )
     assert service_account["message_id"] != person["message_id"]
@@ -86,14 +86,14 @@ def test_a_long_key_is_bounded_by_its_digest():
 
 
 def test_one_modification_seen_by_two_calendars_has_one_key():
-    organizer = event_poller.calendar_event_payload(
+    organizer = graph_event_polls.calendar_event_payload(
         {
             "id": "AAMk-org",
             "iCalUId": "040000008200E00074C5B7101A82E008",
             "lastModifiedDateTime": "2026-10-30T17:27:00Z",
         }
     )
-    attendee = event_poller.calendar_event_payload(
+    attendee = graph_event_polls.calendar_event_payload(
         {
             "id": "AAMk-att",
             "iCalUId": "040000008200E00074C5B7101A82E008",
@@ -116,7 +116,7 @@ def _calendar(modified: str, **changes) -> dict:
         "attendees": [{"emailAddress": {"address": "A@x.io"}}, {"emailAddress": {"address": "b@x.io"}}],
     }
     event.update(changes)
-    return event_poller.calendar_event_payload(event)
+    return graph_event_polls.calendar_event_payload(event)
 
 
 def test_saves_that_change_nothing_an_agent_reads_share_one_key():
@@ -145,7 +145,7 @@ def test_a_new_time_attendee_or_cancellation_is_its_own_key():
 
 
 def test_the_calendar_poll_selects_the_attendees():
-    assert "attendees" in event_poller._CALENDAR_SELECT.split(",")
+    assert "attendees" in graph_event_polls.CALENDAR_SELECT.split(",")
 
 
 def test_each_modification_of_one_event_is_its_own_key():

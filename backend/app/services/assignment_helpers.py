@@ -1247,7 +1247,7 @@ async def _build_system_message(
     # --- Execution guardrails ---
     system_parts.append(
         "\nExecution Policy: send each piece of content to external "
-        "channels (Teams, Slack, email, ...) EXACTLY ONCE — never re-post "
+        "channels (chat, email, ...) EXACTLY ONCE — never re-post "
         "a message you already sent successfully."
     )
 

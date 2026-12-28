@@ -16,7 +16,7 @@
 A message posted as a user, a service account or an agent account carries
 the link card of :mod:`app.services.decision_answer_links` (``Action.OpenUrl``
 alone). The send is a tool call of the sending agent, under its bindings,
-scope, deny list and approval gate (``work_item_notify.agent_graph_caller``),
+scope, deny list and approval gate (``microsoft_notify.agent_graph_caller``),
 and leaves a ``notified`` event naming the message it posted.
 
 Once the decision is no longer open, :func:`update_sent_cards` replaces each
@@ -44,6 +44,7 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.microsoft_notify import agent_graph_caller
 from app.core.utils import format_exception_message
 from app.models.decision import Decision, DecisionEvent
 from app.services import decision_answer_links as answer_links
@@ -61,6 +62,8 @@ _UPDATE = {"chat": "update_microsoft_chat_message", "channel": "update_microsoft
 #: The surface a link minted for each kind of target records on its answer.
 _SURFACE = {"chat": "teams_chat", "channel": "teams_channel", "email": "email"}
 _MESSAGE_ID = re.compile(r"Message ID: ([^\s.]+)")
+#: The channel of a notify ask whose card the Chat app sends (``google_chat_decision_cards``).
+_GOOGLE_CHAT = "google_chat"
 #: The ``notified`` events of this module carry this ``via``.
 VIA = "graph_link_card"
 
@@ -159,7 +162,7 @@ async def send_link_card(
     needs_zone = kind != "email" and decision.deadline is not None
     time_zone = await _time_zone(db, recipient_id) if needs_zone else None
     arguments = _send_arguments(decision, recipient_id, target, language, kicker, time_zone)
-    async with (caller or notify.agent_graph_caller)(_sender(decision.id, user_id, agent_id), integration) as call:
+    async with (caller or agent_graph_caller)(_sender(decision.id, user_id, agent_id), integration) as call:
         sent, answer = await call(_SEND[kind], arguments)
     message_id = (message_id_of(answer) if kind != "email" else "") if sent else None
     if message_id is None or (kind != "email" and not message_id):
@@ -242,7 +245,7 @@ async def open_work_item_decision(db: AsyncSession, item_id: uuid.UUID) -> Decis
 
     from app.models.decision_hooks import work_item_opening
     from app.models.work_item import WorkItem
-    from app.services.decision_card_delivery import open_decision
+    from app.services.decision_router import open_decision
 
     row = await db.get(WorkItem, item_id)
     if row is None:
@@ -302,7 +305,7 @@ async def send_agent_card(
     when nothing can be sent.
     """
     from app.services.channel_notices import notice, user_notice_language
-    from app.services.decision_card_delivery import open_decision
+    from app.services.decision_router import open_decision
 
     kind = target_kind(target)
     if kind == "email":
@@ -374,7 +377,7 @@ async def update_sent_cards(
         kind = target_kind(sent)
         arguments = {**_where(sent), "message_id": str(sent["message_id"]), "message": "", "card": card}
         try:
-            factory = caller or notify.agent_graph_caller
+            factory = caller or agent_graph_caller
             sender = _sender(decision_id, sent.get("user_id"), sent.get("agent_id"))
             async with factory(sender, str(sent.get("integration") or "")) as call:
                 updated, answer = await call(_UPDATE[kind], arguments)
@@ -477,7 +480,7 @@ async def deliver_work_item_cards(*, limit: int = _SEND_BATCH, caller: CallerFac
             )
         ).all()
         for decision, item in rows:
-            if (notify.notify_spec(item.payload) or {}).get("channel") == notify.GOOGLE_CHAT:
+            if (notify.notify_spec(item.payload) or {}).get("channel") == _GOOGLE_CHAT:
                 # The Chat app's card, else the link message as a user (#842, S11).
                 from app.services.google_chat_decision_cards import deliver_work_item_card
 

@@ -47,7 +47,7 @@ async def test_company_run_broadcasts_once_even_via_external_channel(monkeypatch
     top-level broadcast in ``deliver_notification`` is what guarantees
     connected users see the shared run notification."""
     monkeypatch.setattr(notify, "_persist_notification_activity", AsyncMock())
-    monkeypatch.setattr(notify, "_notify_teams", AsyncMock())  # external delivery OK
+    monkeypatch.setattr("app.channels.teams_run_notice.notify_run", AsyncMock())  # external delivery OK
     web = AsyncMock()
     monkeypatch.setattr(notify, "_notify_web", web)
 
@@ -84,7 +84,7 @@ async def test_personal_run_via_external_channel_no_company_broadcast(monkeypatc
     """A personal run delivered via a (successful) external channel triggers
     no top-level company broadcast — only the external delivery runs."""
     monkeypatch.setattr(notify, "_persist_notification_activity", AsyncMock())
-    monkeypatch.setattr(notify, "_notify_teams", AsyncMock())
+    monkeypatch.setattr("app.channels.teams_run_notice.notify_run", AsyncMock())
     web = AsyncMock()
     monkeypatch.setattr(notify, "_notify_web", web)
 

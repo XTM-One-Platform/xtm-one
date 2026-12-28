@@ -503,11 +503,7 @@ class SubAgentAdapter(OrchestrationAdapter):
         return int(own) if isinstance(own, (int, float)) and own > 0 else None
 
     async def execute(self, ctx: AdapterContext, execution: OrchestrationExecution) -> AdapterResult:
-        from app.a2a.partner_scope import (
-            partner_task_scope,
-            queued_partner_principal,
-            queued_partner_task,
-        )
+        from app.a2a.partner_scope import reopened_partner_scope
         from app.models.sub_agent_task import SubAgentTask
         from app.services.element_scope import queued_task_scope
         from app.services.sub_agent import _execute_sub_agent_task
@@ -611,7 +607,7 @@ class SubAgentAdapter(OrchestrationAdapter):
         # no user of their own included: their LLM provider exclusions hold.
         # Delegated within an evaluation's run: served by the models it names.
         with (
-            partner_task_scope(queued_partner_task(payload), principal=queued_partner_principal(payload)),
+            reopened_partner_scope(payload),
             acting_for(user_id),
             pinned_models(queued_models_pinned(payload)),
         ):

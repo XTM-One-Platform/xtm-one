@@ -69,7 +69,7 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
-from app.integrations.providers.social_media import fetch_public_media
+from app.integrations.public_media import fetch_public_media
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
 

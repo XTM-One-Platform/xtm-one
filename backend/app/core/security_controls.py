@@ -1292,6 +1292,20 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="Each refused start is logged at WARNING with the server's name and id.",
     ),
     SecurityControl(
+        id="tools.stdio_mcp_servers_admin_only",
+        title="Only administrators add stdio MCP servers",
+        setting="stdio_mcp_servers_admin_only",
+        hardened="true",
+        enforced=_is_true("stdio_mcp_servers_admin_only"),
+        # With every stdio server refused there is nothing left to keep to administrators.
+        applies=_is_false("disable_stdio_mcp_servers"),
+        impact=(
+            "Someone who is not an administrator can no longer add or import a stdio MCP server, or change the "
+            "transport, command, arguments or environment of one. The saved servers keep running."
+        ),
+        evidence="The audit names the stdio servers owned by people who are not administrators.",
+    ),
+    SecurityControl(
         id="tools.svg_strict_rendering",
         title="SVGs reaching outside themselves are refused",
         setting="svg_strict_rendering",

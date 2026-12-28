@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from app.api.v1 import integration_testing as it
 from app.integrations import entra_token_errors as ete
+from app.integrations.connection_adapters import defender as connection
 from app.integrations.granted_scopes import missing_tool_scopes
 from app.integrations.providers import defender as df
 from app.tools.base import CallableToolExecutor, ToolCall
@@ -120,16 +120,16 @@ async def test_connection_test_reports_mde_failure_while_graph_passes(monkeypatc
         async def get(self, url, headers=None):
             return _Resp()
 
-    monkeypatch.setattr(it, "egress_client", lambda **_k: _Client())
+    monkeypatch.setattr(connection, "egress_client", lambda **_k: _Client())
 
     async def _redeem(holder: str, scope: str):
         return None, ete.classify(400, {"error": "invalid_scope"})
 
-    import app.services.integration_tools as tools
+    import app.integrations.providers.entra_delegated_tokens as tokens
 
-    monkeypatch.setattr(tools, "redeem_azure_delegated_audience", _redeem)
+    monkeypatch.setattr(tokens, "redeem_delegated_audience", _redeem)
 
-    result = await it._defender_delegated_test(("https://graph.example/incidents", {}), "holder-1", "Defender")
+    result = await connection._delegated_test(("https://graph.example/incidents", {}), "holder-1", "Defender")
     assert result["status"] == "error"
     assert "Microsoft Graph: OK" in result["message"]
     assert "Defender for Endpoint:" in result["message"]

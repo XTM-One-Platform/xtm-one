@@ -1229,6 +1229,7 @@ async def _owner_inbox(db, item: WorkItem):
 
 async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str:
     """Hand the item to its owner's inbox now; what happened, for the note."""
+    from app.a2a.partner_scope import exposure_revoked, reopened_partner_scope
     from app.core.database import async_session
     from app.services.assignment_engine import has_active_run, trigger_assignment
     from app.services.shared_state_pull_requests import live_pull_request_lease
@@ -1302,7 +1303,10 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
                 await db.commit()
                 await publish_transition(item_id, previous_status="blocked")
             return f"the inbox '{inbox.name}' is busy: picked up on its next free tick"
+        if await exposure_revoked(db, item.payload):
+            return "not dispatched: the exposure of its partner was revoked"
         previous_status = item.status
+        item_payload = item.payload
         item.status = "claimed"
         item.claimed_by_agent_id = agent.id
         item.claimed_by_run_id = None
@@ -1319,32 +1323,34 @@ async def _dispatch(item_id: uuid.UUID, done: CiCompleted, now: datetime) -> str
         async with async_session() as db:
             acts_for = getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
             handed = await with_requester(serialized, acts_for=acts_for)
-            run_id = await trigger_assignment(
-                assignment=assignment,
-                agent=agent,
-                payload={
-                    "trigger_type": "work_item",
-                    "work_item_id": str(item_id),
-                    "work_item": bounded_trigger_item(handed),
-                },
-                db=db,
-                trigger_context={
-                    "type": "work_item",
-                    "work_item_id": str(item_id),
-                    "correlation_key": (serialized or {}).get("correlation_key"),
-                    "triggered_at": now.isoformat(),
-                    "reason": CI_COMPLETED_REASON,
-                    "conclusion": done.conclusion,
-                    "run_url": done.run_url,
-                    "run_name": done.run_name,
-                    "pull_request": {
-                        "repo": done.repo,
-                        "number": done.number,
-                        "head_sha": done.head_sha,
+            # An item filed in an A2A partner's task starts its run in that task's scope.
+            with reopened_partner_scope(item_payload):
+                run_id = await trigger_assignment(
+                    assignment=assignment,
+                    agent=agent,
+                    payload={
+                        "trigger_type": "work_item",
+                        "work_item_id": str(item_id),
+                        "work_item": bounded_trigger_item(handed),
                     },
-                },
-                skip_if_active=True,
-            )
+                    db=db,
+                    trigger_context={
+                        "type": "work_item",
+                        "work_item_id": str(item_id),
+                        "correlation_key": (serialized or {}).get("correlation_key"),
+                        "triggered_at": now.isoformat(),
+                        "reason": CI_COMPLETED_REASON,
+                        "conclusion": done.conclusion,
+                        "run_url": done.run_url,
+                        "run_name": done.run_name,
+                        "pull_request": {
+                            "repo": done.repo,
+                            "number": done.number,
+                            "head_sha": done.head_sha,
+                        },
+                    },
+                    skip_if_active=True,
+                )
     except Exception as exc:
         await release_work_item_claim(work_item_id=str(item_id), user_id=user_id, writer=writer)
         return f"not dispatched ({format_exception_message(exc)}): back in the queue"

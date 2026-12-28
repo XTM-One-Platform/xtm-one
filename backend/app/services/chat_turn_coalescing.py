@@ -21,7 +21,7 @@ rules the assignment engine applies to such a *conversation event*:
 
 A conversation event is an integration event whose payload carries a
 ``conversation_key`` (``assignment_dispatch.CONVERSATION_KEY_FIELD``), set by
-the channel's own payload builder (``event_poller.teams_chat_payload``,
+the channel's own payload builder (``graph_event_polls.teams_chat_payload``,
 ``teams_reply_payload`` and ``slack_conversations.conversation_key`` today):
 this module never names a channel.
 

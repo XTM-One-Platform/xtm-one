@@ -49,7 +49,7 @@ Each integration stores all credentials encrypted in the `integrations` table:
 
 A GitHub App installed from GitHub's own UI redirects to the same callback with
 `code` + `installation_id` + `setup_action=install` and **no** `state`, so
-nothing names the XTM One user or the integration (`_handle_github_app_install`).
+nothing names the XTM One user or the integration (`providers/github/app_installations.handle_app_install`).
 The code is exchanged only to ask GitHub whose account installed
 (`GET /user`) and whether it sees the installation (`GET /user/installations`).
 The installation is then recorded on the `connected` integrations of the same

@@ -44,16 +44,14 @@ DirectoryLookup = Callable[[str, str], Awaitable[DirectoryProfile | None]]
 
 
 def directory_lookup(provider: str) -> DirectoryLookup | None:
-    """The directory lookup *provider* registers, or ``None``."""
-    return _lookups().get(provider)
+    """The directory lookup *provider* declares, or ``None``."""
+    from app.integrations.connection_adapter import connection_adapter
+
+    return connection_adapter(provider).directory_lookup
 
 
 def directory_providers() -> frozenset[str]:
     """The providers that are a company directory."""
-    return frozenset(_lookups())
+    from app.integrations.connection_adapter import connection_adapters
 
-
-def _lookups() -> dict[str, DirectoryLookup]:
-    from app.integrations.providers.hibob import lookup_directory_profile as hibob_lookup
-
-    return {"hibob": hibob_lookup}
+    return frozenset(provider for provider, adapter in connection_adapters() if adapter.directory_lookup is not None)
