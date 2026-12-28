@@ -614,6 +614,7 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
         "llm/router.py": frozenset({"_NON_CHAT_MODEL_MARKERS"}),
     },
     "the syntax of a published format, protocol or command-line tool": {
+        "core/db_availability.py": frozenset({"_WORK_SQL"}),
         "core/index_maintenance.py": frozenset({"_CREATE_INDEX_RE"}),
         # The keywords of JSON Schema.
         "core/procedure_manifest.py": frozenset({"UNDERSTOOD_KEYWORDS", "VALUE_KEYWORDS"}),

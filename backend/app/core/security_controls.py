@@ -709,6 +709,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         ),
     ),
     SecurityControl(
+        id="access.flow_targets_owner_reach_strict",
+        title="Flows run only the agents and assignments their owner can see",
+        setting="flow_targets_owner_reach_strict",
+        hardened="true",
+        enforced=_is_true("flow_targets_owner_reach_strict"),
+        impact=(
+            "An agent step or a Trigger assignment step whose agent or assignment the flow's owner "
+            "cannot see fails when the flow runs, also in a flow that ran before. An administrator's "
+            "flow and a company-managed flow are not affected."
+        ),
+    ),
+    SecurityControl(
         id="access.presentation_public_links",
         title="Presentations open only to signed-in people",
         setting="presentation_public_links_enabled",

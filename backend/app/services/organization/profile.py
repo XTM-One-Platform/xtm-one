@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import recover_session
 from app.models.organization_profile import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
 from app.services.inventory.source_catalog import (
     BARE_REPOSITORY_HOST,
@@ -1525,7 +1526,8 @@ async def ctem_fleet(db: AsyncSession, fleet_id: object) -> bool:
         row = (
             await db.execute(select(Fleet.slug, Fleet.is_builtin, Fleet.forked_from).where(Fleet.id == fleet_id))
         ).first()
-    except Exception:  # context, never a reason to fail a run: read as not CTEM
+    except Exception as exc:  # context, never a reason to fail a run: read as not CTEM
+        await recover_session(db, exc)
         return False
     if row is None:
         return False
@@ -1888,7 +1890,8 @@ async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> 
             ).one()
             out.extend(str(value) for value in found)
         return tuple(out)
-    except Exception:  # never a reason to fail a read: no cache for this one
+    except Exception as exc:  # never a reason to fail a read: no cache for this one
+        await recover_session(db, exc)
         return None
 
 
@@ -2293,6 +2296,7 @@ async def fleet_run_context(
         logging.getLogger(__name__).warning(
             "Organization context unreadable for agent %s: %s", agent_id, format_exception_message(exc)
         )
+        await recover_session(db, exc)
         return ""
 
 

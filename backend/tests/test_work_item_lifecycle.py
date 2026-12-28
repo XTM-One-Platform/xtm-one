@@ -77,6 +77,7 @@ class _QueueSession:
         self._results = list(results)
         self.statements: list = []
         self.committed = False
+        self.rolled_back = False
 
     async def __aenter__(self):
         return self
@@ -97,6 +98,9 @@ class _QueueSession:
 
     async def commit(self):
         self.committed = True
+
+    async def rollback(self):
+        self.rolled_back = True
 
 
 # ── reap_work_items: self-cleaning janitor ──────────────────────────────────────
@@ -676,6 +680,8 @@ async def test_consumer_sweep_releases_claim_when_trigger_raises(monkeypatch):
     count = await autonomous_mod._process_work_item_assignments(db)
     assert count == 0
     assert released["id"] == "wi-5"
+    # The next inboxes read on this session: the failed one leaves it usable.
+    assert db.rolled_back is True
 
 
 @pytest.mark.asyncio
