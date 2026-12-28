@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.database import Base
 from app.models.agent import Agent
+from app.models.assignment import Assignment
 from app.models.custom_tool import CustomTool
 from app.models.flow import Flow
 from app.models.flow_event import FlowEvent, FlowEventType
@@ -1245,6 +1246,381 @@ async def test_one_tool_node_declares_several_tools(monkeypatch):
         # builtins routed by prefix (stripped); customs kept as UUIDs.
         assert seen["builtins"] == ["web_fetch", "browser"]
         assert seen["customs"] == [custom_a, custom_b]
+
+
+@pytest.fixture
+def strict_reach(monkeypatch):
+    """``FLOW_TARGETS_OWNER_REACH_STRICT=true``."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "flow_targets_owner_reach_strict", True)
+
+
+def _record_agent_runs(monkeypatch) -> list[uuid.UUID]:
+    """The agents the agent node hands to ``run_agent_chat``."""
+    import app.services.agent_chat as agent_chat
+
+    ran: list[uuid.UUID] = []
+
+    async def fake_run_agent_chat(db, user_id, agent, history, user_message, **kw):
+        ran.append(agent.id)
+        return "ok", None
+
+    monkeypatch.setattr(agent_chat, "run_agent_chat", fake_run_agent_chat)
+    return ran
+
+
+def _agent_graph(agent_id) -> dict:
+    return {
+        "nodes": [_node("t1", "trigger.manual"), _node("ag", "agent", agent_id=str(agent_id), prompt="Go")],
+        "edges": [_edge("t1", "ag")],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+
+
+async def test_by_default_a_flow_keeps_running_what_its_owner_cannot_see(monkeypatch):
+    from app.api.v1 import security_audit
+
+    ran = _record_agent_runs(monkeypatch)
+    started = _record_assignment_starts(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session)
+        colleague = await _seed_user(session)
+        assignment = await _seed_assignment(session, colleague)
+        agent_flow = await _seed_owned_flow(session, author, _agent_graph(assignment.agent_id), status="active")
+        assignment_flow = await _seed_owned_flow(session, author, _assignment_graph(assignment.id), status="active")
+        await _seed_owned_flow(session, colleague, _agent_graph(assignment.agent_id), status="active")
+
+        run, outcome = await _run_to_outcome(session, author, agent_flow)
+        assert outcome.kind == "completed", run.error
+        run, outcome = await _run_to_outcome(session, author, assignment_flow)
+        assert outcome.kind == "park", run.error
+        assert (ran, started) == ([assignment.agent_id], [assignment.id])
+
+        findings: list = []
+        await security_audit._check_flow_target_reach(session, findings)
+        [finding] = findings
+        assert (finding.id, finding.severity) == ("access.flow_target_not_visible", "warning")
+        assert finding.title.startswith("2 active flow(s)")
+        assert str(agent_flow.id) in finding.description
+        assert str(assignment_flow.id) in finding.description
+        assert "FLOW_TARGETS_OWNER_REACH_STRICT" in finding.recommendation
+
+
+async def test_the_audit_passes_when_owners_see_what_their_flows_run():
+    from app.api.v1 import security_audit
+
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session)
+        colleague = await _seed_user(session)
+        assignment = await _seed_assignment(session, author)
+        await _seed_owned_flow(session, author, _assignment_graph(assignment.id), status="active")
+        await _seed_owned_flow(
+            session, colleague, _agent_graph(assignment.agent_id), status="active", is_company_managed=True
+        )
+
+        findings: list = []
+        await security_audit._check_flow_target_reach(session, findings)
+        assert [(f.id, f.severity) for f in findings] == [("access.flow_targets_visible", "pass")]
+
+
+@pytest.mark.usefixtures("strict_reach")
+@pytest.mark.parametrize("reach", ["own", "user", "group", "company", "admin"])
+async def test_an_agent_node_runs_an_agent_its_owner_can_use(monkeypatch, reach):
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session, is_admin=reach == "admin")
+        colleague = await _seed_user(session)
+        fields: dict = {}
+        if reach == "group":
+            team = Group(name=f"team-{uuid.uuid4().hex[:8]}", created_by=colleague.id)
+            session.add(team)
+            await session.flush()
+            session.add(GroupMember(group_id=team.id, user_id=author.id))
+            fields = {"shared_group_ids": [str(team.id)]}
+        elif reach == "user":
+            fields = {"shared_user_ids": [str(author.id)]}
+        elif reach == "company":
+            fields = {"is_company_managed": True}
+        agent = Agent(user_id=author.id if reach == "own" else colleague.id, name="Analyste", **fields)
+        session.add(agent)
+        await session.flush()
+        flow = await _seed_owned_flow(session, author, _agent_graph(agent.id))
+
+        run, outcome = await _run_to_outcome(session, author, flow)
+
+        assert outcome.kind == "completed", run.error
+        assert ran == [agent.id]
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_an_agent_node_does_not_run_an_agent_out_of_its_owners_reach(monkeypatch):
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session)
+        colleague = await _seed_user(session)
+        agent = Agent(user_id=colleague.id, name="Analyste")
+        session.add(agent)
+        await session.flush()
+        flow = await _seed_owned_flow(session, author, _agent_graph(agent.id))
+
+        run, outcome = await _run_to_outcome(session, author, flow)
+
+        assert outcome.kind == "failed"
+        assert ran == []
+        ag = next(s for s in await _steps(session, run) if s.node_id == "ag")
+        assert ag.error == "The configured agent no longer exists or is not visible to the flow's owner."
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_a_shared_flow_runs_its_owners_agent_whoever_runs_it(monkeypatch):
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        owner = await _seed_user(session)
+        runner = await _seed_user(session)
+        agent = Agent(user_id=owner.id, name="Analyste")
+        session.add(agent)
+        await session.flush()
+        flow = await _seed_owned_flow(session, owner, _agent_graph(agent.id), shared_user_ids=[str(runner.id)])
+
+        run, outcome = await _run_to_outcome(session, runner, flow)
+
+        assert outcome.kind == "completed", run.error
+        assert ran == [agent.id]
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_a_company_managed_flow_runs_any_agent_for_any_runner(monkeypatch):
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        creator = await _seed_user(session)
+        runner = await _seed_user(session)
+        colleague = await _seed_user(session)
+        agent = Agent(user_id=colleague.id, name="Analyste")
+        session.add(agent)
+        await session.flush()
+        flow = await _seed_owned_flow(session, creator, _agent_graph(agent.id), is_company_managed=True)
+
+        run, outcome = await _run_to_outcome(session, runner, flow)
+
+        assert outcome.kind == "completed", run.error
+        assert ran == [agent.id]
+
+
+def _record_assignment_starts(monkeypatch) -> list[uuid.UUID]:
+    """The assignments the Trigger assignment node hands to ``trigger_assignment``."""
+    import app.services.assignment_engine as assignment_engine
+
+    started: list[uuid.UUID] = []
+
+    async def fake_trigger_assignment(assignment, agent, **kw):
+        started.append(assignment.id)
+        return uuid.uuid4()
+
+    monkeypatch.setattr(assignment_engine, "trigger_assignment", fake_trigger_assignment)
+    return started
+
+
+async def _seed_assignment(session, agent_owner, **agent_fields):
+    agent = Agent(user_id=agent_owner.id, name="Analyste", **agent_fields)
+    session.add(agent)
+    await session.flush()
+    assignment = Assignment(
+        agent_id=agent.id, user_id=agent_owner.id, name="Nightly", trigger_type="manual", prompt="go"
+    )
+    session.add(assignment)
+    await session.flush()
+    return assignment
+
+
+def _assignment_graph(assignment_id) -> dict:
+    return {
+        "nodes": [
+            _node("t1", "trigger.manual"),
+            _node("as", "action.trigger_assignment", assignment_id=str(assignment_id)),
+        ],
+        "edges": [_edge("t1", "as")],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+
+
+@pytest.mark.usefixtures("strict_reach")
+@pytest.mark.parametrize("reach", ["own", "user", "group", "company", "admin"])
+async def test_a_trigger_assignment_node_starts_an_assignment_its_owner_can_see(monkeypatch, reach):
+    started = _record_assignment_starts(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session, is_admin=reach == "admin")
+        colleague = await _seed_user(session)
+        fields: dict = {"user": {"shared_user_ids": [str(author.id)]}, "company": {"is_company_managed": True}}.get(
+            reach, {}
+        )
+        if reach == "group":
+            team = Group(name=f"team-{uuid.uuid4().hex[:8]}", created_by=colleague.id)
+            session.add(team)
+            await session.flush()
+            session.add(GroupMember(group_id=team.id, user_id=author.id))
+            fields = {"shared_group_ids": [str(team.id)]}
+        assignment = await _seed_assignment(session, author if reach == "own" else colleague, **fields)
+        flow = await _seed_owned_flow(session, author, _assignment_graph(assignment.id))
+
+        run, outcome = await _run_to_outcome(session, author, flow)
+
+        assert outcome.kind == "park", run.error
+        assert started == [assignment.id]
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_a_trigger_assignment_node_does_not_start_an_assignment_out_of_its_owners_reach(monkeypatch):
+    started = _record_assignment_starts(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session)
+        colleague = await _seed_user(session)
+        assignment = await _seed_assignment(session, colleague)
+        flow = await _seed_owned_flow(session, author, _assignment_graph(assignment.id))
+
+        run, outcome = await _run_to_outcome(session, author, flow)
+
+        assert outcome.kind == "failed"
+        assert started == []
+        step = next(s for s in await _steps(session, run) if s.node_id == "as")
+        assert step.error == "The configured assignment no longer exists or is not visible to the flow's owner."
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_a_shared_flow_starts_its_owners_assignment_whoever_runs_it(monkeypatch):
+    started = _record_assignment_starts(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        owner = await _seed_user(session)
+        runner = await _seed_user(session)
+        assignment = await _seed_assignment(session, owner)
+        flow = await _seed_owned_flow(
+            session, owner, _assignment_graph(assignment.id), shared_user_ids=[str(runner.id)]
+        )
+
+        run, outcome = await _run_to_outcome(session, runner, flow)
+
+        assert outcome.kind == "park", run.error
+        assert started == [assignment.id]
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_an_admins_flow_does_not_start_an_assignment_of_a_sandbox_agent(monkeypatch):
+    started = _record_assignment_starts(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        admin = await _seed_user(session, is_admin=True)
+        assignment = await _seed_assignment(session, admin, is_sandbox=True)
+        flow = await _seed_owned_flow(session, admin, _assignment_graph(assignment.id))
+
+        _run, outcome = await _run_to_outcome(session, admin, flow)
+
+        assert outcome.kind == "failed"
+        assert started == []
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_a_shared_flow_does_not_run_an_agent_only_its_runner_can_use(monkeypatch):
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        owner = await _seed_user(session)
+        runner = await _seed_user(session)
+        agent = Agent(user_id=runner.id, name="Analyste")
+        session.add(agent)
+        await session.flush()
+        flow = await _seed_owned_flow(session, owner, _agent_graph(agent.id), shared_user_ids=[str(runner.id)])
+
+        _run, outcome = await _run_to_outcome(session, runner, flow)
+
+        assert outcome.kind == "failed"
+        assert ran == []
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_an_agent_node_does_not_run_a_restricted_company_managed_agent_out_of_its_owners_reach(monkeypatch):
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        author = await _seed_user(session)
+        colleague = await _seed_user(session)
+        agent = Agent(user_id=colleague.id, name="Analyste", is_company_managed=True, access_restricted=True)
+        session.add(agent)
+        await session.flush()
+        flow = await _seed_owned_flow(session, author, _agent_graph(agent.id))
+
+        _run, outcome = await _run_to_outcome(session, author, flow)
+
+        assert outcome.kind == "failed"
+        assert ran == []
+
+
+@pytest.mark.usefixtures("strict_reach")
+async def test_a_sandbox_copy_of_a_company_managed_flow_keeps_its_reach(monkeypatch):
+    from app.models.sandbox_copy import SandboxCopy
+
+    ran = _record_agent_runs(monkeypatch)
+    async with _temp_database() as sessions, sessions() as session:
+        creator = await _seed_user(session)
+        colleague = await _seed_user(session)
+        agent = Agent(user_id=colleague.id, name="Analyste")
+        session.add(agent)
+        await session.flush()
+        source = await _seed_owned_flow(session, creator, _agent_graph(agent.id), is_company_managed=True)
+        copy = Flow(
+            id=uuid.uuid4(), user_id=None, name="Sandbox of Tool flow", graph=_agent_graph(agent.id), is_sandbox=True
+        )
+        session.add(copy)
+        await session.flush()
+        session.add(
+            SandboxCopy(
+                source_type="flow",
+                source_id=source.id,
+                copy_flow_id=copy.id,
+                created_for="test",
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        await session.commit()
+
+        run, outcome = await _run_to_outcome(session, creator, copy)
+
+        assert outcome.kind == "completed", run.error
+        assert ran == [agent.id]
+
+
+@pytest.mark.parametrize(
+    ("writer", "pick", "warned"),
+    [
+        ("owner", "owner", False),
+        ("co-editor", "co-editor", True),
+        ("admin", "admin", True),
+        ("co-editor", "owner", False),
+    ],
+)
+async def test_saving_warns_about_an_agent_or_assignment_out_of_the_owners_reach(writer, pick, warned):
+    from app.services.flow_references import check_owner_reach_references
+
+    async with _temp_database() as sessions, sessions() as session:
+        users = {
+            "owner": await _seed_user(session),
+            "co-editor": await _seed_user(session),
+            "admin": await _seed_user(session, is_admin=True),
+        }
+        assignment = await _seed_assignment(session, users[pick])
+        agent_id = assignment.agent_id
+        await session.commit()
+        graph = {
+            "nodes": [
+                _node("ag", "agent", agent_id=str(agent_id)),
+                _node("as", "action.trigger_assignment", assignment_id=str(assignment.id)),
+            ],
+            "edges": [],
+        }
+
+        issues = await check_owner_reach_references(
+            session, users[writer], graph=graph, flow_owner_id=users["owner"].id, is_company_managed=False
+        )
+
+        expected = [("ag", "agent_id"), ("as", "assignment_id")] if warned else []
+        assert [(i["node_id"], i["field"]) for i in issues] == expected
+        assert all(i["severity"] == "warning" for i in issues)
 
 
 # ── Park / resume (delay) ────────────────────────────────────────────────────

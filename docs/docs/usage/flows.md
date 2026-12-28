@@ -355,7 +355,10 @@ exactly as it does for an integration; what the flow already held saves
 unchanged, and administrators are not checked. Restoring a version is held
 to the same rule, the half a split detaches is checked as a new flow of
 yours, and a duplicate leaves out, with a warning per node, what you cannot
-use.
+use. Saving also warns when the flow's owner cannot see the agent of an agent
+node or the assignment of a `Trigger assignment` node. The step still runs, and
+the security audit lists the active flows concerned; a deployment that sets
+`FLOW_TARGETS_OWNER_REACH_STRICT` makes such a step fail instead.
 
 Trace inspection (`Inspect my traces`, `Inspect agent traces`) wired into an
 agent node reads that agent's traces, which hold every user's conversations
