@@ -167,7 +167,8 @@ async def test_mark_fixed_at_source_without_ids_writes_nothing() -> None:
 
 
 async def test_wiz_sync_resolved_ids_fix_their_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop, ctem_wiz_findings
+    from app.integrations.providers.wiz import signals
+    from app.services import ctem_case_loop
 
     seen: dict[str, Any] = {}
 
@@ -180,9 +181,7 @@ async def test_wiz_sync_resolved_ids_fix_their_findings(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(ctem_case_loop, "close_signal_members", close)
     monkeypatch.setattr(ef, "mark_fixed_at_source", fixed)
-    counts, _ = await ctem_wiz_findings.record_findings(
-        _Db(), organization_id=uuid.uuid4(), opened=[], resolved=["wf-1", "wf-2"]
-    )
+    counts, _ = await signals.record_findings(_Db(), organization_id=uuid.uuid4(), opened=[], resolved=["wf-1", "wf-2"])
     assert counts["closed"] == 2
     assert seen["provider"] == "wiz" and list(seen["external_ids"]) == ["wf-1", "wf-2"]
 

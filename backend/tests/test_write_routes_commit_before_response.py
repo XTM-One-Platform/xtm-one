@@ -266,6 +266,12 @@ REVIEWED_ESCAPES: dict[str, str] = {
     r"session captured by ProbeContext\(\) in app\.api\.v1\.integration_testing\.test_provider_connectivity": (
         "connectivity probes read the integration's own state and never write"
     ),
+    r"passes the session to importlib\.import_module\(module\)\.evaluate\(\) in "
+    r"app\.services\.ctem\.sources\.reads\.after_asset_writes": (
+        "#7208: what a provider declares after a write of inventory assets (runZero) records signals in the caller's "
+        "transaction; the only write route that reaches it, POST /import/apply, answers after import_jobs.apply_import "
+        "committed the rows and these signals together"
+    ),
     r"passes the session to module\.deprovision\(\) in "
     r"app\.services\.trigger_provisioning\.deprovision_assignment": (
         "a provider's deprovision (#8991) reads the agent and integration rows and "

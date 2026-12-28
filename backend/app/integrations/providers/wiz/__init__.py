@@ -89,13 +89,13 @@ from app.tools.effects import Effects
 
 logger = logging.getLogger(__name__)
 
-# ctem_wiz_findings reads the resolved findings too.
+# signals.py reads the resolved findings too.
 register_finding_states("wiz", FindingStates(closed_read=True))
 # #3925: new after #2436 and mirror no default-on source: off until switched on.
 register_signal_sources(
     "wiz",
     # One source for both sides of the findings (UX round 1 on #3969, B1, B2): the Automation Rule delivery and
-    # the 6-hourly read of ctem_wiz_findings record the same signal, one switch.
+    # the 6-hourly read of signals.py record the same signal, one switch.
     SignalSource(
         "new_vulnerability",
         "listener",
@@ -125,6 +125,7 @@ register_signal_sources(
         default_on=False,
     ),
     order=100,
+    pass_read=f"{__name__}.signals",
 )
 
 _PROVIDER = "Wiz"

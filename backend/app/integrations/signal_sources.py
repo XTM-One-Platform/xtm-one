@@ -53,6 +53,12 @@ class ProviderSignals:
     #: ``services.ctem.sources.contract.SourceReading``, or its ``SCHEDULE`` a
     #: ``services.ctem.sources.schedule.ScheduledRead`` (#7208). Imported at the first pass.
     scheduled_read: str = ""
+    #: The module read inside a background pass, to the deadline of the pass (#7208): its
+    #: ``scheduled_pass(db, deadline=...)`` resumes at the next cycle where the deadline cut it.
+    pass_read: str = ""
+    #: The module run after each write of inventory assets, whatever their source (#7208): its
+    #: ``evaluate(db, organization_id)`` never raises and leaves the commit to the caller.
+    after_asset_writes: str = ""
 
 
 #: Replaced, never changed in place: a reader keeps what it built while this object is the same.
@@ -67,10 +73,14 @@ def register_signal_sources(
     one_device_events: tuple[str, ...] = (),
     finding_subject: str = "",
     scheduled_read: str = "",
+    pass_read: str = "",
+    after_asset_writes: str = "",
 ) -> None:
     """Declare the *sources* of *provider*. Idempotent (last wins)."""
     global _PROVIDERS
-    signals = ProviderSignals(sources, aliases, order, one_device_events, finding_subject, scheduled_read)
+    signals = ProviderSignals(
+        sources, aliases, order, one_device_events, finding_subject, scheduled_read, pass_read, after_asset_writes
+    )
     _PROVIDERS = {**_PROVIDERS, provider: signals}
 
 

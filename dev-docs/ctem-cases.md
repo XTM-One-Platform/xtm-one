@@ -2750,7 +2750,7 @@ How a person's decision is compared (`ctem_decision_devices`, #6703), for an acc
     | --- | --- |
     | the OpenAEV and OpenCTI case readers (`ctem_source_signals`) | whole (an OpenCTI vulnerability names no device) |
     | the findings of an asset sync (`ctem_code_findings`: Defender, scanners, Snyk) | whole: one finding, one device |
-    | the Wiz findings (`ctem_wiz_findings`), the dependency matches (`ctem_dependency_matches`) | whole: one finding, one resource or repository |
+    | the Wiz findings (`providers/wiz/signals.py`), the dependency matches (`ctem_dependency_matches`) | whole: one finding, one resource or repository |
     | a webhook delivery under the id of its finding (`ctem_signal_listeners`: Dependabot, Wiz, Aikido issue) | whole |
     | a delivery keyed on a CVE (OpenCTI `has`) or on an issue group (Aikido) | one part per sighting |
     | an agent's tool, the API, a side finding of a case | one part per sighting |
