@@ -1026,9 +1026,7 @@ async def update_case(
         from app.services import ctem_case_loop as scoping
 
         if scoping.scoping_verdict(note) is None:
-            raise rules.CaseRuleError(
-                "relevance goes with the note that states the scoping verdict (Verdict scoping: ...)"
-            )
+            raise rules.CaseRuleError(scoping.scoping_verdict_required("relevance"))
         new_relevance = scoping.relevance_record(relevance)
         relevance_evidence = json.dumps(new_relevance, sort_keys=True)
     exposure_evidence: str | None = None
@@ -1036,9 +1034,7 @@ async def update_case(
         from app.services import ctem_case_loop as scoping
 
         if scoping.scoping_verdict(note) is None:
-            raise rules.CaseRuleError(
-                "exposure_read goes with the note that states the scoping verdict (Verdict scoping: ...)"
-            )
+            raise rules.CaseRuleError(scoping.scoping_verdict_required("exposure_read"))
         exposure_evidence = json.dumps(scoping.exposure_read_record(exposure_read), sort_keys=True)
     previous_team = getattr(case, "owner_group_id", None)
     if clear_owner:

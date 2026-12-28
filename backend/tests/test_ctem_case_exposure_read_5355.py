@@ -12,7 +12,7 @@ import inspect
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -119,10 +119,13 @@ def test_no_verdict_serves_nothing_and_a_broken_record_reads_not_recorded() -> N
     assert view_of.exposure_read_of(events)["recorded"] is False  # type: ignore[index]
 
 
-def test_the_tool_takes_the_record_and_the_store_needs_the_verdict_note() -> None:
+async def test_the_tool_takes_the_record_and_the_store_needs_the_verdict_note() -> None:
     from app.services import ctem_cases_store as store
     from app.services.builtin_tools import ctem_cases as tool
 
     assert '"exposure_read": {"type": "object"}' in inspect.getsource(tool)
     assert "exposure_read" in inspect.signature(store.update_case).parameters
-    assert "exposure_read goes with the note" in inspect.getsource(store.update_case)
+    with pytest.raises(rules.CaseRuleError, match=r"^exposure_read goes with the note"):
+        await store.update_case(
+            cast(Any, None), cast(Any, None), actor="a", actor_kind="agent", note="Just a note.", exposure_read=_READ
+        )
