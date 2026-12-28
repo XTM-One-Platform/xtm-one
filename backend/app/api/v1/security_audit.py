@@ -251,6 +251,25 @@ class FindingDismissalRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=DISMISSAL_REASON_MAX_CHARS)
 
 
+_FindingIdField = Annotated[str, Field(pattern=finding_states.FINDING_ID_PATTERN, max_length=FINDING_ID_MAX_CHARS)]
+# Far above what one run reports; it bounds the writes of one request.
+_BULK_FINDINGS_MAX = 500
+
+
+class ConfirmedFinding(BaseModel):
+    id: _FindingIdField
+    severity: Literal["critical", "warning", "info"]  # as the administrator read it
+
+
+class BulkFindingDismissalRequest(BaseModel):
+    findings: list[ConfirmedFinding] = Field(min_length=1, max_length=_BULK_FINDINGS_MAX)
+    reason: str | None = Field(default=None, max_length=DISMISSAL_REASON_MAX_CHARS)
+
+
+class BulkFindingRestoreRequest(BaseModel):
+    ids: list[_FindingIdField] = Field(min_length=1, max_length=_BULK_FINDINGS_MAX)
+
+
 class SecurityControlStatus(BaseModel):
     id: str
     category: str
@@ -3609,43 +3628,6 @@ async def _check_trigger_integration_delivery(db: AsyncSession, findings: list[A
         )
 
 
-def _check_platform_config_before_sign_in(findings: list[AuditFinding]) -> None:
-    """What ``GET /platform/config`` answers to a caller who is not signed in."""
-    if settings.platform_config_requires_sign_in:
-        findings.append(
-            AuditFinding(
-                id="access.platform_config_short_before_sign_in",
-                category="access",
-                severity="pass",
-                title="The platform configuration is short before sign-in",
-                description=(
-                    "PLATFORM_CONFIG_REQUIRES_SIGN_IN is true: without signing in, the platform configuration "
-                    "holds only what the sign-in page reads."
-                ),
-                control="access.platform_config_requires_sign_in",
-            )
-        )
-        return
-    findings.append(
-        AuditFinding(
-            id="access.platform_config_before_sign_in",
-            category="access",
-            severity="warning",
-            title="The platform configuration is readable without signing in",
-            description=(
-                "GET /api/v1/platform/config answers anyone who can reach the platform with its version, its "
-                "instance ID, its license details and quotas, the status of its connected products and its "
-                "security switches. It holds no secret and no user data."
-            ),
-            recommendation=(
-                "To keep them for signed-in people, set PLATFORM_CONFIG_REQUIRES_SIGN_IN=true on the platform. "
-                "Give an API key first to any monitoring probe that reads this address."
-            ),
-            control="access.platform_config_requires_sign_in",
-        )
-    )
-
-
 async def _check_assignment_unbound_integrations(db: AsyncSession, findings: list[AuditFinding]) -> None:
     """The enabled assignments of a shared agent that still use a personal
     integration of its owner the agent no longer binds."""
@@ -6954,6 +6936,45 @@ async def restore_security_audit_finding(
     return await _refreshed_report(db, report)
 
 
+@router.post("/findings/dismiss", response_model=SecurityAuditReport)
+async def dismiss_security_audit_findings(
+    body: BulkFindingDismissalRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SecurityAuditReport:
+    """Accept several findings at once, with one reason and one audit log entry each.
+
+    A finding that no longer counts as it was confirmed is left as it is: no
+    longer reported, already dismissed (its reason is kept), or now reported at
+    a higher severity. Answers the updated report, which says which ones hold.
+    """
+    report = await build_security_audit_report(db)
+    counting = [finding for finding in report.findings if finding.dismissed is None]
+    covered = finding_states.findings_as_confirmed(counting, {item.id: item.severity for item in body.findings})
+    await finding_states.persist_reopenings(db, report.findings)
+    for finding in covered:
+        await finding_states.dismiss_finding(db, admin=admin, finding=finding, reason=body.reason, request=request)
+    await db.commit()
+    return await _refreshed_report(db, report)
+
+
+@router.post("/findings/restore", response_model=SecurityAuditReport)
+async def restore_security_audit_findings(
+    body: BulkFindingRestoreRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SecurityAuditReport:
+    """Undo several dismissals at once, one audit log entry each. One already restored is left as it is."""
+    report = await build_security_audit_report(db)
+    await finding_states.persist_reopenings(db, report.findings)
+    for finding_id in sorted(set(body.ids)):
+        await finding_states.restore_finding(db, admin=admin, finding_id=finding_id, request=request)
+    await db.commit()
+    return await _refreshed_report(db, report)
+
+
 async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     """The report the route answers, also run by the scheduler to notify administrators."""
     platform_row = await _load_row(db, PlatformSettings)
@@ -7001,7 +7022,6 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_assignments(db, findings)
     await _check_flow_webhooks(db, findings)
     await _check_trigger_integration_delivery(db, findings)
-    _check_platform_config_before_sign_in(findings)
     await _check_assignment_unbound_integrations(db, findings)
     await _check_flow_target_reach(db, findings)
     await _check_event_matching(db, findings)

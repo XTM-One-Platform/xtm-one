@@ -379,6 +379,21 @@ export function canDismiss(finding: SecurityAuditFinding): boolean {
   );
 }
 
+/** What a bulk dismissal sends for *findings*: each one it may accept, once, at the severity shown. */
+export function confirmedFindings(findings: readonly SecurityAuditFinding[]): { id: string; severity: string }[] {
+  const confirmed = new Map<string, string>();
+  for (const { id, severity } of bySeverityRank(findings.filter(canDismiss), (finding) => finding.severity)) {
+    if (id && !confirmed.has(id)) confirmed.set(id, severity);
+  }
+  return [...confirmed].map(([id, severity]) => ({ id, severity }));
+}
+
+/** How many of *ids* the report marks dismissed. */
+export function countDismissed(findings: readonly SecurityAuditFinding[], ids: readonly string[]): number {
+  const dismissed = new Set(findings.filter(isDismissed).map((finding) => finding.id));
+  return ids.filter((id) => dismissed.has(id)).length;
+}
+
 /**
  * The report cut in two: what counts (every tally, the score, the filters)
  * and what an administrator dismissed, most urgent first.

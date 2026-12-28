@@ -37,8 +37,8 @@ interface PlatformLinkStatus {
 }
 
 /** OpenCTI ↔ OpenAEV integration state, as of the last verification.
- *  Shipped in the (unauthenticated) platform config so the link can be
- *  checked without a session — see ``integration_status`` in
+ *  Answered to a signed-in caller only; before sign-in both products read as
+ *  `not_registered`. See ``integration_status`` in
  *  ``backend/app/api/v1/platform.py``. */
 interface PlatformIntegrationStatus {
   opencti: PlatformLinkStatus;
@@ -198,9 +198,9 @@ const PlatformContext = createContext<PlatformConfig | null>(null);
 /** How often the platform config is asked again while the app has none yet (ms). */
 const PLATFORM_CONFIG_BOOT_POLL_MS = 3_000;
 
-/* The session goes along when there is one: a deployment may answer the whole
-   config to signed-in people only (`PLATFORM_CONFIG_REQUIRES_SIGN_IN`). The
-   server reads a refused session as none, so this never fails for it. */
+/* The session goes along when there is one: the server answers the whole config
+   to signed-in people only, and what the sign-in page reads to anyone else. It
+   reads a refused session as none, so this never fails for it. */
 async function fetchPlatformConfig(): Promise<PlatformConfig> {
   const token = getToken();
   const res = await fetch(
@@ -243,7 +243,7 @@ export function PlatformProvider({ children }: { children: ReactNode }) {
        expected to take effect "within a few seconds" (FR-003a). At five minutes
        a tab that did not make the change — a non-administrator's, say — kept
        showing the pre-toggle platform long after it had switched. The endpoint
-       is unauthenticated and already hit on every page load, so the extra
+       is already hit on every page load, so the extra
        traffic is a refetch on mount or focus rather than a new cost. */
     staleTime: 30 * 1000,
     retry: 3,

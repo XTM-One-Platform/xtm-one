@@ -3,8 +3,11 @@
 """Platform configuration, registration, and CTEM metrics API.
 
 Public endpoints (no auth):
-  GET  /config              — platform mode, branding, license status, features,
-                              OpenCTI/OpenAEV link status + last verification
+  GET  /config              — what the sign-in page reads: platform mode,
+                              branding, license gate, feature switches. With a
+                              session or an API key, the version, the license
+                              details, the quotas and the OpenCTI/OpenAEV link
+                              status too
 
 Registration endpoints (token auth via PLATFORM_REGISTRATION_TOKEN):
   POST /register            — register an OpenCTI/OpenAEV/OpenCRQ platform;
@@ -441,12 +444,10 @@ class PlatformFeatures(BaseModel):
 # refreshes ``last_heartbeat_at`` — there is no separate heartbeat route), so
 # the last heartbeat IS the last time the link was verified.
 #
-# This ships in the public ``/config`` payload deliberately: it is the one
-# question an operator (or an external probe / status page) needs answered
-# before authenticating — "is the OpenCTI ↔ OpenAEV integration live, and how
-# fresh is that answer?". Only the coarse state and the verification timestamp
-# are exposed; platform URLs, titles, versions, and license details stay on the
-# authenticated ``/platform/registrations`` endpoint.
+# ``/config`` answers it to a signed-in caller only (a session or an API key):
+# before sign-in, both products read as ``not_registered``. Only the coarse
+# state and the verification timestamp are in it; platform URLs, titles,
+# versions, and license details stay on ``/platform/registrations``.
 
 # Closed tri-state, declared as a Literal so the enum reaches the OpenAPI
 # schema (this is a public contract — consumers generate clients off it) and
@@ -1648,15 +1649,15 @@ async def get_platform_config(
     """Return platform mode, branding, license status, and feature flags.
 
     No authentication required — the frontend fetches this on boot before login.
-    With ``platform_config_requires_sign_in``, a caller who is not signed in gets
-    only what the sign-in page reads (:func:`_config_before_sign_in`).
+    A caller with no valid session or API key gets only what the sign-in page
+    reads (:func:`_config_before_sign_in`): same shape, every other field empty.
 
     OpenCTI ↔ OpenAEV link (``integration_status``)
     ----------------------------------------------
     The response carries the connectivity of both products and when it was
     last verified, so the state of the integration link between OpenCTI and
-    OpenAEV can be read in a single unauthenticated call (status page,
-    external probe, support triage):
+    OpenAEV can be read in a single call. A status page or an external probe
+    sends an API key:
 
     * ``integration_status.opencti`` / ``.openaev`` — per-product ``status``
       (``connected`` / ``disconnected`` / ``not_registered``), ``connected``,
@@ -1692,9 +1693,9 @@ async def get_platform_config(
     ``license_required`` / ``license_valid`` pair instead.
     """
     config = await _platform_config(db)
-    if settings.platform_config_requires_sign_in and not await _is_signed_in(credentials, db, request):
-        return _config_before_sign_in(config)
-    return config
+    if await _is_signed_in(credentials, db, request):
+        return config
+    return _config_before_sign_in(config)
 
 
 async def _platform_config(db: AsyncSession) -> PlatformConfigResponse:

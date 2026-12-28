@@ -69,6 +69,8 @@ class _Db:
         self.rows.pop(obj.provider, None)
 
     async def execute(self, stmt):
+        if stmt.column_descriptions[0]["entity"] is not OAuthDefault:
+            return _Result([])  # no integration is on the app here (test_oauth_default_sync_postgres.py has them)
         params = stmt.compile().params
         wanted = [value for key, value in params.items() if key.startswith("provider")]
         if wanted:

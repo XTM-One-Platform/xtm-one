@@ -22,6 +22,7 @@ from app.api.v1 import settings as settings_api
 from app.api.v1.integrations import EXTRA_CONFIG_MASK
 from app.api.v1.schemas.settings import OAuthDefaultRequest
 from app.core.security import decrypt_value, encrypt_value
+from app.models.oauth_default import OAuthDefault
 
 
 def _default(**extra):
@@ -44,13 +45,20 @@ class _Result:
     def scalar_one_or_none(self):
         return self._row
 
+    def scalars(self):
+        return self
+
+    def all(self):
+        return [] if self._row is None else [self._row]
+
 
 class _Db:
     def __init__(self, row):
         self.row = row
 
-    async def execute(self, _statement):
-        return _Result(self.row)
+    async def execute(self, statement):
+        # No integration is on the app here (test_oauth_default_sync_postgres.py has them).
+        return _Result(self.row if statement.column_descriptions[0]["entity"] is OAuthDefault else None)
 
     def add(self, row):
         self.row = row
@@ -100,7 +108,13 @@ def test_the_webhook_secret_is_saved_alone(audits, extra):
     assert response.stored_extra_keys == sorted([*extra, "webhook_secret"])
     assert response.stored_secret_keys == ["webhook_secret"]
     (entry,) = audits
-    assert entry["details"] == {"provider": "slack", "changed_fields": ["webhook_secret"], "removed_fields": []}
+    assert entry["details"] == {
+        "provider": "slack",
+        "changed_fields": ["webhook_secret"],
+        "removed_fields": [],
+        "integrations_updated": 0,
+        "integrations_to_reauthorize": 0,
+    }
     assert "signing-secret" not in str(entry)
 
 
@@ -164,6 +178,8 @@ def test_a_stored_value_is_removed_only_when_named(audits):
         "provider": "slack",
         "changed_fields": [],
         "removed_fields": ["webhook_secret"],
+        "integrations_updated": 0,
+        "integrations_to_reauthorize": 0,
     }
     _save(db, remove_extra_keys=["tenant_id"])
     assert db.row.extra_config_enc is None

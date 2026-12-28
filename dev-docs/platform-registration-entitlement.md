@@ -218,8 +218,9 @@ Filigran-signed license behind it. Two consequences stay open:
   do so: the operators of each sub-licensed product, and anyone holding the
   registration token. The token is the same for every product, the caller
   states its own platform type and `platform_id`, and
-  `GET /api/v1/platform/config` publishes every sub-licensed id (see below):
-  the token alone obtains the certificate whenever it sub-licenses anything.
+  `GET /api/v1/platform/config` answers every sub-licensed id to any signed-in
+  caller (see below): the token and one of those ids, or the token alone where a
+  product has a `global` grant, obtain the certificate.
   That is why a deployment running the published `docker-compose.yml` fallback
   token (still accepted for the heartbeat of a platform registered before)
   never sends the certificate:
@@ -233,9 +234,9 @@ Filigran-signed license behind it. Two consequences stay open:
 
 The certificate carries the customer name, the license type and validity dates,
 the agentic quotas and the sub-licensed platform ids of every product type.
-None of that is new to a caller: `GET /api/v1/platform/config`, which needs no
-authentication, already publishes all of it, and since the Filigran Experience card the start date
-and whether the license is `global` too (`xtm_license`).
+`GET /api/v1/platform/config` answers all of it to any signed-in caller, with
+the start date and whether the license is `global` (`xtm_license`), and none of
+it without a session or an API key.
 The certificate adds the XTM One instance it was issued for
 (`OU`, when it is not `global`) and its creator - and Filigran's signature over the whole,
 which is what turns the list into a license (see above). XTM One returns it

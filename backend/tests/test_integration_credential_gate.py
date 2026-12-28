@@ -126,6 +126,13 @@ EXEMPT_READS: dict[str, str] = {
         "presence check deciding the status an auth-type switch leaves an OAuth "
         "integration in (#2553); never decrypted, never returned"
     ),
+    "services/integration_state.py:sync_admin_oauth_app": (
+        "presence check counting the integrations a changed OAuth default signs out, and "
+        "a filter on the sign-ins to try again (#7127); never decrypted, never returned"
+    ),
+    "services/token_refresh.py:retry_with_new_client_secret": (
+        "presence check deciding whether a suspended sign-in can be refreshed again; never decrypted"
+    ),
     "services/integration_credentials.py:apply_oauth_share_consent": (
         "presence check deciding whether an edit records consent for a token already stored on the row; never decrypted"
     ),

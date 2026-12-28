@@ -1982,8 +1982,8 @@ async def _instance_identity(db: Any) -> dict[str, Any] | None:
     """This instance's identity as outbound metadata, or ``None`` if unreadable.
 
     The Instance ID of Settings > Parameters (``PLATFORM_ID`` when forced) and
-    the resolved display name: the two public values ``GET /platform/config``
-    serves. A read that fails sends nothing rather than failing the delegation.
+    the resolved display name, as ``GET /platform/config`` answers them to a
+    signed-in caller. A read that fails sends nothing rather than failing the delegation.
     """
     try:
         from app.api.v1.platform_settings_helpers import get_platform_settings

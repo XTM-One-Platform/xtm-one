@@ -30,6 +30,7 @@ import textwrap
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -38,6 +39,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import NameOID
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import platform as platform_api
 from app.api.v1.platform import (
@@ -383,7 +385,7 @@ def _xtm_info(validated: bool, **quotas) -> SimpleNamespace:
 
 
 async def _config(monkeypatch, *, validated: bool, has_ee: bool, branding=None, **quotas) -> PlatformConfigResponse:
-    """Run ``get_platform_config`` in XTM One mode against doubles.
+    """The whole configuration (signed-in answer) in XTM One mode against doubles.
 
     With ``branding``, the real branding payload is built from it instead of
     the stub dict.
@@ -415,7 +417,7 @@ async def _config(monkeypatch, *, validated: bool, has_ee: bool, branding=None, 
     monkeypatch.setattr(ai_state, "ai_enabled_for_display", _ai_on)
     monkeypatch.setattr(ai_state, "is_ai_enabled", _ai_on)
     if branding is not None:
-        return await platform_api.get_platform_config(db=object())
+        return await platform_api._platform_config(cast(AsyncSession, object()))
     monkeypatch.setattr(
         platform_api,
         "resolved_branding_payload",
@@ -436,7 +438,7 @@ async def _config(monkeypatch, *, validated: bool, has_ee: bool, branding=None, 
             "platform_login_message": "",
         },
     )
-    return await platform_api.get_platform_config(db=object())
+    return await platform_api._platform_config(cast(AsyncSession, object()))
 
 
 @pytest.mark.asyncio

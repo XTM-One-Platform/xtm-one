@@ -22,10 +22,12 @@ import {
   canDismiss,
   categoryLabel,
   categoryRank,
+  confirmedFindings,
   controlCategories,
   controlRank,
   controlStateLabel,
   controlStateTone,
+  countDismissed,
   countOf,
   filterControls,
   filterFindings,
@@ -489,6 +491,22 @@ test("only a critical, warning or info finding with the audit's id shape is offe
     assert.equal(canDismiss(finding({ id, severity: "warning" })), false, String(id));
   }
   assert.equal(canDismiss(finding({ id: "web.remote_images", severity: "warning", dismissed: DISMISSAL })), false);
+});
+
+test("a bulk dismissal sends each finding once, at the highest severity shown, and never a pass", () => {
+  const shown = [
+    finding({ id: "web.remote_images", severity: "info" }),
+    finding({ id: "agents.guardrails_off", severity: "warning" }),
+    finding({ id: "agents.guardrails_off", severity: "critical" }),
+    finding({ id: "encryption.secret_key_configured", severity: "pass" }),
+    finding({ id: null, severity: "critical" }),
+    finding({ id: "infrastructure.debug_mode", severity: "warning", dismissed: DISMISSAL }),
+  ];
+  assert.deepEqual(confirmedFindings(shown), [
+    { id: "agents.guardrails_off", severity: "critical" },
+    { id: "web.remote_images", severity: "info" },
+  ]);
+  assert.equal(countDismissed(shown, ["infrastructure.debug_mode", "web.remote_images", "web.gone"]), 1);
 });
 
 test("a dismissed finding neither raises its control nor stands for it", () => {
