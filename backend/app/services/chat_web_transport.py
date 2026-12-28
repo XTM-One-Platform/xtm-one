@@ -38,6 +38,10 @@ own ASGI task, so uvicorn's graceful drain cancels the turn (its cut is
 stored). A client that goes away only detaches the stream: the turn runs on
 and stores its answer.
 
+The embedded chat's send (``platform.py``) runs its turn on the same
+transport through :class:`DetachedBodyStreamResponse`: its frames come from an
+async iterator, read to its end whether or not a client still reads them.
+
 A write the client does not take within :data:`STREAM_WRITE_TIMEOUT_SECONDS`
 (it stopped reading, with no FIN) ends either stream: the client reconnects
 and resyncs from the turn's snapshot. The response is still completed, by a
@@ -56,7 +60,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -125,10 +129,25 @@ class SendRefusal:
 class HeadlessTurnConnection:
     """A chat connection that serves exactly one send frame over an SSE stream."""
 
-    def __init__(self, conversation_id: str, frame: dict) -> None:
+    def __init__(
+        self,
+        conversation_id: str,
+        frame: dict | None = None,
+        *,
+        extra_headers: Sequence[tuple[bytes, bytes]] = (),
+    ) -> None:
         self.conversation_id = conversation_id
         self._inbox: asyncio.Queue[dict] = asyncio.Queue()
-        self._inbox.put_nowait(frame)
+        if frame is not None:
+            self._inbox.put_nowait(frame)
+        self._headers = [*SSE_HEADERS, *extra_headers]
+        #: Called once, when the client goes away.
+        self.on_detach: Callable[[], None] | None = None
+        #: Wait on a client that stopped reading for as long as it is connected,
+        #: rather than end its stream: one that could not pick its turn up again.
+        self.waits_on_client = False
+        #: The cancellation that cut the stream while it was being written.
+        self.cut: asyncio.CancelledError | None = None
         self._send: Send | None = None
         self._write_lock = asyncio.Lock()
         self._detached = False
@@ -233,6 +252,9 @@ class HeadlessTurnConnection:
     def detach(self) -> None:
         """The client went away: frames are dropped from now on, the turn runs on."""
         self._detached = True
+        on_detach, self.on_detach = self.on_detach, None
+        if on_detach is not None:
+            on_detach()
 
     @property
     def detached(self) -> bool:
@@ -242,7 +264,7 @@ class HeadlessTurnConnection:
         """Start the SSE response with what was held; under ``_write_lock``."""
         if self._started:
             return
-        await send({"type": "http.response.start", "status": 200, "headers": SSE_HEADERS})
+        await send({"type": "http.response.start", "status": 200, "headers": self._headers})
         self._started = True
         if self._held:
             held, self._held = self._held, []
@@ -267,7 +289,7 @@ class HeadlessTurnConnection:
                 if hold and not self._started and isinstance(data, dict):
                     self._held.append(data)
                 else:
-                    async with asyncio.timeout(STREAM_WRITE_TIMEOUT_SECONDS):
+                    async with asyncio.timeout(None if self.waits_on_client else STREAM_WRITE_TIMEOUT_SECONDS):
                         await self._start(send)
                         body = data if isinstance(data, bytes) else self._encoded(data)
                         await send({"type": "http.response.body", "body": body, "more_body": True})
@@ -276,6 +298,10 @@ class HeadlessTurnConnection:
                 self._stalled = isinstance(exc, TimeoutError)
                 raise StreamConsumerGoneError("stream consumer gone") from exc
             self.last_write = asyncio.get_running_loop().time()
+
+    async def write_event(self, body: bytes) -> None:
+        """Write *body*, SSE text already framed; empty, it only starts the response."""
+        await self._write(body)
 
     async def keepalive(self) -> bool:
         """Write a keep-alive comment; ``False`` once nothing can be written any more.
@@ -429,6 +455,34 @@ class DetachedTurnStreamResponse(Response):
                 await asyncio.sleep(delay)
             elif not await connection.keepalive():
                 break
+
+
+class DetachedBodyStreamResponse(DetachedTurnStreamResponse):
+    """A turn whose SSE text comes from an async iterator, on the detached transport.
+
+    The iterator is the turn: it is read to its end whether or not a client
+    still takes what it yields. A cancellation (the graceful drain) reaches it
+    at its own await, or, when it was delivered during a write, as the close of
+    the iterator with ``connection.cut`` holding it.
+    """
+
+    def __init__(self, connection: HeadlessTurnConnection, content: AsyncGenerator[str]) -> None:
+        super().__init__(connection, self._relay)
+        self.body_iterator = content
+
+    async def _relay(self, connection: HeadlessTurnConnection) -> None:
+        try:
+            # The client gets its response headers before the turn's first frame.
+            with contextlib.suppress(StreamConsumerGoneError):
+                await connection.write_event(b"")
+            async for chunk in self.body_iterator:
+                with contextlib.suppress(StreamConsumerGoneError):
+                    await connection.write_event(chunk.encode())
+        except asyncio.CancelledError as cut:
+            connection.cut = cut
+            raise
+        finally:
+            await self.body_iterator.aclose()
 
 
 class EventStreamResponse(StreamingResponse):
