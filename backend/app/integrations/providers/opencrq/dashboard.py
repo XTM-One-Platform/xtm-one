@@ -176,6 +176,10 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             lines.append(f"\n(Top controls unavailable: {controls_err})")
         elif controls:
             lines.append("\nControl upgrades that reduce exposure most:")
+            lines.append(
+                "These reductions come from stored what-ifs whose date is not given here: "
+                "get_opencrq_crq_what_if gives it for each risk scenario."
+            )
             for c in controls[:_TOP_SHOWN]:
                 lines.append(
                     f"- {c.get('externalId', '')} {c.get('name', '?')}: improve "
