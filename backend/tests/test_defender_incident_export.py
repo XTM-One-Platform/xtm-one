@@ -7,6 +7,10 @@ page; get_defender_incident shows ``resolvedDateTime``.
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -72,6 +76,15 @@ def _pages(total: int, size: int = 50) -> list[dict[str, Any]]:
 def _no_retry_wait(monkeypatch):
     """#5095: the jittered wait before a 500 is tried again is not slept in tests."""
     monkeypatch.setattr(df, "_INCIDENTS_RETRY_DELAY", 0.0)
+
+
+def _set_clock(monkeypatch, monotonic: Callable[[], float]) -> None:
+    """Give the Defender module its own clock.
+
+    ``df.time`` is the ``time`` module every thread of the process reads: its name is
+    replaced in the Defender module, never an attribute of the shared module (#7159).
+    """
+    monkeypatch.setattr(df, "time", SimpleNamespace(monotonic=monotonic))
 
 
 async def _run(monkeypatch, graph: _Graph, name: str, **arguments: Any):
@@ -439,9 +452,8 @@ async def test_a_first_call_failing_on_its_first_page_answers_a_token(monkeypatc
 @pytest.mark.asyncio
 async def test_the_time_budget_returns_what_was_read_with_a_page_token(monkeypatch):
     """#4770: every page within its own timeout, the call's total budget reached."""
-    clock = iter(range(0, 10_000, 60))
-    monkeypatch.setattr(df.time, "monotonic", lambda: next(clock))
-    graph = _Graph(_skip_pages(500))
+    graph = _SlowGraph(_skip_pages(500), seconds=60)
+    _set_clock(monkeypatch, graph.clock)
 
     result = await _run(
         monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
@@ -449,7 +461,7 @@ async def test_the_time_budget_returns_what_was_read_with_a_page_token(monkeypat
 
     assert not result.is_error
     body = json.loads(result.content)
-    # Started at 0, pages read at 60 and 120: the third check (180 s) is past the 150 s budget.
+    # Started at 0, pages end at 60, 120 and 180 s: the third check is past the 150 s budget.
     assert body["count"] == 150
     assert "partial" not in body
     assert "error" not in body
@@ -473,13 +485,51 @@ class _SlowGraph(_Graph):
         return await super().__call__(_client, method, url, provider, op, **kwargs)
 
 
+class _SharedProcessGraph(_SlowGraph):
+    """A _SlowGraph during whose every GET another thread reads the process clock many times."""
+
+    def __init__(self, answers: list[dict[str, Any] | str], seconds: float):
+        super().__init__(answers, seconds)
+        self.read_elsewhere: list[float] = []
+
+    def _read_the_clock(self) -> None:
+        for _ in range(500):
+            self.read_elsewhere.append(time.monotonic())
+
+    async def __call__(self, _client, method, url, provider, op, **kwargs):
+        reader = threading.Thread(target=self._read_the_clock)
+        reader.start()
+        reader.join()
+        return await super().__call__(_client, method, url, provider, op, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_another_thread_reading_the_clock_does_not_change_the_time_budget(monkeypatch):
+    """#7159: a background thread reads the real clock, and the call still stops on its own."""
+    graph = _SharedProcessGraph(_skip_pages(500), seconds=60)
+    before = time.monotonic()
+    _set_clock(monkeypatch, graph.clock)
+
+    result = await _run(
+        monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+    )
+
+    body = json.loads(result.content)
+    assert body["count"] == 150
+    assert _skip_of(body["next_page"]) == "150"
+    assert len(graph.calls) == 3
+    assert len(graph.read_elsewhere) == 1500
+    assert before <= min(graph.read_elsewhere)
+    assert max(graph.read_elsewhere) <= time.monotonic()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("output", ["text", "json"])
 async def test_the_call_timeout_stops_before_a_page_that_cannot_finish(monkeypatch, output):
     """#4830: a 30 s call timeout and 12 s pages answer what was read before 30 s, partial, with a token."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _SlowGraph(_skip_pages(500), seconds=12)
-    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    _set_clock(monkeypatch, graph.clock)
 
     with timing_tool_call(30):
         result = await _run(
@@ -514,7 +564,7 @@ async def test_without_a_tighter_call_timeout_the_150_s_budget_is_unchanged(monk
     """#4830: no known timeout (outside an agent loop): pages run to 150 s, no per-request cap."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _SlowGraph(_skip_pages(1000), seconds=12)
-    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    _set_clock(monkeypatch, graph.clock)
 
     with timing_tool_call(call_timeout):
         result = await _run(
@@ -535,7 +585,7 @@ async def test_a_retry_past_the_call_deadline_is_not_made(monkeypatch):
     """#4830: a page timing out at the deadline keeps what was read and is not tried again."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _SlowGraph([*_skip_pages(50), _TIMEOUT, _TIMEOUT], seconds=5)
-    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    _set_clock(monkeypatch, graph.clock)
     real = graph.__call__
 
     async def _slow_timeout(_client, method, url, provider, op, **kwargs):
@@ -595,7 +645,7 @@ async def test_at_the_180_s_tool_limit_a_late_timeout_answers_the_partial_read(m
     """#5054: at the default 180 s limit, a page timing out near the end returns what was read, with a token."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _HangingGraph(_skip_pages(1000), hang_from=12)
-    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    _set_clock(monkeypatch, graph.clock)
 
     with timing_tool_call(180):
         result = await _run(
@@ -625,7 +675,7 @@ async def test_at_the_180_s_tool_limit_the_slowest_page_guard_stops_before_the_d
     """#5054: steady 12 s pages at 180 s stop before a page that would end past the 150 s deadline."""
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     graph = _SlowGraph(_skip_pages(1000), seconds=12)
-    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    _set_clock(monkeypatch, graph.clock)
 
     with timing_tool_call(180):
         result = await _run(
@@ -652,7 +702,7 @@ async def test_at_the_180_s_tool_limit_to_workset_ingests_the_partial_read_and_i
     monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
     # Pages 1-7 end at 84 s, page 8 hangs to the deadline (one call ingests 500 items at most).
     graph = _HangingGraph(_skip_pages(500), hang_from=8)
-    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    _set_clock(monkeypatch, graph.clock)
     monkeypatch.setattr(df, "safe_request", graph)
 
     async def _token(*_a, **_k):

@@ -170,6 +170,26 @@ def test_every_control_states_its_hardened_value_and_impact():
         assert not control.evidence or control.evidence.rstrip().endswith("."), control.id
 
 
+#: Controls whose evidence names what the platform refuses, which it may refuse only once they are
+#: enforced. Reword one and drop it from here; a new control never joins.
+_EVIDENCE_OF_REFUSALS = {
+    "mcp.client_id_metadata_documents",
+    "tools.sandbox_command_declared_only",
+    "tools.stdio_mcp_servers_disabled",
+    "tools.user_urls_public_only",
+}
+
+
+def test_evidence_names_what_is_recorded_before_the_control_is_enforced() -> None:
+    # The dashboard shows it after "Before enforcing it, read:". A log of refusals stays empty while
+    # the control is off, and reads as "nobody is affected": say what is recorded until then, or
+    # leave the evidence empty.
+    naming_refusals = {
+        control.id for control in SECURITY_CONTROLS if re.search(r"\brefus(?:ed|es|als?)\b", control.evidence, re.I)
+    }
+    assert naming_refusals == _EVIDENCE_OF_REFUSALS
+
+
 def test_no_control_is_reported_as_deprecated():
     # The audit reports the state of supported switches: phasing one out is an
     # UPGRADING.md announcement for a released setting, not a control's text.

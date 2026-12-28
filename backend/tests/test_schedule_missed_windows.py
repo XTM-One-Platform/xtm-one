@@ -244,7 +244,8 @@ async def test_the_overlap_guard_still_records_its_own_skipped_run(monkeypatch):
 
 def test_a_tick_past_its_window_logs_one_warning_naming_its_slowest_step(monkeypatch, caplog):
     clock = iter([0.0, 1.0, 95.0, 100.0, 100.0])
-    monkeypatch.setattr(autonomous.time, "monotonic", lambda: next(clock))
+    # The module's own clock: another thread reading time.monotonic() takes no value (#7159).
+    monkeypatch.setattr(autonomous, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     _no_trouble(monkeypatch)
     autonomous._tick_clock.reset()  # 0.0
     autonomous._tick_clock.mark("3")  # 1.0
@@ -261,7 +262,7 @@ def test_a_tick_past_its_window_logs_one_warning_naming_its_slowest_step(monkeyp
 
 def test_a_tick_within_its_window_logs_nothing(monkeypatch, caplog):
     clock = iter([0.0, 10.0, 12.0, 12.0])
-    monkeypatch.setattr(autonomous.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(autonomous, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     _no_trouble(monkeypatch)
     autonomous._tick_clock.reset()
     autonomous._tick_clock.mark("3")
