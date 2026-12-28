@@ -3209,6 +3209,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="MCP Endpoint tab">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#authorized-applications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authorized applications
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4222,6 +4239,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="MCP Endpoint tab">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#authorized-applications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authorized applications
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4542,6 +4576,17 @@ there. See <a href="../resources/runners/">XTM One Desktop and runners</a>.</p>
 <p>If you do not choose a restricted list, the endpoint can default to all eligible visible agents.</p>
 <p>The same tab also shows the <strong>Platform MCP Servers</strong> card (unless an administrator has disabled the feature). Each connected OpenCTI, OpenAEV, or OpenCRQ platform gets its own native MCP server (<code>/mcp/opencti</code>, <code>/mcp/openaev</code>, <code>/mcp/opencrq</code>) exposing its business tools, with the endpoint URL, live connection status, and a ready-to-copy client configuration; platforms that are not yet connected appear dimmed as <code>Not connected</code> until they are registered. See <a href="../resources/platform-mcp-servers/"><code>Platform MCP servers</code></a> for the full guide.</p>
 <p>When an administrator has enabled it, a <strong>Platform Tools MCP Server</strong> card appears too. It exposes XTM One's own tools on <code>/mcp/xtm</code> — agent traces, agents, assignments, runs, knowledge bases, prompts, skills, custom tools, integrations, and variables — scoped to what you can already see and manage. It is how you read an agent's traces from Claude Desktop or Cursor and fix its configuration there. The card also offers a downloadable installer package for Claude Code, Claude Desktop, and any Agent Plugins client — with <strong>One-click install</strong> on, the package already contains the endpoint URL and a freshly created API key, so there is nothing to configure (and the file is then a secret: delete it once installed). See <a href="../resources/platform-tools-mcp-server/"><code>Platform tools MCP server</code></a>.</p>
+<h3 id="authorized-applications">Authorized applications</h3>
+<p>An MCP client that signs you in, instead of using an API key, holds an access you gave it on the <code>Authorize Application</code> page. That page names what the access covers: one MCP server, or everything offered over MCP when the client did not ask for one in particular.</p>
+<p>The <strong>Authorized applications</strong> card lists these clients with:</p>
+<ul>
+<li>the name the application declares, and the host that publishes it, or <code>Registered itself, not verified</code></li>
+<li>the MCP servers it can reach</li>
+<li>the address your authorization was sent to</li>
+<li>when you authorized it and when it was last used</li>
+</ul>
+<p><code>End access</code> signs one application out at once: it must ask for your authorization to connect again. Your other applications, your sessions and your API keys keep working. An administrator cannot end an access while impersonating you.</p>
+<p>An application that does not renew its access for 30 days leaves the list. One you authorized before this list existed keeps working and appears the next time it renews its access.</p>
 <h2 id="emergency-stop">Emergency stop</h2>
 <p>Your profile menu — your name, top right — also holds the <code>Emergency stop</code>
 entry. It cancels every agentic activity that runs for you and pauses your
@@ -4582,7 +4627,7 @@ offers <code>Resume</code> directly. See <a href="../../administration/emergency
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 13:33:24 UTC"><span class="timeago" datetime="2026-12-09T13:33:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 13:33:24 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 13:38:07 UTC"><span class="timeago" datetime="2026-12-28T13:38:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 13:38:07 UTC">2026-12-28</span>
   </span>
 
     
@@ -4609,6 +4654,11 @@ offers <code>Resume</code> directly. See <a href="../../administration/emergency
 
     
     <nav>
+      
+        <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
+          
+          <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
+        </a>
       
         <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
           
