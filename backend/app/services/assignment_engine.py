@@ -3241,9 +3241,9 @@ async def resolve_run_integration_bindings(
 
     # An orphaned binding (the agent's owner lost access to the integration)
     # is refused before any credential is read, and an integration the
-    # agent's owner withholds is not lent to the person the run acts for.
-    # Only the agent's own bindings are judged: an assignment override and a
-    # template pick are not the owner's.
+    # agent's owner withholds is not lent to the person the run acts for,
+    # listed in the assignment's own bindings or not. A template pick is that
+    # person's own.
     withheld: list[dict] = []
     await drop_orphaned_bindings(
         db,
@@ -3260,7 +3260,8 @@ async def resolve_run_integration_bindings(
         binding_origin_map,
         acting_user_id=effective_user_id,
         withheld=withheld,
-        origins=("agent_binding_inherited",),
+        origins=("agent_binding_inherited", "assignment_binding_override"),
+        include_unbound=True,
     )
     return effective_bindings, binding_origin_map, withheld
 
