@@ -132,7 +132,7 @@ class HeadlessTurnConnection:
     def __init__(
         self,
         conversation_id: str,
-        frame: dict | None = None,
+        frame: dict[str, Any] | None = None,
         *,
         extra_headers: Sequence[tuple[bytes, bytes]] = (),
     ) -> None:

@@ -5356,7 +5356,7 @@ async def cancel_platform_chat_turn(
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
-):
+) -> dict[str, str]:
     """Stop the conversation's turn and the background work it started, wherever it runs.
 
     The embedded chat's twin of ``POST /api/v1/web/chat/messages/cancel``, for
@@ -6481,7 +6481,7 @@ async def send_platform_chat_message(
                 # task (``worker_shutdown.TurnWoundDown``, its checkpoint
                 # holding the work) while the stream still ran: the same
                 # platform cut, queued the same way. Any other
-                # cancellation of the task goes on as before.
+                # cancellation still leaves a stored reply.
                 if not (_pf_drained or is_graceful_shutdown_cancellation(_task_exc)):
                     logger.warning("Platform chat turn of conversation %s was cancelled before it answered", conv_id)
                     _request_task = asyncio.current_task()
@@ -6698,13 +6698,8 @@ async def send_platform_chat_message(
                 yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(done_payload)))}\n\n"
 
             if _is_final:
-                if (
-                    body.supports_reply_suggestions
-                    and _pf_answered
-                    and _msg_id
-                    and not _stream_cut
-                    and _pf_connection.client_present()
-                ):
+                _pf_reads_on = not _stream_cut and _pf_connection.client_present()
+                if body.supports_reply_suggestions and _pf_answered and _msg_id and _pf_reads_on:
                     _pf_suggestion_turn = {
                         "conversation_id": conv_id,
                         "message_id": _msg_id,
