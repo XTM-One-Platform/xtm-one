@@ -65,14 +65,14 @@ const WIDTHS = {
   address: 136,
   verdict: 168,
   outcome: 144,
-  provider: 112,
+  provider: 120,
   integration: 152,
-  account: 144,
+  account: 160,
   agent: 144,
   assignment: 160,
   event: 160,
   url: 280,
-  count: 80,
+  count: 96,
   user_agent: 200,
 } as const;
 

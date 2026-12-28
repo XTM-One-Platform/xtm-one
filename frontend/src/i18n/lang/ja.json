@@ -25750,7 +25750,7 @@
   "Reached": "到達先",
   "No agent, assignment or flow": "エージェント、アサインメント、フローなし",
   "More were reached: {count} are kept for each call.": "ほかにも到達先があります。呼び出しごとに{count}件まで保存されます。",
-  "Assignment or flow": "アサインメントまたはフロー",
+  "Assignment or flow": "アサインメント・フロー",
   "{count, plural, one {# run no longer exists} other {# runs no longer exist}}": "{count, plural, other {# 件の実行はもう存在しません}}",
   "Sender: {address}": "送信元: {address}",
   "The call that started a run": "実行を開始した呼び出し",
