@@ -78,7 +78,7 @@ tokio = { version = "1", features = [
     "signal",
     "net",
 ] }
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
@@ -93,13 +93,13 @@ thiserror = "2"
 clap = { version = "4", features = ["derive", "env"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-directories = "5"
+directories = "6"
 url = "2"
 hostname = "0.4"
-sysinfo = "0.33"
+sysinfo = "0.40"
 iana-time-zone = "0.1"
 sys-locale = "0.3"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 
 # Full-desktop capture + synthetic input (feature = "desktop"). Optional so the
@@ -120,18 +120,16 @@ xcap = { version = "0.4", optional = true }
 # NOT implement is `fast_text`, so `Keyboard::text` falls back to one XTEST
 # round trip per character (with enigo's 12 ms same-keycode delay) instead of
 # libxdo's batched C loop - slower on a long `type` action, same result.
-enigo = { version = "0.3", optional = true, default-features = false, features = [
+enigo = { version = "0.6", optional = true, default-features = false, features = [
     "x11rb",
 ] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 
 # Real-browser control over the Chrome DevTools Protocol (feature = "browser").
-chromiumoxide = { version = "0.7", default-features = false, features = [
-    "tokio-runtime",
-], optional = true }
+chromiumoxide = { version = "0.9", default-features = false, optional = true }
 # The secret path of the relay to the browser the runner launches, and its
 # profile folder names (`capabilities::managed_browser`).
-getrandom = { version = "0.2", optional = true }
+getrandom = { version = "0.4", optional = true }
 
 # Native desktop app (feature = "gui"). Tauri v2 gives us the chat window (a
 # webview hosting the instance's web app), the tray icon, the connection
@@ -160,7 +158,7 @@ tauri-plugin-global-shortcut = { version = "2", optional = true }
 # (minisign-verify) and unpacks the release archive (zip + tar + flate2, gzip
 # on the miniz_oxide backend); self-replace swaps the running executable
 # atomically across platforms.
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 self-replace = { version = "1", optional = true }
 
 # OS-native credential storage (DPAPI / Keychain / libsecret) - one backend per
@@ -175,7 +173,7 @@ keyring = { version = "3", features = ["windows-native"] }
 # would drop (`capabilities::input`), and create the pipes the browser the
 # runner launches speaks DevTools over and wait for it to exit
 # (`capabilities::managed_browser`).
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Pipes",
