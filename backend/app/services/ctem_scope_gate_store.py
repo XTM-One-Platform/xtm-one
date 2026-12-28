@@ -24,6 +24,7 @@ signal that opened a case (``case_opened``) is never moved back. Design:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 import uuid
@@ -1488,7 +1489,7 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
 
 #: #4409 second reopen: how many resolves :func:`_resolve_task` keeps (oldest dropped first).
 RESOLVE_MEMO_SIZE = 1024
-_RESOLVE_MEMO: OrderedDict[tuple[int, int, str], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
+_RESOLVE_MEMO: OrderedDict[tuple[int, int, bytes], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
 #: #6299: seconds a (profile, link index) generation keeps its resolves after its last use. The drain builds both
 #: again every few minutes (:func:`prepare_shared_reads`); an entry holds its profile and index strongly, so with a
 #: count bound alone every generation of the last 1,024 resolves stayed alive (on ctem.one the worker grew from
@@ -1512,12 +1513,21 @@ def _note_resolve_generation(generation: tuple[int, int]) -> None:
         del _RESOLVE_MEMO[key]
 
 
+def _facts_digest(facts: gate.SignalFacts) -> bytes:
+    """#6299: the digest of the text of *facts*, their part of the resolve memo's key (pure).
+
+    The text itself is never kept: it spells out the :data:`EVIDENCE_INVENTORY_ROWS_MAX` inventory records a
+    signal may read, several hundred KB for each of the :data:`RESOLVE_MEMO_SIZE` resolves.
+    """
+    return hashlib.blake2b(repr(facts).encode("utf-8", "surrogatepass"), digest_size=16).digest()
+
+
 def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> asyncio.Future[gate.Resolution]:
     """#4409 second reopen: the resolve of *facts* on *profile* and *primary_assets*, started once and shared.
 
     Keyed by the identity of the profile and index (held, so an id is never reused under the entry) and the
-    facts' text; a task of another event loop, cancelled or failed, is started again. No profile (a
-    caller without one) is never kept.
+    digest of the facts (:func:`_facts_digest`); a task of another event loop, cancelled or failed, is started
+    again. No profile (a caller without one) is never kept.
     """
     # #4409 third reopen: keyed (and run) on the facts the resolve reads, never on the scores and lookup notes
     # the decision step adds after the prefetch: those made every decision's resolve a cold one (~10 s a row).
@@ -1525,7 +1535,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     run = partial(gate.resolve, profile, facts, primary_assets)
     if profile is None:
         return asyncio.ensure_future(run_in_cpu_lane(run))
-    key = (id(profile), id(primary_assets), repr(facts))
+    key = (id(profile), id(primary_assets), _facts_digest(facts))
     _note_resolve_generation((key[0], key[1]))
     loop = asyncio.get_running_loop()
     held = _RESOLVE_MEMO.get(key)
@@ -2039,7 +2049,7 @@ async def _evidence_inventory_rows(
     from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
     from app.services.inventory.asset_identity import normalize_identifier
     from app.services.inventory.asset_records import record_row
-    from app.services.organization.profile import AssetEntry
+    from app.services.organization.profile import shared_asset_entry
 
     names = list(dict.fromkeys(k for k in (" ".join(str(v).split()).casefold()[:200] for v in values) if k))
     pairs = list(
@@ -2080,7 +2090,8 @@ async def _evidence_inventory_rows(
     out: list[Any] = []
     for found in rows:
         try:
-            out.append(AssetEntry.model_validate({k: v for k, v in record_row(found).items() if k != "software"}))
+            # #6299: many signals name the same records; one entry serves them all, and the profile's list.
+            out.append(shared_asset_entry({k: v for k, v in record_row(found).items() if k != "software"}))
         except ValueError:
             continue  # a record a newer release wrote with a field this one does not know
     return out
@@ -2431,7 +2442,7 @@ def _resolution_held(profile: Any, facts: gate.SignalFacts, primary_assets: Any)
     """#6134: the resolve of *facts* :func:`_resolve_task` already finished, ``None`` when none is done (pure read)."""
     if profile is None:
         return None
-    held = _RESOLVE_MEMO.get((id(profile), id(primary_assets), repr(resolve_facts(facts))))
+    held = _RESOLVE_MEMO.get((id(profile), id(primary_assets), _facts_digest(resolve_facts(facts))))
     if held is None or held[0] is not profile or held[1] is not primary_assets:
         return None
     task = held[2]

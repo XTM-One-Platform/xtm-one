@@ -554,7 +554,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    prefetch's resolve: every decision ran a cold resolve. The memo is now keyed
    on `resolve_facts(facts)`, the facts with the fields `gate.resolve` never
    reads reset (`_RESOLVE_IGNORED_FACTS`), and the prefetch starts the resolve
-   of the facts it read (a fixed version included) inside its own bound. The
+   of the facts it read (a fixed version included) inside its own bound.
+   #6299: the key holds a digest of those facts (`_facts_digest`), never their
+   text, which spells out up to `EVIDENCE_INVENTORY_ROWS_MAX` inventory records
+   per signal. The records are the entries the profile's list shares
+   (`shared_asset_entry`), one object however many signals name it. The
    outcome's `phases` also carry `rows_prepared` (the rows the decision step
    got) and the slowest row's seconds, `slowest_row` and
    `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
