@@ -68,7 +68,7 @@ from app.models.ctem_signal import (
 from app.services import ctem_finding_subject as finding_subject
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
-from app.services.ctem_same_finding import FindingMarks
+from app.services.ctem.scoping.same_finding import FindingMarks
 
 logger = logging.getLogger(__name__)
 
@@ -534,7 +534,7 @@ def _not_dismissed() -> Any:
 def _may_be_same_finding(marks: list[FindingMarks]) -> Any:
     """#7007: the signals of a device that may be about the finding of one of *marks*; ``None`` when none names any.
 
-    A narrowing on the stored text, never the rule: every signal ``ctem_same_finding.same_finding`` accepts passes, and
+    A narrowing on the stored text, never the rule: every signal ``scoping.same_finding`` accepts passes, and
     the few others are left out by it once read. A CVE is looked up in the derived ``named_cves`` (#6880), so the
     evidence of a signal about another CVE is not read.
     """

@@ -43,7 +43,7 @@ from typing import Any
 
 from app.services import ctem_exposure_read as exposure_read
 from app.services import ctem_finding_subject as finding_subject
-from app.services import ctem_same_finding as finding_marks
+from app.services.ctem.scoping import same_finding as finding_marks
 from app.services.ctem_primary_assets import (
     FlawVersions,
     PrimaryAssetIndex,

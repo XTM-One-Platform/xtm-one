@@ -652,7 +652,7 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    On a subject that is the finding itself (a CVE, a threat, an account, a
    package), that is every signal of the same kind and reference, any path.
    #7007: a device (`subject_kind` `asset`) carries many findings at once, so
-   its signals are compared on what they name (`ctem_same_finding.py`):
+   its signals are compared on what they name (`services/ctem/scoping/same_finding.py`):
    - a signal that names a CVE (or an advisory, with no CVE) is related by a
      shared one and by nothing else: two CVEs of one product are two
      findings, and a flaw named on one side only is another finding. A CVE a
