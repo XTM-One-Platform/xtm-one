@@ -1323,6 +1323,12 @@ class Settings(BaseSettings):
     # lower this for such senders, or (better) have them send an
     # ``Idempotency-Key``. Clamped to ``>= 1`` at use time.
     webhook_dedup_ttl_seconds: int = 300
+    # The record of inbound webhook calls (Audit logs > Webhook calls,
+    # ``services/webhook_call_store.py``) follows the audit log retention. This
+    # ceiling only bounds a flood: how many calls of each kind (refused, accepted
+    # unverified, runs started, other) get a row of their own in one hour, 100 to
+    # 100,000. Every call is counted per hour, past it too.
+    webhook_calls_max_rows_per_hour: int = 10_000
 
     # An OLE2 container with no dedicated extractor (a legacy Word ``.doc``,
     # an Outlook ``.msg``, an ``.xls`` xlrd cannot parse) is decoded as text:
