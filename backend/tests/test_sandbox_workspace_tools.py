@@ -12,11 +12,13 @@ transport for the index.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
 import json
 import tarfile
+import threading
 import uuid
 import zipfile
 from types import SimpleNamespace
@@ -2291,6 +2293,64 @@ async def test_materialize_repository_writes_a_checkout_record_next_to_the_tree(
     listed = await composite.execute_tool(ToolCall(id="l", name="sandbox_list_files", arguments={"path": "repo"}))
     assert f"workspace/repo/{RECORD_NAME}" in listed.content
     assert TOKEN not in (await _workspace_bytes(store, conversation, f"repo/{RECORD_NAME}")).decode()
+
+
+async def test_materialize_repository_unpacks_the_archive_off_the_event_loop(store, monkeypatch):
+    """#7161: unpacking a large archive takes seconds; every other run on the worker keeps going meanwhile."""
+    from app.services.builtin_tools import sandbox_workspace
+
+    conversation, user = uuid.uuid4(), uuid.uuid4()
+    composite, _ = _composite(conversation, user)
+    composite.add_tools(*_archive_tool([]))
+    loop = asyncio.get_running_loop()
+    unpacking, released = asyncio.Event(), threading.Event()
+    ran_meanwhile: list[bool] = []
+    real = sandbox_workspace.extract_tree
+
+    def blocking_extract_tree(*args, **kwargs):
+        loop.call_soon_threadsafe(unpacking.set)
+        # Only the other coroutine sets it: on the event loop this wait runs to its timeout.
+        ran_meanwhile.append(released.wait(timeout=5))
+        return real(*args, **kwargs)
+
+    async def another_run():
+        await unpacking.wait()
+        released.set()
+
+    monkeypatch.setattr(sandbox_workspace, "extract_tree", blocking_extract_tree)
+    with offering_tools(composite.all_tools):
+        result, _ = await asyncio.gather(
+            composite.execute_tool(
+                ToolCall(
+                    id="m1",
+                    name="materialize_repository",
+                    arguments={"provider": "github", "repository": "acme/repo", "sub_paths": ["src"], "path": "repo"},
+                )
+            ),
+            another_run(),
+        )
+    assert ran_meanwhile == [True], "the event loop was blocked while the archive was unpacked"
+    assert not result.is_error, result.content
+    (record,) = store.records.values()
+    assert sorted(store.files[record.id]) == ["repo/.xtm-checkout", "repo/src/app.py", "repo/src/lib/util.py"]
+
+
+async def test_materialize_repository_refuses_a_tree_over_the_quota_and_writes_nothing(store):
+    conversation, user = uuid.uuid4(), uuid.uuid4()
+    composite, executor = _composite(conversation, user)
+    executor.session._limits = Limits(quota_bytes=10, max_files=10)
+    composite.add_tools(*_archive_tool([]))
+    with offering_tools(composite.all_tools):
+        result = await composite.execute_tool(
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={"provider": "github", "repository": "acme/repo", "path": "repo"},
+            )
+        )
+    assert result.is_error
+    assert "acme/repo was not written: the selected tree is over 0 MB: narrow it with sub_paths." in result.content
+    assert all(not files for files in store.files.values())
 
 
 async def test_materialize_repository_replaces_what_it_checked_out_before(store):
