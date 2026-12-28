@@ -101,6 +101,10 @@ register_finding_states("openaev", FindingStates(module=f"{__name__}.finding_sta
 # Its trigger paths are XTM One's own (``ctem_signal_sources``): it declares the read of its tls-pqc measures
 # and the reading of its own deliveries.
 register_signal_sources("openaev", order=0, deliveries=f"{__name__}.deliveries", crypto_read=f"{__name__}.crypto")
+# A CTEM purge can replay its open findings (its simulation results are transitions no listing gives).
+register_signal_resync(
+    "openaev_findings", SignalResync("Open findings OpenAEV reported on your assets", f"{__name__}.signal_resync")
+)
 
 __all__ = [
     "_aev_link",

@@ -165,7 +165,7 @@ def pir_floor_met(pirs: object, threshold: int, own: Mapping[str, int] | None = 
 
     Each PIR is held to its own minimum in *own* (the Intelligence policy,
     #2435), else to *threshold*. The score is the one at delivery, possibly the
-    previous one (see ``ctem_signal_listeners._pir_matches``): the run it
+    previous one (see ``app.integrations.providers.opencti.deliveries.pir_matches``): the run it
     starts reads the live score before acting. No PIR match is below the floor.
     """
     own = own or {}

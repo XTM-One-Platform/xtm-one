@@ -11,7 +11,7 @@ before #4292 was labelled with its whole composite DNS line.
 
 This repair reads each such finding again (``ctem_openaev_events._read_object``, the
 identities OpenAEV knows), writes the label the live path now composes
-(``ctem_signal_listeners.finding_label``) and the finding facts on the evidence, then
+(``app.integrations.providers.openaev.deliveries.finding_label``) and the finding facts on the evidence, then
 decides the signal again (``ctem_scope_gate_store.evaluate_one``). An administrator starts
 it, never startup. ``dry_run`` (the default) reads nothing from OpenAEV and writes nothing:
 it counts, over every finding signal, the ones that would be read again. Idempotent: a
@@ -82,7 +82,7 @@ async def _read(integration_id: str, finding_id: str) -> Any:
 def relabelled(finding: Any, evidence: dict[str, Any], label: str | None) -> tuple[str, dict[str, Any]]:
     """The label and evidence a read finding gives a stored signal (pure): the live path's.
 
-    The facts and asset keys of ``ctem_signal_listeners._openaev_signal``; the label the
+    The facts and asset keys of ``app.integrations.providers.openaev.deliveries.signal``; the label the
     signal carried is kept as ``openaev_message`` when it was OpenAEV's line.
     """
     from app.integrations.providers.openaev.deliveries import finding_evidence, finding_label, finding_meta

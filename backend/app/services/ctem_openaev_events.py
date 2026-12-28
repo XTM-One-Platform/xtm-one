@@ -111,7 +111,7 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
 
     OpenAEV's notification names the finding by id and a free-text message only, so the
     finding is read once (:func:`_read_object`, #4292: as a person OpenAEV knows) and its facts are carried
-    as the resync carries them (``ctem_signal_listeners.finding_meta``): the scope gate then
+    as the resync carries them (``app.integrations.providers.openaev.deliveries.finding_meta``): the scope gate then
     resolves the signal on its host, IP and assets. Verified ``finding_created`` deliveries
     only; a delivery that already carries them is left as is. Never raises; ``True`` when written.
 
@@ -335,7 +335,7 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
 SCENARIO_TARGET_ASSETS_READ = 20
 SCENARIO_TARGET_GROUPS_READ = 10
 #: #5318: the normalized-event keys a scenario's targets are written under (read by
-#: ``ctem_signal_listeners.scenario_target_evidence``).
+#: ``app.integrations.providers.openaev.deliveries.scenario_target_evidence``).
 SCENARIO_TARGETS_READ = "scenario_targets_read"
 SCENARIO_TARGET_ASSET_IDS = "scenario_target_asset_ids"
 SCENARIO_TARGET_GROUP_IDS = "scenario_target_group_ids"

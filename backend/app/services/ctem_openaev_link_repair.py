@@ -5,7 +5,7 @@
 OpenAEV posts its instance base URL as ``platform_url`` in every webhook delivery, and before
 #4566 the listener stored it as is in ``evidence.platform_url``: the Loop trace and the case rows
 linked every OpenAEV finding, asset, scenario and simulation to the OpenAEV home. The listener
-now stores the object's own page (:func:`~app.services.ctem_signal_listeners.openaev_object_url`);
+now stores the object's own page (:func:`~app.integrations.providers.openaev.deliveries.openaev_object_url`);
 this repair rewrites the stored signals the same way, from their ``resource_type`` and
 ``source_external_id``. A signal of a type with no OpenAEV detail route loses the link (never the
 home). Nothing else of the signal changes.

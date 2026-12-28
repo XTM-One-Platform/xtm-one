@@ -5,7 +5,7 @@
 Before #4307 every asset OpenAEV created became a ``surface_drift`` signal, labelled with
 OpenAEV's line (``[asset] <name> created``), whatever the asset was: a CI workflow, a laptop an
 agent enrolled, a container image. The listener now records drift only for an exposed,
-network-reachable asset (:func:`app.services.ctem_signal_listeners.asset_exposure`).
+network-reachable asset (:func:`app.integrations.providers.openaev.deliveries.asset_exposure`).
 
 :func:`redecide` walks the stored ones (oldest id first, a page and a time budget, a cursor to
 continue), reads each asset again in OpenAEV with the integration owner's credential
