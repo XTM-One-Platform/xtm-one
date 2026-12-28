@@ -370,10 +370,10 @@ async def update_entries(
 # ── Visitors of the public widget ────────────────────────────────────────────
 
 # Set by the carry-over and by every purge of a visitor's identity: nothing is
-# carried to it again. It outlives the source, whose 30 days the sweep renews
-# at most once: the notes it drops expire 72 hours after they were last stated,
-# and nothing writes the source any more. Outside the ``user_mem:`` family,
-# which a purge deletes.
+# carried to it again. It outlives the source, which only the sweep still
+# writes, each time for 30 days: once to split a free-text profile, or while it
+# drops notes, all expired 72 hours after they were last stated. Outside the
+# ``user_mem:`` family, which a purge deletes.
 _CARRIED_KEY = "user_memory_carried:{identity}"
 _CARRIED_TTL = 3 * MEDIUM_TERM_TTL
 
