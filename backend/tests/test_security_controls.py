@@ -36,6 +36,9 @@ from app.core.security_controls import (
     controls_summary,
     format_value,
     get_control,
+    option_control,
+    option_control_states,
+    tightens,
 )
 from app.models.agent import Agent
 from app.models.platform_settings import PlatformSettings
@@ -912,3 +915,62 @@ def test_the_sandbox_mode_mirrors_the_executor(monkeypatch, configured, legacy_d
     assert status.state == ("enforced" if expected in ("docker", "opensandbox") else "off")
     assert status.default == "auto"
     assert "CUSTOM_TOOL_DOCKER" not in str(status.value)
+
+
+# ---------------------------------------------------------------------------
+# A change that only tightens (what an administrator's agent may write)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("key", "before", "after", "expected"),
+    [
+        ("mcp_dcr_enabled", True, False, True),
+        ("mcp_dcr_enabled", False, True, False),
+        ("min_password_length", 8, 12, True),
+        ("min_password_length", 12, 8, False),
+        # Both enforced, or both off: the registry does not order them.
+        ("min_password_length", 20, 12, False),
+        ("min_password_length", 12, 20, False),
+        ("mcp_server_url_policy", "public_only", "private_networks", False),
+    ],
+)
+def test_a_change_tightens_only_when_its_control_moves_up(
+    key: str, before: object, after: object, expected: bool
+) -> None:
+    from app.core.security_options import option_values
+
+    assert tightens(key, after, {**option_values({}), key: before}) is expected
+
+
+def test_no_option_tightens_both_ways() -> None:
+    from app.core.security_options import SECURITY_OPTIONS, option_values
+
+    judged = 0
+    for key, option in SECURITY_OPTIONS.items():
+        candidates: tuple[object, ...] = (True, False) if option.kind == "bool" else option.choices
+        for left in candidates:
+            for right in candidates:
+                up = tightens(key, right, {**option_values({}), key: left})
+                down = tightens(key, left, {**option_values({}), key: right})
+                assert not (up and down), (key, left, right)
+                judged += up
+    assert judged > 10, "the scan sees the switches"
+
+
+def test_a_change_that_lowers_another_control_does_not_tighten(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.security_options import option_values
+
+    # A second control that holds only while registration is open.
+    control = option_control("mcp_cimd_enabled")
+    assert control is not None
+    other = dataclasses.replace(
+        control,
+        id="mcp.only_while_open",
+        enforced=lambda view: view.config("mcp_dcr_enabled") is True,
+    )
+    values = {**option_values({}), "mcp_dcr_enabled": True}
+    assert tightens("mcp_dcr_enabled", False, values)
+    monkeypatch.setattr(security_controls, "SECURITY_CONTROLS", (*SECURITY_CONTROLS, other))
+    assert option_control_states(values)["mcp.only_while_open"] == "enforced"
+    assert not tightens("mcp_dcr_enabled", False, values)

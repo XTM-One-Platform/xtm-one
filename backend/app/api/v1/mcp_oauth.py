@@ -81,6 +81,7 @@ from app.services.mcp_oauth_clients import (
     redirect_uri_matches,
     resolve_client_metadata,
 )
+from app.services.oauth_client_registry import self_registered
 from app.services.platform_sign_in_clients import PLATFORM_CLIENT_PREFIX, is_active_platform_client
 
 logger = logging.getLogger(__name__)
@@ -719,14 +720,7 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
     # the cap (or the unauthenticated register endpoint) must not reach them,
     # and they must not count toward a cap that exists to bound *dynamic*
     # registration.
-    count = (
-        await db.scalar(
-            select(func.count())
-            .select_from(OAuthClient)
-            .where(OAuthClient.a2a_integration_id.is_(None))
-            .where(~OAuthClient.client_id.startswith(PLATFORM_CLIENT_PREFIX))
-        )
-    ) or 0
+    count = (await db.scalar(select(func.count()).select_from(OAuthClient).where(self_registered()))) or 0
     if count < cap:
         return
 
@@ -740,8 +734,7 @@ async def _evict_oldest_clients_if_full(db: AsyncSession) -> None:
     overflow = count - cap + 1
     oldest_ids = (
         select(OAuthClient.id)
-        .where(OAuthClient.a2a_integration_id.is_(None))
-        .where(~OAuthClient.client_id.startswith(PLATFORM_CLIENT_PREFIX))
+        .where(self_registered())
         .order_by(OAuthClient.created_at.asc())
         .limit(overflow)
         .scalar_subquery()

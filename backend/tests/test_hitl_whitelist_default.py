@@ -62,6 +62,12 @@ def _constant_named_tools() -> set[str]:
         SET_USER_QUOTA,
         UPDATE_DEPARTMENTS,
     )
+    from app.services.builtin_tools.platform_admin_security import (
+        GET_SECURITY_OPTIONS,
+        LIST_MCP_CLIENTS,
+        REMOVE_MCP_CLIENTS,
+        TIGHTEN_SECURITY_OPTION,
+    )
     from app.services.builtin_tools.stix_extraction import TOOL_NAME as EXTRACT_STIX_FROM_DOCUMENT
     from app.tools.wait_policy import CHECK_TASK_STATUS_TOOL_NAME, WAIT_TOOL_NAME
 
@@ -85,6 +91,10 @@ def _constant_named_tools() -> set[str]:
         SET_MAIN_DEPARTMENT,
         GET_USER_QUOTA,
         SET_USER_QUOTA,
+        LIST_MCP_CLIENTS,
+        REMOVE_MCP_CLIENTS,
+        GET_SECURITY_OPTIONS,
+        TIGHTEN_SECURITY_OPTION,
     }
 
 

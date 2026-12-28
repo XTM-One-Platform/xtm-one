@@ -1660,16 +1660,18 @@ class ControlStatus:
     pinned: bool = False
 
 
+def _state(control: SecurityControl, view: SettingsView) -> ControlState:
+    if control.enforced(view):
+        return "enforced"
+    if control.monitoring is not None and control.monitoring(view):
+        return "monitoring"
+    return "off"
+
+
 def _status(control: SecurityControl, live: SettingsView) -> ControlStatus | None:
     if control.applies is not None and not control.applies(live):
         return None
     default = _DefaultView(live, control)
-    if control.enforced(live):
-        state: ControlState = "enforced"
-    elif control.monitoring is not None and control.monitoring(live):
-        state = "monitoring"
-    else:
-        state = "off"
     return ControlStatus(
         id=control.id,
         category=control.category,
@@ -1680,7 +1682,7 @@ def _status(control: SecurityControl, live: SettingsView) -> ControlStatus | Non
         value=control.describe(live),
         default=control.describe(default),
         hardened=control.hardened,
-        state=state,
+        state=_state(control, live),
         opt_in=not control.enforced(default),
         impact=control.impact,
         evidence=control.evidence,
@@ -1709,6 +1711,61 @@ def control_statuses(
         if status is not None:
             statuses.append(status)
     return statuses
+
+
+# ---------------------------------------------------------------------------
+# A change to a security option
+# ---------------------------------------------------------------------------
+
+_STATE_RANK: Mapping[ControlState, int] = MappingProxyType({"off": 0, "monitoring": 1, "enforced": 2})
+
+
+class _OptionValuesView(_LiveView):
+    """The platform with the security options at given values; a control reading a stored row is not judged."""
+
+    def __init__(self, values: Mapping[str, Any]) -> None:
+        super().__init__(dict.fromkeys(("platform_settings", "sso_config", "agents"), UNREADABLE_ROW))
+        self._values = values
+
+    def config(self, name: str) -> Any:
+        return self._values[name] if name in self._values else super().config(name)
+
+
+def option_control(key: str) -> SecurityControl | None:
+    """The control of the security option *key*, ``None`` when none is registered."""
+    return next((control for control in controls_reading([key]) if control.stored_in == "config"), None)
+
+
+def option_control_states(values: Mapping[str, Any]) -> dict[str, ControlState]:
+    """The state of every config control, by id, with the security options at *values* (``option_values``)."""
+    view = _OptionValuesView(values)
+    states: dict[str, ControlState] = {}
+    for control in SECURITY_CONTROLS:
+        if control.stored_in != "config":
+            continue
+        try:
+            states[control.id] = _state(control, view)
+        except _RowUnavailableError:
+            continue
+    return states
+
+
+def tightens(key: str, value: Any, values: Mapping[str, Any]) -> bool:
+    """Whether setting the option *key* to *value* only makes the platform safer than at *values*.
+
+    Its control must move up (off, monitoring, enforced) and no other control
+    down. The registry says when a control is enforced, not which of two
+    enforcing values protects more, so a change between two of them never
+    counts: 20 characters to 12 keeps the password control enforced and is
+    still a loosening.
+    """
+    control = option_control(key)
+    before, after = option_control_states(values), option_control_states({**values, key: value})
+    if control is None or control.id not in after or control.id not in before:
+        return False
+    if _STATE_RANK[after[control.id]] <= _STATE_RANK[before[control.id]]:
+        return False
+    return all(_STATE_RANK[after[other]] >= _STATE_RANK[state] for other, state in before.items() if other in after)
 
 
 def controls_summary(statuses: Iterable[ControlStatus]) -> dict[str, int]:
