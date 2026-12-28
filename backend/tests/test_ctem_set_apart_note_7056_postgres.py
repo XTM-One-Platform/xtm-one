@@ -68,7 +68,8 @@ async def _scene(session: Any, **versions_of: str | None) -> Any:
 async def _table(session: Any, case: Any) -> dict[str, Any]:
     named = await signal_devices.signal_names(session, case.organization_id, await _signals(session, case))
     affected = await asset_table.affected_for_case(session, case, {"issues": named.issues()})
-    return (await asset_table.read(session, case, affected))["asset_table"]
+    table: dict[str, Any] = (await asset_table.read(session, case, affected))["asset_table"]
+    return table
 
 
 async def _apart(session: Any, case: Any) -> set[str]:
