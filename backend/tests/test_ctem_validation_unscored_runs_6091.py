@@ -4,7 +4,7 @@
 Pinned without a database and without OpenAEV:
 - under a collector ERROR and OpenAEV scoring, every option that runs is led by the unscored sentence,
   a bounded recommendation included, and the recommendation stays the agent's;
-- a planned step list or one device bounds an option, so a targeted re-run is never read as whole scope;
+- a targeted re-run on planned steps is annotated the same way;
 - a gate whose verdict is read elsewhere (``edr_direct``) keeps every effect as written;
 - a healthcheck back to OK removes the sentence; every completion is idempotent.
 """
@@ -65,22 +65,14 @@ def test_a_bounded_run_under_a_collector_error_is_annotated_and_stays_recommende
     assert _effect(out, "B") == "Nothing runs until the collector is repaired."
     assert _effect(out, "C") == "Nothing runs."
     assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
-    assert healthcheck.MOVED_LEAD not in str(out.get("context_full") or out["context"])
     assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
 
-def test_a_targeted_re_run_with_planned_steps_is_never_read_as_whole_scope() -> None:
-    option = _TARGETED_RERUN["options"][0]
-    assert not healthcheck.runs_whole_scope(option)
-    words_only = {"key": "A", "label": "Re-run on the full image", "effect": "Runs 4 planned steps."}
-    assert not healthcheck.runs_whole_scope(words_only)
-    one_device = {"key": "A", "label": "Launch on one device", "effect": "Runs the whole chain there."}
-    assert not healthcheck.runs_whole_scope(one_device)
+def test_a_targeted_re_run_with_planned_steps_is_annotated() -> None:
     out = healthcheck.apply_errors(_TARGETED_RERUN, _COLLECTOR)
     assert out["recommendation"] == "A"
     assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
     assert "may come back unscored" in _effect(out, "A")
-    assert healthcheck.MOVED_LEAD not in str(out.get("context_full") or out["context"])
 
 
 def test_a_verdict_read_elsewhere_keeps_every_effect() -> None:

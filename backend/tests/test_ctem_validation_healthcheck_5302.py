@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#5302: a validation card never recommends the whole fleet while the scenario healthcheck reports an error.
+"""#5302, #7190: a validation card says a scenario healthcheck error and keeps the agent's recommendation.
 
 Pinned without a database and without OpenAEV:
-- a broad card whose healthcheck is in ERROR recommends the sample and leads with the unscored warning;
-- a broad card whose healthcheck is OK (or WARNING only) keeps the default recommended, unchanged;
-- with no sample option, the recommendation moves onto an option that runs nothing, never the cleanup;
-- a recommendation already off the whole scope stays; the completion is idempotent;
+- a broad card whose healthcheck is in ERROR leads with the unscored warning, keeps its recommendation, and
+  the filing agent gets a write warning naming the check;
+- a broad card whose healthcheck is OK (or WARNING only) is unchanged;
+- the completion is idempotent;
 - the gate write reads the healthcheck as the item's user and never fails on an unreadable answer.
 """
 
@@ -49,9 +49,12 @@ def test_failing_types_keeps_errors_once_in_order() -> None:
     assert healthcheck.failing_types(None) == []
 
 
-def test_a_broad_card_with_a_healthcheck_error_recommends_the_sample_and_warns() -> None:
+def test_a_broad_card_with_a_healthcheck_error_keeps_the_recommendation_and_warns() -> None:
+    healthcheck.take_warnings()
     out = healthcheck.apply_errors(_BROAD, healthcheck.failing_types(_ERROR_ROWS))
-    assert out["recommendation"] == "B"
+    assert out["recommendation"] == "A"
+    (warning,) = healthcheck.take_warnings()
+    assert "option A" in warning and "security system collector" in warning
     context = str(out["context"])
     assert healthcheck.HEALTHCHECK_LEAD in context
     assert "security system collector check failed" in context
@@ -69,7 +72,7 @@ def test_a_broad_card_with_a_healthy_scenario_keeps_the_default() -> None:
     assert healthcheck.apply_errors(_BROAD, warning_only)["recommendation"] == "A"
 
 
-def test_without_a_sample_the_recommendation_runs_nothing_and_never_cleans_up() -> None:
+def test_a_recommendation_is_never_changed_whatever_the_options() -> None:
     ask = {
         "question": "Q?",
         "context": "c",
@@ -78,22 +81,20 @@ def test_without_a_sample_the_recommendation_runs_nothing_and_never_cleans_up() 
             {"key": "B", "label": "Reject and clean up", "effect": "Deletes the scenario."},
             {"key": "C", "label": "Validate manually", "effect": "A person tests the threat outside this scenario."},
         ],
-        "recommendation": "A",
     }
-    out = healthcheck.apply_errors(ask, ["agent_or_executor"])
-    assert out["recommendation"] == "C"
-    assert "agent or executor check failed" in str(out["context"])
+    for key in ("A", "B", "C"):
+        out = healthcheck.apply_errors({**ask, "recommendation": key}, ["agent_or_executor"])
+        assert out["recommendation"] == key
+        assert "agent or executor check failed" in str(out["context"])
 
 
-def test_a_recommendation_off_the_whole_scope_stays() -> None:
-    ask = {**_BROAD, "recommendation": "B"}
-    assert healthcheck.apply_errors(ask, ["security_system_collector"])["recommendation"] == "B"
-    bounded = {
-        **_BROAD,
-        "options": [{"key": "A", "label": "Launch on the case's own assets", "effect": "Runs on 4 assets."}],
-        "recommendation": "A",
-    }
-    assert healthcheck.apply_errors(bounded, ["security_system_collector"])["recommendation"] == "A"
+def test_only_a_recommended_run_is_warned_about() -> None:
+    healthcheck.take_warnings()
+    healthcheck.apply_errors({**_BROAD, "recommendation": "D"}, ["security_system_collector"])
+    healthcheck.apply_errors(_BROAD, [])
+    assert healthcheck.take_warnings() == []
+    healthcheck.apply_errors({**_BROAD, "recommendation": "B"}, ["security_system_collector"])
+    assert healthcheck.take_warnings() == [healthcheck.run_warning("B", ["security_system_collector"])]
 
 
 class _Db:
@@ -151,7 +152,7 @@ async def _gate(
 async def test_the_gate_write_reads_the_healthcheck_as_the_item_user(monkeypatch: pytest.MonkeyPatch) -> None:
     out, read = await _gate(monkeypatch, _ERROR_ROWS)
     assert read == [("u-1", _SCENARIO_ID)]
-    assert out["recommendation"] == "B"
+    assert out["recommendation"] == "A"
     assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
 
 

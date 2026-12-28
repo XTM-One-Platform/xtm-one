@@ -2,8 +2,8 @@
 
 Three rules:
 
-- A case note an agent writes that says the next step waits for a person is refused while no open
-  ``needs_human`` ``ctem:`` item of the case exists: the loop run files the card or fails visibly.
+- A case note an agent writes that says the next step waits for a person is written, and the answer warns
+  when no open ``needs_human`` ``ctem:`` item of the case exists (#7190).
 - A loop reminder counts as a wait only when due on or before the case's ``sla_due_at``.
 - ``waiting_on`` ends when a later state move takes the case out of the wait (a failed re-test).
 """
@@ -35,13 +35,13 @@ NOTE = (
 )
 
 
-# --- 1. An announced decision comes with its card --------------------------------------------------
+# --- 1. An announced decision with no card is said to the agent --------------------------------------
 
 
-def test_a_note_announcing_a_person_with_no_card_is_refused() -> None:
-    refusal = gate_order.announced_wait_refusal(NOTE, CASE, set())
-    assert refusal is not None
-    assert f"ctem:mobilize:{CASE}" in refusal and "nothing was written" in refusal
+def test_a_note_announcing_a_person_with_no_card_is_warned_about() -> None:
+    warning = gate_order.announced_wait_warning(NOTE, CASE, set())
+    assert warning is not None
+    assert "no decision card" in warning and f"ctem:mobilize:{CASE}" in warning
 
 
 @pytest.mark.parametrize(
@@ -53,21 +53,21 @@ def test_a_note_announcing_a_person_with_no_card_is_refused() -> None:
     ],
 )
 def test_every_wording_of_a_person_wait_is_read(note: str) -> None:
-    assert gate_order.announced_wait_refusal(note, CASE, set()) is not None
+    assert gate_order.announced_wait_warning(note, CASE, set()) is not None
 
 
-def test_a_note_announcing_a_person_passes_once_the_card_is_open() -> None:
-    assert gate_order.announced_wait_refusal(NOTE, CASE, {f"ctem:mobilize:{CASE}"}) is None
+def test_no_warning_once_the_card_is_open() -> None:
+    assert gate_order.announced_wait_warning(NOTE, CASE, {f"ctem:mobilize:{CASE}"}) is None
 
 
 def test_another_cases_card_does_not_count() -> None:
     other = str(uuid.UUID(int=8))
-    assert gate_order.announced_wait_refusal(NOTE, CASE, {f"ctem:mobilize:{other}"}) is not None
+    assert gate_order.announced_wait_warning(NOTE, CASE, {f"ctem:mobilize:{other}"}) is not None
 
 
 @pytest.mark.parametrize("note", ["Re-test passed; the case closes.", "", None, "The ticket waits on the vendor."])
-def test_a_note_without_a_person_wait_is_never_refused(note: object) -> None:
-    assert gate_order.announced_wait_refusal(note, CASE, set()) is None
+def test_a_note_without_a_person_wait_gets_no_warning(note: object) -> None:
+    assert gate_order.announced_wait_warning(note, CASE, set()) is None
 
 
 # --- 2. A reminder past the SLA is no wait ---------------------------------------------------------
