@@ -103,12 +103,15 @@ def test_gate_answered_launches_the_chosen_scope_and_a_plain_approve_is_the_defa
 
 
 @pytest.mark.parametrize("assignments", [CTEM_F1_ASSIGNMENTS, CTEM_F2_ASSIGNMENTS])
-def test_the_retest_decision_lists_the_default_scope_first_and_a_running_gate_launches_it(
+def test_the_retest_decision_names_both_scopes_and_leaves_the_recommendation_to_the_agent(
     assignments: list[dict[str, Any]],
 ) -> None:
     prompt = _assignment(assignments, "Re-test due")["prompt"]
-    assert prompt.index("on a bounded case its own assets") < prompt.index("the default scope first and recommended")
-    assert prompt.index("the default scope first and recommended") < prompt.index("sample of")
+    default = prompt.index("the default scope (the scenario's own target groups)")
+    assert prompt.index("on a bounded case its own assets") < default < prompt.index("sample of")
+    # #7190: the prompt says what each scope is, never which one to recommend.
+    assert "first and recommended" not in prompt
+    assert "your recommendation" in prompt
     assert "each with its asset count" in prompt
     assert "launch it now on the default scope (the case's assets on a bounded case)" in prompt
 

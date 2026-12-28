@@ -88,8 +88,6 @@ def test_platform_lines_hold_to_the_reader_rules() -> None:
     ]
     for out in cases:
         for line in _platform_lines(out):
-            if line.startswith((healthcheck.MOVED_LEAD, healthcheck.AGENT_LEAD)):
-                continue  # bookkeeping under Full context, never the visible card
             assert not _LINT.search(line), line
     for line in (healthcheck.UNREAD_LINE, healthcheck.warning_line(["agent_or_executor"])):
         assert not _LINT.search(line), line
@@ -104,22 +102,6 @@ def test_an_agent_line_starting_with_before_launching_is_kept() -> None:
         assert full.count(agent_line) == 1
         again = healthcheck.apply_errors(out, _COLLECTOR)
         assert agent_line in str(again.get("context_full") or again["context"])
-
-
-def test_the_move_bookkeeping_is_under_full_context_only() -> None:
-    broad = {
-        **_REFERENCE,
-        "options": [
-            {"key": "A", "label": "Launch on the default scope", "effect": "Runs on the 85 assets of All Windows."},
-            {"key": "B", "label": "Launch on the sample", "effect": "Runs on 3 assets: the Windows sample group."},
-        ],
-        "context": "The scenario targets 85 workstations.",
-    }
-    out = healthcheck.apply_errors(broad, _COLLECTOR)
-    assert out["recommendation"] == "B"
-    assert healthcheck.MOVED_LEAD not in _context(out)
-    assert healthcheck.MOVED_LEAD in str(out["context_full"])
-    assert healthcheck.apply_errors(out, _COLLECTOR) == out
 
 
 def test_a_legacy_card_is_recomposed_on_its_next_completion() -> None:

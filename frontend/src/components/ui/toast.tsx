@@ -17,7 +17,9 @@ import { useState, useCallback, createContext, useContext, useRef, useEffect, ty
 import { Snackbar, SnackbarProvider, SnackbarViewport, type SnackbarSeverity } from "@filigran/design-system";
 import { useFormatter } from "@/i18n";
 import { Button } from "@/components/ui/button";
+import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { registerGlobalToast, unregisterGlobalToast } from "@/lib/global-toast";
+import { cn } from "@/lib/utils";
 import { forcedRemovalDelay } from "./toast-timing";
 import { showToast } from "./toast-list";
 import { HEADER_HEIGHT } from "@/components/layout/layout-metrics";
@@ -39,6 +41,9 @@ interface ToastItem {
   id: string;
   title: string;
   description?: string;
+  /** What the description shortens, in full (an exact count): shown on hover
+   *  and on keyboard focus of the description. */
+  descriptionTip?: string;
   variant?: ToastVariant;
   durationMs?: number;
   action?: ToastAction;
@@ -78,6 +83,9 @@ const VARIANT_SEVERITY: Record<ToastVariant, SnackbarSeverity> = {
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const { t_i18n } = useFormatter();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  // The tooltips of the toasts open inside the viewport: from the body they
+  // would be drawn under it.
+  const [viewport, setViewport] = useState<HTMLOListElement | null>(null);
   const counterRef = useRef(0);
   // Pending auto-remove timers, cleared on unmount: a timer that outlives the
   // provider would update an unmounted tree (and, in a test, fire after the
@@ -122,7 +130,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             // `whitespace-pre-line` honours the `\n` in a multi-line
             // description (a 422 listing one problem per slide) without
             // changing single-line ones.
-            description={t.description && <span className="whitespace-pre-line">{t.description}</span>}
+            description={t.description && (
+              <Tip content={t.descriptionTip} container={viewport} side="bottom">
+                <span
+                  tabIndex={t.descriptionTip ? 0 : undefined}
+                  // A block, so the focus ring is one box around a sentence on two lines.
+                  className={cn("whitespace-pre-line", t.descriptionTip && ["inline-block", TIP_WRAP_FOCUS_RING])}
+                >
+                  {t.description}
+                </span>
+              </Tip>
+            )}
             action={
               t.action && (
                 <Button size="sm" variant="outline" onClick={t.action.onClick}>
@@ -147,6 +165,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             `--fds-header-height`: it is given the header's height itself, so a
             toast lands 24 px under the header (#5534). */}
         <SnackbarViewport
+          ref={setViewport}
           label={t_i18n("Notifications ({hotkey})", { hotkey: "{hotkey}" })}
           style={{ "--fds-header-height": `${HEADER_HEIGHT}px` } as CSSProperties}
           className="z-[100] print:hidden" />

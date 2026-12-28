@@ -2062,15 +2062,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         raise rules.CaseRuleError(refusal)
                 from app.services import ctem_gate_order
 
+                wait_warning: str | None = None
                 if note and ctem_gate_order.announces_person_wait(note):
-                    # A note that announces a person's decision comes with its card (#5873): the run
-                    # files it or the write fails visibly, never ends on the prose alone. A plain
-                    # note reads no decision key.
-                    refusal = ctem_gate_order.announced_wait_refusal(
+                    # A note that announces a person's decision with no open card (#5873) is written as it is;
+                    # the answer says no card is open (#7190). A plain note reads no decision key.
+                    wait_warning = ctem_gate_order.announced_wait_warning(
                         note, str(case.id), await ctem_gate_order.open_gate_item_keys(db, str(case.id))
                     )
-                    if refusal:
-                        raise rules.CaseRuleError(refusal)
                 owner = _uuid(owner_user_id)
                 team_id = _uuid(owner_group_id)
                 # #5399: the id's kind is read before any visibility check, so a team passed as a
@@ -2433,6 +2431,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     await settle_refiled_after_answer(case.id)
                 from app.services.ctem_case_due import due_of
 
+                warned = [w for w in (exposure_warning, wait_warning) if w]
                 return _dump(
                     {
                         "updated": {
@@ -2482,7 +2481,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "history_written": written,
                             # #6430: the request's asset parts not read as hosts, never dropped silently.
                             **({"evidence_assets_not_read": not_read_parts} if not_read_parts else {}),
-                            **({"warning": exposure_warning} if exposure_warning else {}),
+                            **({"warning": "; ".join(warned)} if warned else {}),
                             # applied: the answer is on its way to the owner's run, no card to cancel or file.
                             **({"held_answers": held_answers} if held_answers else {}),
                             **({"side_findings": side_written} if side_written else {}),
@@ -5738,7 +5737,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             effects=Effects.ASKS,
             description=(
-                "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
+                "CTEM remediation decision (gate ctem.remediation.decision); waits per gate, "
                 "threshold, tenant_wide, irreversible or preconditions. summary leads the card."
             ),
             input_schema={
@@ -5748,7 +5747,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "options": {
                         "type": "array",
                         "maxItems": _rd.MAX_OPTIONS,
-                        "description": f"Figures as read; effect line max {_MAX_EFFECT_CHARS} chars.",
+                        "description": f"Figures as read; effect max {_MAX_EFFECT_CHARS} chars.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -5759,7 +5758,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 "expected_loss_after": {"type": "number"},
                                 "residual_risk": _option_text("residual_risk"),
                                 "time_to_apply": _option_text("time_to_apply"),
-                                "runbook": _option_text("runbook"),
+                                "runbook": {
+                                    **_option_text("runbook"),
+                                    "description": "How the fix is done, by whom; on the card.",
+                                },
                                 "preapproved": {"type": "boolean"},
                                 "tenant_wide": {"type": "boolean"},
                                 "irreversible": {"type": "boolean"},
@@ -5796,7 +5798,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "currency": {"type": "string"},
                     "answered_by": {"type": "string"},
-                    "answered_option": {"type": "string", "description": "The key a person chose."},
+                    "answered_option": {"type": "string", "description": "Key a person chose."},
                 },
                 "required": ["case_id", "options", "recommendation", "summary"],
             },
