@@ -300,6 +300,57 @@ def test_shards_follow_the_share_of_the_suite_selected():
     assert selection._shards(2, 68, "chromium") == 1
 
 
+_MATRIX = [{"project": "core", "shard": "1/1"}, {"project": "video-studio", "shard": "1/1"}]
+
+
+def test_a_private_repository_runs_one_unit_worker_over_more_shards(graph, tmp_path):
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    files = [f"tests/test_{i}.py" for i in range(40)]
+    (weights / "unit.json").write_text(json.dumps(dict.fromkeys(files, 210)), encoding="utf-8")
+    (weights / "chromium.json").write_text("{}", encoding="utf-8")
+    tree = Graph.read(_tree(tmp_path / "unit-tree", {"tests/__init__.py": "", **dict.fromkeys(files, "")}))
+    public = selection.run_ci(None, "all", tmp_path / "public", weights, tree)
+    private = selection.run_ci(None, "all", tmp_path / "private", weights, tree, private=True)
+    assert (public["unit-workers"], public["unit-shards"]) == ("logical", shard_list(8))
+    assert (private["unit-workers"], private["unit-shards"]) == ("1", shard_list(16))
+    # A selected share takes smaller shards too, and nothing else about the plan moves.
+    share = selection.Selection(reasons=dict.fromkeys(files[:10], "changed"))
+    assert selection.plan_backend(share, tree, weights)["unit"] == shard_list(2)
+    assert selection.plan_backend(share, tree, weights, private=True)["unit"] == shard_list(4)
+    assert {k: v for k, v in public.items() if k not in {"unit-workers", "unit-shards", "_rows"}} == {
+        k: v for k, v in private.items() if k not in {"unit-workers", "unit-shards", "_rows"}
+    }
+
+
+def test_a_private_repository_always_splits_the_frontend_unit_tests(graph, tmp_path, monkeypatch):
+    related = selection.FrontendUnit("related", "a source changed", ["src/a.ts"])
+    monkeypatch.setattr(selection, "select_frontend_unit", lambda changed: related)
+    change = ["frontend/src/a.ts"]
+    assert selection.run_ci(change, None, tmp_path / "a", graph=graph)["frontend-unit-shards"] == ["1/1"]
+    private = selection.run_ci(change, None, tmp_path / "b", graph=graph, private=True)
+    assert private["frontend-unit-shards"] == shard_list(3)
+
+
+def test_a_private_repository_names_the_e2e_project_it_does_not_run():
+    public = selection.run_e2e(None, "all", _MATRIX)
+    assert public["matrix"] == {"include": _MATRIX} and public["left-out"] == ""
+    private = selection.run_e2e(None, "all", _MATRIX, private=True)
+    assert private["matrix"] == {"include": _MATRIX[:1]} and private["run"] == "true"
+    assert str(private["left-out"]).startswith("video-studio: ")
+    assert dict(private["_rows"])["video-studio"].startswith("NOT RUN: ")
+
+
+def test_a_project_the_change_does_not_reach_is_not_said_to_be_left_out(monkeypatch):
+    monkeypatch.setattr(selection, "e2e_projects", lambda changed, graph: {"core": "x", "video-studio": None})
+    monkeypatch.setattr(selection.Graph, "read", classmethod(lambda cls: None))
+    assert selection.run_e2e(["backend/app/x.py"], None, _MATRIX, private=True)["left-out"] == ""
+
+
+def test_the_e2e_projects_left_out_exist():
+    assert set(selection.PRIVATE_E2E_LEFT_OUT) <= set(selection.E2E_AREAS)
+
+
 @pytest.fixture
 def frontend(tmp_path: Path) -> Path:
     return _tree(

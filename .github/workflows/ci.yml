@@ -286,6 +286,7 @@ jobs:
     outputs:
       backend-full: ${{ steps.select.outputs.backend-full }}
       unit-shards: ${{ steps.select.outputs.unit-shards }}
+      unit-workers: ${{ steps.select.outputs.unit-workers }}
       integration-shards: ${{ steps.select.outputs.integration-shards }}
       integration-full: ${{ steps.select.outputs.integration-full }}
       chromium-shards: ${{ steps.select.outputs.chromium-shards }}
@@ -332,12 +333,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ steps.base.outputs.sha }}
+          # A private repository's runners are half the size: the selection sizes the jobs for them.
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           if [ -n "$BASE_SHA" ]; then
             scope=(--base "$BASE_SHA")
           else
             scope=(--full "a $EVENT run runs every suite")
           fi
+          if [ "$PRIVATE" = true ]; then scope+=(--private-repository); fi
           python -m tests.selection ci "${scope[@]}" --outdir "$RUNNER_TEMP/selection" \
             --weights "$RUNNER_TEMP/selection/weights" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
@@ -360,7 +364,8 @@ jobs:
   # six keep a shard near 13 minutes, collection included. The select job
   # sizes the matrix: a share of the suite takes its share of the shards
   # (about 17 minutes of one worker's tests each, on four workers), the whole
-  # of it eight.
+  # of it eight. In a private repository, whose runners have 2 CPUs and 8 GB,
+  # a job has one worker and the whole suite takes sixteen shards.
   # The 25-minute cap sits on the test step, not the job: a job killed by its
   # own timeout ends `cancelled` and GitHub then concludes the whole run
   # `cancelled` (whatever else failed), so no red-check wakes; a step past its
@@ -430,6 +435,8 @@ jobs:
         env:
           SECRET_KEY: "ci-test-secret-key-not-for-production"
           PYTEST_SHARD: ${{ matrix.shard }}
+          # `logical`, or one worker in a private repository, whose runners hold 8 GB.
+          PYTEST_WORKERS: ${{ needs.select.outputs.unit-workers }}
           # The files the merge group's change reaches; empty when every file runs.
           PYTEST_SELECTED_FILES: ${{ needs.select.outputs.backend-full == 'false' && format('{0}/selection/backend-tests.txt', runner.temp) || '' }}
           # Each job imports only its share of the test files (tests/sharding.py):
@@ -754,7 +761,8 @@ jobs:
   # shard also runs the node:test half (about 35 s). Three shards keep each
   # near 5 minutes, install included. The cap sits on the test step, not the
   # job, for the reason given above the backend job. In the queue, `vitest
-  # related` on one shard, or a skip (dev-docs/ci-test-selection.md).
+  # related` on one shard (three in a private repository, whose runners are
+  # half the size), or a skip (dev-docs/ci-test-selection.md).
   frontend-unit:
     name: Frontend unit tests
     needs: select
