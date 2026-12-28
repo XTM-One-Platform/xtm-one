@@ -25844,12 +25844,12 @@
   "Copy it from the application, then press Enter to add it.": "Cópiela de la aplicación y pulse Intro para añadirla.",
   "Where people are sent back once they authorized the application, also called callback or redirect URL. It must match exactly what the application sends. For an application on a person's computer, http://localhost without a port accepts any port.": "La dirección a la que vuelven las personas tras autorizar la aplicación, también llamada URL de retorno o de redirección. Debe coincidir exactamente con la que envía la aplicación. Para una aplicación en el ordenador de una persona, http://localhost sin puerto acepta cualquier puerto.",
   "https://app.example.com/oauth/callback": "https://app.example.com/oauth/callback",
-  "The client was not registered": "El cliente no se ha registrado",
-  "Remove this MCP client": "Eliminar este cliente MCP",
+  "The client was not registered. Check the name and the redirect URIs, then try again.": "El cliente no se ha registrado. Compruebe el nombre y las URI de redirección e inténtelo de nuevo.",
+  "Remove this MCP client": "Quitar este cliente MCP",
   "\"{name}\" can no longer sign anyone in, and the access people gave it ends within an hour. To connect it again, register it again: it gets a new client ID.": "\"{name}\" ya no puede iniciar la sesión de nadie, y el acceso que le dieron las personas termina en una hora como máximo. Para volver a conectarlo, regístrelo de nuevo: recibe un nuevo ID de cliente.",
-  "MCP client removed": "Cliente MCP eliminado",
-  "This MCP client was already removed": "Este cliente MCP ya se había eliminado",
-  "The MCP client could not be removed. Try again.": "No se pudo eliminar el cliente MCP. Inténtelo de nuevo.",
+  "MCP client removed": "Cliente MCP quitado",
+  "This MCP client was already removed": "Este cliente MCP ya se había quitado",
+  "The MCP client could not be removed. Try again.": "No se pudo quitar el cliente MCP. Inténtelo de nuevo.",
   "{date} by {person}": "{date} por {person}",
   "Registered by": "Registrado por",
   "A client that registered itself chose its own name: nothing vouches for it.": "Un cliente que se registró a sí mismo eligió su propio nombre: nada lo avala.",
@@ -25860,5 +25860,7 @@
   "Applications that sign people in over MCP. Register one by hand when it asks for a client ID, even while self-registration is off.": "Aplicaciones que inician la sesión de las personas mediante MCP. Registre una a mano cuando pida un ID de cliente, aunque el autorregistro esté desactivado.",
   "Search by name, client ID or redirect URI": "Buscar por nombre, ID de cliente o URI de redirección",
   "The MCP clients could not be loaded.": "No se pudieron cargar los clientes MCP.",
-  "No MCP client is registered.": "No hay ningún cliente MCP registrado."
+  "No MCP client is registered.": "No hay ningún cliente MCP registrado.",
+  "A redirect URI holds {max} characters at most.": "Una URI de redirección contiene {max} caracteres como máximo.",
+  "Remove the MCP client {name}": "Quitar el cliente MCP {name}"
 }
