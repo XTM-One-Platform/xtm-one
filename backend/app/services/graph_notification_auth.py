@@ -21,6 +21,7 @@ from redis.asyncio import Redis
 
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.core.utils import format_exception_message, is_valid_uuid
+from app.services import webhook_deliveries
 from app.services.integration_notification_auth import log_across_processes, log_rate_limited, verification_required
 
 GRAPH_NOTIFICATION_PATH = "/api/v1/integrations/notifications/microsoft"
@@ -248,6 +249,7 @@ def _matched_assignment(notification: dict[str, Any], record: tuple[str, str | N
         return None
     assignment_id, expected = record
     if expected is None:
+        webhook_deliveries.note_unproven()
         return assignment_id
     provided = notification.get("clientState")
     if not isinstance(provided, str) or not timing_safe_str_eq(provided, expected):
@@ -260,4 +262,5 @@ def _matched_assignment(notification: dict[str, Any], record: tuple[str, str | N
             GRAPH_NOTIFICATION_PATH,
         )
         return None
+    webhook_deliveries.note_proof(webhook_deliveries.SUBSCRIPTION)
     return assignment_id

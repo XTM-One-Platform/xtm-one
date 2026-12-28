@@ -67,6 +67,8 @@ The SQLAlchemy models of `backend/app/models/`, each with its table, file and pu
 | `WorkspaceKnowledgeBase` | `workspace_knowledge_bases` | `workspace.py`             | A knowledge base bound to a workspace (a binding, not ownership): unique pair, `ON DELETE CASCADE` on both sides |
 | `AgentMemoryEntry`      | `agent_memory_entries`     | `agent_memory_entry.py`      | Durable agent memory with vector embeddings for semantic search |
 | `AuditLog`              | `audit_logs`               | `audit_log.py`               | Platform-wide audit trail (user actions, CRUD, config changes) |
+| `WebhookCall`           | `webhook_calls`            | `webhook_call.py`            | Inbound webhook calls kept one by one, purged with the audit log |
+| `WebhookCallCount`      | `webhook_call_counts`      | `webhook_call.py`            | Every inbound webhook call, counted per hour, verdict, outcome, provider, target and sender address |
 | `BuiltinAssignmentOverride` | `builtin_assignment_overrides` | `builtin_override.py` | The operator's execution settings of one seeded built-in assignment (agent slug + assignment name), kept apart from the seeded row and laid back over it on every boot (`services/builtin_overrides.py`); the same layer holds `AgentSkill.customer_notes` (organization notes of a built-in skill) and `Assignment.operator_added` (an operator's own assignment on a built-in agent, kept by the seed) |
 | `Group`                 | `groups`                   | `group.py`                   | Admin-managed user groups for entity sharing |
 | `GroupMember`           | `group_members`            | `group.py`                   | Join table: user ↔ group membership |

@@ -97,7 +97,7 @@ describe("ObservabilitySection audit log retention field", () => {
   it("labels each field at body size with its help line tied to the field", () => {
     openConfigure();
     for (const [name, help] of [
-      ["Audit log retention (days)", /Audit log entries older than this/],
+      ["Audit log retention (days)", /Audit log entries and webhook calls older than this/],
       ["Trace retention (days)", /Traces older than this are deleted automatically/],
     ] as const) {
       const input = screen.getByRole("spinbutton", { name });
@@ -115,7 +115,7 @@ describe("ObservabilitySection audit log retention field", () => {
       expect(screen.getByRole("heading", { level: 4, name })).toBeInTheDocument();
     }
     expect(screen.getByText("What the platform stores of each run, and for how long.")).toBeInTheDocument();
-    expect(screen.getByText("How long the record of user and administrator actions is kept.")).toBeInTheDocument();
+    expect(screen.getByText("How long the record of user and administrator actions and of webhook calls is kept.")).toBeInTheDocument();
     expect(screen.getAllByRole("img", { name: "About this field" }).length).toBeGreaterThanOrEqual(4);
   });
 

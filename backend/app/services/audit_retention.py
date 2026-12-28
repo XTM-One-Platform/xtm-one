@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Audit log retention: the hourly purge of ``audit_logs`` past the configured window.
+"""Audit log retention: the hourly purge of ``audit_logs`` and of the webhook calls past the configured window.
 
 ``platform_settings.audit_log_retention_days`` (Settings > Usage and quotas >
 Observability, 90 days by default) bounds how long an audit entry is kept.
-The trace maintenance tick (``services/autonomous.py``) calls
-:func:`purge_expired_audit_logs` hourly with that setting.
+The inbound webhook calls (``webhook_calls``) and their hourly counts follow the
+same setting. The trace maintenance tick (``services/autonomous.py``) calls
+:func:`purge_expired_audit_logs`, then :func:`purge_expired_webhook_calls`,
+hourly with that setting; an error of one never stops the other.
 
 Deletion runs in batches of ids, each batch its own short transaction, so a
 table of hundreds of thousands of rows is never locked for the whole purge and
@@ -80,6 +82,26 @@ _BATCH_SQL = text(
 
 _DELETE_SQL = text("DELETE FROM audit_logs WHERE id = ANY(:ids)")
 
+# ``ctid``: the counts have no id, and a row the writer just changed is left to the next run.
+_WEBHOOK_CALLS_SQL = (
+    text(
+        """
+        DELETE FROM webhook_calls WHERE id = ANY(ARRAY(
+            SELECT id FROM webhook_calls WHERE received_at < :cutoff ORDER BY received_at LIMIT :batch_size
+        ))
+        """
+    ),
+    # An hour is counted until its last call is past the window.
+    text(
+        """
+        DELETE FROM webhook_call_counts WHERE ctid = ANY(ARRAY(
+            SELECT ctid FROM webhook_call_counts WHERE hour <= CAST(:cutoff AS timestamptz) - INTERVAL '1 hour'
+            ORDER BY hour LIMIT :batch_size
+        ))
+        """
+    ),
+)
+
 
 def audit_log_retention_days(value: int | None) -> int:
     """The effective window for a stored setting: the default when unset, clamped to the bounds."""
@@ -121,6 +143,36 @@ async def purge_expired_audit_logs(
     if total:
         logger.info(
             "Audit log retention purge: %d row(s) older than %d day(s) (before %s) deleted in %.2fs",
+            total,
+            days,
+            cutoff.isoformat(),
+            time.monotonic() - started,
+        )
+    return total
+
+
+async def purge_expired_webhook_calls(
+    db: AsyncSession, retention_days: int | None, *, now: datetime | None = None
+) -> int:
+    """Delete the webhook calls, and the counts of the hours, older than *retention_days*; return the rows deleted.
+
+    In batches that commit on their own, like :func:`purge_expired_audit_logs`.
+    """
+    days = audit_log_retention_days(retention_days)
+    cutoff = audit_purge_cutoff(days, now)
+    started = time.monotonic()
+    total = 0
+    for statement in _WEBHOOK_CALLS_SQL:
+        for _ in range(_MAX_BATCHES_PER_RUN):
+            result = await db.execute(statement, {"cutoff": cutoff, "batch_size": _BATCH_SIZE})
+            deleted = int(result.rowcount)  # type: ignore[attr-defined]
+            await db.commit()
+            total += deleted
+            if deleted < _BATCH_SIZE:
+                break
+    if total:
+        logger.info(
+            "Webhook call retention purge: %d row(s) older than %d day(s) (before %s) deleted in %.2fs",
             total,
             days,
             cutoff.isoformat(),

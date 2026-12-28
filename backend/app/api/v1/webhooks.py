@@ -168,6 +168,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.api.webhook_recording import RecordedEventRoute
 from app.core.config import settings
 from app.core.database import async_session
 from app.core.feature_flags import is_feature_enabled
@@ -209,6 +210,7 @@ from app.services import (
     ctem_signal_inbox,
     ctem_signal_listeners,
     ctem_signal_sources,
+    webhook_deliveries,
 )
 from app.services import event_enrichment_retry as enrichment_retry
 from app.services.assignment_engine import (
@@ -256,7 +258,7 @@ if TYPE_CHECKING:
     from app.services.ctem_signal_source_admission import SourceFacts
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=RecordedEventRoute)
 
 #: The ``ignored`` reason of a delivery to an assignment (not company-managed) whose owner's
 #: account is deactivated. Answered 200: the sender has nothing to retry,
@@ -266,6 +268,12 @@ _OWNER_DEACTIVATED_REASON = "assignment paused: its owner's account is deactivat
 _FLOW_OWNER_DEACTIVATED_REASON = "flow paused: its owner's account is deactivated"
 
 
+def _ignored(reason: str, code: str = webhook_deliveries.NO_RECEIVER) -> dict[str, str]:
+    """The answer to a delivery nothing takes; *code* is what the record of the call says of it."""
+    webhook_deliveries.note_ignored(code)
+    return {"status": "ignored", "reason": reason}
+
+
 async def _owner_paused_answer(dedup_key: str | None, reason: str = _OWNER_DEACTIVATED_REASON) -> dict:
     """The ``ignored`` answer for a paused assignment or flow, never cached.
 
@@ -273,7 +281,7 @@ async def _owner_paused_answer(dedup_key: str | None, reason: str = _OWNER_DEACT
     would swallow the same delivery retried once the owner is back.
     """
     await _release_webhook_dedup_slot(dedup_key)
-    return {"status": "ignored", "reason": reason}
+    return _ignored(reason, webhook_deliveries.RUNS_OFF)
 
 
 # Per-target ceiling on assignment webhook deliveries (keyed by assignment ID,
@@ -1587,9 +1595,10 @@ async def _assignment_filter_reason(
             payload=payload,
             reason=reason,
             receiver_integration_id=receiver_integration_id,
-            trigger_context=retry_context,
+            trigger_context=webhook_deliveries.with_call(retry_context),
         )
         if deferred:
+            webhook_deliveries.note_outcome(webhook_deliveries.HANDLED)
             # The two further reads may all time out while the provider is
             # slow: the head is watched as well, so its green is never lost.
             await _watch_or_admit(
@@ -2122,6 +2131,7 @@ async def _claim_webhook_dedup_slot(request: Request, body: bytes, scope: str) -
         if was_set:
             return False, None, redis_key
 
+        webhook_deliveries.note_duplicate()
         cached_raw = await redis.get(redis_key)
         if cached_raw and cached_raw != _WEBHOOK_DEDUP_PENDING_MARKER:
             try:
@@ -2268,14 +2278,17 @@ def _verify_signature(
     webhook_token = next((value for header in _STATIC_TOKEN_HEADERS if (value := headers.get(header, ""))), "")
     provider_token = next((a.token for _, a in webhook_adapters() if a.token and headers.get(a.token.name, "")), None)
 
+    proof = webhook_deliveries.SIGNATURE
     if signature is not None:
         signature.verify(body, secret, request)
     elif webhook_token:
+        proof = webhook_deliveries.TOKEN
         # Any static-token sender (a provisioned notifier among them) sends
         # the integration's webhook_secret in X-Webhook-Token.
         if not timing_safe_header_eq(webhook_token, secret):
             raise HTTPException(status_code=401, detail="Invalid webhook token")
     elif provider_token is not None:
+        proof = webhook_deliveries.TOKEN
         if not timing_safe_header_eq(headers.get(provider_token.name, ""), secret):
             raise HTTPException(status_code=401, detail=provider_token.refusal)
     else:
@@ -2288,6 +2301,7 @@ def _verify_signature(
             # A secret is configured but the request carries no recognised
             # signature/token header → reject the unsigned delivery.
             raise HTTPException(status_code=401, detail="Missing webhook signature")
+    webhook_deliveries.note_proof(proof)
 
 
 async def _verify_client_secret_signature(
@@ -2338,6 +2352,9 @@ async def _verify_client_secret_signature(
     signature = request.headers.get(scheme.header, "")
     if not signature or not scheme.verify(body, client_secret, signature):
         raise HTTPException(status_code=401, detail=scheme.refusal)
+    # Another provider's header signed with this secret proves nothing about this provider.
+    if webhook_adapter(provider).client_secret_signature is not None:
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
 
 
 def _try_verify_webhook_signature(
@@ -2387,6 +2404,7 @@ def _verify_integration_signature(
         raise HTTPException(status_code=401, detail=adapter.signature.unusable_refusal) from None
     if secret:
         adapter.signature.verify(body, secret, request)
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
 
 
 def _signed_with_webhook_secret(extra_config_enc: str | None) -> bool:
@@ -2741,6 +2759,8 @@ def _verify_assignment_webhook_secret(
                     "X-Signature (hex HMAC-SHA256)."
                 ),
             )
+    signed = not webhook_token and (signature is not None or request.headers.get("X-Signature", ""))
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE if signed else webhook_deliveries.TOKEN)
 
 
 async def _verify_or_record_refusal(
@@ -2987,6 +3007,7 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
     # ``_release_webhook_dedup_slot``.
     try:
         event_key = _extract_event_key(request, payload)
+        webhook_deliveries.note_event(event_key)
 
         # ── Inject metadata ─────────────────────────────────────────────
         payload["_webhook_meta"] = {
@@ -3344,6 +3365,7 @@ async def _handle_webhook_batch(
 
         for evt in events:
             event = batch.read(evt)
+            webhook_deliveries.note_event(event.event_key)
 
             # Build normalised payload for this event
             payload: dict = {
@@ -3477,10 +3499,11 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
     # *validate* the endpoint and we don't want a cached ``__pending__``
     # marker to ever block validation.
     if isinstance(payload_raw, dict) and payload_raw.get("type") == "url_verification" and "challenge" in payload_raw:
+        webhook_deliveries.note_url_check()
         return {"challenge": payload_raw["challenge"]}
 
     if not is_valid_uuid(integration_id):
-        return {"status": "ignored", "reason": "invalid integration id"}
+        return _ignored("invalid integration id")
 
     # ── Authenticate BEFORE consulting the idempotency cache (see provider
     # handler for the rationale).  Verification is re-run below as defense
@@ -3494,6 +3517,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
             )
         ).scalar_one_or_none()
     if integ_pre:
+        webhook_deliveries.note_event(None, integ_pre.provider)
         adapter = webhook_adapter(integ_pre.provider)
         context = f"integration={integration_id}"
         delivery = _webhook_delivery(
@@ -3505,6 +3529,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
             return await adapter.receive(delivery)
         if adapter.gate is not None:
             adapter.gate(delivery)
+            webhook_deliveries.note_proof(webhook_deliveries.TOKEN)
         # The check is the configured provider's whatever the payload's shape:
         # gating it on the shape let a crafted body skip the provider's own
         # signature and reach the dedup cache on the ``webhook_secret``-only
@@ -3552,7 +3577,7 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 logger.warning("Integration webhook for unknown integration: %s", integration_id)
                 return await _finalize_dedup(
                     dedup_key,
-                    {"status": "ignored", "reason": "integration not found"},
+                    _ignored("integration not found"),
                 )
 
             provider = integration.provider
@@ -3583,6 +3608,8 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
                 request,
                 context=f"integration={integration_id}",
             )
+
+            webhook_deliveries.note_event(event_key)
 
             # The work items waiting on this pull request, whether or not the
             # event reaches an assignment.
@@ -3875,7 +3902,7 @@ async def _handle_assignment_webhook_batch(
                 label,
                 assignment_id,
             )
-            return {"status": "ignored", "reason": "assignment not found or disabled"}
+            return _ignored("assignment not found or disabled")
         if await is_paused_by_deactivated_owner(db, wf):
             logger.info(
                 "%s per-assignment webhook: assignment %s ignored, its owner is deactivated",
@@ -3895,7 +3922,7 @@ async def _handle_assignment_webhook_batch(
         agent_result = await db.execute(select(Agent).where(Agent.id == wf.agent_id))
         agent = agent_result.scalar_one_or_none()
         if not agent or not agent.enabled:
-            return {"status": "ignored", "reason": "agent not found or disabled"}
+            return _ignored("agent not found or disabled", webhook_deliveries.RUNS_OFF)
 
         # ── 4. Process each event in the batch ───────────────────────────
         triggered: list[dict] = []
@@ -3910,6 +3937,7 @@ async def _handle_assignment_webhook_batch(
 
         for evt in events:
             event = batch.read(evt)
+            webhook_deliveries.note_event(event.event_key)
 
             # Event filter
             if not _event_selected(event.event_key, wf_event, assignment_id=wf.id):
@@ -4047,6 +4075,7 @@ async def receive_ctem_webhook_source(source_id: str, request: Request) -> dict:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing or wrong signature") from None
         except webhook_sources.WebhookSourceError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
         signal = result.pop("signal", None)
         if signal is None:
             await db.commit()
@@ -4093,7 +4122,7 @@ async def receive_signal_source_webhook(
     """
     source_uuid = safe_uuid(source_id)
     if not is_valid_uuid(integration_id) or source_uuid is None:
-        return {"status": "ignored", "reason": "invalid integration or source id"}
+        return _ignored("invalid integration or source id")
     from app.services.ctem_signal_source_admission import ADMISSION
 
     await ADMISSION.enter()
@@ -4148,8 +4177,9 @@ async def _receive_signal_source_delivery(
 ) -> dict:
     """One admitted delivery of :func:`receive_signal_source_webhook`."""
     facts = await _load_signal_source_facts(integration_id, source_uuid)
+    webhook_deliveries.note_event(None, facts.provider if facts else "")
     if facts is None:
-        return {"status": "ignored", "reason": "signal source not found"}
+        return _ignored("signal source not found")
     body = await request.body()
     context = f"integration={integration_id} signal_source={source_id}"
 
@@ -4175,7 +4205,7 @@ async def _receive_signal_source_delivery(
             await _throttle()
         raise
     if not facts.enabled:
-        return {"status": "ignored", "reason": "signal source is off"}
+        return _ignored("signal source is off")
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request, body, scope=f"integrations:{integration_id}:signal-sources:{source_id}"
     )
@@ -4194,6 +4224,7 @@ async def _receive_signal_source_delivery(
             event_key = adapter.normalize(payload) or event_key
         if adapter.stamp_signal is not None:
             adapter.stamp_signal(facts, payload)
+        webhook_deliveries.note_event(event_key)
         # #2570: written to the durable inbox and answered at once, never held while it is
         # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
         # on the intake engine's own connections (#2584). A burst waits at the admission before
@@ -4231,7 +4262,7 @@ async def receive_assignment_webhook(
     """
     assignment_uuid = safe_uuid(assignment_id)
     if not is_valid_uuid(integration_id) or assignment_uuid is None:
-        return {"status": "ignored", "reason": "invalid integration or assignment id"}
+        return _ignored("invalid integration or assignment id")
 
     # Per-assignment throttle — raises 429 when the sender floods this URL.
     # The bucket uses the canonical UUID form: ``uuid.UUID()`` accepts many
@@ -4261,11 +4292,13 @@ async def receive_assignment_webhook(
         ).scalar_one_or_none()
     adapter = webhook_adapter(integ_pre.provider if integ_pre else None)
     if integ_pre:
+        webhook_deliveries.note_event(None, integ_pre.provider)
         context = f"integration={integration_id} assignment={assignment_id}"
         if adapter.assignment_gate is not None:
             adapter.assignment_gate(
                 _webhook_delivery(integration_id, integ_pre.extra_config_enc, request, body, None, context)
             )
+            webhook_deliveries.note_proof(webhook_deliveries.TOKEN)
         _verify_integration_signature(body, integ_pre.provider, integ_pre.extra_config_enc, request, context=context)
 
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
@@ -4325,7 +4358,7 @@ async def receive_assignment_webhook(
                 )
                 return await _finalize_dedup(
                     dedup_key,
-                    {"status": "ignored", "reason": "integration not found"},
+                    _ignored("integration not found"),
                 )
 
             provider = integration.provider
@@ -4363,6 +4396,8 @@ async def receive_assignment_webhook(
             # ── 4. The provider's own facts, and the event it names ─────────
             if adapter.normalize is not None:
                 event_key = adapter.normalize(payload) or event_key
+
+            webhook_deliveries.note_event(event_key)
 
             # ── 5. Inject metadata ──────────────────────────────────────────
             payload["_webhook_meta"] = {
@@ -4417,10 +4452,7 @@ async def receive_assignment_webhook(
                 )
                 return await _finalize_dedup(
                     dedup_key,
-                    {
-                        "status": "ignored",
-                        "reason": "assignment not found or disabled",
-                    },
+                    _ignored("assignment not found or disabled"),
                 )
             if await is_paused_by_deactivated_owner(db, wf):
                 logger.info(
@@ -4517,7 +4549,7 @@ async def receive_assignment_webhook(
                 if filter_agent is not None and not filter_agent.enabled:
                     return await _finalize_dedup(
                         dedup_key,
-                        {"status": "ignored", "reason": "agent not found or disabled"},
+                        _ignored("agent not found or disabled", webhook_deliveries.RUNS_OFF),
                     )
                 reason = await _assignment_filter_reason(
                     db,
@@ -4607,7 +4639,7 @@ async def receive_assignment_webhook(
                 )
                 return await _finalize_dedup(
                     dedup_key,
-                    {"status": "ignored", "reason": "agent not found or disabled"},
+                    _ignored("agent not found or disabled", webhook_deliveries.RUNS_OFF),
                 )
 
             platform_url = await _shown_platform_url(
@@ -4738,7 +4770,7 @@ async def receive_direct_assignment_webhook(assignment_id: str, request: Request
     """
     assignment_uuid = safe_uuid(assignment_id)
     if assignment_uuid is None:
-        return {"status": "ignored", "reason": "invalid assignment id"}
+        return _ignored("invalid assignment id")
 
     # Per-assignment throttle — raises 429 when the sender floods this URL.
     # The bucket uses the canonical UUID form: ``uuid.UUID()`` accepts many
@@ -4780,10 +4812,7 @@ async def receive_direct_assignment_webhook(assignment_id: str, request: Request
         # sender hammering the endpoint with a stable payload return early
         # as "duplicate" and never trip the drift alert.
         await _handle_direct_webhook_miss(str(assignment_uuid), assignment_id, request)
-        return {
-            "status": "ignored",
-            "reason": "assignment not found, not a webhook trigger, or disabled",
-        }
+        return _ignored("assignment not found, not a webhook trigger, or disabled")
 
     # The assignment resolves again — the drift condition (deleted/disabled/
     # non-webhook target) is over, so drop any leftover miss counter + alert
@@ -4805,7 +4834,7 @@ async def receive_direct_assignment_webhook(assignment_id: str, request: Request
             "Direct webhook delivery for assignment %s ignored: its owner is deactivated",
             assignment_id,
         )
-        return {"status": "ignored", "reason": _OWNER_DEACTIVATED_REASON}
+        return _ignored(_OWNER_DEACTIVATED_REASON, webhook_deliveries.RUNS_OFF)
 
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request, body, scope=f"assignments:{assignment_id}"
@@ -4857,10 +4886,7 @@ async def receive_direct_assignment_webhook(assignment_id: str, request: Request
                 await _handle_direct_webhook_miss(str(assignment_uuid), assignment_id, request)
                 return await _finalize_dedup(
                     dedup_key,
-                    {
-                        "status": "ignored",
-                        "reason": "assignment not found, not a webhook trigger, or disabled",
-                    },
+                    _ignored("assignment not found, not a webhook trigger, or disabled"),
                 )
 
             agent_result = await db.execute(select(Agent).where(Agent.id == wf.agent_id))
@@ -4873,7 +4899,7 @@ async def receive_direct_assignment_webhook(assignment_id: str, request: Request
                 )
                 return await _finalize_dedup(
                     dedup_key,
-                    {"status": "ignored", "reason": "agent not found or disabled"},
+                    _ignored("agent not found or disabled", webhook_deliveries.RUNS_OFF),
                 )
 
             payload["_webhook_meta"] = {
@@ -4893,6 +4919,7 @@ async def receive_direct_assignment_webhook(assignment_id: str, request: Request
             # --- Event filter (optional) ---
             wf_config = wf.trigger_config or {}
             event_key = _generic_webhook_event_key(payload, request)
+            webhook_deliveries.note_event(event_key)
             if not _event_key_allowed(
                 event_key,
                 wf_config.get("events"),
@@ -5094,7 +5121,7 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
     """
     flow_uuid = safe_uuid(flow_id)
     if flow_uuid is None:
-        return {"status": "ignored", "reason": "invalid flow id"}
+        return _ignored("invalid flow id")
 
     await enforce_rate_limit(
         request,
@@ -5108,6 +5135,8 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
 
     from app.models.flow import FLOW_STATUS_ACTIVE, Flow
     from app.services.flow_triggers import (
+        WEBHOOK_SKIP_AI_UNAVAILABLE,
+        WEBHOOK_SKIP_OWNERLESS,
         resolve_webhook_trigger,
         trigger_flow_from_webhook_outcome,
     )
@@ -5121,10 +5150,7 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
         ).scalar_one_or_none()
         owner_paused = flow_pre is not None and await is_paused_by_deactivated_owner(db, flow_pre)
     if flow_pre is None or resolve_webhook_trigger(flow_pre.graph or {}, path) is None:
-        return {
-            "status": "ignored",
-            "reason": "flow not found, not active, or no webhook trigger on this path",
-        }
+        return _ignored("flow not found, not active, or no webhook trigger on this path")
 
     _verify_assignment_webhook_secret(
         body,
@@ -5136,7 +5162,7 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
     # so the same delivery retried once the owner is back runs.
     if owner_paused:
         logger.info("Flow webhook for flow %s ignored: its owner is deactivated", flow_id)
-        return {"status": "ignored", "reason": _FLOW_OWNER_DEACTIVATED_REASON}
+        return _ignored(_FLOW_OWNER_DEACTIVATED_REASON, webhook_deliveries.RUNS_OFF)
 
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request, body, scope=f"flows:{flow_id}:{path}"
@@ -5164,10 +5190,7 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
             if flow is None or node is None:
                 return await _finalize_dedup(
                     dedup_key,
-                    {
-                        "status": "ignored",
-                        "reason": ("flow not found, not active, or no webhook trigger on this path"),
-                    },
+                    _ignored("flow not found, not active, or no webhook trigger on this path"),
                 )
             if await is_paused_by_deactivated_owner(db, flow):
                 return await _owner_paused_answer(dedup_key, _FLOW_OWNER_DEACTIVATED_REASON)
@@ -5190,6 +5213,11 @@ async def receive_flow_webhook(flow_id: str, path: str, request: Request) -> dic
             # the delivery, in words that say why. The dedup slot is released
             # so the retry is not swallowed as a duplicate.
             await _release_webhook_dedup_slot(dedup_key)
+            webhook_deliveries.note_not_started(
+                webhook_deliveries.RUNS_OFF
+                if outcome.skipped in (WEBHOOK_SKIP_OWNERLESS, WEBHOOK_SKIP_AI_UNAVAILABLE)
+                else webhook_deliveries.RUNS_BUSY
+            )
             raise HTTPException(
                 status_code=429,
                 detail=flow_webhook_skip_detail(outcome.skipped),

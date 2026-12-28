@@ -159,6 +159,7 @@ import app.models.user
 import app.models.user_deactivation
 import app.models.variable
 import app.models.video_studio
+import app.models.webhook_call
 import app.models.whatsapp_inbound_message
 import app.models.whatsapp_poll_tally
 import app.models.work_item

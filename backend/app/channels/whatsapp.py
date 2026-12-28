@@ -38,6 +38,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from app.api.webhook_recording import RecordedRoute
 from app.channels.base import (
     CHANNEL_MAX_CHARS,
     DECRYPT_FAILED_CREDENTIAL,
@@ -56,13 +57,13 @@ from app.channels.base import (
 )
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message
-from app.services import whatsapp_inbound
+from app.services import webhook_deliveries, whatsapp_inbound
 from app.services.channel_notices import notice, notice_language
 from app.services.outbound_links import markdown_links_as_plain_urls
 from app.services.vault import reveal_field, reveal_json_field
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=RecordedRoute)
 
 _BASE_URL = "https://graph.facebook.com/v19.0"
 
@@ -390,7 +391,9 @@ async def _route_to_integrations(body: bytes, data: object, signature: str) -> l
                 if not _verify_meta_signature(body, target.app_secret, signature):
                     logger.warning("WhatsApp webhook rejected: invalid X-Hub-Signature-256 for an integration number")
                     raise HTTPException(status_code=401, detail="Invalid signature")
+                webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
             else:
+                webhook_deliveries.note_unproven()
                 warn_unauthenticated_once(
                     f"whatsapp-integration-{target.integration_id}",
                     "WhatsApp integration webhook is UNAUTHENTICATED: no app_secret on "
@@ -438,6 +441,7 @@ async def whatsapp_gateway_webhook(integration_id: str, request: Request):
     if not gateway.webhook_secret or not timing_safe_str_eq(presented, gateway.webhook_secret):
         logger.warning("WhatsApp gateway webhook rejected for integration %s: invalid secret", integration_id)
         raise HTTPException(status_code=401, detail="Invalid webhook secret")
+    webhook_deliveries.note_proof(webhook_deliveries.TOKEN)
     try:
         payload = json.loads(await request.body())
     except ValueError:
@@ -479,7 +483,9 @@ async def whatsapp_webhook(request: Request):
         if not _verify_meta_signature(body, app_secret, signature):
             logger.warning("WhatsApp webhook rejected: invalid X-Hub-Signature-256")
             raise HTTPException(status_code=401, detail="Invalid signature")
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     else:
+        webhook_deliveries.note_unproven()
         warn_unauthenticated_once(
             "whatsapp",
             "WhatsApp webhook is UNAUTHENTICATED: no app_secret configured on "

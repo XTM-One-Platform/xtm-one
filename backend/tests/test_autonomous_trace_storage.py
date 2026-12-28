@@ -48,7 +48,11 @@ def _stub_audit_log_purge(monkeypatch):
         calls.append(retention_days)
         return 0
 
+    async def _fake_call_purge(_db: object, _retention_days: int | None, **_kwargs: object) -> int:
+        return 0
+
     monkeypatch.setattr("app.services.audit_retention.purge_expired_audit_logs", _fake_audit_purge)
+    monkeypatch.setattr("app.services.audit_retention.purge_expired_webhook_calls", _fake_call_purge)
     return calls
 
 

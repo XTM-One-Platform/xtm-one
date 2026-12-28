@@ -858,7 +858,7 @@ export default function App() {
         <Route path="/observability/traces" element={<AdminRoute><Page><Traces /></Page></AdminRoute>} />
         <Route path="/observability/sessions" element={<AdminRoute><Page><TraceSessions /></Page></AdminRoute>} />
         <Route path="/observability/traces/:id/:tab?" element={<Page><TraceDetail /></Page>} />
-        <Route path="/logs" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
+        <Route path="/logs/:tab?" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
         {/* Administration > Filigran Experience (#3594): an exact path, gone in Copilot mode. */}
         <Route path="/filigran-experience" element={<XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute>} />
         {/* Connect from the XTM Hub (#3605): an exact path, NOT behind AdminRoute (a non-admin gets a "contact your administrator" dialog on the home page), gone in Copilot mode. The sign-in comes back here (`remembersReturnPath`). */}

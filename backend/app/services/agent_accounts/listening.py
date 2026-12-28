@@ -41,6 +41,7 @@ from app.core.config import settings
 from app.core.database import async_session
 from app.core.security import decrypt_value, encrypt_value, timing_safe_str_eq
 from app.models.agent_account import AgentAccount, AgentAccountReply, AgentAccountSubscription
+from app.services import webhook_deliveries
 from app.services.agent_accounts import activity, state, turns
 from app.services.agent_accounts.pipeline import (
     AccountUnavailableError,
@@ -733,6 +734,7 @@ async def accept_notifications(
     """
     entries = [e for e in entries if e.client_state]
     if not entries:
+        webhook_deliveries.note_refused(webhook_deliveries.UNKNOWN_SUBSCRIPTION)
         return []
     ids = {e.subscription_id for e in entries}
     async with async_session() as db:
@@ -762,7 +764,14 @@ async def accept_notifications(
                 continue
             if timing_safe_str_eq(entry.client_state, expected):
                 accepted.append((str(row.account_id), entry))
-        return await _changes_to_answers_only(db, provider, accepted)
+        if not accepted:
+            webhook_deliveries.note_refused(webhook_deliveries.UNKNOWN_SUBSCRIPTION)
+            return []
+        webhook_deliveries.note_proof(webhook_deliveries.SUBSCRIPTION)
+        kept = await _changes_to_answers_only(db, provider, accepted)
+        if not kept:
+            webhook_deliveries.note_outcome(webhook_deliveries.NO_MATCH)
+        return kept
 
 
 async def _changes_to_answers_only(

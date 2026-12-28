@@ -8,8 +8,21 @@
 import { useId, useRef, useState } from "react";
 import { DateRangeFilter } from "@/components/ui/date-range-filter";
 import { FilterPillPanel, FilterPillTrigger, isInsideFloatingPicker, useFilterPopover } from "@/components/ui/filter-pill";
+import { Label } from "@/components/ui/label";
 import { useFormatter } from "@/i18n";
 import { type DateRange, hasDateRange } from "@/lib/date-range";
+
+/** The same range as a group of a table's Filters panel (`filtersInPill`), where a pill would open a panel inside the panel. */
+export function TimeRangeGroup({ value, onChange, testId }: { value: DateRange; onChange: (next: DateRange) => void; testId?: string }) {
+  const { t_i18n } = useFormatter();
+  const headingId = useId();
+  return (
+    <div role="group" aria-labelledby={headingId} className="flex flex-col gap-2" data-testid={testId}>
+      <Label id={headingId}>{t_i18n("Time range")}</Label>
+      <DateRangeFilter value={value} onChange={onChange} stacked />
+    </div>
+  );
+}
 
 export function TimeRangePill({ value, onChange, testId }: { value: DateRange; onChange: (next: DateRange) => void; testId?: string }) {
   const { t_i18n } = useFormatter();

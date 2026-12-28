@@ -29,7 +29,7 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
     """Refused unless one ``X-DocuSign-Signature-<n>`` signs the raw body under one of the
     integration's Connect HMAC keys: no key configured refuses every delivery. Then
     deduplicated per envelope event in the seen set the poll shares."""
-    from app.services import docusign_connect
+    from app.services import docusign_connect, webhook_deliveries
 
     config = delivery.config()
     keys = docusign_connect.connect_hmac_keys(config)
@@ -38,6 +38,7 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
         refuse(_REFUSAL)
     if not docusign_connect.verify_connect_signature(delivery.body, keys, delivery.request.headers):
         refuse(_REFUSAL)
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     return await docusign_connect.dispatch_connect_delivery(delivery.integration_id, config, delivery.payload)
 
 

@@ -27,6 +27,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Library, Play, StepForward } from "lucide-react";
 import { Ban, X } from "lucide-react";
 import { FlowDecisionCard } from "@/components/decisions/FlowDecisionCard";
@@ -42,6 +43,8 @@ import {
   useFlowRuns,
 } from "@/hooks/api/useFlowApi";
 import { useWorkset, useWorksetItems, useWorksets } from "@/hooks/api/useWorksetApi";
+import { useAuth } from "@/hooks/useAuth";
+import { WEBHOOK_CALLS_PATH } from "@/lib/webhook-calls";
 import type { FlowRunStatus, FlowRunStep, Workset } from "@/types";
 import { formatTimeAgo } from "@/lib/relative-time";
 
@@ -199,6 +202,7 @@ export function RunsPanel({
 /** The per-node journal of one run, in execution order. */
 function RunTrace({ runId }: { runId: string }) {
   const { t_i18n } = useFormatter();
+  const { isAdmin } = useAuth();
   const { data } = useFlowRunDetail(runId);
   const debugRun = useFlowRunDebug();
   if (!data) {
@@ -245,6 +249,17 @@ function RunTrace({ runId }: { runId: string }) {
               <StepForward className="h-2.5 w-2.5" /> {t_i18n("Step")}
             </button>
           </div>
+        </li>
+      )}
+      {typeof data.trigger_context?.webhook_call_id === "string" && isAdmin && (
+        <li className="py-1">
+          <Link
+            to={`${WEBHOOK_CALLS_PATH}?run=${runId}`}
+            className="content-caption text-accent hover:underline"
+            data-testid="flow-run-webhook-call"
+          >
+            {t_i18n("Webhook call that started this run")}
+          </Link>
         </li>
       )}
       {/* The corpus this run built, if it built one. */}

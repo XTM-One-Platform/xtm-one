@@ -40,6 +40,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from app.api.webhook_recording import RecordedRoute
 from app.channels.base import (
     CHANNEL_MAX_CHARS,
     DECRYPT_FAILED_CREDENTIAL,
@@ -59,10 +60,11 @@ from app.channels.base import (
 )
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message
+from app.services import webhook_deliveries
 from app.services.channel_notices import notice, notice_language
 from app.services.vault import reveal_field, reveal_json_field
 
-router = APIRouter()
+router = APIRouter(route_class=RecordedRoute)
 logger = logging.getLogger(__name__)
 
 
@@ -421,6 +423,7 @@ async def telegram_webhook(request: Request) -> JSONResponse:
     creds = await _get_telegram_creds()
     if not creds:
         logger.warning("No telegram_bot channel bot configured")
+        webhook_deliveries.note_refused(webhook_deliveries.NO_RECEIVER)
         return JSONResponse({"ok": True})
 
     # Webhook authentication: Telegram echoes the secret_token passed to
@@ -432,6 +435,7 @@ async def telegram_webhook(request: Request) -> JSONResponse:
         if not timing_safe_str_eq(provided, expected_secret):
             logger.warning("Telegram webhook rejected: invalid X-Telegram-Bot-Api-Secret-Token")
             raise HTTPException(status_code=401, detail="Invalid secret token")
+        webhook_deliveries.note_proof(webhook_deliveries.TOKEN)
     else:
         warn_unauthenticated_once(
             "telegram",

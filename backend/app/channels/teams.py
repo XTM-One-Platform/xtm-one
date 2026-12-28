@@ -39,6 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.webhook_recording import RecordedRoute
 from app.channels.base import (
     CHANNEL_MAX_CHARS,
     DECRYPT_FAILED_CREDENTIAL,
@@ -83,6 +84,7 @@ from app.core.csp import PagePolicy, register_page_policy, script_hash_source
 from app.core.database import get_db
 from app.core.http_body import read_bounded_body
 from app.core.security import decrypt_value, encrypt_value
+from app.services import webhook_deliveries
 from app.services.graph_notification_auth import GRAPH_RECORD_FETCH_CHUNK
 from app.services.integration_notification_auth import log_rate_limited, verification_required
 from app.services.teams_format import teams_bot_text_fields
@@ -92,7 +94,7 @@ if TYPE_CHECKING:
     from app.models.channel_bot import ChannelBot
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=RecordedRoute)
 
 
 # ---------------------------------------------------------------------------
@@ -847,6 +849,7 @@ async def teams_messages(request: Request):
         if not token or not await asyncio.to_thread(_verify_botframework_jwt, token, app_id):
             logger.warning("Teams webhook rejected: invalid Bot Framework JWT")
             return Response(status_code=401)
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNED_TOKEN)
     else:
         warn_unauthenticated_once(
             "teams",
@@ -861,6 +864,7 @@ async def teams_messages(request: Request):
         return Response(status_code=200)
 
     activity_type = data.get("type", "unknown")
+    webhook_deliveries.note_event(activity_type)
     conversation = data.get("conversation", {})
     conversation_type = conversation.get("conversationType", "personal")
     from_user = data.get("from", {})
@@ -3358,6 +3362,7 @@ async def teams_graph_notifications(request: Request):
     validation = request.query_params.get("validationToken")
     if validation:
         logger.info("Teams graph-notifications: subscription validation handshake received")
+        webhook_deliveries.note_url_check()
         return PlainTextResponse(content=validation, media_type="text/plain")
 
     raw_body = await read_bounded_body(request, GRAPH_NOTIFICATION_MAX_BODY_BYTES)
@@ -3402,6 +3407,14 @@ async def teams_graph_notifications(request: Request):
             format_exception_message(exc),
         )
         return Response(status_code=503)
+    if decision.unverified:
+        webhook_deliveries.note_unproven()
+    elif decision.accepted:
+        webhook_deliveries.note_proof(webhook_deliveries.SUBSCRIPTION)
+    elif decision.refused:
+        webhook_deliveries.note_refused(webhook_deliveries.UNKNOWN_SUBSCRIPTION)
+    else:
+        webhook_deliveries.note_outcome(webhook_deliveries.NO_MATCH)
     if decision.refused:
         log_rate_limited(
             "teams-graph-refused",

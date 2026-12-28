@@ -29,7 +29,7 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
     """Refused unless ``Authorization: Bearer <token>`` names one of the integration's webhook
     tokens (DealHub's Token authentication type): no token configured refuses every delivery.
     Then deduplicated per quote change in the seen set the poll shares."""
-    from app.services import dealhub_events
+    from app.services import dealhub_events, webhook_deliveries
 
     tokens = dealhub_events.webhook_tokens(delivery.config())
     if not tokens:
@@ -37,6 +37,7 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
         refuse(_REFUSAL)
     if not dealhub_events.verify_bearer(delivery.request.headers.get("authorization"), tokens):
         refuse(_REFUSAL)
+    webhook_deliveries.note_proof(webhook_deliveries.TOKEN)
     return await dealhub_events.dispatch_delivery(delivery.integration_id, delivery.payload)
 
 

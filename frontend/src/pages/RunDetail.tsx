@@ -70,6 +70,7 @@ import { HeldBadge } from "@/components/ui/held-badge";
 import { runHeldReason } from "@/lib/held";
 import { orderRunTree } from "@/lib/run-tree";
 import { isTriggerMetadataKey } from "@/lib/trigger-context";
+import { WEBHOOK_CALLS_PATH } from "@/lib/webhook-calls";
 import { formatFailureCause } from "@/lib/failure-causes";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -815,6 +816,17 @@ function RunOverviewCard({ run }: { run: AssignmentRunDetail }) {
             <Scan className="h-4 w-4 text-accent" />
             <span>{t_i18n("Local Trace")}</span>
             <code className="content-compact font-mono-plex text-default-disabled">{run.llm_trace_id.slice(0, 8)}…</code>
+            <ChevronRight className="ml-auto h-3 w-3 text-default-disabled" />
+          </Link>
+        ) : null}
+        {typeof ctx.webhook_call_id === "string" && isAdmin ? (
+          <Link
+            to={`${WEBHOOK_CALLS_PATH}?run=${run.id}`}
+            className="mt-2 flex items-center gap-2 rounded-sm border border-elevation-subtle-soft bg-elevation-hover px-3 py-2.5 content-base transition-colors hover:border-accent/30 hover:bg-accent/5"
+            data-testid="run-webhook-call"
+          >
+            <Globe className="h-4 w-4 text-accent" />
+            <span>{t_i18n("Webhook call that started this run")}</span>
             <ChevronRight className="ml-auto h-3 w-3 text-default-disabled" />
           </Link>
         ) : null}

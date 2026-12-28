@@ -5,6 +5,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { REFETCH_INTERVAL_SLOW, REFETCH_INTERVAL_STANDARD } from "@/lib/constants";
+import type { WebhookCallsResponse } from "@/lib/webhook-calls";
 import type {
   DashboardStats,
   AdoptionTimeSeries,
@@ -178,6 +179,19 @@ export function useAuditLogs(params: {
     queryFn: () => api.get(`/audit-logs${qs ? `?${qs}` : ""}`),
     placeholderData: (prev) => prev, // keep previous data visible during page/filter transitions
     refetchInterval: REFETCH_INTERVAL_STANDARD,
+  });
+}
+
+/** The recorded inbound webhook calls, their counts and their sender addresses. */
+export function useWebhookCalls(params: Record<string, string | number | undefined>) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== "") query.set(key, String(value));
+  return useQuery<WebhookCallsResponse>({
+    queryKey: ["webhook-calls", params],
+    queryFn: () => api.get(`/audit-logs/webhook-calls?${query}`),
+    placeholderData: (prev) => prev, // keep the previous page visible during page/filter transitions
+    // The table says it and offers a retry: the store may not answer for a moment.
+    throwOnError: false,
   });
 }
 

@@ -68,6 +68,7 @@ from app.core.utils import format_exception_message
 from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
+from app.services import webhook_deliveries
 from app.services.agentic_gate import refusal_code
 from app.services.assignment_dispatch import CONVERSATION_KEY_FIELD
 from app.services.assignment_engine import queue_busy_integration_event, trigger_assignment
@@ -587,6 +588,7 @@ async def dispatch_slack_message(
             if claim is False:
                 # Already triggered for this message: by the poller, an earlier
                 # delivery, a Slack retry or another integration of a shared channel.
+                webhook_deliveries.note_duplicate()
                 continue
 
             payload = {

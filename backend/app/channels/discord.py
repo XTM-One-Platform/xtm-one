@@ -51,6 +51,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from app.api.webhook_recording import RecordedRoute
 from app.channels.base import (
     CHANNEL_MAX_CHARS,
     DECRYPT_FAILED_CREDENTIAL,
@@ -67,10 +68,11 @@ from app.channels.base import (
 )
 from app.channels.router import handle_message
 from app.core.utils import format_exception_message
+from app.services import webhook_deliveries
 from app.services.channel_notices import notice, notice_language
 from app.services.vault import invalidate_entity_secrets, reveal_field, reveal_json_field
 
-router = APIRouter()
+router = APIRouter(route_class=RecordedRoute)
 logger = logging.getLogger(__name__)
 
 # Discord message character limit
@@ -554,6 +556,7 @@ async def discord_interactions(request: Request) -> JSONResponse:
         if not (signature and timestamp and _verify_discord_signature(public_key, signature, timestamp, body)):
             logger.warning("Discord interaction rejected: invalid Ed25519 signature")
             return JSONResponse({"error": "Invalid request signature"}, status_code=401)
+        webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     else:
         warn_unauthenticated_once(
             "discord",
@@ -569,6 +572,7 @@ async def discord_interactions(request: Request) -> JSONResponse:
 
     # Discord verification ping
     if payload.get("type") == 1:
+        webhook_deliveries.note_url_check()
         return JSONResponse({"type": 1})
 
     # Slash command or component interaction

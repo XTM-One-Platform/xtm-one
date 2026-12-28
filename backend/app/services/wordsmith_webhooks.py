@@ -67,6 +67,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from app.core.security import timing_safe_str_eq
+from app.services import webhook_deliveries
 
 logger = logging.getLogger(__name__)
 
@@ -700,6 +701,7 @@ async def dispatch_callback(
     secret = callback_secret(record)
     if not secret or not verify_signature(body, headers.get("wordsmith-signature"), [secret]):
         raise HTTPException(status_code=401, detail="Invalid Wordsmith callback signature")
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
     event = callback_event(record, payload) if isinstance(payload, Mapping) else None
     triggered: list[dict[str, Any]] = []
     if event is not None:
@@ -794,6 +796,7 @@ async def dispatch_delivery(
             if not verify_signature(body, signature_header, [endpoint_secret(wf)]):
                 continue
             verified = True
+            webhook_deliveries.note_proof(webhook_deliveries.SIGNATURE)
             if isinstance(payload, Mapping):
                 triggered.extend(await _dispatch_event(db, wf, agent, payload, delivery="wordsmith_webhook"))
     if not verified:

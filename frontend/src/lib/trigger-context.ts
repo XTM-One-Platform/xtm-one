@@ -19,8 +19,9 @@ import { HOLD_MARKER_KEY } from "./held.ts";
  * The keys of an assignment run's `trigger_context` the run detail page does
  * not show as metadata tiles: the trigger type is the header badge, the
  * payload and headers open in their own dialog, and the hold marker is the
- * Held badge, and `dedup_key` is the scheduler's own idempotency key
- * (a platform event run). Internal fields are namespaced with a `_` prefix;
+ * Held badge, `dedup_key` is the scheduler's own idempotency key
+ * (a platform event run), and `webhook_call_id` is a link of its own, to the
+ * webhook call that started the run. Internal fields are namespaced with a `_` prefix;
  * `dispatch_via_worker` is the legacy un-prefixed name kept so runs written
  * before the prefix render cleanly too.
  */
@@ -31,6 +32,7 @@ const HIDDEN_TRIGGER_KEYS: ReadonlySet<string> = new Set([
   "headers",
   "dispatch_via_worker",
   "dedup_key",
+  "webhook_call_id",
   HOLD_MARKER_KEY,
 ]);
 

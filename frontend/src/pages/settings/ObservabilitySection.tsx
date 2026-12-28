@@ -782,19 +782,19 @@ export function ObservabilitySection() {
               <div>
                 <SettingsGroupTitle>{t_i18n("Audit log")}</SettingsGroupTitle>
                 <SettingsGroupDescription>
-                  {t_i18n("How long the record of user and administrator actions is kept.")}
+                  {t_i18n("How long the record of user and administrator actions and of webhook calls is kept.")}
                 </SettingsGroupDescription>
               </div>
 
               <SettingsField
                 id="observability-audit-log-retention-days"
                 label={t_i18n("Audit log retention (days)")}
-                helper={t_i18n("Audit log entries older than this are deleted automatically, every hour. Allowed range: {min} to {max}.", {
+                helper={t_i18n("Audit log entries and webhook calls older than this are deleted automatically, every hour. Allowed range: {min} to {max}.", {
                   min: MIN_AUDIT_LOG_RETENTION_DAYS,
                   max: MAX_AUDIT_LOG_RETENTION_DAYS,
                 })}
                 info={t_i18n(
-                  "How long audit log entries are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.",
+                  "How long audit log entries and webhook calls are kept, in days. For example, 365 keeps one year. Each user's last sign-in is kept past this window, so the Users page last login and the Security Audit dormant-account check keep their 30 days. Empty goes back to 90 days.",
                 )}
                 error={
                   auditLogRetentionInvalid

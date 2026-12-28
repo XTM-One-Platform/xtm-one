@@ -65,12 +65,13 @@ from app.api.v1.schemas.agent_account import (
     SimulateRequest,
     SimulateResponse,
 )
+from app.api.webhook_recording import RecordedRoute
 from app.core.database import get_db
 from app.core.http_body import read_bounded_body
 from app.models.agent_account import AgentAccount, AgentAccountReply
 from app.models.annotation import Annotation
 from app.models.user import User
-from app.services import inbound_claims
+from app.services import inbound_claims, webhook_deliveries
 from app.services.agent_accounts import activity, management, state, triage
 from app.services.agent_accounts.events import AccountIdentity
 from app.services.agent_accounts.listening import (
@@ -99,7 +100,7 @@ from app.services.email_signatures import signature_providers
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-notification_router = APIRouter()
+notification_router = APIRouter(route_class=RecordedRoute)
 
 _NOT_FOUND = management.NOT_FOUND
 _REPLY_NOT_FOUND = "Reply not found"
@@ -662,6 +663,7 @@ async def agent_account_notifications(provider_key: str, request: Request) -> Re
     if challenge is not None:
         # What tells a refused subscription from one the provider could not validate.
         await state.note_handshake(provider.key)
+        webhook_deliveries.note_url_check()
         return PlainTextResponse(content=challenge, media_type="text/plain")
     body = await read_bounded_body(request, NOTIFICATION_MAX_BODY_BYTES)
     if body is None:

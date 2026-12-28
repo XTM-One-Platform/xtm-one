@@ -954,7 +954,9 @@ async def record_filtered_events(assignment_id: Any, count: int) -> None:
 
     from app.core.database import async_session
     from app.models.assignment import Assignment
+    from app.services import webhook_deliveries
 
+    webhook_deliveries.note_filtered()
     try:
         async with async_session() as db:
             await db.execute(

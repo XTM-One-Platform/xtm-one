@@ -39,11 +39,12 @@ async def _receive(delivery: WebhookDelivery) -> dict[str, Any]:
     """Refused unless ``Authorization: Bearer <JWT>`` is signed (HS256) with the integration's
     OAuth client secret: no secret refuses every delivery. Then deduplicated per change in the
     seen set the poll shares."""
-    from app.services import jira_webhooks
+    from app.services import jira_webhooks, webhook_deliveries
 
     secret = await _client_secret(delivery.integration_id)
     if not jira_webhooks.verify_delivery(delivery.request.headers.get("authorization"), secret):
         refuse("Missing or invalid Jira webhook token")
+    webhook_deliveries.note_proof(webhook_deliveries.SIGNED_TOKEN)
     return await jira_webhooks.dispatch_delivery(delivery.integration_id, delivery.payload)
 
 
