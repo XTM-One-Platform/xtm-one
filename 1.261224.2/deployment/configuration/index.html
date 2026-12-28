@@ -7152,6 +7152,21 @@ from redeeming a support code.</p>
 <td><code>true</code></td>
 </tr>
 <tr>
+<td>End MCP client access on a password change</td>
+<td><code>MCP_END_ACCESS_ON_PASSWORD_CHANGE</code></td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td>90-day limit for self-registered MCP clients</td>
+<td><code>MCP_REGISTERED_CLIENT_ACCESS_LIMIT</code></td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td>Require MCP clients to name their server</td>
+<td><code>MCP_REQUIRE_RESOURCE</code></td>
+<td><code>false</code></td>
+</tr>
+<tr>
 <td>Automatic MCP OAuth client registration</td>
 <td><code>MCP_OUTBOUND_DCR_ENABLED</code></td>
 <td><code>true</code></td>
@@ -7436,6 +7451,24 @@ route stays available and is the way back in.</p>
 <td>No</td>
 <td><code>true</code></td>
 <td><strong>Inbound.</strong> Accept OAuth Client ID Metadata Documents (MCP 2025-11-25): a client names its own HTTPS metadata document as its <code>client_id</code> instead of registering, which is what claude.ai, Claude Code and VS Code use when the platform advertises it (<code>client_id_metadata_document_supported</code>). The platform fetches the document from a public address only (the outbound URL policy, connecting to the address it checked), with no redirect, within 5 seconds and 16 KiB in all, at most 20 fetches per client IP, 10 per host and 60 for the whole platform per minute (refused while Redis is unavailable), and caches it for its <code>Cache-Control</code> max-age (5 minutes to 1 hour, 1 hour by default); a known client is served from its cached entry for up to 24 hours more when a refetch cannot be made. Why a document was refused is logged, not shown to the caller. Only public clients with a <code>client_name</code> whose redirect URIs are HTTPS or loopback are accepted, and a person still signs in and consents on a page naming the client by its host. The refresh tokens of one authorization stop after 90 days, and sooner once its document is refused. Set <code>false</code> to refuse them: such a client then needs dynamic registration or an API key, and its tokens stop refreshing. Also in Settings &gt; Access and security; the variable, when set, wins and locks the field.</td>
+</tr>
+<tr>
+<td><code>MCP_END_ACCESS_ON_PASSWORD_CHANGE</code></td>
+<td>No</td>
+<td><code>false</code></td>
+<td><strong>Inbound.</strong> End the access of every MCP client a person authorized before their password changed or was reset: each client asks for authorization again. API keys keep working. Also in <strong>Settings &gt; Access and security</strong>; the variable, when set, wins and locks the field.</td>
+</tr>
+<tr>
+<td><code>MCP_REGISTERED_CLIENT_ACCESS_LIMIT</code></td>
+<td>No</td>
+<td><code>false</code></td>
+<td><strong>Inbound.</strong> Make an MCP client that registered itself ask for authorization again 90 days after the last one, as a client with a metadata document already does. Turned on, it also ends the accesses older than that, at their next refresh. Off, such a client keeps its access while it renews it at least every 30 days. Also in <strong>Settings &gt; Access and security</strong>; the variable, when set, wins and locks the field.</td>
+</tr>
+<tr>
+<td><code>MCP_REQUIRE_RESOURCE</code></td>
+<td>No</td>
+<td><code>false</code></td>
+<td><strong>Inbound.</strong> Refuse an MCP client that asks for access without the <code>resource</code> parameter (RFC 8707), and an access given without one. Off, such an access is accepted by every MCP server of the platform, within the person's own rights, and the authorization page says so. Check first that your MCP clients send it: an older one that does not then needs an API key. Also in <strong>Settings &gt; Access and security</strong>; the variable, when set, wins and locks the field.</td>
 </tr>
 <tr>
 <td><code>MCP_OUTBOUND_DCR_ENABLED</code></td>
@@ -8916,7 +8949,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 13:23:47 UTC"><span class="timeago" datetime="2026-12-28T13:23:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 13:23:47 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 14:57:54 UTC"><span class="timeago" datetime="2026-12-28T14:57:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 14:57:54 UTC">2026-12-28</span>
   </span>
 
     
