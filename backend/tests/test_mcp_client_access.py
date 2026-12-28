@@ -421,7 +421,7 @@ async def test_the_limit_bounds_the_refresh_token_and_takes_an_older_access_off_
     option(LIMIT)
     assert await _listed(user) == []
     await _refresh(_aged(redis, user, 80), user=user)
-    (client,) = await _listed(user)
+    assert len(await _listed(user)) == 1
     ttls = [ttl for key, ttl in redis.ttls.items() if key.startswith(mcp_oauth.REDIS_PREFIX_REFRESH)]
     assert min(ttls) == pytest.approx(10 * 86400, abs=10)
 
