@@ -29,6 +29,15 @@ on ``AssignmentRun.integration_auth_failures`` and appends
 :meth:`IntegrationAuthGuard.coverage_notice` to the result, so a run without
 the data it needed is never passed off as a plain success. A run whose
 integrations all answered leaves both empty: nothing changes for it.
+
+The same record says which integrations returned data (#7067):
+:meth:`IntegrationAuthGuard.watch` puts it on the run's composite executor, on
+the assignment path and on a delegated turn alike, and
+:meth:`IntegrationAuthGuard.integration_reads` is written on
+``AssignmentRun.integration_reads``. It is ``None`` as soon as data could have
+come another way (an MCP server, a delegated agent, a platform tool that does
+not declare ``own_records``) or an earlier part of the run is unknown: nothing
+is concluded from what was not seen.
 """
 
 from __future__ import annotations
@@ -37,7 +46,14 @@ import json
 from typing import Any
 
 from app.integrations.http import FORCE_TOKEN_REMINT, TOKEN_REFRESH_OUTCOMES, is_access_denied_error
-from app.tools.base import ToolCall, ToolDefinition, ToolResult, is_auth_failure_result
+from app.tools.base import (
+    CompositeToolExecutor,
+    ToolCall,
+    ToolDefinition,
+    ToolResult,
+    is_auth_failure_result,
+    is_error_shaped_result,
+)
 
 #: Prefix of ``ToolDefinition.source`` for an integration tool.
 INTEGRATION_SOURCE_PREFIX = "integration:"
@@ -77,6 +93,51 @@ class IntegrationAuthGuard:
         self._answered: dict[str, int] = {}
         self._refresh_failed: set[str] = set()
         self._refused_calls = 0
+        #: Per integration called, its calls that succeeded (#7067). Apart from ``_answered``,
+        #: which counts an answer that is any error but an auth failure.
+        self._reads: dict[str, int] = {}
+        self._watched = False
+        self._reads_unknown = False
+
+    def watch(self, composite: CompositeToolExecutor) -> None:
+        """Record what every tool call *composite* dispatches read, from now on."""
+        self._watched = True
+        composite.call_observer = self
+
+    def call_started(self, definition: ToolDefinition | None) -> None:
+        """A call of the tool *definition* is about to run."""
+        integration = _integration_of(definition)
+        if integration is not None:
+            self._reads.setdefault(integration, 0)
+        elif definition is None or not definition.own_records:
+            self.mark_reads_unknown()
+
+    def call_ended(self, definition: ToolDefinition | None, result: ToolResult) -> None:
+        """The call answered *result*: a read only when it succeeded."""
+        integration = _integration_of(definition)
+        if integration is None or result.is_error:
+            return
+        if isinstance(result.content, str) and is_error_shaped_result(result.content):
+            return
+        self._reads[integration] = self._reads.get(integration, 0) + 1
+
+    def mark_reads_unknown(self) -> None:
+        """The run may have read data this record did not see: it concludes nothing."""
+        self._reads_unknown = True
+
+    def restore_reads(self, reads: dict[str, int] | None) -> None:
+        """Go on from the record of the attempt this one resumes; ``None``: it is unknown."""
+        if reads is None:
+            self.mark_reads_unknown()
+            return
+        for integration, count in reads.items():
+            self._reads[integration] = self._reads.get(integration, 0) + count
+
+    def integration_reads(self) -> dict[str, int] | None:
+        """Each integration the run called and how many of its calls succeeded; ``None`` when unknown."""
+        if not self._watched or self._reads_unknown:
+            return None
+        return dict(self._reads)
 
     def note_call(self, integration: str) -> None:
         self._called.add(integration)
@@ -228,6 +289,21 @@ class IntegrationAuthGuard:
     def coverage_record(self) -> dict[str, Any]:
         """The machine-readable coverage of the run: ``degraded``, ``unreadable`` and :meth:`coverage`."""
         return {"degraded": bool(self._failures), "unreadable": self.unreadable(), **self.coverage()}
+
+
+def _integration_of(definition: ToolDefinition | None) -> str | None:
+    """The provider key of an integration tool; ``None`` for any other tool."""
+    source = definition.source if definition is not None else None
+    if isinstance(source, str) and source.startswith(INTEGRATION_SOURCE_PREFIX):
+        return source[len(INTEGRATION_SOURCE_PREFIX) :]
+    return None
+
+
+def stored_reads(value: object) -> dict[str, int] | None:
+    """A record of :meth:`IntegrationAuthGuard.integration_reads` read back from JSON; ``None`` when there is none."""
+    if not isinstance(value, dict):
+        return None
+    return {str(name): count for name, count in value.items() if isinstance(count, int) and not isinstance(count, bool)}
 
 
 def with_coverage_key(result: str | None, record: dict[str, Any]) -> str | None:
