@@ -2750,7 +2750,7 @@ async def _route_pull_request_event(provider: str, event_key: str, payload: dict
         schedule_tag_release(event)
         return
     if event.kind == "ci":
-        # A successful workflow run may meet a blocked item's workflow_run reference:
+        # A completed workflow run may meet a blocked item's workflow_run reference:
         # read back from the code host in the background, signed or not.
         from app.services.work_item_blocked_refs import schedule_workflow_run_release
 

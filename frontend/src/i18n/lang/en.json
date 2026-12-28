@@ -19986,6 +19986,8 @@
   "An issue releases it once closed.": "An issue releases it once closed.",
   "A deployment releases it once the change runs in production.": "A deployment releases it once the change runs in production.",
   "A workflow releases it at its next successful run.": "A workflow releases it at its next successful run.",
+  "A workflow releases it once its next run ends.": "A workflow releases it once its next run ends.",
+  "A workflow releases it once its next run ends or succeeds.": "A workflow releases it once its next run ends or succeeds.",
   "Deployment": "Deployment",
   "Workflow run": "Workflow run",
   "Goes back to the queue by itself once what it waits for is released: nothing to do.": "Goes back to the queue by itself once what it waits for is released: nothing to do.",

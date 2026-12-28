@@ -1020,6 +1020,35 @@ describe("the work item detail", () => {
     expect(why.querySelector('[data-blocked-ref="o/r#9"]')).toBeTruthy();
   });
 
+  // #7018: a workflow waited for until its end, red or green, never reads "successful run".
+  it("says what releases a workflow: its end, a success, or either when both are waited for", () => {
+    const run = (release_on: "succeeded" | "terminal", workflow: string, state?: "ended") => ({
+      repo: "o/r", kind: "workflow_run" as const, workflow, release_on, state,
+    });
+    const sentence = (refs: ReturnType<typeof run>[]) => {
+      const { unmount } = openDialog(
+        item({
+          status: "blocked",
+          blocked_on_refs: refs,
+          context: context({ pickup: { ...context().pickup, state: "waiting_for_refs", auto_cancel_at: null } }),
+        }),
+        { close: vi.fn() },
+      );
+      const text = screen.getAllByTestId("work-item-ref-release").map((el) => el.textContent);
+      unmount();
+      return text;
+    };
+    expect(sentence([run("terminal", "ci.yml")])).toEqual(["A workflow releases it once its next run ends."]);
+    expect(sentence([run("succeeded", "ci.yml")])).toEqual(["A workflow releases it at its next successful run."]);
+    expect(sentence([run("terminal", "ci.yml"), run("succeeded", "e2e.yml")])).toEqual([
+      "A workflow releases it once its next run ends or succeeds.",
+    ]);
+    // The run that ended is met: only the other one is still waited for.
+    expect(sentence([run("terminal", "ci.yml", "ended"), run("succeeded", "e2e.yml")])).toEqual([
+      "A workflow releases it at its next successful run.",
+    ]);
+  });
+
   it("reads Waiting for a decision on an item waiting for a person, Mark done kept", () => {
     openDialog(
       item({

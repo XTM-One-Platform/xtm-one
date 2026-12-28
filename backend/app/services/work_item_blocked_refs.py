@@ -109,6 +109,13 @@ blocked.
   before the item was blocked sends no delivery any more: the write that blocks it
   reads its references once (:func:`schedule_workflow_run_check`), as for a deployment.
 
+  ``release_on`` ``terminal`` (#7018) waits for the end of the run instead, whatever its
+  conclusion (failed, cancelled, skipped...): the first completed run under the same filters
+  releases the item, and the note names the conclusion. A run ended when the code host reads it
+  completed: one that is running again (a re-run keeps its id and its creation time) has not
+  ended, and its new attempt's conclusion is the one reported. ``succeeded``, the default,
+  is never released by a run that did not succeed.
+
 **Tags** - a reference of kind ``tag`` (#2209)::
 
       {"repo": "owner/name", "kind": "tag", "pattern": "*.*.*", "carries": "<sha>",
@@ -146,6 +153,8 @@ logger = logging.getLogger(__name__)
 REF_KINDS = ("pull_request", "issue", "deployment", "workflow_run", "tag", "a2a_task")
 #: How an ``a2a_task`` reference is released (#2265): the task completed, or ended whatever its outcome.
 A2A_RELEASE_ON = ("completed", "terminal")
+#: How a ``workflow_run`` reference is released: a successful run, or the end of one whatever its conclusion (#7018).
+WORKFLOW_RUN_RELEASE_ON = ("succeeded", "terminal")
 RELEASE_ON = ("merged", "closed", "merged_or_closed", "deployed", "succeeded", "created", *A2A_RELEASE_ON)
 #: The longest task id an ``a2a_task`` reference may name.
 MAX_A2A_TASK_CHARS = 200
@@ -161,7 +170,7 @@ _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 #: The longest ``title_contains`` a ``workflow_run`` reference may give.
 MAX_TITLE_CONTAINS_CHARS = 200
 #: What the workflow run stage remembers of a reference (with ``state`` and ``at``).
-_WORKFLOW_RUN_KEPT = ("run_id", "run_url", "run_at", "run_commit")
+_WORKFLOW_RUN_KEPT = ("run_id", "run_url", "run_at", "run_commit", "run_conclusion")
 #: A commit named in a release run's display title (``Release refs/heads/main at <sha>``).
 _TITLE_SHA_RE = re.compile(r"\b([0-9a-f]{40})\b")
 #: Older runs of a ``carries_sha`` reference skipped in one read, at most (#1634); the
@@ -213,9 +222,11 @@ WHY_FIELDS_MESSAGE = (
     '"release_on": "merged" | "closed" | "merged_or_closed"}], or the deployment of a change: '
     '{"repo": "owner/name", "kind": "deployment", "number": N | "sha": "1a2b3c4", '
     '"release_on": "deployed", "instance"?: "https://host" (the build that instance serves, not this '
-    "platform's)}, or the first successful run of a workflow after a time: "
+    "platform's)}, or the first successful run of a workflow after a time (its end, red or green, with "
+    'release_on "terminal"): '
     '{"repo": "owner/name", "kind": "workflow_run", "workflow": "release.yml", '
-    '"after": "2026-11-06T00:40:00Z", "branch": "main"}, or the first tag carrying a commit: '
+    '"after": "2026-11-06T00:40:00Z", "branch": "main", "release_on": "succeeded" | "terminal"}, '
+    "or the first tag carrying a commit: "
     '{"repo": "owner/name", "kind": "tag", "pattern": "*.*.*", "carries": "1a2b3c4"}), '
     "or a person's decision: needs_human: true with an ask {question, options: [{key, label}], "
     "recommendation: an option key}. blocked_reason is context, never the blocker; a deferral is an "
@@ -267,6 +278,8 @@ def _normalize_ref(entry: object) -> dict:
         raise BlockedRefError('blocked_on_refs: release_on deployed needs kind "deployment"')
     if release_on == "succeeded":
         raise BlockedRefError('blocked_on_refs: release_on succeeded needs kind "workflow_run"')
+    if release_on == "terminal":
+        raise BlockedRefError('blocked_on_refs: release_on terminal needs kind "workflow_run" or "a2a_task"')
     if release_on in A2A_RELEASE_ON:
         raise BlockedRefError(f'blocked_on_refs: release_on {release_on} needs kind "a2a_task"')
     if release_on == "created":
@@ -397,8 +410,11 @@ def _normalize_a2a_task_ref(entry: dict[str, Any]) -> dict[str, Any]:
 
 def _normalize_workflow_run_ref(entry: dict, repo: str) -> dict:
     release_on = entry.get("release_on") or "succeeded"
-    if release_on != "succeeded":
-        raise BlockedRefError(f"blocked_on_refs: a workflow_run is released on succeeded only, got {release_on!r}")
+    if release_on not in WORKFLOW_RUN_RELEASE_ON:
+        raise BlockedRefError(
+            "blocked_on_refs: a workflow_run is released on succeeded (a successful run) or terminal "
+            f"(the end of a run, whatever its conclusion), got {release_on!r}"
+        )
     workflow = entry.get("workflow")
     if isinstance(workflow, int) and not isinstance(workflow, bool):
         workflow = str(workflow)
@@ -408,7 +424,7 @@ def _normalize_workflow_run_ref(entry: dict, repo: str) -> dict:
         )
     after_raw = entry.get("after")
     if after_raw is None or after_raw == "":
-        # Omitted: the first successful run from the write on.
+        # Omitted: the first run from the write on.
         after = _stamp(datetime.now(UTC))
     else:
         parsed = _host_stamp(after_raw) if isinstance(after_raw, str) else None
@@ -420,7 +436,7 @@ def _normalize_workflow_run_ref(entry: dict, repo: str) -> dict:
         "kind": "workflow_run",
         "workflow": workflow.strip(),
         "after": after,
-        "release_on": "succeeded",
+        "release_on": release_on,
     }
     branch = entry.get("branch")
     if branch is not None and branch != "":
@@ -436,7 +452,10 @@ def _normalize_workflow_run_ref(entry: dict, repo: str) -> dict:
             )
         out["title_contains"] = title
     out.update(_carries(entry, repo))
-    for key in ("state", "at", "carry_after", *_WORKFLOW_RUN_KEPT):
+    # A run that only ended never meets a reference rewritten to wait for a success.
+    dropped = release_on == "succeeded" and entry.get("state") == "ended"
+    recorded = () if dropped else ("state", "at", *_WORKFLOW_RUN_KEPT)
+    for key in ("carry_after", *recorded):
         if isinstance(entry.get(key), str | int) and not isinstance(entry.get(key), bool):
             out[key] = entry[key]
     return out
@@ -508,6 +527,8 @@ def _ref_key(ref: dict) -> tuple:
             ref.get("after"),
             ref.get("title_contains"),
             ref.get("carries_sha"),
+            # A reference without it waits for a success, the default.
+            ref.get("release_on") or "succeeded",
         )
     if ref.get("kind") == "a2a_task":
         return (None, "a2a_task", ref.get("task"))
@@ -628,7 +649,8 @@ def ref_label(ref: dict) -> str:
         carrying = ""
         if ref.get("carries_sha"):
             carrying = f" carrying {ref.get('carries_repo') or ref['repo']}@{str(ref['carries_sha'])[:7]}"
-        return f"a successful {ref['repo']} {ref.get('workflow')} run{on}{titled}{carrying} after {ref.get('after')}"
+        what = "the end of a" if ref.get("release_on") == "terminal" else "a successful"
+        return f"{what} {ref['repo']} {ref.get('workflow')} run{on}{titled}{carrying} after {ref.get('after')}"
     if ref.get("kind") == "tag":
         return f"a {ref['repo']} tag matching {ref.get('pattern')} carrying {str(ref.get('carries_sha') or '')[:7]}"
     if ref.get("kind") == "deployment":
@@ -645,7 +667,7 @@ def _satisfied(ref: dict) -> bool:
     if ref.get("kind") == "deployment":
         return ref.get("state") == "deployed"
     if ref.get("kind") == "workflow_run":
-        return ref.get("state") == "succeeded"
+        return ref.get("state") in ("succeeded", "ended")
     if ref.get("kind") == "a2a_task":
         return ref.get("state") in A2A_ENDED_STATES
     if ref.get("kind") == "tag":
@@ -2359,15 +2381,16 @@ async def _carrying_run(ref: dict[str, Any], run: dict[str, Any], provider: str,
 
 
 def workflow_run_note(ref: dict, run: dict, now: datetime) -> str:
-    """The note of an item a successful workflow run released. Pure."""
+    """The note of an item a workflow run released: it succeeded, or it ended with the conclusion named. Pure."""
     url = f" ({run['url']})" if run.get("url") else ""
     when = _host_stamp(run.get("updated_at")) or _host_stamp(run.get("created_at"))
     at = f" at {when}" if when else ""
-    return f"released: {ref_label(ref)}: run {run.get('id')}{url} succeeded{at}; released at {_stamp(now)}"
+    how = f"ended: {run.get('conclusion')}" if ref.get("release_on") == "terminal" else "succeeded"
+    return f"released: {ref_label(ref)}: run {run.get('id')}{url} {how}{at}; released at {_stamp(now)}"
 
 
 async def _apply_workflow_run(item_id: uuid.UUID, key: tuple, run: dict, now: datetime) -> str | None:
-    """Mark the ``workflow_run`` reference *key* of one item succeeded by *run*. ``released`` / ``noted`` / ``None``."""
+    """Mark the ``workflow_run`` reference *key* of one item met by *run*. ``released`` / ``noted`` / ``None``."""
     from app.core.database import async_session
 
     async with async_session() as db:
@@ -2379,13 +2402,14 @@ async def _apply_workflow_run(item_id: uuid.UUID, key: tuple, run: dict, now: da
         for ref in item.blocked_on_refs:
             ref = dict(ref)
             if ref.get("kind") == "workflow_run" and _ref_key(ref) == key and not _satisfied(ref):
-                ref["state"] = "succeeded"
+                ref["state"] = "ended" if ref.get("release_on") == "terminal" else "succeeded"
                 ref["at"] = now.isoformat()
                 for field, value in (
                     ("run_id", run.get("id")),
                     ("run_url", run.get("url")),
                     ("run_at", run.get("created_at")),
                     ("run_commit", run.get("run_commit")),
+                    ("run_conclusion", run.get("conclusion")),
                 ):
                     if value is not None:
                         ref[field] = value
@@ -2437,6 +2461,7 @@ async def _publish_workflow_run(item_id: uuid.UUID, note: str, run: dict, matche
             "kind": "workflow_run",
             "run_id": run.get("id"),
             "run_url": run.get("url"),
+            "conclusion": run.get("conclusion"),
             "references": [ref_label(r) for r in matched],
         }
         await publish("work_item.released", data)
@@ -2454,7 +2479,7 @@ async def _poll_workflow_run(
     counts: dict,
     max_reads: int = POLL_MAX_READS,
 ) -> bool:
-    """Read one ``workflow_run`` reference through the providers' readers and apply a successful run.
+    """Read one ``workflow_run`` reference through the providers' readers and apply the run that meets it.
 
     False when the read budget (*max_reads* per pass or delivery) left the reference
     unread, so the item is not stamped polled. A ``carries_sha`` reference reads the
@@ -2484,6 +2509,7 @@ async def _poll_workflow_run(
                         ref.get("branch"),
                         ref.get("title_contains"),
                         token,
+                        ref.get("release_on") == "terminal",
                     )
                 except Exception as exc:
                     _note_read_failure(counts, ref, exc, item_id)
@@ -2499,7 +2525,7 @@ async def _poll_workflow_run(
                 # Unreadable: wait for the next pass rather than release on a guess.
                 run = None
                 break
-            # An older commit's release: the next successful run may carry the merge.
+            # An older commit's release: the next run may carry the merge.
             later = _one_second_later(run.get("created_at"))
             if later is None:
                 run = None
@@ -2618,11 +2644,11 @@ async def _poll_branch_successors(
 def delivered_workflow_names(event: PullRequestEvent) -> frozenset[str]:
     """The names a ``workflow_run`` reference may give the workflow of *event*: its file, its id. Pure.
 
-    Empty unless *event* is a completed, successful workflow run (the ``ci``
-    form of a GitHub ``workflow_run`` delivery): a check suite, a run still going
-    or a failed run releases nothing.
+    Empty unless *event* is a completed workflow run, whatever its conclusion (the
+    ``ci`` form of a GitHub ``workflow_run`` delivery): a check suite or a run still
+    going releases nothing.
     """
-    if event.kind != "ci" or event.status != "completed" or event.conclusion != "success":
+    if event.kind != "ci" or event.status != "completed":
         return frozenset()
     if not event.run_key.startswith("workflow:"):
         return frozenset()
@@ -2634,10 +2660,10 @@ def delivered_workflow_names(event: PullRequestEvent) -> frozenset[str]:
 
 
 def named_by_workflow_run(refs: list[Any], event: PullRequestEvent) -> list[dict[str, Any]]:
-    """The open ``workflow_run`` references of *refs* the successful run *event* may satisfy. Pure.
+    """The open ``workflow_run`` references of *refs* the completed run *event* may satisfy. Pure.
 
     Same repository, same workflow (file name or id), same branch when the
-    reference names one. The time and title filters are the reader's: the run is
+    reference names one; a run that did not succeed only names the ``terminal`` ones (#7018). The time and title filters are the reader's: the run is
     read back from the code host before anything is applied.
     """
     names = delivered_workflow_names(event)
@@ -2649,12 +2675,13 @@ def named_by_workflow_run(refs: list[Any], event: PullRequestEvent) -> list[dict
         if r.get("kind") == "workflow_run"
         and r.get("repo") == event.repo
         and str(r.get("workflow")) in names
+        and (event.conclusion == "success" or r.get("release_on") == "terminal")
         and (not r.get("branch") or r.get("branch") == event.head_branch)
     ]
 
 
 async def release_from_workflow_run_delivery(event: PullRequestEvent) -> dict[str, Any]:
-    """Release the items waiting on the workflow run a successful ``workflow_run`` delivery reports.
+    """Release the items waiting on the workflow run a completed ``workflow_run`` delivery reports.
 
     The delivery, signed or not, only says which reference may be met: each
     ``workflow_run`` reference it names (:func:`named_by_workflow_run`) is read
@@ -2709,7 +2736,7 @@ def schedule_workflow_run_release(event: PullRequestEvent) -> None:
 async def check_item_workflow_runs(item_id: uuid.UUID | str) -> dict[str, Any]:
     """Read the open ``workflow_run`` references of one item once, at the write that blocks it.
 
-    A run that already succeeded after ``after`` sends no delivery any more: without this
+    A run that already ended after ``after`` sends no delivery any more: without this
     read the item waits for the next run of the workflow or the polling pass. Same reader,
     credential and apply as the polling fallback. A reference the reader cannot read (a
     workflow the code host does not know, #386) is told on the item at once, without the
