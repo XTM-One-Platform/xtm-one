@@ -32,14 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import canonical_ip, safe_uuid
 from app.services import webhook_call_reach, webhook_call_store
 from app.services.webhook_call_store import CallFilter
-from app.services.webhook_deliveries import (
-    CONVERSATION,
-    INTEGRATION,
-    OUTCOMES,
-    REACHED_KINDS,
-    SIGNAL_SOURCE,
-    VERDICTS,
-)
+from app.services.webhook_deliveries import INTEGRATION, OUTCOMES, REACHED_KINDS, SIGNAL_SOURCE, VERDICTS
 
 #: The most values one filter may name.
 MAX_FILTER_VALUES = 50
@@ -177,8 +170,8 @@ def _shown_object(entry: Mapping[str, Any], live: Mapping[str, Mapping[str, Any]
     return {
         "kind": entry["kind"],
         "id": entry["id"],
-        # Stored under the key of a provider or a channel. The page of a source takes it with the integration.
-        "name": provider_name(name) if entry["kind"] in (SIGNAL_SOURCE, CONVERSATION) else name,
+        # A source is stored under the key of its provider, which its page takes with the integration.
+        "name": provider_name(name) if entry["kind"] == SIGNAL_SOURCE else name,
         "source_key": f"{name}:{integrations[0]}" if entry["kind"] == SIGNAL_SOURCE and integrations else None,
         "deleted": now is None,
     }
