@@ -97,8 +97,8 @@ logger = logging.getLogger(__name__)
 
 # Its findings arrive by delivery: the state of each is read back in OpenAEV.
 register_finding_states("openaev", FindingStates(module=f"{__name__}.finding_states", lists_open=True))
-# Its trigger paths are XTM One's own (``ctem_signal_sources``): it declares the read of its tls-pqc measures alone.
-register_signal_sources("openaev", order=0, crypto_read=f"{__name__}.crypto")
+# Its sources are XTM One's own (``ctem_signal_sources``); it reads its own deliveries.
+register_signal_sources("openaev", deliveries=f"{__name__}.deliveries")
 
 __all__ = [
     "_aev_link",

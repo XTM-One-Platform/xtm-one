@@ -58,7 +58,8 @@ Rate limits: Wiz enforces per-service-account rate limits (guideline: stay
 under ~3 requests/second) and returns HTTP 429 when exceeded - requests ride
 the shared ``safe_request`` retry with decorrelated jitter.
 
-Exports ``validate_connection()``, shared with the connectivity test.
+Exports ``resolve_api_endpoint()`` and ``validate_connection()`` shared with
+the connectivity test.
 """
 
 from __future__ import annotations
@@ -74,25 +75,17 @@ from app.core.utils import format_exception_message
 from app.integrations.base import BaseIntegration, OAuthDefaults
 from app.integrations.finding_states import FindingStates, register_finding_states
 from app.integrations.http import (
+    app_token_cache_key,
     format_entity_list,
     format_pagination_hint,
+    get_cached_app_token,
     parse_compound_token,
+    safe_request,
+    set_cached_app_token,
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
-
-from .client import (
-    LABEL,
-    VULN_FINDINGS_QUERY,
-    bearer_token,
-    build_wiz_headers,
-    graphql_url,
-    post,
-    request_access_token,
-    resolve_api_endpoint,
-    split_token,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +126,21 @@ register_signal_sources(
     ),
     order=100,
     pass_read=f"{__name__}.signals",
-    crypto_read=f"{__name__}.crypto",
+    deliveries=f"{__name__}.deliveries",
 )
 
+_PROVIDER = "Wiz"
 _SOURCE = "integration:wiz"
 _DEFAULT_TIMEOUT = 60
+
+# Wiz tenants authenticate against one of two identity providers. Cognito is
+# the current default for commercial tenants; Auth0 is the legacy IdP. Each
+# has its own token endpoint AND audience value, so the exchange tries them
+# in order until one succeeds.
+_TOKEN_ENDPOINTS: tuple[tuple[str, str], ...] = (
+    ("https://auth.app.wiz.io/oauth/token", "wiz-api"),
+    ("https://auth.wiz.io/oauth/token", "beyond-api"),
+)
 
 _AUTH_ERROR = (
     "Error: Failed to authenticate with Wiz. Check that the service account "
@@ -307,6 +310,46 @@ query CopilotPosture {
     first: 1
     filterBy: { hasCisaKevExploit: true }
   ) { totalCount }
+}
+"""
+
+_VULN_FINDINGS_QUERY = """
+query CopilotVulnerabilityFindings(
+  $first: Int
+  $after: String
+  $filterBy: VulnerabilityFindingFilters
+) {
+  vulnerabilityFindings(first: $first, after: $after, filterBy: $filterBy) {
+    nodes {
+      id
+      name
+      CVEDescription
+      CVSSSeverity
+      vendorSeverity
+      score
+      exploitabilityScore
+      hasExploit
+      hasCisaKevExploit
+      status
+      detectionMethod
+      detailedName
+      version
+      fixedVersion
+      firstDetectedAt
+      lastDetectedAt
+      vulnerableAsset {
+        ... on VulnerableAssetBase {
+          id
+          type
+          name
+          cloudPlatform
+          subscriptionExternalId
+          region
+        }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
 }
 """
 
@@ -571,6 +614,98 @@ _CONFIG_RESULTS: frozenset[str] = frozenset({"PASS", "FAIL", "ERROR", "NOT_ASSES
 _FINDING_STATUSES: frozenset[str] = frozenset({"OPEN", "IN_PROGRESS", "RESOLVED", "REJECTED"})
 
 
+# ---------------------------------------------------------------------------
+# API endpoint + auth helpers (shared with the connectivity test)
+# ---------------------------------------------------------------------------
+
+
+def resolve_api_endpoint(api_endpoint_url: str) -> str:
+    """Normalise a tenant-specific Wiz API endpoint URL.
+
+    Accepts the value shown in the Wiz portal under Profile > User Settings >
+    API Endpoint URL (``https://api.REGION.app.wiz.io``). A trailing
+    ``/graphql`` path or slash is stripped (the GraphQL path is appended at
+    request time), a raw ``http://`` URL is upgraded to ``https://`` (requests
+    carry the bearer token and must never travel in cleartext), and a bare
+    host gains the scheme. There is NO default - the endpoint is
+    tenant-specific, so an empty value stays empty and surfaces a clear
+    call-time configuration error.
+    """
+    value = (api_endpoint_url or "").strip()
+    if not value:
+        return ""
+    lowered = value.lower()
+    if lowered.startswith("http://"):
+        logger.warning(
+            "Wiz API endpoint URL was supplied over http://; upgrading to "
+            "https:// so the bearer token is not sent in cleartext."
+        )
+        value = "https://" + value[len("http://") :]
+    elif not lowered.startswith("https://"):
+        value = "https://" + value
+    value = value.rstrip("/")
+    if value.lower().endswith("/graphql"):
+        value = value[: -len("/graphql")]
+    return value.rstrip("/")
+
+
+async def _request_access_token(client_id: str, client_secret: str) -> tuple[str | None, int]:
+    """Exchange service-account credentials for a short-lived bearer token.
+
+    Tries the Cognito token endpoint (audience ``wiz-api``) first and falls
+    back to the legacy Auth0 endpoint (audience ``beyond-api``). Returns
+    ``(access_token, expires_in_seconds)`` on success, or ``(None, 0)`` on
+    failure. The token endpoints take no prior authentication.
+    """
+    if not (client_id and client_secret):
+        return None, 0
+    last_error = ""
+    for token_url, audience in _TOKEN_ENDPOINTS:
+        try:
+            async with egress_client(timeout=20) as client:
+                resp = await client.post(
+                    token_url,
+                    data={
+                        "grant_type": "client_credentials",
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                        "audience": audience,
+                    },
+                    headers={
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Accept": "application/json",
+                    },
+                )
+                if resp.is_success:
+                    try:
+                        data = resp.json()
+                    except ValueError:
+                        logger.warning(
+                            "Wiz token response was not valid JSON (status %s)",
+                            resp.status_code,
+                        )
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+                    token = data.get("access_token")
+                    if not token or not isinstance(token, str):
+                        logger.warning("Wiz token response contained no token")
+                        continue
+                    # ``expires_in`` is in seconds when present (Wiz tokens
+                    # live ~24 h). Default to a conservative 50 minutes so a
+                    # token is never cached past its true lifetime; the shared
+                    # cache applies its own expiry skew.
+                    expires_in = data.get("expires_in")
+                    ttl = expires_in if isinstance(expires_in, int) and expires_in > 0 else 3000
+                    return token, ttl
+                last_error = f"{resp.status_code}: {resp.text[:200]}"
+        except httpx.HTTPError as exc:
+            last_error = format_exception_message(exc)
+    if last_error:
+        logger.warning("Wiz token request failed (%s)", last_error)
+    return None, 0
+
+
 async def validate_connection(api_endpoint_url: str, client_id: str, client_secret: str) -> tuple[bool, str]:
     """Verify Wiz credentials and the tenant API endpoint.
 
@@ -597,7 +732,7 @@ async def validate_connection(api_endpoint_url: str, client_id: str, client_secr
             "(e.g. https://api.us1.app.wiz.io - shown in the Wiz portal under "
             "Profile > User Settings)."
         )
-    token, _ = await request_access_token(client_id, client_secret)
+    token, _ = await _request_access_token(client_id, client_secret)
     if not token:
         return False, (
             "Authentication failed - could not obtain a Wiz access token. "
@@ -606,9 +741,12 @@ async def validate_connection(api_endpoint_url: str, client_id: str, client_secr
     try:
         async with egress_client(timeout=20) as client:
             resp = await client.post(
-                graphql_url(endpoint),
+                f"{endpoint}/graphql",
                 json={"query": "query { __typename }"},
-                headers=build_wiz_headers(token),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
             )
             if not resp.is_success:
                 return False, (
@@ -778,7 +916,9 @@ def build_tools(
     compound token so a misconfiguration surfaces as a clear call-time error
     instead of the tools silently disappearing (mirrors cybersixgill / picus).
     """
-    api_endpoint, client_id, client_secret = split_token(token)
+    raw_endpoint, client_id, client_secret = (part.strip() for part in parse_compound_token(token, 3, greedy_last=True))
+    api_endpoint = resolve_api_endpoint(raw_endpoint)
+    cache_key = app_token_cache_key("wiz", api_endpoint, client_id, client_secret)
 
     def _creds_error() -> str | None:
         if not (api_endpoint and client_id and client_secret):
@@ -789,6 +929,15 @@ def build_tools(
                 "in extra config, and the client secret in the API Key field."
             )
         return None
+
+    async def _token() -> str | None:
+        cached = get_cached_app_token(cache_key)
+        if cached:
+            return cached
+        access, ttl = await _request_access_token(client_id, client_secret)
+        if access:
+            set_cached_app_token(cache_key, access, ttl)
+        return access
 
     async def _gql(
         query: str,
@@ -806,11 +955,24 @@ def build_tools(
         creds_err = _creds_error()
         if creds_err:
             return {}, creds_err
-        access = await bearer_token(api_endpoint, client_id, client_secret)
+        access = await _token()
         if not access:
             return {}, _AUTH_ERROR
+        headers = {
+            "Authorization": f"Bearer {access}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
         async with egress_client(timeout=timeout) as client:
-            resp, err = await post(client, api_endpoint, access, query, variables, action, accept="application/json")
+            resp, err = await safe_request(
+                client,
+                "post",
+                f"{api_endpoint}/graphql",
+                _PROVIDER,
+                action,
+                headers=headers,
+                json={"query": query, "variables": variables},
+            )
             if err:
                 return {}, err
             try:
@@ -822,20 +984,20 @@ def build_tools(
                     resp.status_code,
                 )
                 return {}, (
-                    f"Error: {LABEL} returned a non-JSON response for "
+                    f"Error: {_PROVIDER} returned a non-JSON response for "
                     f"'{action}'. Check that the API endpoint URL points at "
                     "the tenant GraphQL API (https://api.REGION.app.wiz.io)."
                 )
             gql_err = _graphql_errors(body)
             if gql_err:
-                return {}, (f"Error: {LABEL} rejected the request to {action}: {gql_err}")
+                return {}, (f"Error: {_PROVIDER} rejected the request to {action}: {gql_err}")
             data = body.get("data") if isinstance(body, dict) else None
             if not isinstance(data, dict):
                 # A JSON body without a GraphQL ``data`` envelope (and no
                 # ``errors``) is a misconfigured endpoint or an intercepting
                 # proxy - surface it instead of returning empty results.
                 return {}, (
-                    f"Error: {LABEL} returned an unexpected response for "
+                    f"Error: {_PROVIDER} returned an unexpected response for "
                     f"'{action}' (no GraphQL data envelope). Check that the "
                     "API endpoint URL points at the tenant GraphQL API "
                     "(https://api.REGION.app.wiz.io)."
@@ -1170,7 +1332,7 @@ def build_tools(
         }
         if after:
             variables["after"] = after
-        data, err = await _gql(VULN_FINDINGS_QUERY, variables, "list vulnerability findings")
+        data, err = await _gql(_VULN_FINDINGS_QUERY, variables, "list vulnerability findings")
         if err:
             return err
         conn = data.get("vulnerabilityFindings") or {}

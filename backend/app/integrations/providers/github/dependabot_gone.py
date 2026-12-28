@@ -179,7 +179,7 @@ def score_refresh(member: Member, alert: Mapping[str, Any] | None) -> dict[str, 
     daily pass reads the repository's open alerts anyway, so their advisory fills the evidence in.
     A score the advisory no longer gives is kept, never erased.
     """
-    from app.services.ctem_signal_listeners import advisory_score_evidence
+    from .deliveries import advisory_score_evidence
 
     if not isinstance(alert, Mapping):
         return {}
@@ -590,8 +590,7 @@ async def _bounded(read: Awaitable[Any], deadline: float | None) -> Any:
 
 def github_get(token: str, client: Any) -> Get:
     """A :data:`Get` on the GitHub REST API with *token*."""
-    from app.integrations.providers.github._common import GITHUB_API
-    from app.services.inventory.connectors.code import GITHUB, _get, _headers
+    from app.services.inventory.connectors.code import GITHUB, GITHUB_API, _get, _headers
 
     headers = _headers(GITHUB, token)
 
