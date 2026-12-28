@@ -38,6 +38,9 @@ class _Db:
     def __init__(self, rows=()) -> None:
         self.rows = list(rows)
 
+    async def commit(self) -> None:
+        """The route commits the audit row of an administrator's read before it answers."""
+
     async def __aenter__(self):
         return self
 
