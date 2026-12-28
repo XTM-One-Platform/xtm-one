@@ -2321,6 +2321,7 @@ def activity_definitions(source: str) -> list[ToolDefinition]:
         ToolDefinition(
             name="search_hubspot_engagements",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Search one engagement type: e.g. every email associated with contact X between two dates, the calls "
                 "of a deal, notes containing a word. Filters: the associated record, a time range on the engagement "

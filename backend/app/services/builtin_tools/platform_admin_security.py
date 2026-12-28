@@ -326,6 +326,7 @@ def build_platform_admin_security_tools(user_id: str) -> tuple[list[Any], dict[s
             source=source,
             name=GET_SECURITY_OPTIONS,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The options of Settings > Access and security: value, source (platform_mode, environment, database, "
                 "default), what locks each, its hardened value and state. keys: these alone, with bounds and impact. "

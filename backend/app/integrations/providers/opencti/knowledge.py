@@ -8392,6 +8392,7 @@ def register_knowledge(
         ToolDefinition(
             name="list_opencti_entities",
             effects=Effects.READ,
+            answers_data=True,
             priority=0,
             description=(
                 "List STIX domain objects from OpenCTI with optional type filter, search, "
@@ -8507,6 +8508,7 @@ def register_knowledge(
         ToolDefinition(
             name="list_opencti_relationships",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List or count STIX core relationships, of one entity or platform-wide by filters "
                 "(e.g. 'indicates', 'uses', 'targets'). Returns source and target, type, confidence; "
@@ -8981,6 +8983,7 @@ def register_knowledge(
         ToolDefinition(
             name="get_opencti_container_full",
             effects=Effects.READ,
+            answers_data=True,
             priority=0,
             # Names the file tool only on a surface that offers it:
             # the loop and the MCP servers resolve it against their tools.
@@ -9434,6 +9437,7 @@ def register_knowledge(
         ToolDefinition(
             name="get_opencti_schema_attributes",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List the fields of one OpenCTI entity or relationship type as this "
                 "instance defines them: each field's description (what to put, its "

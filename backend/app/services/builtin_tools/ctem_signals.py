@@ -860,6 +860,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ToolDefinition(
             name="list_ctem_signals",
             effects=Effects.READ,
+            answers_data=True,
             description="Your CTEM signals (admin: all), newest first, counts by state; case_opened: open cases only.",
             input_schema={
                 "type": "object",
@@ -886,6 +887,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ToolDefinition(
             name="list_ctem_signal_sources",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Paths: status, 30d activity, silent_reason, reader_failing (check it: status omits bad reads); "
                 "sources: state, errors, last_run, read_gaps."

@@ -15,6 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useState, useRef } from "react";
 import { Terminal, Filter, ChevronDown, Wrench } from "lucide-react";
+import { Alert } from "@filigran/design-system";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
@@ -164,6 +165,12 @@ export function PromptCard({ assignment, canManage, onUpdate, renderRight }: Pro
     );
   };
 
+  const textTools = assignment.activation_check_text_tools ?? [];
+  const storedCheck = assignment.activation_check;
+  // A text-only check of an `also` chain is passed over: another one can still skip the run.
+  const otherChecksDecide =
+    !!storedCheck?.also?.length && [storedCheck, ...storedCheck.also].some((check) => !textTools.includes(check.tool));
+
   return (
     <>
       {consentElement}
@@ -174,6 +181,19 @@ export function PromptCard({ assignment, canManage, onUpdate, renderRight }: Pro
             <CardTitle className="content-base flex items-center gap-2"><Wrench className="h-4 w-4 text-feedback-warning-primary" /> {t_i18n("Tool Check")}</CardTitle>
           </CardHeader>
           <CardContent className="px-4 pb-4 pt-0">
+            {textTools.length > 0 && (
+              <Alert
+                severity="warning"
+                className="mb-3"
+                data-testid="tool-check-text-only"
+                title={otherChecksDecide ? t_i18n("Part of this check may never be evaluated") : t_i18n("This check may never be evaluated")}
+                description={
+                  otherChecksDecide
+                    ? t_i18n("May answer plain text only: {tools}. These checks are then passed over, and only the other checks decide whether a run starts. Use tools that answer data, or a gate prompt.", { tools: textTools.join(", ") })
+                    : t_i18n("May answer plain text only: {tools}. The check is then not evaluated and every run starts. Use a tool that answers data, or a gate prompt.", { tools: textTools.join(", ") })
+                }
+              />
+            )}
             <div className="bg-elevation-hover rounded-sm p-4 space-y-1">
               <code className="block content-compact font-mono-plex text-accent break-all">
                 {assignment.activation_check.tool}({JSON.stringify(assignment.activation_check.arguments ?? {})})

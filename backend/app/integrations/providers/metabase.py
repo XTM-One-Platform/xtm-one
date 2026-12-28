@@ -2858,6 +2858,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="read_metabase_question_raw",
             effects=Effects.READ,
+            answers_data=True,
             description="Read a question's raw dataset_query and visualization_settings JSON. "
             "Use this to inspect exactly what Metabase has stored — essential for debugging field filter, "
             "template tag, and number formatting issues. Returns the raw JSON of id, name, dataset_query, "
@@ -3855,6 +3856,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="read_metabase_metric",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Read a Metabase **Metric**'s full configuration including its MBQL "
                 "aggregation definition and table/dimension references. Use this to "
@@ -3893,6 +3895,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="read_metabase_segment",
             effects=Effects.READ,
+            answers_data=True,
             description=("Read a Metabase **Segment**'s full configuration including its MBQL filter definition."),
             input_schema={
                 "type": "object",

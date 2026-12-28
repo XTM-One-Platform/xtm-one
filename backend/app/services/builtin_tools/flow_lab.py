@@ -619,11 +619,17 @@ _RUN_KIND = {"type": "string", "enum": ["flow_run", "assignment_run"]}
 
 
 def _definition(
-    name: str, description: str, properties: dict, required: list[str], effects: ToolEffects | None = None
+    name: str,
+    description: str,
+    properties: dict[str, Any],
+    required: list[str],
+    effects: ToolEffects | None = None,
+    answers_data: bool = False,
 ) -> ToolDefinition:
     return ToolDefinition(
         name=name,
         effects=effects,
+        answers_data=answers_data,
         description=description,
         input_schema={"type": "object", "properties": properties, "required": required},
         source=SOURCE,
@@ -668,6 +674,7 @@ def _definitions() -> list[ToolDefinition]:
             {"shadow_id": {"type": "string"}},
             ["shadow_id"],
             effects=Effects.READ,
+            answers_data=True,
         ),
         _definition(
             "get_flow_run_comparison",
@@ -681,6 +688,7 @@ def _definitions() -> list[ToolDefinition]:
             },
             ["left_kind", "left_id", "right_kind", "right_id"],
             effects=Effects.READ,
+            answers_data=True,
         ),
         _definition(
             "get_flow_node_catalog",
@@ -689,6 +697,7 @@ def _definitions() -> list[ToolDefinition]:
             {},
             [],
             effects=Effects.READ,
+            answers_data=True,
         ),
         _definition(
             "create_sandbox_flow",

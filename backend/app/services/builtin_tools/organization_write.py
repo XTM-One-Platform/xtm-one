@@ -1045,6 +1045,7 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_LIST_SYNCS_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "The syncs of Settings > Organization > Syncs: section, source, filters, schedule, "
                 "enabled, paused reason, next and last run, counts."

@@ -98,6 +98,7 @@ class _SuiteIndex(NamedTuple):
     suite_tools: dict[str, tuple[str, ...]]  # suite -> every tool it grants
     grantors: dict[str, frozenset[str]]  # tool -> every suite granting it
     names: tuple[str, ...]
+    data_tools: frozenset[str] = frozenset()  # tools declared ``answers_data``
 
 
 @functools.cache
@@ -141,7 +142,14 @@ def _index() -> _SuiteIndex:
         suite_tools,
         {name: frozenset(suites) for name, suites in grantors.items()},
         tuple(by_name),
+        frozenset(str(d["name"]) for definitions in catalog.values() for d in definitions if d.get("answers_data")),
     )
+
+
+def builtin_answers_data(name: str) -> bool | None:
+    """Whether the built-in *name* declares ``ToolDefinition.answers_data``; ``None`` for no built-in of that name."""
+    index = _index()
+    return name in index.data_tools if name in index.by_name else None
 
 
 async def ensure_suite_index_loaded() -> None:

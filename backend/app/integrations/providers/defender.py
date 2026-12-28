@@ -3909,7 +3909,10 @@ def build_tools(
                 _fmt_machine(m),
                 f"    First seen: {_dt(m.get('firstSeen'))}",
                 f"    AAD device ID: {m.get('aadDeviceId', '—')}",
-                f"    Onboarding: {m.get('onboardingStatus', '?')} | AV status: {m.get('defenderAvStatus', '?')}",
+                f"    Onboarding: {m.get('onboardingStatus', '?')}",
+                # The Machine resource has no antivirus property (#7186).
+                "    Antivirus status: not given by the device API; read it in the advanced hunting table "
+                "DeviceTvmInfoGathering with run_defender_hunting_query",
                 f"    Last external IP: {m.get('lastExternalIpAddress', '?')}",
                 f"    IPs: {ips}",
             ]
@@ -5076,6 +5079,7 @@ def build_tools(
         ToolDefinition(
             name="list_defender_incidents",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List Microsoft Defender XDR incidents, newest first. Filter by status "
                 "(active, resolved, redirected), severity (high/medium/low/"

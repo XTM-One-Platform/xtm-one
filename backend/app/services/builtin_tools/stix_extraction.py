@@ -377,6 +377,7 @@ def build_stix_extraction_tool(
     definition = ToolDefinition(
         name=TOOL_NAME,
         effects=Effects.READ,
+        answers_data=True,
         description=(
             "Extract a report's cyber threat intelligence (attached file or text) as a "
             "STIX 2.1 bundle of grounded objects and relationships; one call extracts every "

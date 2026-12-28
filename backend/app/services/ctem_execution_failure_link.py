@@ -152,6 +152,9 @@ REPAIR_ITEM_KEY = "execution_repair_item_id"
 REPAIR_OF_KEY = "execution_failure_item_id"
 #: Where a fault keeps the ``route`` answer once its repair ended and the card asks again.
 ROUTED_ANSWER_KEY = "routed_answer"
+#: Where a fault keeps the question and the recommendation it was filed with while its card asks whether
+#: the injector runs again (#7183); a new ``route`` puts them back, so the next repair names the fault.
+FILED_ASK_KEY = "ask_before_repaired"
 #: The blocked reason of a fault card waiting on its repair item (read by the dependency sweep), and the
 #: lead of the id-free line its card shows (#5487).
 WAITS_REPAIR_LEAD = "Waits for the repair "
@@ -165,6 +168,7 @@ REPAIRED = "repaired"
 CANNOT_REPAIR = "cannot_repair"
 #: The blocked reason of a repair item waiting on the person who repairs (#5486).
 REPAIR_WAITS_LEAD = "Waits for a person to repair the execution fault "
+_FILED_ASK_FIELDS: tuple[str, ...] = ("question", "recommendation")
 _CONTEXT_CHARS = 800
 _MAX_LINKS = 6
 _REPAIR_BRIEF_CHARS = 4000
@@ -1291,6 +1295,49 @@ def repair_ended_context(name: str) -> str:
     )
 
 
+def repaired_question(name: str) -> str:
+    """What the fault card asks once a person said its repair is done: no id (#7183). Pure."""
+    return f"The repair of {_execution_of(name)} was reported done: does the injector run again?"
+
+
+def _ask_after_repaired(failure: Any) -> None:
+    """The fault card asks whether the injector runs again and recommends ``fixed`` when offered (#7183).
+
+    ``fixed`` is not recommended at filing because the fault was just seen
+    (:func:`recommendation_at_create`); a person attested the repair since, and
+    the re-run checks it. ``route`` stays an option and is never recommended
+    here: it would file a second repair for the fault just repaired.
+    """
+    if not isinstance(failure.ask, Mapping):
+        return
+    ask = dict(failure.ask)
+    filed = {key: ask.pop(key) for key in _FILED_ASK_FIELDS if key in ask}
+    ask["question"] = repaired_question(injector_label(failure))
+    fixed = next(
+        (
+            o.get("key")
+            for o in ask.get("options") or []
+            if isinstance(o, Mapping) and str(o.get("key") or "").strip().casefold() == EXECUTION_FAILURE_FIXED
+        ),
+        None,
+    )
+    if fixed:
+        ask["recommendation"] = fixed
+    failure.ask = ask
+    failure.payload = {**(failure.payload or {}), FILED_ASK_KEY: filed}
+
+
+def _with_filed_ask(failure: Any) -> None:
+    """The question and the recommendation :func:`_ask_after_repaired` set aside, back on the card (#7183)."""
+    payload = dict(failure.payload or {})
+    filed = payload.pop(FILED_ASK_KEY, None)
+    if not isinstance(filed, Mapping) or not isinstance(failure.ask, Mapping):
+        return
+    kept = {key: value for key, value in failure.ask.items() if key not in _FILED_ASK_FIELDS}
+    failure.ask = {**kept, **filed}
+    failure.payload = payload
+
+
 def _is_repair_line(line: str) -> bool:
     return line.startswith(WAITS_REPAIR_LEAD) or line.startswith(_REPAIR_ENDED_LEADS)
 
@@ -1485,6 +1532,8 @@ async def route_on_answer(db: AsyncSession, failure: Any, *, option: object, now
         return None
     if not str(failure.correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX):
         return None
+    # Routed again after a repair: the new repair is worded from the fault, not from "does it run again".
+    _with_filed_ask(failure)
     repair = await _open_repair(db, failure)
     name = injector_label(failure)
     if repair is None:
@@ -1664,10 +1713,12 @@ async def end_repair_on_answer(db: AsyncSession, repair: Any, *, option: object,
     """A repair item answered on its card ends, and its fault gets its card back (#5486); that fault, else ``None``.
 
     :data:`REPAIRED` ends it done, :data:`CANNOT_REPAIR` cancelled; the fault
-    the repair names is given its card back at once (:func:`restore_after_repair`),
-    recommending ``accept`` after :data:`CANNOT_REPAIR`. The case's re-run gate
-    stays parked until the fault is answered ``fixed`` or ``accept``. Any other
-    item or answer changes nothing. The caller commits.
+    the repair names is given its card back at once (:func:`restore_after_repair`).
+    After :data:`REPAIRED` it asks whether the injector runs again and recommends
+    ``fixed``, or nothing on a card without it (#7183); after
+    :data:`CANNOT_REPAIR` it recommends ``accept``. The case's re-run gate stays
+    parked until the fault is answered ``fixed`` or ``accept``. Any other item or
+    answer changes nothing. The caller commits.
     """
     answer = str(option or "").strip().casefold()
     if answer not in (REPAIRED, CANNOT_REPAIR) or not is_repair_item(repair.correlation_key):
@@ -1696,14 +1747,13 @@ async def end_repair_on_answer(db: AsyncSession, repair: Any, *, option: object,
     if not await restore_after_repair(db, uuid.UUID(failure_id), note=note, now=now):
         return None
     failure: Any = await db.get(WorkItem, uuid.UUID(failure_id))
+    if repaired:
+        _ask_after_repaired(failure)
+        return failure
     ask = getattr(failure, "ask", None)
-    if (
-        not repaired
-        and isinstance(ask, Mapping)
-        and any(
-            isinstance(o, Mapping) and str(o.get("key") or "").casefold() == EXECUTION_FAILURE_ACCEPT
-            for o in ask.get("options") or []
-        )
+    if isinstance(ask, Mapping) and any(
+        isinstance(o, Mapping) and str(o.get("key") or "").casefold() == EXECUTION_FAILURE_ACCEPT
+        for o in ask.get("options") or []
     ):
         failure.ask = {**ask, "recommendation": EXECUTION_FAILURE_ACCEPT}
     return failure
@@ -1996,6 +2046,7 @@ __all__ = [
     "FAILED_INJECTS_KEY",
     "FAILED_SIMULATION_INJECTS_KEY",
     "FAILURE_IDS_KEY",
+    "FILED_ASK_KEY",
     "GATE_IDS_KEY",
     "GATE_ID_KEY",
     "INJECTOR_INJECTS_KEY",
@@ -2056,6 +2107,7 @@ __all__ = [
     "repair_context_unreadable",
     "repair_ended_context",
     "repair_key",
+    "repaired_question",
     "resolve_failed_injects_at_create",
     "resolve_simulation_injects",
     "restore_after_repair",

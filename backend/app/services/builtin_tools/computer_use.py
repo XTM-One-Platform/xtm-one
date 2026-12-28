@@ -1290,6 +1290,7 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ToolDefinition(
             name="list_runners",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List the native OS-control runners this agent may drive, with "
                 "their online status, platform, permission mode, granted "
@@ -1481,6 +1482,7 @@ def _tool_definitions(local_runner: Runner | None = None) -> list[ToolDefinition
         ToolDefinition(
             name="runner_list_dir",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List the entries of a directory on a runner. Requires the "
                 "'file_ops' capability (and any allowed-paths list)."

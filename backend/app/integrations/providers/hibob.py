@@ -14,6 +14,7 @@ import base64
 import contextlib
 import json as _json
 import logging
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from datetime import date as _date
 from typing import Any
@@ -700,13 +701,19 @@ def _policy_names(data: Any) -> list[str] | None:
     return names
 
 
+def _bare_field_id(fid: str) -> str:
+    """The dotted path a requested id is answered under: ``/work/title`` is
+    ``work.title``, and a ``root.`` id is a top-level key."""
+    return fid.strip("/").replace("/", ".").removeprefix("root.")
+
+
 def _requested_roots(requested: list[Any]) -> frozenset[str]:
     """The identity roots (``root.firstName``) asked for by id, printed
     instead of skipped by the employee detail."""
     return frozenset(
         bare
         for fid in requested
-        if isinstance(fid, str) and (bare := fid.removeprefix("root.")) in _EMPLOYEE_FLATTEN_SKIP_ROOTS
+        if isinstance(fid, str) and (bare := _bare_field_id(fid)) in _EMPLOYEE_FLATTEN_SKIP_ROOTS
     ) - {"humanReadable"}
 
 
@@ -732,7 +739,7 @@ def _classify_requested(
     for fid in requested:
         if not isinstance(fid, str) or not fid:
             continue
-        bare = fid.removeprefix("root.")
+        bare = _bare_field_id(fid)
         if bare in printed or any(p.startswith(f"{bare}.") for p in printed):
             with_value.append(fid)
         elif bare not in answered:
@@ -748,11 +755,16 @@ def _classify_requested(
     return with_value, raw_lines, empty, withheld
 
 
-def _withheld_lines(missing: list[str], empty: list[str] | None = None) -> list[str]:
+def _withheld_lines(
+    missing: list[str],
+    empty: list[str] | None = None,
+    *,
+    empty_label: str = "Requested fields empty for this employee",
+) -> list[str]:
     """Render the empty and withheld footers of an employee read."""
     lines: list[str] = []
     for ids, label in (
-        (empty or [], "Requested fields empty for this employee"),
+        (empty or [], empty_label),
         (missing, "Requested fields withheld (not returned: the service user may not read them)"),
     ):
         if not ids:
@@ -775,14 +787,9 @@ def _custom_field_lines(emp: dict) -> list[str]:
     ]
 
 
-def _format_employee(emp: dict) -> str:
-    """Format a single employee record to a readable one-liner.
-
-    Any custom fields present in the record (returned only when explicitly
-    requested via ``fields_json``) are appended so a search that asks for a
-    custom column — e.g. an Option Grant — actually shows its value instead
-    of silently dropping it.
-    """
+def _employee_identity(emp: dict[str, Any]) -> tuple[str, str, str, set[str]]:
+    """``(id, name, email, returned)``: what names an employee, and which of
+    ``id``, ``displayName`` and ``email`` HiBob returned with a value."""
     eid = _extract_field(emp, "root.id", default=str(emp.get("id", "N/A")))
     name = (
         _extract_field(emp, "root.displayName", "root.fullName", default="")
@@ -790,6 +797,38 @@ def _format_employee(emp: dict) -> str:
         or "Unknown"
     )
     email = _extract_field(emp, "root.email", default=str(emp.get("email", "N/A")))
+    returned = {fid.removeprefix("root.") for fid in _EMPLOYEE_HEADER_FIELDS if _extract_field(emp, fid, default="")}
+    return eid, name, email, returned
+
+
+def _format_requested_employee(emp: dict[str, Any], requested: list[Any]) -> tuple[str, list[str], list[str]]:
+    """``(line, empty, withheld)``: one employee of a search that named its
+    fields. The line holds who it is, then every requested value under the
+    label or path :func:`_employee_detail` gives it; a field without a value
+    is left out of the line and returned in *empty* or *withheld*."""
+    eid, name, email, printed = _employee_identity(emp)
+    parts = [name]
+    if "email" in printed:
+        parts.append(f"Email: {email}")
+    parts.append(f"ID: {eid}")
+    labels = dict(_EMPLOYEE_LABELLED_FIELDS)
+    asked = {_bare_field_id(fid) for fid in requested if isinstance(fid, str) and fid}
+    values = {
+        path: val
+        for path, val in sorted(_flatten_employee_fields(emp, _requested_roots(requested)).items())
+        if path not in printed and any(path == bare or path.startswith(f"{bare}.") for bare in asked)
+    }
+    parts.extend(f"{labels.get(path, path)}: {val}" for path, val in values.items())
+    _, raw_lines, empty, withheld = _classify_requested(emp, requested, printed | values.keys())
+    parts.extend(line.strip() for line in raw_lines)
+    return " | ".join(parts), empty, withheld
+
+
+def _format_employee(emp: dict[str, Any]) -> str:
+    """Format a single employee record to a readable one-liner, for a read
+    that named no field. Any custom field present in the record is appended.
+    """
+    eid, name, email, _ = _employee_identity(emp)
     title = _extract_field(emp, "work.title")
     department = _extract_field(emp, "work.department")
     site = _extract_field(emp, "work.site")
@@ -819,22 +858,8 @@ def _employee_detail(emp: dict[str, Any], keep_roots: frozenset[str] = frozenset
     intentionally skipped by ``_flatten_employee_fields``; those have
     dedicated table tools.
     """
-    eid = _extract_field(emp, "root.id", default=str(emp.get("id", "N/A")))
-    name = (
-        _extract_field(emp, "root.displayName", "root.fullName", default="")
-        or f"{emp.get('firstName', '')} {emp.get('surname', '')}".strip()
-        or "Unknown"
-    )
-    email = _extract_field(emp, "root.email", default=str(emp.get("email", "N/A")))
-
+    eid, name, email, printed = _employee_identity(emp)
     lines = [f"Employee ID: {eid}", f"Name: {name}", f"Email: {email}"]
-    printed: set[str] = set()
-    if _extract_field(emp, "root.id", default=""):
-        printed.add("id")
-    if _extract_field(emp, "root.displayName", default=""):
-        printed.add("displayName")
-    if _extract_field(emp, "root.email", default=""):
-        printed.add("email")
     shown: set[str] = {
         "root.id",
         "id",
@@ -1639,7 +1664,12 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "humanReadable": "REPLACE",
         }
         parsed_fields = _parse_json_param(fields_json)
-        if parsed_fields:
+        requested = parsed_fields if isinstance(parsed_fields, list) else []
+        if requested:
+            # The header ids ride along so every row names its employee and the
+            # name filter has a name to read; the summary does not count them.
+            body["fields"] = [*requested, *(f for f in _EMPLOYEE_HEADER_FIELDS if f not in requested)]
+        elif parsed_fields:
             body["fields"] = parsed_fields
         if name_filter:
             # Cap the API fetch to avoid pulling the entire directory for name searches,
@@ -1686,7 +1716,24 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
                 return "No employees found matching the criteria."
             total = len(employees)
             limited = employees[:count]
-            result = format_entity_list(limited, _format_employee, noun="employee", total=total)
+            empty: Counter[str] = Counter()
+            withheld: Counter[str] = Counter()
+
+            def requested_row(emp: dict[str, Any]) -> str:
+                line, row_empty, row_withheld = _format_requested_employee(emp, requested)
+                empty.update(set(row_empty))
+                withheld.update(set(row_withheld))
+                return line
+
+            row = requested_row if requested else _format_employee
+            result = format_entity_list(limited, row, noun="employee", total=total)
+            summary = _withheld_lines(
+                [f"{fid} ({n} of {len(limited)})" for fid, n in sorted(withheld.items())],
+                [f"{fid} ({n} of {len(limited)})" for fid, n in sorted(empty.items())],
+                empty_label="Requested fields empty, with the number of employees listed above",
+            )
+            if summary:
+                result += "\n" + "\n".join(summary)
             if total > count:
                 result += f"\n(Showing {count} of {total} — increase count or add filters to see more)"
             return result
@@ -4808,7 +4855,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             effects=Effects.READ,
             source=src,
             priority=0,
-            description="Search for employees in HiBob. The HiBob search API only supports server-side filtering by exact email or employee ID. Without filters, returns employees with human-readable titles and departments. To include CUSTOM fields (e.g. an Equity / Option Grant field) in the output, pass their exact field IDs in fields_json — custom fields are NOT returned by default and are silently omitted otherwise. Discover field IDs with get_hibob_employee_fields_metadata. Use the query parameter to find employees by name (client-side match against the capped name-lookup result set, not exhaustive). If email or employee_id is provided, query is ignored.",
+            description="Search for employees in HiBob. The HiBob search API only supports server-side filtering by exact email or employee ID. Without filters, returns employees with human-readable titles and departments. To read other fields for every employee in one call (a manager, a custom field such as an Equity / Option Grant), pass their exact field IDs in fields_json: each row then shows the requested values, and a summary names the requested fields that are empty or withheld. Custom fields are NOT returned by default. Discover field IDs with get_hibob_employee_fields_metadata. Use the query parameter to find employees by name (client-side match against the capped name-lookup result set, not exhaustive). If email or employee_id is provided, query is ignored.",
             input_schema={
                 "type": "object",
                 "properties": {

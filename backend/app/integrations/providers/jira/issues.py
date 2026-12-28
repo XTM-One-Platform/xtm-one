@@ -609,6 +609,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ToolDefinition(
             name="search_jira_issues",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Search Jira issues using JQL (Jira Query Language) - the most powerful "
                 "way to find issues. Examples: 'project = PROJ AND status = \"In "
@@ -652,6 +653,7 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ToolDefinition(
             name="count_jira_issues",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Return the approximate number of issues matching a JQL query "
                 "(the enhanced search endpoint does not return a total). Use for "

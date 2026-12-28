@@ -3248,6 +3248,7 @@ def register(
         ToolDefinition(
             name="download_github_repository_archive",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Download a repository's tree at a branch, tag or commit SHA as one tar.gz archive (no git "
                 "history), up to 256 MB, into the conversation. To work on the files in code_interpreter, "

@@ -1285,6 +1285,46 @@ REASON_NEEDS_STATE = (
 REASON_ALONE_AGENT = "an agent edits an accepted case's reason only for a person it names (reason_by)"
 
 
+async def set_priority(
+    db: AsyncSession, case: CtemCase, priority: str, *, actor: str, reason: str, now: datetime | None = None
+) -> bool:
+    """#7180: give an open case the *priority* an agent judged right, its SLA with it; whether it changed.
+
+    One ``note`` event says from what to what and why, and one ``sla`` event the date that moved. A more urgent
+    signal that joins later raises it again. A case whose findings a source still reports is never put below them:
+    the next read would raise it back (:func:`_rank`). Raises :class:`ctem_cases.CaseRuleError` when refused; the
+    caller holds the case and commits.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services.organization import profile as org_context
+
+    if priority not in loop.DEFAULT_SLA_HOURS:
+        raise rules.CaseRuleError(f"unknown priority {priority!r}: one of {', '.join(loop.DEFAULT_SLA_HOURS)}")
+    if not reason.strip():
+        raise rules.CaseRuleError("a priority needs a reason (what you read that makes it right)")
+    if case.state not in OPEN_STATES:
+        raise rules.CaseRuleError(f"the priority of a closed case ({case.state}) does not change")
+    if case.severity == priority:
+        return False
+    if loop.severity_rank(priority) > loop.severity_rank(case.severity):
+        reported = select(CtemCaseIssue.id).where(
+            CtemCaseIssue.case_id == case.id, CtemCaseIssue.source != loop.SIGNAL_SOURCE, CtemCaseIssue.open.is_(True)
+        )
+        if (await db.execute(reported.limit(1))).first() is not None:
+            raise rules.CaseRuleError("the priority follows the findings a source still reports on this case")
+    now = now or datetime.now(UTC)
+    _row, profile = await org_context.current_profile(db, case.organization_id)
+    hours = getattr(profile.prioritization_policy.sla_hours, priority.lower())
+    before = case_due.urgency_of(case)
+    case.severity = priority
+    case_due.move_sla(case, now + timedelta(hours=hours))
+    line = f"Priority {before[0] or 'none'} -> {priority}: {reason.strip()}"
+    db.add(_event(case.id, actor, "note", reason=line[:2000], at=now))
+    if (moved := case_due.moved_event(case, before, now)) is not None:
+        db.add(moved)
+    return True
+
+
 async def _write_accepted_risk(
     db: AsyncSession,
     case: CtemCase,

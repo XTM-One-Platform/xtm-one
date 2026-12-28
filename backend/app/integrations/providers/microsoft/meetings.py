@@ -382,6 +382,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
         ToolDefinition(
             name="list_microsoft_online_meetings",
             effects=Effects.READ,
+            answers_data=True,
             description="List recent online meetings (Teams) from the user's calendar. Returns meeting IDs, subject, date, organizer, attendees, and join URL. Use the meeting_id with get_microsoft_meeting_attendance, list_microsoft_meeting_recordings, get_microsoft_meeting_ai_insights, or list_microsoft_meeting_transcripts.",
             input_schema={
                 "type": "object",

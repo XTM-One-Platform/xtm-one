@@ -959,6 +959,8 @@ def build_user_admin_tools(
             ToolDefinition(
                 name=name,
                 effects=effects.get(name, Effects.READ),
+                # Every read of the suite answers one JSON document.
+                answers_data=name not in effects,
                 description=description,
                 input_schema={"type": "object", "properties": properties, "required": required},
                 source=_SOURCE,

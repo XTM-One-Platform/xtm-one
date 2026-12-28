@@ -978,6 +978,124 @@ async def test_offers_are_read_by_offer_id_and_created_through_the_offer_form():
     }
 
 
+def _decided_offer(offer_id: str = "off-1", decided_at: str | None = "2026-02-10T08:00:00.000Z") -> dict[str, object]:
+    """An accepted offer whose terms (pay, address, file) are all set, on its second version."""
+    terms = {
+        "salary": {"value": 95000, "currencyCode": "EUR"},
+        "customFields": [{"id": "cf-1", "title": "Home address", "value": "1 Example Street"}],
+        "fileHandles": [{"id": "fh-1", "name": "offer-letter.pdf", "handle": "handle-1"}],
+        "author": RITA,
+    }
+    latest = {
+        "id": "ver-2",
+        "createdAt": "2026-02-05T09:00:00.000Z",
+        "startDate": "2026-04-01",
+        "approvalStatus": "Approved",
+        **terms,
+    }
+    earlier = {
+        "id": "ver-1",
+        "createdAt": "2026-02-01T09:00:00.000Z",
+        "startDate": "2026-03-02",
+        "approvalStatus": "Declined",
+        **terms,
+    }
+    return {
+        "id": offer_id,
+        "applicationId": "app-1",
+        "acceptanceStatus": "Accepted",
+        "offerStatus": "CandidateAccepted",
+        "decidedAt": decided_at,
+        "latestVersion": latest,
+        "versions": [earlier, latest],
+    }
+
+
+OFFER_TERMS = ("95000", "Home address", "1 Example Street", "offer-letter.pdf")
+
+
+async def _read_offers(**arguments: str) -> list[str]:
+    """The same offer through the list and through the single read."""
+    api = FakeAshby({"offer.list": [_decided_offer()], "offer.info": _decided_offer(), "application.info": APPLICATION})
+    executor = _executor()
+    with fake_api(api):
+        listed = await call(executor, "list_ashby_offers", **arguments)
+        read = await call(executor, "get_ashby_offer", offer_id="off-1", **arguments)
+    return [listed.content, read.content]
+
+
+@pytest.mark.asyncio
+async def test_offer_status_details_leave_out_salary_custom_fields_and_files() -> None:
+    for answer in await _read_offers(details="status"):
+        assert not [term for term in OFFER_TERMS if term in answer], answer
+        assert "(ID: off-1) - Status: CandidateAccepted | Acceptance: Accepted" in answer
+        assert "Candidate: Yann Romestant (ID: bcb69294)" in answer
+        assert "Latest version (ID: ver-2): start date 2026-04-01 | approval Approved" in answer
+        assert "Decided: 2026-02-10T08:00:00Z" in answer
+
+
+@pytest.mark.asyncio
+async def test_offers_return_every_term_without_details() -> None:
+    for answer in await _read_offers():
+        assert not [term for term in OFFER_TERMS if term not in answer], answer
+        assert "Author: Rita Recruiter" in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("details", ["full", "status"])
+async def test_offers_list_each_earlier_version_once(details: str) -> None:
+    for answer in await _read_offers(details=details):
+        assert (
+            "Earlier version (ID: ver-1): created 2026-02-01T09:00:00Z | start date 2026-03-02 | approval Declined"
+            in answer
+        )
+        assert answer.count("Earlier version") == 1
+        assert "start date 2026-04-01" in answer
+
+
+@pytest.mark.asyncio
+async def test_offer_details_refuse_an_unknown_value_and_files_in_status_mode() -> None:
+    api = FakeAshby({})
+    executor = _executor()
+    with fake_api(api):
+        listed = await call(executor, "list_ashby_offers", details="short")
+        read = await call(executor, "get_ashby_offer", offer_id="off-1", details="short")
+        files = await call(
+            executor, "get_ashby_offer", offer_id="off-1", details="status", include_signed_documents=True
+        )
+    assert "details must be one of full, status" in listed.content
+    assert "details must be one of full, status" in read.content
+    assert "include_signed_documents needs details='full'" in files.content
+    assert api.bodies == []
+
+
+@pytest.mark.asyncio
+async def test_offers_decided_in_a_period_say_what_was_left_out_and_whether_more_remain() -> None:
+    offers = [
+        _decided_offer("off-before", "2026-01-31T23:59:59.000Z"),
+        _decided_offer("off-first", "2026-02-01T00:00:00.000Z"),
+        _decided_offer("off-end", "2026-03-01T00:00:00.000Z"),
+        _decided_offer("off-undecided", None),
+    ]
+    pages = {
+        "": ok(offers, moreDataAvailable=True, nextCursor="c2"),
+        "c2": ok([_decided_offer("off-late", "2026-03-02T00:00:00.000Z")], moreDataAvailable=False),
+    }
+    api = FakeAshby({"offer.list": lambda body: pages[body.get("cursor", "")], "application.info": APPLICATION})
+    executor = _executor()
+    period = {"decided_after": "2026-02-01", "decided_before": "2026-03-01", "details": "status"}
+    with fake_api(api):
+        first = await call(executor, "list_ashby_offers", limit=4, **period)
+        last = await call(executor, "list_ashby_offers", cursor="c2", **period)
+        wrong = await call(executor, "list_ashby_offers", decided_before="soon")
+    assert "Found 1 offer:" in first.content and "off-first" in first.content
+    assert "Left out 3 of the 4 offers read on this page" in first.content
+    assert "More pages remain." in first.content and "c2" in first.content
+    assert "No offers match." in last.content
+    assert "Left out 1 of the 1 offers read on this page" in last.content and "No more pages." in last.content
+    assert "decided_before 'soon' is not a time" in wrong.content
+
+
 @pytest.mark.asyncio
 async def test_lookups_that_take_their_own_id_name_send_it():
     api = FakeAshby(

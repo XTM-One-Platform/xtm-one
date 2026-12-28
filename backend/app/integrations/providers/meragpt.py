@@ -439,6 +439,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             ToolDefinition(
                 name=function.__name__,
                 effects=Effects.READ,
+                answers_data=True,
                 description=description,
                 input_schema=schema,
                 source=_SOURCE,

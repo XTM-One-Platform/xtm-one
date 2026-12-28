@@ -629,6 +629,7 @@ def build_tools(token: str, executor: Any, **_kwargs: Any) -> list[Any]:
         ToolDefinition(
             name=LIST_MODELS_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List the models on the LM Studio server, as JSON: each model's name, key, type (llm, embedding), "
                 "publisher, architecture, parameters, quantization, size in GB, maximum context and how many "

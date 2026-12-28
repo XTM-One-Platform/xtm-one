@@ -2913,6 +2913,7 @@ def build_trace_tools(
         ToolDefinition(
             name=TRACE_PAYLOAD_TOOL_NAME,
             effects=Effects.READ,
+            answers_data=True,
             # Comes with either trace function of the group.
             source="builtin:observability",
             description=(

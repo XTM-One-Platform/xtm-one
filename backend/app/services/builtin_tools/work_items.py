@@ -2609,6 +2609,7 @@ def build_work_item_tools(
         ToolDefinition(
             name="list_work_items",
             effects=Effects.READ,
+            answers_data=True,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -2710,6 +2711,7 @@ def build_work_item_tools(
         ToolDefinition(
             name="get_work_item",
             effects=Effects.READ,
+            answers_data=True,
             # State other actors move (CI, reviews, other runs): a re-read later is a new question.
             live_read=True,
             description=(
@@ -2822,6 +2824,7 @@ def build_work_item_tools(
         ToolDefinition(
             name="list_programs",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List programs: a work item keyed program:NAME is a root (payload.program: "
                 "owner, target_date, exit_criterion, next_owed_to_user); children (keys "
@@ -2840,6 +2843,7 @@ def build_work_item_tools(
         ToolDefinition(
             name="get_program_status",
             effects=Effects.READ,
+            answers_data=True,
             # Polled: the same call later answers a state that moved on its own.
             live_state=True,
             description=(

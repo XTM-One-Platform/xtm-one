@@ -2675,7 +2675,7 @@ CTEM_FLEET_AGENTS: list[dict] = [
         # unscoped to every CTEM fleet member below (#5222).
         **seed_selection(sub_suites=("shared_state", "work_items", "generate_file")),
         # EDR and device-management coverage and protection state (onboarding,
-        # health, antivirus status: #2863) are read from the organization inventory
+        # health: #2863) are read from the organization inventory
         # those sources sync into (#2354), never through a template binding here:
         # an unconnected one would be announced as missing.
         "integration_template_bindings": ["opencti", "openaev", "opencrq"],

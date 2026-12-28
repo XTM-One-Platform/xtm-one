@@ -1323,6 +1323,7 @@ def register(
         ToolDefinition(
             name="search_github_issues",
             effects=Effects.READ,
+            answers_data=True,
             # The rest of the toolset enumerates with ``list_`` (labels,
             # milestones, teams): a model calls this one by that guess.
             aliases=("list_github_issues",),
