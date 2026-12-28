@@ -247,7 +247,7 @@ The save-time refusals of D3 (two changes on one target, a group beside its memb
 
 ### 6.4 What a variant never reaches
 
-The agents the evaluated turn consults, transfers to or delegates to; memory (off for the whole evaluation chain); the evaluation's scoring. The run detail says so next to the variant's changes.
+The agents the evaluated turn consults, transfers to or delegates to; memory (off for the whole evaluation chain); the evaluation's scoring. The run detail says so next to the variant's changes. A copy the evaluated agent spawns of itself (self fan-out) runs outside evaluation mode, so for now it runs the agent as stored, without the run's overrides; #7168 tracks flagging it, then running it as the run configures the agent.
 
 ### 6.5 Statistics and display
 
