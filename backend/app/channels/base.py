@@ -368,6 +368,7 @@ async def get_channel_bot(provider: str) -> Any:
 
     from app.core.database import async_session
     from app.models.channel_bot import ChannelBot
+    from app.services import webhook_deliveries
 
     async with async_session() as db:
         result = await db.execute(
@@ -379,7 +380,10 @@ async def get_channel_bot(provider: str) -> Any:
             .order_by(ChannelBot.is_company_managed.desc())
             .limit(1)
         )
-        return result.scalar_one_or_none()
+        bot = result.scalar_one_or_none()
+    if bot is not None:
+        webhook_deliveries.note_channel_bot(provider, bot.id)
+    return bot
 
 
 # ── Webhook authentication helpers ───────────────────────────────────────────

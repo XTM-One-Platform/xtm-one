@@ -96,13 +96,15 @@ The outcome `Passed on` means the call went to a channel conversation or an inbo
 
 Refused and unverified calls are listed one by one, as are the calls that started a run. Verified calls that started nothing (no match, dropped by a filter, received twice) are counted per hour, on one row with their number. In one hour, up to 10,000 calls of each kind (refused, accepted without verification, that started a run, other) get a row of their own (`WEBHOOK_CALLS_MAX_ROWS_PER_HOUR`). The calls past that are still counted, and the page says how many are not listed. When more than 500 different senders and targets call in the same hour, the calls past that number are counted together, as `Other addresses` and `Several webhook URLs`.
 
-A record never holds the content of the call, its headers other than the user agent, a secret or the webhook URL. The sender address is read through the trusted proxy setting (`TRUST_PROXY_HEADERS`, see [Configuration](../deployment/configuration.md)): behind a proxy the platform does not trust, every call shows the address of the proxy.
+Each record names what the call reached: the integration, the agent account or channel bot, the agents, the assignments, the flow and the signal source, each with what became of the call there and the runs it started. At most 50 are kept per call, those that say most first. An object deleted since keeps its name. A row that counts calls by the hour says what they reached too, and how many of them reached each object. Calls recorded before a release that keeps this have none of it.
+
+A record also holds the address that was called, without its secrets: the value of every query parameter is replaced by `***`, and so is any part of the path the sender chose that is not an ID or a plain word. It never holds the content of the call, its headers other than the user agent, or a secret. The sender address is read through the trusted proxy setting (`TRUST_PROXY_HEADERS`, see [Configuration](../deployment/configuration.md)): behind a proxy the platform does not trust, every call shows the address of the proxy.
 
 !!! warning "Personal data"
 
     A sender address can identify a person. The calls are visible to administrators only, and are kept as long as the audit log: `Audit log retention (days)` in [Settings > Observability](settings.md#observability), 90 days by default. The same hourly job deletes the older ones. Set it to what your data protection policy allows.
 
-Scripts read the calls with `GET /api/v1/audit-logs/webhook-calls` (administrators only), and an administrator's agent with the `query_webhook_calls` tool of [Platform insights](../usage/platform-insights.md).
+Scripts read the calls with `GET /api/v1/audit-logs/webhook-calls` (administrators only; `reached=agent:<id>` keeps the calls that reached one agent, and the same goes for `integration`, `agent_account`, `channel_bot`, `assignment`, `flow`, `signal_source` and `ctem_source`), and an administrator's agent with the `query_webhook_calls` tool of [Platform insights](../usage/platform-insights.md).
 
 ## Settings
 
