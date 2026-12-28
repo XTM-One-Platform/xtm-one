@@ -3525,8 +3525,8 @@ async def evaluate(
     else:
         row.state = decision.state
         # #7180: rows of a hunt their triage cleared, or not triaged yet, move nothing on the threat's case.
-        held = await hunt_triage.reading(db, row)
-        row.decision = decision.record if held is None else hunt_triage.hold(decision.record, held)
+        hunt_state = await hunt_triage.reading(db, row)
+        row.decision = decision.record if hunt_state is None else hunt_triage.hold(decision.record, hunt_state)
         if accepted is not None and decision.record.get("reason_code") == accepted[1]:
             from app.services.ctem_accepted_device import note_sighting
             from app.services.ctem_settled_relevance import HOLD_RULE

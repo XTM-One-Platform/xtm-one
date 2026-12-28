@@ -160,7 +160,7 @@ async def test_hits_recorded_first_then_cleared_leave_the_case_as_it_was() -> No
         assert await world.joined(hits)
         # Waiting for their triage, the hits are visible on the case with their host and say why nothing moved.
         assert _assets(hits) == {LAPTOP}
-        assert "not triaged yet" in hits.decision["hunt_triage"]["note"]
+        assert "not triaged yet" in (hits.decision or {})["hunt_triage"]["note"]
         triage = await world.record(TRIAGE, {**FULL, "rows_about_threat": 0})
         await world.db.refresh(hits)
         world.assert_untouched()
@@ -185,7 +185,7 @@ async def test_waiting_hits_raise_the_case_once_their_triage_finds_a_row() -> No
         world.assert_raised()
         assert _assets(hits) == {LAPTOP}
         assert hunt_triage.held_state(hits.decision) is None
-        assert hits.state == "case_opened" and hits.decision["outcome"] == "case"
+        assert hits.state == "case_opened" and (hits.decision or {})["outcome"] == "case"
 
 
 @pytest.mark.parametrize(
@@ -209,7 +209,7 @@ async def test_hits_naming_only_accounts_and_addresses_still_join() -> None:
         row = await world.record(HITS, {"rule": "r", "accounts": ["jdoe"], "ips": ["203.0.113.7"]})
         world.assert_untouched()
         assert await world.joined(row)
-        assert row.decision["reason_code"] == loop.JOINED_OPEN_CASE_CODE
+        assert (row.decision or {})["reason_code"] == loop.JOINED_OPEN_CASE_CODE
 
 
 async def test_a_later_triage_that_finds_a_row_puts_back_what_the_first_one_held() -> None:
