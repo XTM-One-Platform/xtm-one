@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.api.deps import require_admin
 from app.api.v1 import webhook_calls
 from app.core.database import get_db
-from app.services import webhook_call_views, webhook_deliveries
+from app.services import webhook_call_store, webhook_call_views, webhook_deliveries
 
 LABELS = Path(__file__).parents[2] / "frontend" / "src" / "lib" / "webhook-calls.ts"
 
@@ -35,7 +35,7 @@ def test_calls_that_cannot_be_read_answer_a_code(monkeypatch: pytest.MonkeyPatch
     """The page reads a 503 without a code as the platform being down, and retries for minutes without a word."""
 
     async def _down(*_args: object, **_kwargs: object) -> None:
-        raise webhook_deliveries.CallsUnavailableError("down")
+        raise webhook_call_store.CallsUnavailableError("down")
 
     monkeypatch.setattr(webhook_call_views, "read", _down)
     application = FastAPI()
