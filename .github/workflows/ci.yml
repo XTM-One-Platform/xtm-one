@@ -47,6 +47,10 @@ permissions:
 # build does not see this env: the Dockerfiles give uv the same values, and so
 # does scripts/ci-local.sh - change them together.
 env:
+  # A git fetch that receives nothing for a minute fails, and the checkout tries
+  # it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
   UV_HTTP_TIMEOUT: "30"
   UV_HTTP_RETRIES: "5"
   # Test processes per job: `logical` is the runner's vCPU count. Every suite

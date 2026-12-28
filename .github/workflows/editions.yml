@@ -14,6 +14,12 @@ on:
 permissions:
   contents: read
 
+# A git fetch that receives nothing for a minute fails, and the checkout tries
+# it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   editions:
     name: License edition check

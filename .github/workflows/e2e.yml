@@ -97,6 +97,10 @@ env:
   # Pinned so the images built below carry the names compose runs:
   # `<project>-<service>` for a service with a `build:` and no `image:`.
   COMPOSE_PROJECT_NAME: xtm-one
+  # A git fetch that receives nothing for a minute fails, and the checkout tries
+  # it again (dev-docs/ci-test-selection.md, "A stalled git fetch").
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   # The projects the merge group's change reaches, as the shard job's matrix.
