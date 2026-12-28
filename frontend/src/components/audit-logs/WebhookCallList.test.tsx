@@ -9,7 +9,6 @@ import { renderWithProviders } from "@/testing/providers";
 
 const useWebhookCalls = vi.fn();
 vi.mock("@/hooks/api/useMiscApi", () => ({ useWebhookCalls: (params: unknown) => useWebhookCalls(params) }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { role: "admin" }, isAdmin: true }) }));
 
 import { WebhookCallList } from "./WebhookCallList";
 import { WebhookSenderList } from "./WebhookSenderList";

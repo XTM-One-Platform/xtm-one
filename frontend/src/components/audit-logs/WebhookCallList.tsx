@@ -21,9 +21,7 @@ import { useToolbarCompact } from "@/components/ui/toolbar-compact-context";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWebhookCalls } from "@/hooks/api/useMiscApi";
-import { useAuth } from "@/hooks/useAuth";
 import { useDebounce } from "@/hooks/useDebounce";
-import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import {
   AUDIT_LOG_DEFAULT_PAGE_SIZE,
@@ -33,7 +31,6 @@ import {
   WEBHOOK_CALL_KEYS,
   writeAuditLogTable,
 } from "@/lib/audit-log-table-state";
-import { ctemMayView } from "@/lib/ctem-access";
 import { type DataTableState, storedPageSize } from "@/lib/data-table-state";
 import { hasDateRange, writeDateRange } from "@/lib/date-range";
 import { exactCount } from "@/lib/number-format";
@@ -111,9 +108,7 @@ function ReachedCell({ objects }: { objects: WebhookReachedObject[] | null }) {
 /** The name of an object a call reached, a link when an administrator has a page to open it on. */
 function ReachedName({ object }: { object: WebhookReachedObject }) {
   const { t_i18n } = useFormatter();
-  const { user, isAdmin } = useAuth();
-  const ctem = useIsXtmOne() && ctemMayView(user, isAdmin);
-  const href = webhookObjectHref(object, ctem);
+  const href = webhookObjectHref(object);
   const label = webhookObjectLabel(object, t_i18n);
   if (!href) return <span data-testid="webhook-call-object">{label}</span>;
   return (
@@ -195,7 +190,10 @@ function ReachedList({ call }: { call: WebhookCall }) {
           <span className="text-default-secondary">{webhookLabel(WEBHOOK_REACHED_LABELS, object.kind, t_i18n)}</span>{" "}
           <ReachedName object={object} />
           <span className="block content-compact text-default-secondary">
-            {webhookLabel(WEBHOOK_OUTCOME_LABELS, object.outcome, t_i18n)}
+            {/* The reason of a run that did not start already says that none did. */}
+            {object.outcome === "not_started" && object.reason_code
+              ? webhookLabel(WEBHOOK_REASON_LABELS, object.reason_code, t_i18n)
+              : webhookLabel(WEBHOOK_OUTCOME_LABELS, object.outcome, t_i18n)}
             {!call.id && ` (${t_i18n("{count, plural, one {# call} other {# calls}}", { count: object.calls })})`}
             {runsOf(call, object).map((run) => (
               <Fragment key={run.id}>
@@ -206,11 +204,6 @@ function ReachedList({ call }: { call: WebhookCall }) {
               </Fragment>
             ))}
           </span>
-          {object.reason_code && object.reason_code !== call.reason_code && (
-            <span className="block content-compact text-default-secondary">
-              {webhookLabel(WEBHOOK_REASON_LABELS, object.reason_code, t_i18n)}
-            </span>
-          )}
         </li>
       ))}
       {call.reached?.cut && (
@@ -307,11 +300,6 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
                 </Fact>
               </div>
             )}
-            {call.user_agent && (
-              <div className="col-span-2">
-                <Fact label={t_i18n("User agent")}>{call.user_agent}</Fact>
-              </div>
-            )}
             {!call.others && (
               <div className="col-span-2">
                 <Fact label={t_i18n("Reached")}>
@@ -337,6 +325,11 @@ function WebhookCallDialog({ call, onClose }: { call: WebhookCall | null; onClos
                     )}
                   </ul>
                 </Fact>
+              </div>
+            )}
+            {call.user_agent && (
+              <div className="col-span-2">
+                <Fact label={t_i18n("User agent")}>{call.user_agent}</Fact>
               </div>
             )}
           </dl>

@@ -219,7 +219,7 @@ export function webhookObjectLabel(object: WebhookCallObject, t_i18n: Translate)
 }
 
 /** Where an object a call reached opens for an administrator (the rule of the Objects page); `null` opens nothing. */
-export function webhookObjectHref(object: WebhookCallObject, ctem: boolean): string | null {
+export function webhookObjectHref(object: WebhookCallObject): string | null {
   if (object.deleted) return null;
   switch (object.kind) {
     case "agent_account":
@@ -227,7 +227,7 @@ export function webhookObjectHref(object: WebhookCallObject, ctem: boolean): str
     case "signal_source":
     case "ctem_source": {
       const key = object.kind === "ctem_source" ? `webhook:${object.id}` : object.source_key;
-      return ctem && key ? `/ctem/signals/configuration/sources/${encodeURIComponent(key)}` : null;
+      return key ? `/ctem/signals/configuration/sources/${encodeURIComponent(key)}` : null;
     }
     default:
       return adminObjectRoute(object.kind, object.id);
