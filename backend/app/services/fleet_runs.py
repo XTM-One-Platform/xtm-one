@@ -67,6 +67,7 @@ from typing import Any
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import read_again_if_lost, recover_session, session_needs_rollback
 from app.core.utils import format_exception_message
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.services.budget_policy import BudgetOverrides, merge_overrides, parse_overrides
@@ -211,14 +212,20 @@ def active_handover_target_clause() -> Any:
 async def home_fleet_defaults(db: AsyncSession, agent_id: object) -> FleetRunDefaults:
     """The home fleet of one agent, :data:`NO_FLEET` when it has none or the read fails.
 
-    A failed read never fails the run: it runs as a playground agent would.
+    A failed read never fails the run: it runs as a playground agent would. A
+    read that lost its connection is made once more, and a second loss is
+    raised: a member taken for a playground agent would run without its
+    fleet's gates (#7037).
     """
     agent_uuid = _as_uuid(agent_id)
     if agent_uuid is None:
         return NO_FLEET
     try:
-        return (await home_fleet_defaults_of(db, [agent_uuid])).get(agent_uuid, NO_FLEET)
+        found = await read_again_if_lost(db, lambda: home_fleet_defaults_of(db, [agent_uuid]))
+        return found.get(agent_uuid, NO_FLEET)
     except Exception as exc:  # attribution and defaults are best effort
+        if session_needs_rollback(exc):
+            raise
         logger.warning("Home fleet of agent %s unreadable: %s", agent_uuid, format_exception_message(exc))
         return NO_FLEET
 
@@ -323,6 +330,7 @@ async def run_fleet_trace_metadata(
         return fleet_trace_metadata(target, caller)
     except Exception as exc:  # attribution is best effort
         logger.warning("Fleet trace metadata of agent %s unreadable: %s", agent_id, format_exception_message(exc))
+        await recover_session(db, exc)
         return {}
 
 
@@ -339,6 +347,7 @@ async def parent_run_agent_id(db: AsyncSession, parent_run_id: object | None) ->
         ).scalar_one_or_none()
     except Exception as exc:  # attribution is best effort
         logger.warning("Agent of parent run %s unreadable: %s", run_uuid, format_exception_message(exc))
+        await recover_session(db, exc)
         return None
 
 
@@ -373,6 +382,7 @@ async def member_slot_preload_groups(db: AsyncSession, agent: Any) -> list[str]:
         return preloaded_slot_groups(role_label, bindings, PROVIDER_CATALOG)
     except Exception as exc:  # a preload is best effort
         logger.warning("Slot preload of agent %s unreadable: %s", agent_uuid, format_exception_message(exc))
+        await recover_session(db, exc)
         return []
 
 

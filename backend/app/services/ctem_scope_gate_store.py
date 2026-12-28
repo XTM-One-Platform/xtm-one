@@ -57,6 +57,7 @@ from sqlalchemy import (
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import is_aborted_transaction, recover_session, session_needs_rollback
 from app.core.db_limit import limited
 from app.models.ctem_signal import (
     HOLD_RULE_KEY,
@@ -1414,38 +1415,20 @@ async def prepare_system_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         logger.warning("CTEM scope gate: reads not prepared for %s", organization_id, exc_info=True)
 
 
-#: PostgreSQL's ``in_failed_sql_transaction``: the transaction was aborted before this statement.
-_IN_FAILED_TRANSACTION = "25P02"
-
-
-def _aborted_transaction(exc: BaseException) -> bool:
-    """#6248: *exc* says the whole transaction is aborted, which no savepoint of this read contained.
-
-    A statement timeout inside :meth:`AsyncSession.begin_nested` is rolled back to its savepoint and
-    leaves the transaction healthy: no rollback then, which would also drop the caller's own work.
-    Only ``25P02`` (the transaction was aborted before the savepoint, or the savepoint rollback
-    itself failed) needs the whole session rolled back.
-    """
-    seen: BaseException | None = exc
-    for _ in range(10):
-        if seen is None:
-            return False
-        code = getattr(seen, "sqlstate", None) or getattr(seen, "pgcode", None)
-        if code == _IN_FAILED_TRANSACTION or type(seen).__name__ == "InFailedSQLTransactionError":
-            return True
-        seen = getattr(seen, "orig", None) or seen.__cause__ or seen.__context__
-    return False
-
-
 async def _recover(db: AsyncSession, exc: BaseException) -> None:
-    """#6248: roll the session back when the transaction is aborted beyond the read's savepoint, so the reads
-    after it run on a healthy transaction instead of each failing with ``InFailedSQLTransactionError``."""
-    if not _aborted_transaction(exc):
+    """#6248: make the session usable again, so the reads after a failed one run on a healthy transaction.
+
+    An aborted transaction (``25P02``) is rolled back whatever it held: PostgreSQL already refuses to commit it.
+    A lost connection is rolled back only when no unsaved work is lost with it, else *exc* is raised (#7037).
+    """
+    if not session_needs_rollback(exc):
         return
-    logger.error("CTEM scope gate: the transaction was aborted; the session is rolled back")
+    logger.error("CTEM scope gate: the transaction can no longer be used; the session is rolled back")
     try:
-        await db.rollback()
-    except Exception:
+        await recover_session(db, exc, discard_work=is_aborted_transaction(exc))
+    except Exception as failed:
+        if failed is exc:
+            raise
         logger.error("CTEM scope gate: the session could not be rolled back after a read failed", exc_info=True)
 
 
@@ -1458,7 +1441,7 @@ async def _links_read(db: AsyncSession, organization_id: uuid.UUID) -> Any:
 
 
 async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, ...]:
-    """#4172: the organization's software profile, link index and OpenCRQ reads, built again now; never raises.
+    """#4172: the organization's software profile, link index and OpenCRQ reads, built again now.
 
     Called inside :func:`shared_reads` by a bulk caller, so the seconds a large inventory costs are
     spent outside any per-signal timeout: a signal inbox delivery bounded to a few seconds was
@@ -1468,7 +1451,8 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
 
     #6248, no hidden failure: each local read runs in a savepoint, so a statement timeout rolls back
     to it and the next read runs on a healthy transaction; only a transaction already aborted
-    (``25P02``, which no savepoint contains) rolls the session back. A value not read is not cached
+    (``25P02``, which no savepoint contains) or a lost connection rolls the session back. Raises only when
+    a lost connection took unsaved work of the caller with it (#7037). A value not read is not cached
     (each signal reads it again) and its name is answered, so the caller says in its pass result
     what it did not read.
     """

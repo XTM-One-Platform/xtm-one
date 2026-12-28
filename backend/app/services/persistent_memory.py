@@ -2963,6 +2963,12 @@ async def load_persistent_entries(
                 seen_ids.add(entry.id)
                 if len(entries) >= limit:
                     break
+    except Exception:
+        # *db* goes back to the caller with no read still on it, and a
+        # connection that read lost is the error the caller must see.
+        if recency_task is not None:
+            await recency_task
+        raise
     finally:
         if recency_task is not None and not recency_task.done():
             recency_task.cancel()
