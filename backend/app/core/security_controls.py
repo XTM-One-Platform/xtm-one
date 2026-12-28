@@ -37,7 +37,9 @@ The contract every security change follows:
    secretless webhook, a token URL on loopback, a credential issued over
    plain HTTP, the answers a connected guard does not evaluate), never the
    mere existence of the switch. While in use, a protection that is off is a
-   warning, one that only monitors info, one enforced a pass.
+   warning, one that only monitors info, one enforced a pass. A secretless
+   webhook is a warning at a predictable address, info when its caller must
+   know a long random id.
 6. **No silent pass**: a check that can warn also reports its pass when what
    it protects is in use, so the report shows what is enforced.
 

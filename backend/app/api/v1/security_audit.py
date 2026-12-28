@@ -3510,17 +3510,18 @@ async def _check_teams_graph_notifications(db: AsyncSession, findings: list[Audi
         AuditFinding(
             id="channels.teams_graph_notifications_unverified",
             category="channels",
-            severity="warning",
+            severity="info",
             title="Teams channel notifications are accepted unverified",
             description=(
                 f"{_TEAMS_GRAPH_NOTIFICATION_PATH} still acts on a Microsoft Graph notification that does "
                 "not prove the subscription recorded for its channel whenever earlier releases acted on it: "
                 "the channel's clientState under another subscription id or tenant, or the recorded "
                 "subscription id when the clientState can no longer be decrypted. A notification for a "
-                "channel with no subscription record is refused." + _teams_graph_health_text(health)
+                "channel with no subscription record is refused. The clientState and the subscription id are long "
+                "random values." + _teams_graph_health_text(health)
             ),
             recommendation=(
-                "To refuse every unverified notification, "
+                "Requiring the full proof is optional extra protection. To refuse every unverified notification, "
                 + where_to_set("integration_notifications_require_verification", "true")
                 + ". The next subscription maintenance pass then replaces the subscriptions whose clientState "
                 "is not recorded or cannot be decrypted, and the follow-ups a refused notification held back are "
@@ -3809,8 +3810,12 @@ async def _check_shared_personal_credentials(db: AsyncSession, findings: list[Au
     )
 
 
+#: A webhook reached only through such an address is reported as ``info``, one at a predictable address as ``warning``.
+_RANDOM_ID_ADDRESS = "Each address holds a long random id, so only a sender given the address can use it."
+_KEEP_ADDRESS_PRIVATE = "Keep each address private. A secret is optional extra protection."
+
 _HOW_TO_SIGN_ASSIGNMENTS = (
-    "Open each assignment, edit its trigger and save it: saving creates its webhook secret and shows it with the URL."
+    "open each assignment, edit its trigger and save it: saving creates its webhook secret and shows it with the URL."
 )
 
 
@@ -3858,9 +3863,8 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
                     "authenticated by URL path only."
                 ),
                 recommendation=(
-                    "Keep webhook URLs secret and make sure every webhook "
-                    "assignment has a webhook secret (new webhook "
-                    "assignments generate one automatically)."
+                    "Keep webhook URLs private. A webhook secret is optional extra "
+                    "protection (new webhook assignments generate one automatically)."
                 ),
                 control="assignments.webhook_require_secret",
             )
@@ -3879,7 +3883,7 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
                     "secret the sender signs with."
                 ),
                 recommendation=(
-                    f"{_HOW_TO_SIGN_ASSIGNMENTS} Give the sending service that secret. Disable the "
+                    f"To trigger them again, {_HOW_TO_SIGN_ASSIGNMENTS} Give the sending service that secret. Disable the "
                     "assignments that no longer receive deliveries."
                 ),
                 objects=named,
@@ -3892,17 +3896,13 @@ async def _check_assignments(db: AsyncSession, findings: list[AuditFinding]) -> 
             AuditFinding(
                 id="assignments.webhook_without_secret",
                 category="assignments",
-                severity="warning",
+                severity="info",
                 title=f"{secretless} webhook-triggered assignment(s) without a webhook secret",
-                description=(
-                    "These assignment webhook endpoints accept unsigned requests: anyone who "
-                    "discovers the assignment UUID can trigger agentic execution with the "
-                    "agent's full tool set."
-                ),
+                description=f"These assignments accept a delivery without checking who sent it. {_RANDOM_ID_ADDRESS}",
                 recommendation=(
-                    f"{_HOW_TO_SIGN_ASSIGNMENTS} Give the sending service that secret: from then on, a "
-                    "sender that does not send it is refused. To refuse every delivery to an assignment "
-                    "without a secret, " + where_to_set("webhook_require_secret", "true") + "."
+                    f"{_KEEP_ADDRESS_PRIVATE} To add one, {_HOW_TO_SIGN_ASSIGNMENTS} Give the sending service that "
+                    "secret: from then on, a sender that does not send it is refused. To refuse every delivery "
+                    "to an assignment without a secret, " + where_to_set("webhook_require_secret", "true") + "."
                 ),
                 objects=named,
                 objects_total=secretless,
@@ -4670,31 +4670,32 @@ async def _check_integration_webhooks(db: AsyncSession, findings: list[AuditFind
             )
         )
         return
-    advice: list[str] = []
+    advice = [_KEEP_ADDRESS_PRIVATE]
     if with_field:
         advice.append(
-            "Open each integration listed with a field to fill in and enter there the secret the sending service "
-            "signs with: events without it are then refused."
+            "To add one, open an integration listed with a field to fill in and enter there the secret the sending "
+            "service signs with: events without it are then refused."
         )
     if without_field or assignment_url_only:
         advice.append(
-            "An integration listed with a path to block has no field that protects that path: if nothing you set "
-            "up posts there, block it at your reverse proxy."
+            "An integration listed with a path to block has no field for a secret on that path: if nothing you set "
+            "up posts there, you can block it at your reverse proxy."
         )
     if assignment_url_only:
         advice.append(
-            "A path ending in /assignments/ is the only one to block for its integration, whose own URL checks its sender."
+            "A path ending in /assignments/ is the only one without a check for its integration, whose own URL checks "
+            "its sender."
         )
     findings.append(
         AuditFinding(
             id="integrations.integration_webhooks_unverified",
             category="integrations",
-            severity="warning",
+            severity="info",
             title=f"{len(unverified)} integration(s) accept webhook events without a secret",
             description=(
                 "No secret is stored for the webhook URL of these integrations, or for the URL of one of their "
                 "assignments or signal sources, so an event posted there is accepted without checking who sent "
-                "it: anyone who knows the URL can start their agents or record a signal."
+                f"it. {_RANDOM_ID_ADDRESS}"
             ),
             recommendation=" ".join(advice),
             objects=unverified[:_WEBHOOK_NAMES_SHOWN],
@@ -4755,18 +4756,18 @@ async def _check_flow_webhooks(db: AsyncSession, findings: list[AuditFinding]) -
         AuditFinding(
             id="assignments.flow_webhook_without_secret",
             category="assignments",
-            severity="info" if refused else "warning",
+            severity="info",
             title=f"{len(secretless)} active flow(s) with a webhook trigger and no webhook secret",
             description=(
                 f"{option_reference('webhook_require_secret')} is on, so every event sent to these flows is refused."
                 if refused
-                else "These flows accept webhook events without checking who sent them, so anyone who knows the "
-                "URL can start a run."
+                else f"These flows accept webhook events without checking who sent them. {_RANDOM_ID_ADDRESS}"
             ),
             objects=secretless[:_WEBHOOK_NAMES_SHOWN],
             objects_total=len(secretless),
             recommendation=(
-                "Deactivate each flow and activate it again: activation creates its webhook secret and shows it "
+                ("To trigger them again, " if refused else f"{_KEEP_ADDRESS_PRIVATE} To add one, ")
+                + "deactivate each flow and activate it again: activation creates its webhook secret and shows it "
                 "with the URL. Give the sending service that secret."
             ),
             control="assignments.webhook_require_secret",
@@ -4936,18 +4937,18 @@ async def _check_graph_subscription_records(db: AsyncSession, findings: list[Aud
         AuditFinding(
             id="integrations.graph_subscriptions_unverified",
             category="integrations",
-            severity="warning",
+            severity="info",
             title=f"Microsoft Graph notifications are accepted unverified for {len(fed)} assignment(s)",
             description=(
                 "The subscriptions feeding these assignments are recorded without a clientState, as earlier "
-                f"releases did, so {GRAPH_NOTIFICATION_PATH} accepts a notification for them from anyone who "
-                "knows the subscription id."
+                f"releases did, so {GRAPH_NOTIFICATION_PATH} accepts a notification for them on the subscription "
+                "id alone, a long random id that Microsoft Graph sends with each notification."
             ),
             objects=fed[:_WEBHOOK_NAMES_SHOWN],
             objects_total=len(fed),
             recommendation=(
-                "Recreate each subscription with a clientState and delete the old one. To refuse every "
-                "notification without one, "
+                "Keep the subscription ids private. A clientState is optional extra protection: to add one, recreate "
+                "the subscription with it and delete the old one. To refuse every notification without one, "
                 + where_to_set("integration_notifications_require_verification", "true")
                 + "."
             ),

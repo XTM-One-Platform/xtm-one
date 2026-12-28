@@ -149,7 +149,7 @@ async def test_each_integration_an_unsigned_event_can_act_on_is_named_with_its_s
         findings = await _run(scratch.sessions, security_audit._check_integration_webhooks)
 
     [finding] = findings.values()
-    assert (finding.id, finding.severity) == ("integrations.integration_webhooks_unverified", "warning")
+    assert (finding.id, finding.severity) == ("integrations.integration_webhooks_unverified", "info")
     assert finding.title.startswith("6 integration(s)")
     assert finding.objects_total == 6
     path = "/api/hooks/integrations/"
@@ -234,7 +234,8 @@ async def test_an_active_flow_without_a_secret_is_named(monkeypatch, refused) ->
             await db.commit()
         [finding] = (await _run(scratch.sessions, security_audit._check_flow_webhooks)).values()
     assert finding.id == "assignments.flow_webhook_without_secret"
-    assert finding.severity == ("info" if refused else "warning")
+    assert finding.severity == "info"
+    assert ("long random id" in finding.description) is not refused
     assert [(o.kind, o.name) for o in finding.objects] == [("flow", "Open flow")]
     assert finding.objects[0].id and finding.objects_total == 1
 
@@ -314,8 +315,12 @@ async def test_each_messaging_webhook_without_its_field_is_named() -> None:
     ]
 
 
+async def _no_views(_db, _findings) -> dict:
+    return {}
+
+
 @integration
-async def test_the_findings_that_counted_now_name_what_they_count() -> None:
+async def test_the_findings_that_counted_now_name_what_they_count(monkeypatch) -> None:
     async with _scratch("audit_webhook_names") as scratch:
         async with scratch.sessions() as db:
             owner = _user()
@@ -345,6 +350,16 @@ async def test_the_findings_that_counted_now_name_what_they_count() -> None:
         assignments = await _run(scratch.sessions, security_audit._check_assignments)
         notifications = await _run(scratch.sessions, security_audit._check_integration_notifications)
     secretless = assignments["assignments.webhook_without_secret"]
+    # An address holding a random id is an info, a predictable one a warning.
+    assert secretless.severity == "info" and "long random id" in secretless.description
+    assert notifications["integrations.slack_integrations_unverified"].severity == "warning"
+    monkeypatch.setattr(security_audit.finding_states, "finding_views", _no_views)
+    for finding, overall in (
+        (secretless, "healthy"),
+        (notifications["integrations.slack_integrations_unverified"], "needs_attention"),
+    ):
+        report = await security_audit._finish_report(cast(AsyncSession, None), [finding], [], {})
+        assert report.overall_score == overall
     assert [(o.kind, o.name) for o in secretless.objects] == [("assignment", "Open hook")]
     # The trigger form has no secret field: saving the trigger creates the secret.
     assert "edit its trigger and save it" in secretless.recommendation
@@ -438,7 +453,7 @@ async def test_a_graph_record_without_a_client_state_is_named(monkeypatch):
         None,
     ]
     [finding] = await _graph_audit(monkeypatch, redis, {legacy: "Mail triage"})
-    assert (finding.id, finding.severity) == ("integrations.graph_subscriptions_unverified", "warning")
+    assert (finding.id, finding.severity) == ("integrations.graph_subscriptions_unverified", "info")
     assert [(o.kind, o.id, o.name) for o in finding.objects] == [("assignment", legacy, "Mail triage")]
     # A deleted assignment has no page to open and no name to show.
     [finding] = await _graph_audit(monkeypatch, redis)
