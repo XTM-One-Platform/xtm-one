@@ -97,10 +97,6 @@ well_known_router = APIRouter()
 
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 REFRESH_TOKEN_EXPIRE_DAYS = 30
-#: How long the refresh tokens of one authorization of a metadata-document
-#: client may keep rotating. Such a client has no row to delete, so
-#: its token family ends here at the latest; the user authorizes again.
-DOCUMENT_CLIENT_REFRESH_FAMILY_DAYS = 90
 AUTH_CODE_TTL_SECONDS = 300  # 5 minutes
 REDIS_PREFIX_CODE = "mcp_oauth_code:"
 REDIS_PREFIX_REFRESH = "mcp_oauth_refresh:"
@@ -453,13 +449,6 @@ async def _consume_auth_code(code: str) -> dict | None:
     return json.loads(raw)
 
 
-def _refresh_family_deadline(client_id: str, family_started_at: float) -> float | None:
-    """When the refresh tokens of one authorization stop rotating, if they do."""
-    if not is_metadata_document_url(client_id):
-        return None
-    return family_started_at + DOCUMENT_CLIENT_REFRESH_FAMILY_DAYS * 86400
-
-
 async def _store_refresh_token(
     token_hash: str,
     *,
@@ -471,9 +460,9 @@ async def _store_refresh_token(
 ) -> None:
     """Store a refresh token; *family_started_at* is when its authorization was granted.
 
-    Carried across rotations, so the family of a metadata-document client ends
-    :data:`DOCUMENT_CLIENT_REFRESH_FAMILY_DAYS` after its authorization. So is
-    *grant*, which puts the client on the person's list of authorized clients.
+    Carried across rotations, so a family with a limit ends at its
+    :func:`~app.services.mcp_client_access.grant_deadline`. So is *grant*, which
+    puts the client on the person's list of authorized clients.
     """
     redis = await redis_client()
     data = json.dumps(
@@ -486,7 +475,7 @@ async def _store_refresh_token(
         }
     )
     ttl = REFRESH_TOKEN_EXPIRE_DAYS * 86400
-    deadline = _refresh_family_deadline(client_id, family_started_at)
+    deadline = mcp_client_access.grant_deadline(client_id, family_started_at)
     if deadline is not None:
         ttl = max(1, min(ttl, int(deadline - time.time())))
     await redis.set(f"{REDIS_PREFIX_REFRESH}{token_hash}", data, ex=ttl)
@@ -1689,6 +1678,8 @@ async def authorize_get(
     if not redirect_uri_matches(redirect_uri, client.redirect_uris):
         raise HTTPException(status_code=400, detail="redirect_uri not registered")
     _check_oidc_params(scope, nonce)
+    product_sign_in = bool(await _granted_oidc_scope_for(db, scope, client))
+    _check_resource_named(resource, product_sign_in=product_sign_in)
 
     _app_name = (await get_branding(db)).name
 
@@ -1705,10 +1696,22 @@ async def authorize_get(
             resource=resource,
             scope=scope,
             nonce=nonce,
-            product_sign_in=bool(await _granted_oidc_scope_for(db, scope, client)),
+            product_sign_in=product_sign_in,
             app_name=_app_name,
         )
     )
+
+
+def _check_resource_named(resource: str, *, product_sign_in: bool) -> None:
+    """Refuse an MCP authorization that names no server, where the option requires one.
+
+    A product's sign-in gives no access to an MCP server, so it names none.
+    """
+    if not product_sign_in and mcp_client_access.resource_missing(resource):
+        raise HTTPException(
+            status_code=400,
+            detail="The resource parameter is required: it names the MCP server to access (RFC 8707)",
+        )
 
 
 async def _grant_authorization_code(
@@ -1768,6 +1771,7 @@ async def _grant_authorization_code(
     product_sign_in = client_id.startswith(PLATFORM_CLIENT_PREFIX) and requested_openid
     if product_sign_in and not scope:
         raise HTTPException(status_code=400, detail="Product sign-in is not available for this client")
+    _check_resource_named(resource, product_sign_in=bool(scope))
 
     code = secrets.token_urlsafe(32)
     await _store_auth_code(
@@ -2404,7 +2408,9 @@ async def _handle_authorization_code(data: dict, db: AsyncSession) -> JSONRespon
     sign_in = user is not None
     # The person authorized the client when the code was minted.
     granted_at = code_data.get("granted_at") or time.time()
-    if not sign_in and await mcp_client_access.access_ended(user_id, client_id, granted_at):
+    if not sign_in and await mcp_client_access.grant_refused(
+        db, user_id, client_id, resource=resource, granted_at=granted_at
+    ):
         return JSONResponse(
             content={"error": "invalid_grant", "error_description": "Authorization code expired or invalid"},
             status_code=400,
@@ -2484,7 +2490,7 @@ async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
 
     # A token stored before families were recorded starts its family now.
     family_started_at = token_data.get("family_started_at") or time.time()
-    deadline = _refresh_family_deadline(client_id, family_started_at)
+    deadline = mcp_client_access.grant_deadline(client_id, family_started_at)
     if deadline is not None and time.time() >= deadline:
         return JSONResponse(
             content={
@@ -2496,7 +2502,9 @@ async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
 
     user_id = token_data["user_id"]
     resource = token_data.get("resource")
-    if await mcp_client_access.access_ended(user_id, client_id, token_data.get("family_started_at")):
+    if await mcp_client_access.grant_refused(
+        db, user_id, client_id, resource=resource, granted_at=token_data.get("family_started_at")
+    ):
         return JSONResponse(
             content={
                 "error": "invalid_grant",
