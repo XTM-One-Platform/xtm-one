@@ -214,6 +214,17 @@ async def test_one_finding_that_matched_two_spellings_is_one_device_found_by_bot
         }
 
 
+async def test_a_no_sensor_gap_ends_once_the_match_spelled_another_way_reports() -> None:
+    """#6395: the possible match is named with blanks and an apostrophe, the device with hyphens."""
+    async with _estate([*SPELLED, _row("intune", "i-9", "laptop-9", serial="SER-9")]) as world:
+        assert world.assets["i-1"] != world.assets["d-1"]
+        ended, left = await _raise_on(world, "i-1", "no_sensor"), await _raise_on(world, "i-9", "no_sensor")
+        assert (await _rescope(world))["members_closed"] == 1
+        assert await world.open_members() == {left}
+        (closed,) = await world.events("issue_closed")
+        assert closed.issue == f"signal:{ended}" and closed.reason == "no longer holds: sensor_on_possible_match"
+
+
 SAME_NAME = [_row("intune", f"i-{n}", "MacBook-Pro", serial=f"SER-{n}") for n in (1, 2)]
 
 

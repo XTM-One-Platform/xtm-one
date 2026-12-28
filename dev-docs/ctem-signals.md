@@ -436,7 +436,11 @@ and the kind and value that matched (`own_asset_id`, `matched_asset_id`,
 `matched_kind`, `matched_value`). A strong-key match the identity engine
 refused counts alone, the one refused because one source lists both assets under
 different ids included (#6616); an IP or name hint counts only when both assets
-carry the same name. A shared MAC address, whatever refused it, counts only when
+carry the same name, compared as the host name the hint is built on: "MacBook
+Pro de Jean" is "MacBook-Pro-de-Jean", and `ws-7.corp.example.com` is `WS-7`
+(a name that is no host name is compared as written). Two different machines
+keeping one generic name are therefore a `merge_candidate`, for a person to
+merge or split. A shared MAC address, whatever refused it, counts only when
 a record of each asset goes by one same name or hostname: two laptops behind one
 dock share its address, and the unprotected one stays `no_sensor`.
 
@@ -456,9 +460,11 @@ case. The re-scope rule (`ctem_case_rescope`) closes an open `no_sensor` gap
 whose possible match now reports (`sensor_on_possible_match`), an open
 `sensor_silent` one whose replacing record does (same reason), and a
 `merge_candidate` whose two assets were merged since: a device's own silent
-sensor never closes it. For a `no_sensor` gap, a match whose sensor is
-silent or stale leaves `no_sensor` as it was. The other coverage passes judged
-for the same assumption: `ctem_case_rescope` (fixed here), `ctem_evidence_health`
+sensor never closes it. For a `no_sensor` gap, a match whose last sensor
+activity is older than the threshold, or a silent one with no known activity,
+leaves `no_sensor` as it was; a silent one with activity inside the threshold
+counts as active. The other coverage passes judged for the same assumption:
+`ctem_case_rescope` (fixed here), `ctem_evidence_health`
 (`no_source` / `version_unknown` read a source's own report of an asset, not an
 EDR presence), `ctem_control_source_members` (reads the EDR's own machines,
 never the inventory merge).

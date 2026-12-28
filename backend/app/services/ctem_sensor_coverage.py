@@ -557,6 +557,13 @@ async def replacing_sensors(
     return found
 
 
+def _host_key(name: Any) -> str:
+    """An asset's *name* as the possible-match hints compare it (a host name, whatever its spelling), else as it is."""
+    from app.services.inventory.asset_identity import normalize_identifier
+
+    return normalize_identifier("hostname", name) or str(name or "")
+
+
 async def match_sensors(
     db: AsyncSession, organization_id: uuid.UUID, asset_ids: list[uuid.UUID]
 ) -> dict[str, list[dict[str, Any]]]:
@@ -564,10 +571,11 @@ async def match_sensors(
     ``{asset_id, kind, value, sensor}`` (``sensor``: the latest sensor activity, ``SILENT`` or ``None``).
 
     A strong-key match the identity engine refused (a hostname vetoed by two device ids, a serial one source
-    lists twice) counts alone; a shared IP (or a name hint) counts only when both assets carry the same name,
-    never on a shared address. A shared MAC address (#6616), whatever refused it, counts only when a record of
-    each asset goes by one same name: two laptops behind one dock share its address, and an asset holding a
-    renamed laptop's old and new records shows only one of its names.
+    lists twice) counts alone; a shared IP (or a name hint) counts only when both assets carry the same name
+    (:func:`_host_key`: ``MacBook Pro de Jean`` is ``MacBook-Pro-de-Jean``), never on a shared address. A shared
+    MAC address (#6616), whatever refused it, counts only when a record of each asset goes by one same name: two
+    laptops behind one dock share its address, and an asset holding a renamed laptop's old and new records shows
+    only one of its names.
     """
     from app.models.organization_asset import OrganizationAsset
     from app.models.organization_asset_record import OrganizationAssetRecord
@@ -590,7 +598,7 @@ async def match_sensors(
         # A store an older release built may still name unrelated machines on the null device id (#6616).
         kept = [h for h in kept if h.get("value") not in NO_DEVICE_IDS]
         if kept:
-            hints[asset_id] = (str(name or ""), kept)
+            hints[asset_id] = (_host_key(name), kept)
             wanted.update(str(h["with"]) for h in kept)
     if not wanted:
         return {}
@@ -602,7 +610,7 @@ async def match_sensors(
             )
         )
     ).all()
-    by_key = {str(key): (other_id, str(name or "")) for key, other_id, name in others}
+    by_key = {str(key): (other_id, _host_key(name)) for key, other_id, name in others}
     if not by_key:
         return {}
     edr = (
