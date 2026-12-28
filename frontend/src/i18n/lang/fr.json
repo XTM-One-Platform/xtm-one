@@ -25844,7 +25844,7 @@
   "Copy it from the application, then press Enter to add it.": "Copiez-la depuis l'application, puis appuyez sur Entrée pour l'ajouter.",
   "Where people are sent back once they authorized the application, also called callback or redirect URL. It must match exactly what the application sends. For an application on a person's computer, http://localhost without a port accepts any port.": "L'adresse où les personnes sont renvoyées après avoir autorisé l'application, aussi appelée URL de rappel ou de redirection. Elle doit correspondre exactement à ce que l'application envoie. Pour une application sur l'ordinateur d'une personne, http://localhost sans port accepte n'importe quel port.",
   "https://app.example.com/oauth/callback": "https://app.example.com/oauth/callback",
-  "The client was not registered": "Le client n'a pas été enregistré",
+  "The client was not registered. Check the name and the redirect URIs, then try again.": "Le client n'a pas été enregistré. Vérifiez le nom et les URI de redirection, puis réessayez.",
   "Remove this MCP client": "Supprimer ce client MCP",
   "\"{name}\" can no longer sign anyone in, and the access people gave it ends within an hour. To connect it again, register it again: it gets a new client ID.": "« {name} » ne peut plus connecter personne, et l'accès que les personnes lui ont donné prend fin dans l'heure. Pour le reconnecter, enregistrez-le à nouveau : il reçoit un nouvel ID client.",
   "MCP client removed": "Client MCP supprimé",
@@ -25860,5 +25860,7 @@
   "Applications that sign people in over MCP. Register one by hand when it asks for a client ID, even while self-registration is off.": "Les applications qui connectent les personnes via MCP. Enregistrez-en une à la main quand elle demande un ID client, même si l'auto-enregistrement est désactivé.",
   "Search by name, client ID or redirect URI": "Rechercher par nom, ID client ou URI de redirection",
   "The MCP clients could not be loaded.": "Les clients MCP n'ont pas pu être chargés.",
-  "No MCP client is registered.": "Aucun client MCP n'est enregistré."
+  "No MCP client is registered.": "Aucun client MCP n'est enregistré.",
+  "A redirect URI holds {max} characters at most.": "Une URI de redirection contient {max} caractères au maximum.",
+  "Remove the MCP client {name}": "Supprimer le client MCP {name}"
 }
