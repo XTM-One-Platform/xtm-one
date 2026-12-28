@@ -88,3 +88,26 @@ async def test_get_machine_falls_back_to_last_ip_when_no_collection(monkeypatch)
 
     assert not result.is_error
     assert "172.16.4.5" in result.content
+
+
+@pytest.mark.asyncio
+async def test_get_machine_says_where_the_antivirus_status_is(monkeypatch):
+    """#7186: the Machine resource has no antivirus property. The answer says so and names the
+    hunting table that has it, never a "?" that reads as a status Defender does not know."""
+    payload = {
+        "id": "m1",
+        "computerDnsName": "host3.contoso.com",
+        "osPlatform": "Windows11",
+        "healthStatus": "Active",
+        "onboardingStatus": "Onboarded",
+        "lastIpAddress": "172.16.4.6",
+    }
+    result = await _run_get_machine(monkeypatch, payload)
+
+    assert not result.is_error
+    lines = [line.strip() for line in result.content.splitlines()]
+    assert "Onboarding: Onboarded" in lines
+    antivirus = next(line for line in lines if line.startswith("Antivirus status:"))
+    assert "?" not in antivirus
+    assert "not given by the device API" in antivirus
+    assert "DeviceTvmInfoGathering" in antivirus and "run_defender_hunting_query" in antivirus
