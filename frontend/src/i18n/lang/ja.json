@@ -25746,7 +25746,7 @@
   "Sender address": "送信元アドレス",
   "User agent": "ユーザーエージェント",
   "Runs started": "開始された実行",
-  "{count, plural, one {# call} other {# calls}}": "{count, plural, other {# 件の呼び出し}}",
+  "{count, plural, one {{shown} call} other {{shown} calls}}": "{count, plural, other {{shown} 件の呼び出し}}",
   "Reached": "到達先",
   "No agent, assignment or flow": "エージェント、アサインメント、フローなし",
   "More were reached: {count} are kept for each call.": "ほかにも到達先があります。呼び出しごとに{count}件まで保存されます。",
