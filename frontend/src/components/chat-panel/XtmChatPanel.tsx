@@ -67,11 +67,11 @@ import {
 } from "@/components/presentation/presentation-card-context";
 import { parsePresentationLink } from "@/components/presentation/slide-links";
 import { useToast } from "@/components/ui/toast";
-import { useMe, useUpdateProfile } from "@/hooks/api/useAuthApi";
+import { checkSession, useMe, useUpdateProfile } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { useFormatter } from "@/i18n";
-import { API_BASE, api, endSession } from "@/lib/api";
+import { API_BASE, api, endSession, getToken } from "@/lib/api";
 import { ICON_MAP, MAX_CHAT_ATTACHMENTS_PER_MESSAGE, MAX_CHAT_UPLOAD_SIZE_BYTES, toolDisplayLabels } from "@/lib/constants";
 import { stripBasePath } from "@/lib/base-path";
 import { requestDesktopAttention } from "@/lib/desktop";
@@ -297,8 +297,17 @@ export function XtmChatPanel({
   );
 
   // An ended session (a `session_expired` frame, or a refusal saying so) signs
-  // out and says why, as every other surface of the app does.
-  const onSessionEnded = useCallback((reason: string | undefined) => endSession(namedSessionEndReason(reason)), []);
+  // out and says why, as every other surface of the app does. The panel does not
+  // say which session: after a sign-out in another tab, a newer one this browser
+  // holds is checked first and kept.
+  const onSessionEnded = useCallback((reason: string | undefined) => {
+    const ended = namedSessionEndReason(reason);
+    if (ended === "signed_out" && getToken()) {
+      checkSession().then(() => window.location.reload(), () => undefined);
+    } else {
+      endSession(ended);
+    }
+  }, []);
 
   // A stream that ends because the companion session locked says so: the lock
   // screen shows at once (`AppLockGate`), as on a 423, and the host still

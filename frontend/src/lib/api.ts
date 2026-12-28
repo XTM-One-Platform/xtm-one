@@ -143,24 +143,51 @@ export function clearAllTokens() {
   changeSession(() => writeStoredSession({ token: null, admin_token: null }));
 }
 
+/**
+ * End the stored session on the server - an impersonation with the
+ * administrator's session it was started from. Not waited for, and sent even as
+ * the page closes: signing out of this browser never depends on the answer.
+ */
+export function endServerSession(): void {
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY) ?? getToken();
+  if (!token) return;
+  fetch(`${API_BASE}/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
 /** One-shot latch: the requests and streams refused at once sign out once. */
 let sessionEndIssued = false;
 
 /**
- * The session ended: idle too long, or past its absolute lifetime.
+ * The session ended: idle too long, past its absolute lifetime, or signed out
+ * in another tab.
  * Sign out - an impersonation ends with the administrator's session it was
  * started from - and open the sign-in page saying why, remembering the page to
  * come back to. No identity provider is opened on our own: with SSO, the person
  * chooses to sign in again, so an unattended browser is not signed back in.
+ *
+ * *endedToken*: the session that was refused. When this browser holds another
+ * one by now (signed in again in another tab), that one is kept and the page
+ * loads again with it.
  */
-export function endSession(reason: SessionEndReason): void {
+export function endSession(reason: SessionEndReason, endedToken: string | null = getToken()): void {
   if (sessionEndIssued) return;
   sessionEndIssued = true;
-  try {
-    const { search, hash } = window.location;
-    sessionStorage.setItem(SESSION_RETURN_PATH_KEY, `${stripBasePath(window.location.pathname)}${search}${hash}`);
-  } catch {
-    // Storage disabled: the person lands on the home page after signing in.
+  const stored = getToken();
+  if (stored && endedToken && stored !== endedToken) {
+    window.location.href = withBasePath("/");
+    return;
+  }
+  if (reason !== "signed_out") {
+    try {
+      const { search, hash } = window.location;
+      sessionStorage.setItem(SESSION_RETURN_PATH_KEY, `${stripBasePath(window.location.pathname)}${search}${hash}`);
+    } catch {
+      // Storage disabled: the person lands on the home page after signing in.
+    }
   }
   clearAllTokens();
   window.location.href = withBasePath(sessionEndedLoginPath(reason));
@@ -284,7 +311,7 @@ async function throwForErrorResponse(response: Response, token: string | null): 
       // Too many wrong PINs on the companion ended this session.
       const ended = isAppLockEnded(body?.detail) ? "pin" : sessionEndReason(body?.detail);
       if (ended) {
-        endSession(ended);
+        endSession(ended, token);
         throw Object.assign(
           new Error(typeof body?.detail?.message === "string" ? body.detail.message : "Session expired"),
           { status: 401 },
