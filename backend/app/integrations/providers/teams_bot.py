@@ -77,7 +77,7 @@ from app.integrations.providers.microsoft._common import (
     _strip_html,
 )
 from app.llm.base import FileRef
-from app.services.agent_posts import record_teams_channel_post
+from app.services.teams_chat_posts import record_teams_channel_post
 from app.services.teams_format import (
     ensure_full_width_card as _ensure_full_width_card,
 )
@@ -1300,7 +1300,7 @@ def build_tools(
         in place. The answer is the error text when neither resolves.
         """
         if decision and decision.strip():
-            from app.services.decision_card_delivery import decision_card_for_tool
+            from app.channels.teams_decision_delivery import decision_card_for_tool
 
             rendered = await decision_card_for_tool(decision.strip())
             if isinstance(rendered, str):

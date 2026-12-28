@@ -98,6 +98,7 @@ class FlowAdapter(OrchestrationAdapter):
                 else AdapterResult.failed(run.error or "flow run failed", retryable=False)
             )
 
+        from app.a2a.partner_scope import reopened_partner_scope
         from app.models.user import User
         from app.services.flow_runner import FlowWalker
 
@@ -120,9 +121,11 @@ class FlowAdapter(OrchestrationAdapter):
         # Every AI call of the burst is for the run's user, those with no user
         # of their own included: their LLM provider exclusions hold. A run an
         # evaluation started, or one it reached, is served by the models it
-        # names: the pin stamped on it at creation is reopened here.
+        # names: the pin stamped on it at creation is reopened here. So is the
+        # scope of the A2A partner's task it was started from.
         with (
             known_secrets_scope(run.id),
+            reopened_partner_scope(payload),
             acting_for(run.user_id),
             pinned_models(queued_models_pinned(run.trigger_context)),
         ):

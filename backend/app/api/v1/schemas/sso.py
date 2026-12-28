@@ -22,6 +22,7 @@ from app.api.v1.schemas.vault_references import (
     no_vault_reference_validator,
     vault_reference_validator,
 )
+from app.models.sso_config import DEFAULT_OIDC_DISPLAY_NAME
 
 
 class SSOOIDCTestRequest(BaseModel):
@@ -38,7 +39,7 @@ class SSOOIDCTestResponse(BaseModel):
 class SSOConfigRequest(BaseModel):
     # OIDC
     oidc_enabled: bool = False
-    oidc_display_name: str = "Microsoft"
+    oidc_display_name: str = DEFAULT_OIDC_DISPLAY_NAME
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
     oidc_discovery_url: str = ""
@@ -89,7 +90,7 @@ class SSOLicenseNotice(BaseModel):
 class SSOConfigResponse(BaseModel):
     # OIDC
     oidc_enabled: bool = False
-    oidc_display_name: str = "Microsoft"
+    oidc_display_name: str = DEFAULT_OIDC_DISPLAY_NAME
     oidc_has_client_id: bool = False
     oidc_has_client_secret: bool = False
     oidc_discovery_url: str = ""

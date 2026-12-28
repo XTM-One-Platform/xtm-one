@@ -2,8 +2,8 @@
 
 /**
  * The XTM Hub's Connect product modal opens `/redirect/connect-xtm-hub` (#3605),
- * inbound only: nothing in XTM One links to it. It sits behind the flag and the
- * XTM One mode guard like the Filigran Experience page, and NOT behind the admin
+ * inbound only: nothing in XTM One links to it. It sits behind the XTM One mode
+ * guard like the Filigran Experience page, and NOT behind the admin
  * guard: a non-administrator needs a page they can reach to be told what to do.
  * Signed out, the sign-in comes back here (`remembersReturnPath`).
  *

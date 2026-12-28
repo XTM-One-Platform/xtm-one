@@ -1886,7 +1886,7 @@ def _stub_tick(monkeypatch, session) -> dict:
     for counter in (
         "_apikey_stats_tick_counter",
         "_quota_flush_tick_counter",
-        "_teams_subscription_tick_counter",
+        "_channel_upkeep_tick_counter",
     ):
         monkeypatch.setattr(autonomous, counter, 0)
     # The wall-clock jobs: none due unless a test says so (no Redis here).

@@ -147,19 +147,24 @@ from app.channels import example as example_channel
 application.include_router(example_channel.router, prefix="/api/channels", tags=["channels"])
 ```
 
-### Step 3: Add to channel bot catalog
+### Step 3: Declare its profile
 
-In `backend/app/api/v1/channel_bots.py`, add to `CHANNEL_BOT_CATALOG` (the existing entries also carry `extra_fields` and a `setup_guide`):
+Add the `ChannelType` value in `backend/app/channels/types.py`, then `backend/app/channels/profiles/example.py`. The generic layers (router, bot catalog, notices, output format, web continuation, scheduler) read everything they need of the channel there; every field but the first three has a neutral default (`backend/app/channels/profile.py`). An existing `bot_form` also carries `extra_fields` and a `setup_guide`:
 
 ```python
-"example_bot": {
-    "name": "Example",
-    "fields": ["api_key"],
-    "description": "Receive and reply to Example messages.",
-    "webhook_path": "/api/channels/example/webhook",
-},
+ADAPTER = ChannelProfile(
+    label="Example",
+    bot_provider="example_bot",
+    max_chars=4096,
+    reply_rules="You are responding in Example. Use plain text.",
+    bot_form={
+        "name": "Example",
+        "fields": ["api_key"],
+        "description": "Receive and reply to Example messages.",
+        "webhook_path": "/api/channels/example/webhook",
+    },
+    bot_form_rank=7,
+)
 ```
-
-### Step 4: Add the `ChannelType` value and its `CHANNEL_TO_BOT_PROVIDER` key in `base.py`
 
 **No env vars needed!** Admins create an `example_bot` channel bot in the UI (Settings > Channels).

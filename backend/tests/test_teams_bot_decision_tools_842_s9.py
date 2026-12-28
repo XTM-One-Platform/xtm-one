@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.channels import teams_decision_delivery
 from app.integrations.providers import teams_bot
-from app.services import decision_card_delivery
 from app.tools.base import CallableToolExecutor
 
 _DECISION_CARD = {
@@ -66,7 +66,7 @@ async def test_a_group_chat_decision_sends_the_rendered_card_as_a_native_card():
     recorder = _Recorder([{"id": "act-1"}])
     render = AsyncMock(return_value=(dict(_DECISION_CARD), "Ship it?"))
     p1, p2, p3 = _patched(recorder)
-    with p1, p2, p3, patch.object(decision_card_delivery, "decision_card_for_tool", new=render):
+    with p1, p2, p3, patch.object(teams_decision_delivery, "decision_card_for_tool", new=render):
         result = await executor._handlers["send_teams_bot_group_chat_card"](
             chat_id="19:abc@thread.v2", decision="work_item:2b7a1f3e-0000-4000-8000-000000000001"
         )
@@ -86,7 +86,7 @@ async def test_a_chat_decision_keeps_the_agent_preview_when_given():
     recorder = _Recorder([{"id": "user-aad-1"}, {"id": "conv-1", "activityId": "act-2"}])
     render = AsyncMock(return_value=(dict(_DECISION_CARD), "Ship it?"))
     p1, p2, p3 = _patched(recorder)
-    with p1, p2, p3, patch.object(decision_card_delivery, "decision_card_for_tool", new=render):
+    with p1, p2, p3, patch.object(teams_decision_delivery, "decision_card_for_tool", new=render):
         result = await executor._handlers["send_teams_bot_chat_card"](
             user_email="someone@example.com", decision="run:2b7a1f3e-0000-4000-8000-000000000002", fallback_text="Go?"
         )
@@ -108,7 +108,7 @@ async def test_an_unknown_decision_sends_nothing_and_says_so(tool):
         "send_teams_bot_group_chat_card": {"chat_id": "19:abc@thread.v2"},
     }[tool]
     p1, p2, p3 = _patched(recorder)
-    with p1, p2, p3, patch.object(decision_card_delivery, "decision_card_for_tool", new=render):
+    with p1, p2, p3, patch.object(teams_decision_delivery, "decision_card_for_tool", new=render):
         result = await executor._handlers[tool](**target, decision="run:nope")
     assert result.startswith("Error: no decision found")
     assert recorder.calls == []
@@ -147,6 +147,6 @@ async def test_decision_card_for_tool_names_a_bad_id(monkeypatch):
 
     monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
     monkeypatch.setattr("app.services.decision_router.resolve", _refuse)
-    result = await decision_card_delivery.decision_card_for_tool("bogus")
+    result = await teams_decision_delivery.decision_card_for_tool("bogus")
     assert isinstance(result, str)
     assert result.startswith("Error: no decision found for 'bogus'")

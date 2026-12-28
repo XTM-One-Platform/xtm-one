@@ -531,7 +531,7 @@ def acs(monkeypatch):
 
     monkeypatch.setattr(sso_helpers, "get_sso_config", _cfg)
     monkeypatch.setattr(auth_sso, "_build_saml_settings_from_cfg", _saml_settings)
-    monkeypatch.setattr(auth_sso, "_resolve_group_ids_via_graph", _resolve)
+    monkeypatch.setattr(auth_sso, "resolve_group_names", _resolve)
     monkeypatch.setattr(auth_sso, "_rename_uuid_groups", _rename)
     monkeypatch.setattr(auth_sso, "_sync_user_groups", _sync)
     monkeypatch.setattr(quota_module, "invalidate_membership_quota_cache", _drop)

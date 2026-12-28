@@ -24,6 +24,7 @@ import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useSsoLicenseNotice } from "@/hooks/api/useSsoApi";
+import { useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { formatDate } from "@/lib/utils";
 
@@ -31,6 +32,8 @@ export function SsoLicenseBanner() {
   const { t_i18n } = useFormatter();
   const { data: user } = useMe();
   const { data: notice } = useSsoLicenseNotice(user?.role === "admin");
+  // The license card: Filigran Experience in XTM One, Settings > Platform in Copilot mode (#3603).
+  const licensePath = useIsXtmOne() ? "/filigran-experience" : "/settings/platform";
   if (!notice) return null;
 
   return (
@@ -44,7 +47,7 @@ export function SsoLicenseBanner() {
         <span className="font-semibold">{t_i18n("The license ends on {date}.", { date: formatDate(notice.ends_at) })}</span>
         {notice.sso && <span> {t_i18n("Single sign-on then stops: users sign in with a password.")}</span>}
         {notice.scim && <span> {t_i18n("SCIM provisioning then only deactivates and deletes accounts.")}</span>}{" "}
-        <Link to="/settings/platform" className="font-semibold underline underline-offset-2">
+        <Link to={licensePath} className="font-semibold underline underline-offset-2">
           {t_i18n("Renew the license")}
         </Link>
       </div>

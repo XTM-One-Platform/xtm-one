@@ -24,11 +24,6 @@ from app.integrations.file_content import (
 )
 from app.integrations.http import TRANSIENT_RETRY_STATUSES, AutoRefreshClient, format_entity_list
 from app.services import mail_send_guard
-from app.services.agent_posts import (
-    graph_recipient_addresses,
-    record_mail_draft,
-    record_mail_send,
-)
 from app.services.email_html import (
     build_graph_email_body,
     close_before_signature,
@@ -42,6 +37,7 @@ from app.services.email_signatures import (
     register_email_sender,
     signature_text,
 )
+from app.services.microsoft_posts import graph_recipient_addresses, record_mail_draft, record_mail_send
 from app.tools.base import CallableToolExecutor, FileContext, SendGuard, ToolDefinition, ToolResult, WriteReadBack
 from app.tools.effects import Effects
 

@@ -33,7 +33,7 @@ event                     resource                                     change ty
 ========================  ===========================================  =======================
 
 A mail trigger subscribes to what its poll reads: the filter's ``folder``, else
-every folder (``me/messages``, as ``event_poller._mail_listing``), so a mail a
+every folder (``me/messages``, as ``graph_event_polls.mail_listing``), so a mail a
 rule files outside the inbox is notified like one left in it. A Teams trigger
 subscribes only when it names its channels (``chats``: its ``chat_ids``); one
 reading every joined channel or chat stays polled.
@@ -77,14 +77,14 @@ from app.models.agent import Agent
 from app.models.assignment import Assignment
 from app.models.integration import Integration
 from app.services.assignment_pause import owner_not_deactivated
-from app.services.integration_credentials import agent_acting_user_id
-from app.services.integration_event_filters import trigger_filter
-from app.services.integration_notification_auth import (
+from app.services.graph_notification_auth import (
     GRAPH_NOTIFICATION_PATH,
     graph_subscription_key,
     new_graph_client_state,
     store_graph_subscription,
 )
+from app.services.integration_credentials import agent_acting_user_id
+from app.services.integration_event_filters import FILTER_SIGNALS_KEY, trigger_filter
 from app.services.integration_user_credentials import connected_for_clause, reader_clause, resolve_token_holder
 from app.services.relays import integration_egress_route
 from app.services.trigger_integration_access import trigger_integration_id
@@ -771,9 +771,9 @@ async def notified_event(
     flag, the agent's own post. A resource Graph will not read back is read
     by the poller on its next tick instead (``_unreadable``).
     """
-    from app.services import event_poller as poller
-    from app.services.agent_posts import is_agent_mail, is_agent_teams_post
-    from app.services.teams_chat_posts import is_agent_teams_chat_post
+    from app.services import graph_event_polls as graph
+    from app.services.microsoft_posts import is_agent_mail
+    from app.services.teams_chat_posts import is_agent_teams_chat_post, is_agent_teams_post
 
     resource = str(notification.get("resource") or "")
     change_type = str(notification.get("changeType") or "")
@@ -781,7 +781,7 @@ async def notified_event(
     signals = bool(filter_config)
 
     if event in ("new_email", "email_flag_changed"):
-        _base, select_fields = poller._mail_listing(wf)
+        _base, select_fields = graph.mail_listing(wf)
         msg = await _get(
             http, token, resource, {"$select": select_fields + ",lastModifiedDateTime,sentDateTime,isDraft"}
         )
@@ -793,25 +793,25 @@ async def notified_event(
         if await is_agent_mail(redis, integration_id, msg, wf.id):
             return None, ""
         if event == "new_email":
-            return poller.microsoft_mail_payload(msg, signals=signals), str(msg.get("receivedDateTime") or "")
-        changes = await poller.flag_changes(redis, wf.id, [msg])
+            return graph.microsoft_mail_payload(msg, signals=signals), str(msg.get("receivedDateTime") or "")
+        changes = await graph.flag_changes(redis, wf.id, [msg])
         if not changes:
             return None, ""
-        return poller.flag_change_payload(msg, changes[0][1], signals=signals), str(
+        return graph.flag_change_payload(msg, changes[0][1], signals=signals), str(
             msg.get("lastModifiedDateTime") or ""
         )
 
     if event == "calendar_event_changed":
         if change_type == "deleted":
             event_id = str((notification.get("resourceData") or {}).get("id") or resource.rsplit("/", 1)[-1])
-            gone, known = await poller.deleted_calendar_event(redis, wf.id, event_id)
-            return poller.calendar_event_payload(gone, change_type="deleted", details_known=known), ""
-        changed = await _get(http, token, resource, {"$select": poller._CALENDAR_SELECT})
+            gone, known = await graph.deleted_calendar_event(redis, wf.id, event_id)
+            return graph.calendar_event_payload(gone, change_type="deleted", details_known=known), ""
+        changed = await _get(http, token, resource, {"$select": graph.CALENDAR_SELECT})
         if changed is None:
             return await _unreadable(redis, wf)
         # Before the filter and the gate: a deletion of an event they refused is told too.
-        await poller.keep_calendar_events(redis, wf.id, [changed])
-        return poller.calendar_event_payload(changed, change_type=change_type), str(
+        await graph.keep_calendar_events(redis, wf.id, [changed])
+        return graph.calendar_event_payload(changed, change_type=change_type), str(
             changed.get("lastModifiedDateTime") or ""
         )
 
@@ -832,11 +832,11 @@ async def notified_event(
             return None, ""
         label = f"{team_id}:{channel_id}"
         if reply_id:
-            payload = poller.teams_reply_payload(
+            payload = graph.teams_reply_payload(
                 msg, team_id=team_id, channel_id=channel_id, channel_name=label, parent_id=message_id, signals=signals
             )
         else:
-            name, user_id = poller._graph_author(msg)
+            name, user_id = graph.graph_author(msg)
             payload = {
                 "text": (msg.get("body") or {}).get("content", ""),
                 "from_name": name,
@@ -850,7 +850,7 @@ async def notified_event(
                 "provider": "microsoft",
             }
             if signals:
-                payload[poller.FILTER_SIGNALS_KEY] = {"from_id": user_id}
+                payload[FILTER_SIGNALS_KEY] = {"from_id": user_id}
         return payload, str(msg.get("createdDateTime") or "")
 
     if event == "todo_task_changed":
@@ -862,27 +862,27 @@ async def notified_event(
         list_name = str(todo_list.get("displayName") or "")
         if change_type == "deleted":
             stub = {"id": task_id, "lastModifiedDateTime": datetime.now(UTC).isoformat()}
-            if await poller.is_own_todo_change(redis, wf, {"id": task_id, "lastModifiedDateTime": "deleted"}):
+            if await graph.is_own_todo_change(redis, wf, {"id": task_id, "lastModifiedDateTime": "deleted"}):
                 return None, ""
-            await poller.todo_change_kind(redis, wf.id, stub, deleted=True)
+            await graph.todo_change_kind(redis, wf.id, stub, deleted=True)
             stub["_list_wellknown"] = str(todo_list.get("wellknownListName") or "")
-            return poller.todo_task_payload(
+            return graph.todo_task_payload(
                 stub, list_id=list_id, list_name=list_name, change_kind="deleted", signals=signals
             ), ""
         task = await _get(
             http,
             token,
             f"me/todo/lists/{_segment(list_id)}/tasks/{_segment(task_id)}",
-            {"$select": poller._TODO_SELECT},
+            {"$select": graph.TODO_SELECT},
         )
         if task is None:
             return await _unreadable(redis, wf)
         # The state is kept for every change, the agent's own included.
-        kind = await poller.todo_change_kind(redis, wf.id, task)
-        if await poller.is_own_todo_change(redis, wf, task):
+        kind = await graph.todo_change_kind(redis, wf.id, task)
+        if await graph.is_own_todo_change(redis, wf, task):
             return None, ""
         task["_list_wellknown"] = str(todo_list.get("wellknownListName") or "")
-        return poller.todo_task_payload(
+        return graph.todo_task_payload(
             task, list_id=list_id, list_name=list_name, change_kind=kind, signals=signals
         ), str(task.get("lastModifiedDateTime") or "")
 
@@ -898,6 +898,6 @@ async def notified_event(
             return None, ""
         if await is_agent_teams_chat_post(redis, chat_id, msg.get("id", ""), wf.id):
             return None, ""
-        return poller.teams_chat_payload(msg, chat_id=chat_id, signals=signals), str(msg.get("createdDateTime") or "")
+        return graph.teams_chat_payload(msg, chat_id=chat_id, signals=signals), str(msg.get("createdDateTime") or "")
 
     return None, ""

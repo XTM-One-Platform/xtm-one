@@ -478,7 +478,7 @@ class AssignmentAdapter(OrchestrationAdapter):
         # chain into the next.
         chain_token = await _bind_memory_chain(ctx, run_id)
         # Started by a partner's task: the run answers it, in its scope.
-        from app.a2a.partner_scope import partner_task_scope, queued_partner_principal, queued_partner_task
+        from app.a2a.partner_scope import reopened_partner_scope
 
         trigger_payload = await _run_trigger_payload(ctx, run_id)
         models_pinned_run = await _run_models_pinned(ctx, run_id)
@@ -489,18 +489,13 @@ class AssignmentAdapter(OrchestrationAdapter):
         # The run binds its assignment as the author of what it posts;
         # released here too, so the next run of this worker starts unbound.
         from app.services import chat_reply_guard
-        from app.services.agent_posts import (
-            reset_posting_assignment,
-            set_posting_assignment,
-        )
+        from app.services.agent_posts import reset_posting_assignment, set_posting_assignment
 
         posting_token = set_posting_assignment(None)
         turn_token = chat_reply_guard.bind_turn(None)
         try:
             with (
-                partner_task_scope(
-                    queued_partner_task(trigger_payload), principal=queued_partner_principal(trigger_payload)
-                ),
+                reopened_partner_scope(trigger_payload),
                 pinned_models(models_pinned_run),
             ):
                 # ``execute_assignment_run`` owns its own session + transaction,

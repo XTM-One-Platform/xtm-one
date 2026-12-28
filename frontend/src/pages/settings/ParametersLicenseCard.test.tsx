@@ -1,7 +1,8 @@
-// Settings > Platform, the Enterprise License card: what it shows per licence
-// state, in XTM One and in Copilot mode, and what its install and remove flow
-// does. The card stays as it is whatever the Filigran Experience page shows
-// (#3595), so these cases pin its behaviour and copy.
+// Settings > Platform, the Enterprise License card: Copilot mode only (#3603),
+// where it is the only place of the license; in XTM One mode the license is
+// managed on Administration > Filigran Experience and the card is not shown
+// twice. These cases pin what it shows per licence state and what its install
+// and remove flow does.
 // Asserted on roles and text (src/no-class-name-assertions.test.ts).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,8 +87,8 @@ beforeEach(() => {
   cleanup();
   get.mockReset();
   put.mockReset().mockResolvedValue({});
-  state.xtmOne = true;
-  state.edition = "community";
+  state.xtmOne = false;
+  state.edition = "";
   state.license = null;
   state.source = "none";
   state.licensed = false;
@@ -96,6 +97,40 @@ beforeEach(() => {
 });
 
 describe("Settings > Platform Enterprise License card, XTM One", () => {
+  beforeEach(() => {
+    state.xtmOne = true;
+    state.edition = "community";
+  });
+
+  it("is not shown: the license is managed on Filigran Experience, never twice (#3603)", async () => {
+    await renderSection();
+    expect(screen.queryByText("Enterprise License")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install License" })).not.toBeInTheDocument();
+    cleanup();
+
+    state.edition = "enterprise";
+    state.licensed = true;
+    state.license = license();
+    state.source = "xtm_license";
+    mockSettings({ has_db_license: true });
+    await renderSection();
+    expect(screen.queryByText("Enterprise License")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update License" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove License" })).not.toBeInTheDocument();
+  });
+
+  it("still draws the rest of the section", async () => {
+    await renderSection();
+    expect(screen.getByText("Instance ID")).toBeInTheDocument();
+  });
+});
+
+describe("Settings > Platform Enterprise License card, Copilot mode", () => {
+  beforeEach(() => {
+    state.xtmOne = false;
+    state.edition = "";
+  });
+
   it("shows a database license with its details and the Update and Remove actions", async () => {
     setLicensed();
     mockSettings({ has_db_license: true });
@@ -128,38 +163,10 @@ describe("Settings > Platform Enterprise License card, XTM One", () => {
     expect(screen.queryByRole("button", { name: "Install License" })).not.toBeInTheDocument();
   });
 
-  it("explains Community Edition and offers Install License, Start free trial and Contact Filigran", async () => {
-    await renderSection();
-    expect(screen.getByText("Community Edition: AI is not activated on this deployment.")).toBeInTheDocument();
-    expect(screen.getByText(/Everything is already installed\./)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Install License" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start free trial" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Contact Filigran" })).toBeInTheDocument();
-  });
-
   it("tells an environment license that failed validation, with no license active", async () => {
     mockSettings({ has_env_license: true });
     await renderSection();
     expect(screen.getByText(/environment variable is set but the license failed validation/)).toBeInTheDocument();
-  });
-
-  it("shows the included allowance, and no free trial, for an Enterprise Edition inherited from a connected platform", async () => {
-    state.edition = "enterprise";
-    state.licensed = true;
-    state.source = "ee_platform";
-    await renderSection();
-    expect(screen.getByText(/Enterprise Edition is active through your connected Enterprise Edition platform/)).toBeInTheDocument();
-    expect(screen.getByText(/10 per day, 100 per month, 1000 per year/)).toBeInTheDocument();
-    expect(screen.getByText("Install a Filigran license to carry your own agentic capacity, sized to your usage.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Install License" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Start free trial" })).not.toBeInTheDocument();
-  });
-});
-
-describe("Settings > Platform Enterprise License card, Copilot mode", () => {
-  beforeEach(() => {
-    state.xtmOne = false;
-    state.edition = "";
   });
 
   it("asks for a license and says Not Activated, never an edition", async () => {

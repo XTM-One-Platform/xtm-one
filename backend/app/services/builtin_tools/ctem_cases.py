@@ -1521,8 +1521,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         rendered["detection_gaps"] = view_of.detection_gaps_of(events)
         from app.services.ctem_gate_order import pending_evidence_requests
 
-        # #6286: the open evidence requests by id and full text, whatever the history page (events newest first).
-        rendered["pending_evidence_requests"] = pending_evidence_requests(list(reversed(events)))
+        # #6286: the open evidence requests by id and full text, whatever the history page.
+        rendered["pending_evidence_requests"] = pending_evidence_requests(events)
         # #5659: the collector misses (product defects) and the detection figure counting direct reads.
         rendered["product_defects"] = view_of.product_defects_of(events)
         rendered["detection_coverage"] = view_of.detection_coverage_of(events)

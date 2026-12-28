@@ -32,6 +32,11 @@ def reads_urls(provider: str) -> bool:
     return provider in _URL_HOSTS
 
 
+def url_host_names() -> str:
+    """The product names of the hosts whose files are read by their web URL, as a message words them."""
+    return " or ".join(host.reader.label for host in _URL_HOSTS.values())
+
+
 def file_at(url: str | None, *, ref_override: str | None = None) -> RepositoryFile | None:
     """The repository file *url* names, ``None`` when no host knows the URL."""
     found = (host.file_at(url, ref_override=ref_override) for host in _URL_HOSTS.values())

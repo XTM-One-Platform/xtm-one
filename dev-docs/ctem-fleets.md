@@ -1057,7 +1057,7 @@ disable or delete, state in `trigger_config.openaev_provisioning`):
   secret: the state is `error`, nothing is wired unauthenticated.
 - One LIVE trigger per event, named
   `XTM One - <fleet> - <purpose> - Trigger - <event>`; the receiver keys the
-  delivery on the last segment (a trigger of the former rule still reads) (`_normalize_openaev_payload`)
+  delivery on the last segment (a trigger of the former rule still reads) (`integrations/webhook_adapters/openaev.normalize`)
   and records `_openaev_event` (event, operation, resource type and id,
   message, platform URL).
 - Expectation results have no notification resource in OpenAEV

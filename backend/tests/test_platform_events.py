@@ -17,6 +17,7 @@ import pytest
 
 from app.services import platform_events as pe
 from app.services import work_item as wi
+from app.services import work_item as wi_service
 
 AGENT = uuid.uuid4()
 OTHER = uuid.uuid4()
@@ -355,6 +356,14 @@ def deliver_world(monkeypatch):
         state.triggered.append(trigger_context)
         return SimpleNamespace(status="ok", run_id="r1")
 
+    async def no_scope(work_item_id):
+        return None
+
+    async def not_revoked(work_item_id):
+        return False
+
+    monkeypatch.setattr(wi_service, "stored_partner_scope", no_scope)
+    monkeypatch.setattr(wi_service, "withdraw_revoked_partner_item", not_revoked)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(pe, "_note_live_holder", note_live)
     monkeypatch.setattr(pe, "_lock_current", lock_current)

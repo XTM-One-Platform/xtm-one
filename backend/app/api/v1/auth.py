@@ -31,7 +31,12 @@ from app.core.security import (
     verify_password_async,
 )
 from app.core.sessions import WebSession, record_activity
-from app.core.sso_helpers import note_password_set, password_is_idp_managed, signs_in_through_idp_only
+from app.core.sso_helpers import (
+    note_password_set,
+    password_is_idp_managed,
+    password_reset_refused,
+    signs_in_through_idp_only,
+)
 from app.core.utils import format_exception_message
 from app.models.user import User
 from app.services import ctem_access, token_store
@@ -827,7 +832,8 @@ async def _dispatch_password_reset(user_id: uuid.UUID, email: str, *, sso_only: 
     Done off the request path so the ``forgot-password`` response time does not
     depend on whether the account exists (no timing-based enumeration), nor on
     how it signs in: whether an ``sso_only`` account's password is its identity
-    provider's (``password_is_idp_managed``) is decided here too.
+    provider's (``password_is_idp_managed``) is decided here too, and whether the
+    deployment refuses resets (``password_reset_refused``).
 
     Refuses to mint a Redis token when SMTP is unconfigured AND we're not
     running in debug mode: in that combination the link can never be
@@ -842,14 +848,20 @@ async def _dispatch_password_reset(user_id: uuid.UUID, email: str, *, sso_only: 
     from app.services.email import is_email_configured, password_reset_email
     from app.services.email import send_email as _send_email
 
-    if sso_only:
+    if sso_only or settings.password_reset_requires_local_sign_in:
         try:
             async with async_session() as db:
-                user = await db.get(User, user_id)
-                if user is None or await password_is_idp_managed(db, user):
+                if await password_reset_refused(db):
                     return
+                if sso_only:
+                    user = await db.get(User, user_id)
+                    if user is None or await password_is_idp_managed(db, user):
+                        return
         except Exception as exc:
-            logger.warning("Password reset not sent: cannot read the license: %s", format_exception_message(exc))
+            logger.warning(
+                "Password reset not sent: cannot read the sign-in configuration or the license: %s",
+                format_exception_message(exc),
+            )
             return
 
     if not is_email_configured() and not settings.debug:
@@ -929,7 +941,7 @@ async def validate_password_reset(token: str, db: AsyncSession = Depends(get_db)
     password is being set. Returns ``valid: false`` for unknown/expired/used.
     """
     data = await token_store.get_password_reset(token)
-    if data is None:
+    if data is None or await password_reset_refused(db):
         return ValidatePasswordResetResponse(valid=False)
 
     user = await db.get(User, uuid.UUID(data["user_id"]))
@@ -958,6 +970,13 @@ async def reset_password(body: ResetPasswordRequest, request: Request, db: Async
     # rejection doesn't burn the link. We re-validate after consume too only
     # implicitly — the value is identical and we never round-trip it.
     validate_password(body.new_password)
+
+    # Before the link is used: it works again if local sign-in is turned back on.
+    if await password_reset_refused(db):
+        raise HTTPException(
+            status_code=403,
+            detail="Local authentication is disabled. Please use SSO to sign in.",
+        )
 
     # Atomically read-and-delete the token (``GETDEL``, Redis 6.2+).  Two
     # concurrent requests with the same token can no longer both pass: only

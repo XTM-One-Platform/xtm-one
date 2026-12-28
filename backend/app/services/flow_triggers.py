@@ -970,8 +970,15 @@ async def process_work_item_flows(db: AsyncSession) -> int:
     item: completed → ``done`` with the summary, failed → claim released
     (``FlowWalker._settle_trigger_work_item``).
     """
+    from app.a2a.partner_scope import reopened_partner_scope
     from app.services import orchestration_engine as engine
-    from app.services.work_item import claim_work_item, list_dispatchable_work_items
+    from app.services.work_item import (
+        claim_work_item,
+        list_dispatchable_work_items,
+        release_work_item_claim,
+        stored_partner_scope,
+        withdraw_revoked_partner_item,
+    )
 
     count = 0
     for flow, nodes in await _active_flows_with_trigger(db, "trigger.work_item"):
@@ -1012,37 +1019,41 @@ async def process_work_item_flows(db: AsyncSession) -> int:
                         user_id=str(flow.user_id),
                         writer=writer,
                     )
-                    if outcome.get("claimed"):
-                        claimed = outcome.get("work_item") or candidate
-                        break
+                    if not outcome.get("claimed"):
+                        continue
+                    if await withdraw_revoked_partner_item(str(candidate.get("id"))):
+                        continue
+                    claimed = outcome.get("work_item") or candidate
+                    break
                 if claimed is None:
                     continue
                 try:
-                    await create_flow_run(
-                        db,
-                        flow,
-                        trigger_type="work_item",
-                        # Shaped as the trigger's DECLARED outputs, so
-                        # `{{t.title}}` / `{{t.payload.priority}}` resolve.
-                        trigger_payload={
-                            "payload": claimed,
-                            "work_item_id": str(claimed.get("id")),
-                            "title": claimed.get("title") or "",
-                            "description": claimed.get("description") or "",
-                        },
-                        trigger_context={
-                            "type": "work_item",
-                            "trigger_node_id": node.get("id"),
-                            "work_item_id": str(claimed.get("id")),
-                            "correlation_key": claimed.get("correlation_key"),
-                        },
-                        user_id=flow.user_id,
-                    )
+                    # An item filed in an A2A partner's task starts its run in
+                    # that task's scope, read from the claimed row.
+                    with reopened_partner_scope(await stored_partner_scope(str(claimed.get("id")))):
+                        await create_flow_run(
+                            db,
+                            flow,
+                            trigger_type="work_item",
+                            # Shaped as the trigger's DECLARED outputs, so
+                            # `{{t.title}}` / `{{t.payload.priority}}` resolve.
+                            trigger_payload={
+                                "payload": claimed,
+                                "work_item_id": str(claimed.get("id")),
+                                "title": claimed.get("title") or "",
+                                "description": claimed.get("description") or "",
+                            },
+                            trigger_context={
+                                "type": "work_item",
+                                "trigger_node_id": node.get("id"),
+                                "work_item_id": str(claimed.get("id")),
+                                "correlation_key": claimed.get("correlation_key"),
+                            },
+                            user_id=flow.user_id,
+                        )
                 except FlowOwnerDeactivatedError:
                     # Owner deactivated since the query picked it:
                     # the item goes back to the queue, no attempt counted.
-                    from app.services.work_item import release_work_item_claim
-
                     await release_work_item_claim(
                         work_item_id=str(claimed.get("id")),
                         user_id=str(flow.user_id),

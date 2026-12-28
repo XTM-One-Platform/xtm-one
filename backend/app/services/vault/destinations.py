@@ -8,7 +8,7 @@ network position: a login, a token lookup, KV listings and reads. Each host
 such a provider names is held to exactly one rule:
 
 * HashiCorp and 1Password ``ADDRESS`` and AWS ``ENDPOINT_URL``
-  (:data:`ADDRESS_SETTINGS`): the operator-network policy of
+  (``address_settings`` of its ``VAULT_TYPES`` entry): the operator-network policy of
   ``app.core.destination_policy``, as the OAuth token URLs are under
   ``OAUTH_TOKEN_URL_STRICT``, enforced here (below);
 * Azure ``VAULT_URL``: a key vault of an Azure cloud
@@ -63,8 +63,6 @@ import ipaddress
 import logging
 import socket
 import ssl
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -72,17 +70,9 @@ import httpx
 from app.core.destination_policy import IPAddress, forbidden_address_reason, shorthand_ipv4_address
 from app.core.pinned_transport import PinnedTransport
 from app.services.vault.config import VaultProviderConfig
+from app.services.vault.provider_types import VAULT_TYPES
 
 logger = logging.getLogger(__name__)
-
-#: The settings of each provider type that name a host the platform sends requests to, held to this policy.
-ADDRESS_SETTINGS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        "hashicorp": ("ADDRESS",),
-        "onepassword": ("ADDRESS",),
-        "aws": ("ENDPOINT_URL",),
-    }
-)
 
 #: What a refused address or connection answers, whatever the reason.
 REFUSED_DETAIL = (
@@ -187,7 +177,8 @@ async def assert_provider_addresses_allowed(config: VaultProviderConfig) -> None
     """
     if not config.from_database:
         return
-    for setting in ADDRESS_SETTINGS.get(config.type, ()):
+    vault_type = VAULT_TYPES.get(config.type)
+    for setting in vault_type.address_settings if vault_type else ():
         if value := config.get(setting):
             await assert_address_allowed(value)
 

@@ -25,10 +25,10 @@ const FLAGS: NavFlags = {
   deepInvestigation: true,
   health: true,
   videoStudio: true,
-  filigranExperience: true,
   dashboardStudio: true,
   evaluation: true,
   intents: true,
+  experiencePage: false,
   ctemCases: false,
 };
 
@@ -240,23 +240,25 @@ test("Dashboards is listed, in the nav and the palette, only while the Dashboard
   assert.ok(!routes({ ...FLAGS, dashboardStudio: false }).includes("/dashboards"));
 });
 
-test("Filigran Experience is an Administration row, listed only while FILIGRAN_EXPERIENCE is on, for administrators only (#3594)", () => {
+test("Filigran Experience is an Administration row, listed in XTM One mode only, for administrators only (#3594)", () => {
   const sidebar = (flags: NavFlags, isAdmin: boolean) =>
     resolveNav(flags, isAdmin).find((section) => section.id === "admin")?.entries.map((entry) => (entry.kind === "leaf" ? entry.to : entry.id)) ?? [];
   const palette = (flags: NavFlags, isAdmin: boolean) => navDestinations(resolveNav(flags, isAdmin)).map((dest) => dest.to);
-  const off: NavFlags = { ...FLAGS, filigranExperience: false };
-  // Off: neither in the sidebar nor in the palette.
-  assert.ok(!sidebar(off, true).includes("/filigran-experience"));
-  assert.ok(!palette(off, true).includes("/filigran-experience"));
-  // On: under Administration, next to Audit logs and Settings, and found by the palette.
-  const entries = sidebar(FLAGS, true);
+  // The callers set `experiencePage` from the mode (Sidebar.tsx, use-nav-group.ts), as `intents`.
+  const xtmOne: NavFlags = { ...FLAGS, xtmOne: true, experiencePage: true };
+  const copilot: NavFlags = { ...FLAGS, xtmOne: false, experiencePage: false };
+  // Copilot mode: neither in the sidebar nor in the palette.
+  assert.ok(!sidebar(copilot, true).includes("/filigran-experience"));
+  assert.ok(!palette(copilot, true).includes("/filigran-experience"));
+  // XTM One mode: under Administration, next to Audit logs and Settings, and found by the palette.
+  const entries = sidebar(xtmOne, true);
   assert.ok(entries.includes("/filigran-experience"));
   assert.ok(entries.indexOf("/filigran-experience") > entries.indexOf("/logs"));
-  assert.ok(palette(FLAGS, true).includes("/filigran-experience"));
+  assert.ok(palette(xtmOne, true).includes("/filigran-experience"));
   // Administrators only: neither a member nor a group manager sees it.
-  assert.ok(!sidebar(FLAGS, false).includes("/filigran-experience"));
-  assert.ok(!palette(FLAGS, false).includes("/filigran-experience"));
-  assert.ok(!navDestinations(resolveNav(FLAGS, false, true)).some((dest) => dest.to === "/filigran-experience"));
+  assert.ok(!sidebar(xtmOne, false).includes("/filigran-experience"));
+  assert.ok(!palette(xtmOne, false).includes("/filigran-experience"));
+  assert.ok(!navDestinations(resolveNav(xtmOne, false, true)).some((dest) => dest.to === "/filigran-experience"));
 });
 
 const OBSERVABILITY = ["/observability", "/observability/outcomes", "/observability/traces", "/observability/sessions"];

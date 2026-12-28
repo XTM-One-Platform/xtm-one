@@ -44,10 +44,17 @@ import string
 import uuid
 from typing import Any
 
+from app.channels.profile import channel_profiles
+from app.core.suite_products import Role, product_for
 from app.core.utils import LANGUAGE_AUTO, normalize_language
 
 LANGUAGES: tuple[str, ...] = ("en", "es", "fr", "ja")
 DEFAULT_LANGUAGE = "en"
+
+#: The names of the suite's products, as the Enterprise Edition notice lists them.
+_INTELLIGENCE = product_for(Role.THREAT_INTELLIGENCE).name
+_VALIDATION = product_for(Role.EXPOSURE_VALIDATION).name
+_RISK = product_for(Role.RISK_QUANTIFICATION).name
 
 NOTICES: dict[str, dict[str, str]] = {
     # --- The channel router -------------------------------------------------
@@ -148,10 +155,10 @@ NOTICES: dict[str, dict[str, str]] = {
         "ja": "AI サービスは一時的に利用できません。しばらくしてからもう一度お試しください。",
     },
     "chat_unavailable_enterprise": {
-        "en": "Chat is unavailable on this deployment. Enterprise Edition required. AI is not activated on this Community Edition deployment: connect an Enterprise Edition OpenCTI, OpenAEV or OpenCRQ platform, or install a Filigran license. Request a trial at https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ or contact sales at https://filigran.io/contact/",
-        "es": "El chat no está disponible en esta implementación. Se requiere Enterprise Edition. La IA no está activada en esta implementación Community Edition: conecte una plataforma OpenCTI, OpenAEV u OpenCRQ Enterprise Edition o instale una licencia Filigran. Solicite una prueba en https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ o contacte con ventas en https://filigran.io/contact/",
-        "fr": "Le chat est indisponible sur ce déploiement. Édition Enterprise requise. L'IA n'est pas activée sur ce déploiement Community Edition : connectez une plateforme OpenCTI, OpenAEV ou OpenCRQ en Édition Enterprise, ou installez une licence Filigran. Demandez un essai sur https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ ou contactez l'équipe commerciale sur https://filigran.io/contact/",
-        "ja": "このデプロイメントではチャットを利用できません。Enterprise Edition が必要です。この Community Edition のデプロイメントでは AI が有効になっていません。Enterprise Edition の OpenCTI、OpenAEV、または OpenCRQ プラットフォームを接続するか、Filigran ライセンスをインストールしてください。トライアルは https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ からお申し込みいただくか、https://filigran.io/contact/ から営業担当にお問い合わせください。",
+        "en": f"Chat is unavailable on this deployment. Enterprise Edition required. AI is not activated on this Community Edition deployment: connect an Enterprise Edition {_INTELLIGENCE}, {_VALIDATION} or {_RISK} platform, or install a Filigran license. Request a trial at https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ or contact sales at https://filigran.io/contact/",
+        "es": f"El chat no está disponible en esta implementación. Se requiere Enterprise Edition. La IA no está activada en esta implementación Community Edition: conecte una plataforma {_INTELLIGENCE}, {_VALIDATION} u {_RISK} Enterprise Edition o instale una licencia Filigran. Solicite una prueba en https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ o contacte con ventas en https://filigran.io/contact/",
+        "fr": f"Le chat est indisponible sur ce déploiement. Édition Enterprise requise. L'IA n'est pas activée sur ce déploiement Community Edition : connectez une plateforme {_INTELLIGENCE}, {_VALIDATION} ou {_RISK} en Édition Enterprise, ou installez une licence Filigran. Demandez un essai sur https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ ou contactez l'équipe commerciale sur https://filigran.io/contact/",
+        "ja": f"このデプロイメントではチャットを利用できません。Enterprise Edition が必要です。この Community Edition のデプロイメントでは AI が有効になっていません。Enterprise Edition の {_INTELLIGENCE}、{_VALIDATION}、または {_RISK} プラットフォームを接続するか、Filigran ライセンスをインストールしてください。トライアルは https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ からお申し込みいただくか、https://filigran.io/contact/ から営業担当にお問い合わせください。",
     },
     "chat_unavailable_license": {
         "en": "Chat is unavailable on this deployment. A valid Filigran license is required. AI is not licensed on this deployment: install a Filigran license (paste the PEM in Settings or set ENTERPRISE_LICENSE). Request a trial at https://filigran.io/filigran-xtm-one-enterprise-edition-trial/ or contact sales at https://filigran.io/contact/",
@@ -211,48 +218,12 @@ NOTICES: dict[str, dict[str, str]] = {
         "fr": "**{title}** se poursuit ici depuis {product}. {where} La conversation complète reste dans {product} : {link}",
         "ja": "**{title}** の続きを {product} からここで行います。{where} 会話の全体は {product} に残ります: {link}",
     },
-    "continuation_where_slack": {
-        "en": "Reply in this thread to continue it here.",
-        "es": "Responda en este hilo para continuarla aquí.",
-        "fr": "Répondez dans ce fil pour la poursuivre ici.",
-        "ja": "このスレッドで返信すると、ここで会話を続けられます。",
-    },
-    "continuation_where_teams": {
-        "en": "Every message you send in this chat continues it, until you send /new.",
-        "es": "Cada mensaje que envíe en este chat la continúa, hasta que envíe /new.",
-        "fr": "Chaque message que vous envoyez dans ce chat la poursuit, jusqu'à ce que vous envoyiez /new.",
-        "ja": "/new を送信するまで、このチャットで送信するすべてのメッセージで会話が続きます。",
-    },
     # --- The channel adapters -----------------------------------------------
     "adapter_error": {
         "en": "Sorry, I encountered an error while processing your message. Please try again.",
         "es": "Lo siento, se produjo un error al procesar su mensaje. Vuelva a intentarlo.",
         "fr": "Désolé, une erreur s'est produite lors du traitement de votre message. Veuillez réessayer.",
         "ja": "申し訳ありません。メッセージの処理中にエラーが発生しました。もう一度お試しください。",
-    },
-    "teams_monitoring_stopped": {
-        "en": "I've stopped monitoring this thread due to inactivity. Mention me again if you need my help!",
-        "es": "He dejado de seguir este hilo por inactividad. Vuelva a mencionarme si necesita mi ayuda.",
-        "fr": "J'ai cessé de suivre ce fil faute d'activité. Mentionnez-moi à nouveau si vous avez besoin de mon aide !",
-        "ja": "操作がないため、このスレッドの監視を停止しました。サポートが必要なときは、もう一度メンションしてください。",
-    },
-    "google_chat_added": {
-        "en": "Hello! I'm ready to help.",
-        "es": "¡Hola! Estoy listo para ayudar.",
-        "fr": "Bonjour ! Je suis prêt à vous aider.",
-        "ja": "こんにちは！お手伝いする準備ができています。",
-    },
-    "google_chat_not_configured": {
-        "en": "Bot not configured. Please contact your admin.",
-        "es": "El bot no está configurado. Póngase en contacto con su administrador.",
-        "fr": "Bot non configuré. Veuillez contacter votre administrateur.",
-        "ja": "ボットが設定されていません。管理者にお問い合わせください。",
-    },
-    "discord_processing": {
-        "en": "Processing your request...",
-        "es": "Procesando su solicitud...",
-        "fr": "Traitement de votre demande...",
-        "ja": "リクエストを処理しています...",
     },
     "generated_image": {
         "en": "Generated image",
@@ -1033,6 +1004,9 @@ NOTICES: dict[str, dict[str, str]] = {
         "ja": "XTM One で回答してください。",
     },
 }
+# The notices one channel alone sends, held by its profile.
+for _profile in channel_profiles().values():
+    NOTICES.update(_profile.notices)
 
 #: The answer of a run the budget stopped with nothing to show: the agent loop
 #: writes the two sentences one after the other (``_budget_exhausted_text``).

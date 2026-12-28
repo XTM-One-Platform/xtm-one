@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from app.api.v1.webhooks import _normalize_opencti_payload
+from app.integrations.webhook_adapters.opencti import normalize
 from app.services import opencti_trigger_provisioning as prov
 
 
@@ -481,7 +481,7 @@ def test_delivery_carries_the_entity_not_only_its_id():
             "extensions": {"extension-definition--ea279b3e": {"id": "internal-1", "type": "Report"}},
         },
     }
-    _normalize_opencti_payload(payload)
+    normalize(payload)
     event = payload["_opencti_event"]
     assert event["event_type"] == "create"
     assert event["entity_name"] == "X"

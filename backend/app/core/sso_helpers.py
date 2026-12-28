@@ -31,11 +31,12 @@ from sqlalchemy import inspect, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
 from app.core.utils import format_exception_message
 from app.models.scim_token import ScimToken
-from app.models.sso_config import SSOConfig
+from app.models.sso_config import DEFAULT_OIDC_DISPLAY_NAME, SSOConfig
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ class ResolvedSSOConfig:
 
     # OIDC
     oidc_enabled: bool = False
-    oidc_display_name: str = "Microsoft"
+    oidc_display_name: str = DEFAULT_OIDC_DISPLAY_NAME
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
     oidc_discovery_url: str = ""
@@ -195,6 +196,17 @@ async def password_is_idp_managed(db: AsyncSession, user: User) -> bool:
     return await _licensed(db)
 
 
+async def password_reset_refused(db: AsyncSession) -> bool:
+    """Whether no password is reset by a link, because local sign-in is off.
+
+    Only with ``password_reset_requires_local_sign_in``: by default a reset
+    works whether local sign-in is on or off.
+    """
+    if not settings.password_reset_requires_local_sign_in:
+        return False
+    return not (await get_sso_config(db)).local_auth_enabled
+
+
 def note_password_set(user: User) -> None:
     """Call before writing a password on *user*: a password given to an account
     that signs in only through an identity provider (only possible unlicensed)
@@ -265,7 +277,7 @@ async def get_sso_config(db: AsyncSession) -> ResolvedSSOConfig:
         return ResolvedSSOConfig(
             # A credential it cannot read turns OIDC off: no sign-in starts with an empty one.
             oidc_enabled=row.oidc_enabled and oidc_client_id is not None and oidc_client_secret is not None,
-            oidc_display_name=row.oidc_display_name or "Microsoft",
+            oidc_display_name=row.oidc_display_name or DEFAULT_OIDC_DISPLAY_NAME,
             oidc_client_id=oidc_client_id or "",
             oidc_client_secret=oidc_client_secret or "",
             oidc_discovery_url=row.oidc_discovery_url or "",

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""XTM One's registration with the XTM Hub (Settings > Platform, home dashboard).
+"""XTM One's registration with the XTM Hub (Administration > Filigran Experience, home dashboard).
 
 - ``GET /registration`` (admin): the registration and what the Hub's register
   page needs (``register_params``), never the token. In XTM One mode it also
@@ -23,8 +23,7 @@
 - ``DELETE /registration`` (admin): forget the registration locally (the Hub
   side is removed from the Hub's unregister page). The Filigran Experience
   card calls it only after the Hub's ``unregister`` message, which the Hub
-  posts even for a platform it did not know; Settings > Platform calls it for
-  Forget locally too. Idempotent: nothing stored answers ``200``
+  posts even for a platform it did not know. Idempotent: nothing stored answers ``200``
   ``unregistered`` and audits nothing.
 
 The rules live in ``services/xtm_hub_registration.py``.

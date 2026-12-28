@@ -16,8 +16,7 @@ import unicodedata
 import pytest
 
 from app.services import hitl_consent
-from app.services.hitl_consent import hitl_reply_approves
-from app.services.integration_tools import hitl_history_approves
+from app.services.hitl_consent import hitl_history_approves, hitl_reply_approves
 
 A = "M-AAAA0000"
 B = "M-BBBB1111"

@@ -35,11 +35,13 @@ import socket
 import urllib.parse
 import uuid
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 import app.core.database as database
@@ -1106,6 +1108,9 @@ class _GitHubClient:
 async def test_a_github_app_install_started_from_github_reconnects_nothing(monkeypatch):
     """Not an authorization: the installer's token is stored nowhere, so
     a row waiting for a new consent stays marked and keeps its back-off."""
+    from app.integrations.providers.github import app_installations
+    from app.services import integration_user_credentials
+
     integration = _loaded_integration("reauthorize")
     for key, value in {
         "provider": "github",
@@ -1116,19 +1121,19 @@ async def test_a_github_app_install_started_from_github_reconnects_nothing(monke
         set_committed_value(integration, key, value)
     fake_redis = AsyncMock()
     monkeypatch.setattr(oauth_callbacks.httpx, "AsyncClient", _GitHubClient)
-    monkeypatch.setattr(oauth_callbacks, "decrypt_value", lambda value: value)
-    monkeypatch.setattr(oauth_callbacks, "decrypt_json", json.loads)
-    monkeypatch.setattr(oauth_callbacks, "encrypt_value", lambda value: f"enc:{value}")
+    monkeypatch.setattr(app_installations, "decrypt_value", lambda value: value)
+    monkeypatch.setattr(integration_user_credentials, "decrypt_json", json.loads)
+    monkeypatch.setattr(integration_user_credentials, "encrypt_value", lambda value: f"enc:{value}")
 
     async def _stored_as_plain_text(entity, column):
         # The OAuth default's client secret is read through the vault resolver.
         return getattr(entity, column)
 
-    monkeypatch.setattr(oauth_callbacks, "reveal_field", _stored_as_plain_text)
+    monkeypatch.setattr(app_installations, "reveal_field", _stored_as_plain_text)
     monkeypatch.setattr(token_refresh, "redis_client", AsyncMock(return_value=fake_redis))
     db = _GitHubInstallDB(integration)
 
-    await oauth_callbacks._handle_github_app_install("the-code", "4242", db)
+    await app_installations.handle_app_install("the-code", "4242", cast("AsyncSession", db))
 
     assert integration.status == "reauthorize"
     assert (integration.access_token_enc, integration.refresh_token_enc) == ("old-access", "old-refresh")

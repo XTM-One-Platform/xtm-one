@@ -66,6 +66,8 @@ A local account can get a single-use link to choose a new password in two ways:
 
 The link is valid for `PASSWORD_RESET_EXPIRE_HOURS` (24 hours by default) and works once. While the platform is licensed, a user who only signs in through SSO has no local password and gets no reset link: their identity provider manages their password. Without a license such an account may be given one, until the platform is licensed again (see [SSO without a license](#sso-without-a-license)).
 
+Reset links work whether `Local Authentication` is on or off, so an administrator keeps a way back in; the security audit warns while it is off. To refuse them then, set `PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN=true`: no link is sent, and one already sent is refused, the bootstrap administrator's included. Keep an administrator who signs in through SSO first.
+
 Both the reset links and the invitation links go out by email, through the mail server set by the `SMTP_*` variables (see [Configuration](configuration.md#email-smtp)). Without `SMTP_HOSTNAME`:
 
 - a self-service request sends nothing and the platform logs a warning; the person sees the usual confirmation and no email arrives;

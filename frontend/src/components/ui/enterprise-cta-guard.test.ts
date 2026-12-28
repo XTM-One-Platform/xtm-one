@@ -17,7 +17,6 @@ import { join, sep } from "node:path";
 const PAGES = join(process.cwd(), "src", "pages") + sep;
 const ALLOWLIST = [
   "LicenseRequired.tsx",
-  "settings/ParametersSection.tsx",
   "settings/QuotasSection.tsx",
   "xtm-one/CtemTrialSplash.tsx",
 ];

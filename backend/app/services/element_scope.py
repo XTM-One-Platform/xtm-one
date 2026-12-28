@@ -22,7 +22,7 @@ elements, as it always was.
 A selection is a hard boundary on the tools only when its element type is
 listed in the same entity's ``integration_element_enforcement`` - the "Enforce
 as a boundary" switch of the Scope(s) card - and a provider enforces that type
-(:func:`enforceable_scope_keys`: GitHub repositories, Slack channels, Microsoft
+(``enforceable_as`` in the catalog, :func:`enforceable_scope_keys`: GitHub repositories, Slack channels, Microsoft
 Teams channels, HubSpot CRM object types). The providers read the run's
 ENFORCED scope from the ``element_scope`` build-context key of
 ``build_integration_tools`` (``integrations/providers/github/scope.py`` and
@@ -56,7 +56,7 @@ The stricter wins wherever two selections meet (:class:`RunScope`):
 from __future__ import annotations
 
 import functools
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -138,20 +138,22 @@ class ScopeEnforcementError(ValueError):
     """An ``integration_element_enforcement`` value a writer must not store."""
 
 
+def _element_types() -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every element type the catalog declares, with its provider."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    for provider, entry in PROVIDER_CATALOG.items():
+        element_types: Any = entry.get("element_types") or ()
+        for element in element_types:
+            yield provider, element
+
+
 @functools.cache
 def enforceable_scope_labels() -> dict[str, str]:
-    """The element-binding keys a provider enforces, with how a person reads them."""
-    from app.integrations.providers.github.scope import GITHUB_REPOSITORY_SCOPE_KEY
-    from app.integrations.providers.hubspot_scope import HUBSPOT_OBJECT_TYPE_SCOPE_KEY
-    from app.integrations.providers.microsoft.teams_scope import TEAMS_CHANNEL_SCOPE_KEY
-    from app.integrations.providers.slack_scope import SLACK_CHANNEL_SCOPE_KEY
-
-    return {
-        GITHUB_REPOSITORY_SCOPE_KEY: "GitHub repositories",
-        SLACK_CHANNEL_SCOPE_KEY: "Slack channels",
-        TEAMS_CHANNEL_SCOPE_KEY: "Microsoft Teams channels",
-        HUBSPOT_OBJECT_TYPE_SCOPE_KEY: "HubSpot CRM object types",
-    }
+    """The element-binding keys a provider enforces, with how a person reads them, in the order a refusal lists them."""
+    enforced = [(provider, element) for provider, element in _element_types() if element.get("enforceable_as")]
+    enforced.sort(key=lambda declared: declared[1]["enforceable_rank"])
+    return {f"{provider}:{element['type']}": element["enforceable_as"] for provider, element in enforced}
 
 
 def enforceable_scope_keys() -> frozenset[str]:
