@@ -38,7 +38,6 @@ from app.core.security import encrypt_value
 from app.services import integration_notification_auth
 from app.services.integration_notification_auth import (
     NO_CLIENT_SECRET,
-    NO_OAUTH_DEFAULT,
     NO_WEBHOOK_SECRET,
     warn_unverified_provider_delivery,
 )
@@ -88,10 +87,6 @@ def _request(body: bytes, headers: dict | None = None):
 # ---------------------------------------------------------------------------
 # Why a delivery cannot be verified: the reading of the signature gate
 # ---------------------------------------------------------------------------
-
-
-def test_without_an_oauth_default_nothing_can_be_verified():
-    assert provider_webhook_unverified_reason("github", None) == NO_OAUTH_DEFAULT
 
 
 @pytest.mark.parametrize("config", [None, {}, {"webhook_secret": ""}, {"webhook_secret": None}])
@@ -186,33 +181,38 @@ def _sql(statement) -> str:
 @pytest.mark.asyncio
 async def test_the_audit_names_every_provider_that_hands_out_unverified_deliveries():
     findings, _db = await _audit(
-        {"github": 2, "microsoft": 1, "notion": 1, "jira": 1},
-        [
-            _default("github", config={}),
-            _default("microsoft", config={}),
-            _default("notion", config={"webhook_secret": "s3cret"}),
-        ],
+        {"github": 2, "linkedin": 1, "microsoft": 1, "jira": 1},
+        [_default("github", config={}), _default("linkedin")],
     )
     [finding] = findings
     assert finding.id == "integrations.provider_webhook_unverified"
     assert finding.category == "integrations"
     assert finding.severity == "warning"
     assert finding.control == CONTROL
-    assert "4 active assignment(s)" in finding.description
+    assert "3 active assignment(s)" in finding.description
     assert (
         "github: 2 assignment(s), no webhook secret on its OAuth default; "
-        "jira: 1 assignment(s), no OAuth default; "
-        "microsoft: 1 assignment(s), no webhook secret on its OAuth default"
+        "linkedin: 1 assignment(s), no client secret on its OAuth default"
     ) in finding.description
-    assert "notion" not in finding.description
     assert "/api/hooks/providers/<provider>" in finding.description
-    # What each provider can do: sign (its OAuth default holds a webhook secret), be blocked
-    # (it cannot sign, and nothing sends its events here), or reach nothing under the option.
     assert "For github, set a webhook secret" in finding.recommendation
-    assert "microsoft cannot sign a delivery to this URL" in finding.recommendation
-    assert "block /api/hooks/providers/microsoft at your reverse proxy" in finding.recommendation
-    assert "No admin app of jira" in finding.recommendation
-    assert "INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION=true" in finding.recommendation
+    assert "For linkedin, configure the app's client secret" in finding.recommendation
+    # The URL answers 404 for the others.
+    for other in ("microsoft", "jira"):
+        assert other not in finding.description + finding.recommendation
+
+
+@pytest.mark.asyncio
+async def test_the_audit_reports_nothing_for_providers_the_url_does_not_serve() -> None:
+    findings, db = await _audit({"microsoft": 3, "slack": 1, "deploy": 1})
+    assert findings == []
+    assert len(db.statements) == 2
+
+
+@pytest.mark.parametrize("strict", [False, True])
+async def test_the_audit_reports_nothing_without_an_oauth_default(strict: bool) -> None:
+    findings, _db = await _audit({"github": 2, "linkedin": 1}, [], strict=strict)
+    assert findings == []
 
 
 @pytest.mark.asyncio
@@ -232,10 +232,11 @@ async def test_the_rows_sql_cannot_parse_are_counted_from_their_text_as_the_rout
             _unparsed("integration_event", "not json", {"github": []}),
             _unparsed("integration_event", [surrogate], {"github": []}),
         ],
+        defaults=[_default(config={})],
     )
     [finding] = findings
     assert finding.description.startswith("Up to 3 active assignment(s)")
-    assert "github: 3 assignment(s), no OAuth default" in finding.description
+    assert "github: 3 assignment(s), no webhook secret on its OAuth default" in finding.description
     assert "jira" not in finding.description
 
 
@@ -257,24 +258,14 @@ def test_the_binding_test_on_stored_text_is_postgresqls_key_test(bindings, bound
 
 
 @pytest.mark.asyncio
-async def test_under_the_option_a_provider_without_an_admin_app_reaches_nothing():
-    findings, _db = await _audit({"github": 1, "gmail": 1}, [_default("gmail", config={})], strict=True)
+async def test_a_provider_without_an_oauth_default_is_not_counted():
+    findings, _db = await _audit({"github": 1, "linkedin": 1}, [_default("linkedin")], strict=True)
     [finding] = findings
     assert finding.id == "integrations.provider_webhook_unverified"
     assert "1 active assignment(s)" in finding.description
     assert "github" not in finding.description
     assert "Under the verification option" in finding.description
     assert "INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION" not in finding.recommendation
-
-
-@pytest.mark.asyncio
-async def test_under_the_option_no_admin_app_at_all_is_a_pass():
-    findings, _db = await _audit({"github": 1}, [], strict=True)
-    [finding] = findings
-    assert finding.id == "integrations.provider_webhook_verified"
-    assert finding.severity == "pass"
-    assert finding.control == CONTROL
-    assert "without an OAuth default it reaches no assignment" in finding.description
 
 
 @pytest.mark.asyncio
@@ -365,18 +356,18 @@ def test_the_check_is_part_of_the_integration_notifications_audit():
 
 def test_the_warning_names_the_reason_and_the_remedy_once_per_window(caplog):
     with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER):
-        warn_unverified_provider_delivery("github", NO_OAUTH_DEFAULT, 2)
-        warn_unverified_provider_delivery("github", NO_OAUTH_DEFAULT, 5)
-        warn_unverified_provider_delivery("gmail", NO_WEBHOOK_SECRET, 1)
+        warn_unverified_provider_delivery("github", NO_WEBHOOK_SECRET, 2)
+        warn_unverified_provider_delivery("github", NO_WEBHOOK_SECRET, 5)
+        warn_unverified_provider_delivery("linkedin", NO_CLIENT_SECRET, 1)
         warn_unverified_provider_delivery("notion", NO_WEBHOOK_SECRET, 0)
     lines = [r.getMessage() for r in caplog.records if UNVERIFIED in r.getMessage()]
     assert len(lines) == 2
-    github, gmail = lines
+    github, linkedin = lines
     assert "Provider webhook github" in github
     assert "triggered 2 assignment(s)" in github
     assert "/api/hooks/providers/github" in github
-    assert "INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION=true" in github
-    assert "The Security Audit (Settings > Access and security) says how to verify or block them." in gmail
+    for line in (github, linkedin):
+        assert "The Security Audit (Settings > Access and security) says how to verify them." in line
     assert "notion" not in caplog.text
 
 
@@ -402,10 +393,10 @@ async def test_the_warning_is_said_once_per_window_for_the_whole_platform(monkey
 
 
 async def test_the_warning_is_said_at_once_when_the_reason_changes(monkeypatch, caplog):
-    """An OAuth default stored without its webhook secret leaves another gap, said without waiting the window."""
+    """Another gap is said without waiting the window."""
     share_notices(monkeypatch)
     with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER):
-        for reason in (NO_OAUTH_DEFAULT, NO_OAUTH_DEFAULT, NO_WEBHOOK_SECRET):
+        for reason in (NO_CLIENT_SECRET, NO_CLIENT_SECRET, NO_WEBHOOK_SECRET):
             new_process()
             warn_unverified_provider_delivery("github", reason, 1)
             await log_once.settle()
@@ -546,13 +537,15 @@ def _signed(secret: str):
     return headers
 
 
-@pytest.mark.asyncio
-async def test_by_default_a_delivery_without_an_admin_app_still_runs_and_says_so(caplog):
-    with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER):
-        response, trigger = await _deliver(None)
-    assert response["count"] == 1
-    trigger.assert_awaited_once()
-    assert f"Provider webhook github: {UNVERIFIED} (no OAuth default) triggered 1" in caplog.text
+@pytest.mark.parametrize("strict", [False, True], ids=["option-off", "option-on"])
+async def test_a_delivery_without_an_oauth_default_is_a_404_and_starts_nothing(strict, monkeypatch, caplog):
+    monkeypatch.setattr(settings, "integration_notifications_require_verification", strict)
+    trigger = AsyncMock(return_value="run-1")
+    with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER), pytest.raises(HTTPException) as refused:
+        await _deliver(None, trigger=trigger)
+    assert (refused.value.status_code, refused.value.detail) == (404, "Not Found")
+    trigger.assert_not_awaited()
+    assert UNVERIFIED not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -576,18 +569,8 @@ async def test_a_signed_delivery_is_not_reported(caplog):
 @pytest.mark.asyncio
 async def test_a_delivery_that_triggers_nothing_is_not_reported(caplog):
     with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER):
-        response, _trigger = await _deliver(None, trigger_result=None)
+        response, _trigger = await _deliver(_default(config={}), trigger_result=None)
     assert response["count"] == 0
-    assert UNVERIFIED not in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_under_the_option_a_delivery_without_an_admin_app_reaches_nothing(monkeypatch, caplog):
-    monkeypatch.setattr(settings, "integration_notifications_require_verification", True)
-    with caplog.at_level(logging.WARNING, logger=AUTH_LOGGER):
-        response, trigger = await _deliver(None)
-    assert response["count"] == 0
-    trigger.assert_not_awaited()
     assert UNVERIFIED not in caplog.text
 
 
@@ -633,11 +616,11 @@ _EXPECTED = {
     (False, "signed"): (200, 1, False),
     (False, "wrongly-signed"): (401, 0, False),
     (False, "unsigned-no-secret"): (200, 1, True),
-    (False, "no-oauth-default"): (200, 1, True),
+    (False, "no-oauth-default"): (404, 0, False),
     (True, "signed"): (200, 1, False),
     (True, "wrongly-signed"): (401, 0, False),
     (True, "unsigned-no-secret"): (200, 1, True),
-    (True, "no-oauth-default"): (200, 0, False),
+    (True, "no-oauth-default"): (404, 0, False),
 }
 
 

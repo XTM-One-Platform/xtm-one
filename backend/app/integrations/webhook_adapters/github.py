@@ -121,6 +121,7 @@ ADAPTER = WebhookAdapter(
     names_event=_names_event,
     # One id per event, kept on a redelivery.
     delivery_header="X-GitHub-Delivery",
+    shared_address=True,
     installations=InstallationRules(
         recorded=_recorded_installations,
         named=_named_installation,

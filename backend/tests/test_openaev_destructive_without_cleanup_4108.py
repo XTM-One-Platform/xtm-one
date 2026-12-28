@@ -19,6 +19,7 @@ from app.integrations.providers.openaev import build_tools, simulations
 from app.integrations.providers.openaev._common import (
     destructive_command_markers,
     destructive_without_cleanup,
+    read_contract_payload,
 )
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -40,6 +41,8 @@ def _contract(command: str, cleanup: str = "", embed_command: bool = True) -> di
     if embed_command:
         payload["command_content"] = command
         payload["payload_cleanup_command"] = cleanup or None
+        payload["payload_prerequisites"] = []
+        payload["payload_arguments"] = []
     return {"injector_contract_id": "c1", "injector_contract_content": "{}", "injector_contract_payload": payload}
 
 
@@ -307,3 +310,164 @@ async def test_a_file_write_payload_without_cleanup_is_created_disabled(monkeypa
     assert post["json"]["inject_enabled"] is False
     assert api.stored["inject_enabled"] is False
     assert "expand outside temp" in content
+
+
+# xtm-one #7077: a prerequisite's get command changes the endpoint as the command does.
+WRITE_SCRIPT = "@('@echo off', 'dir') | Set-Content -Encoding ASCII -Path \"C:\\ProgramData\\Vendor\\run.bat\""
+DOWNLOAD = 'Invoke-WebRequest http://h/a.zip -OutFile "C:\\Tools\\a.zip"'
+
+
+def _payload(get_command: str, command: str = 'dir "#{file}"', cleanup: str = "", **extra: Any) -> dict[str, Any]:
+    return {
+        "payload_id": "p1",
+        "payload_name": "Prepared",
+        "command_content": command,
+        "payload_cleanup_command": cleanup or None,
+        "payload_prerequisites": [{"executor": "psh", "check_command": "", "get_command": get_command}],
+        "payload_arguments": [],
+        **extra,
+    }
+
+
+def _wrapped(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"injector_contract_id": "c1", "injector_contract_content": "{}", "injector_contract_payload": payload}
+
+
+def _argument(default: str | None, kind: str = "text") -> list[dict[str, Any]]:
+    return [{"key": "file", "type": kind, "default_value": default}]
+
+
+def test_a_prerequisite_write_without_cleanup_is_flagged() -> None:
+    assert destructive_without_cleanup(_payload(WRITE_SCRIPT)) == ["Set-Content outside temp"]
+    assert destructive_without_cleanup(_payload(WRITE_SCRIPT, cleanup="del x")) == []
+    assert destructive_without_cleanup(_payload("iwr http://h/x -OutFile C:\\Windows\\Temp\\x.exe")) == []
+
+
+def test_a_check_command_is_not_a_change() -> None:
+    prerequisites = [{"executor": "psh", "check_command": WRITE_SCRIPT, "get_command": None}]
+    assert destructive_without_cleanup(_payload("", payload_prerequisites=prerequisites)) == []
+
+
+@pytest.mark.parametrize("prerequisites", [[], None, "text", [None, "text", {}]])
+def test_no_usable_prerequisite_leaves_the_command_alone_to_decide(prerequisites: Any) -> None:
+    assert destructive_without_cleanup(_payload("", payload_prerequisites=prerequisites)) == []
+    assert destructive_without_cleanup(_payload("", SERVICE, payload_prerequisites=prerequisites)) == ["sc create"]
+
+
+def test_each_marker_is_returned_once() -> None:
+    prerequisites = [{"get_command": SERVICE}, {"get_command": SERVICE}, {"get_command": WRITE_SCRIPT}]
+    payload = _payload("", SERVICE, payload_prerequisites=prerequisites)
+    assert destructive_without_cleanup(payload) == ["sc create", "Set-Content outside temp"]
+
+
+@pytest.mark.parametrize("write", ['Set-Content -Path "#{file}" -Value 1', "Set-Content -Path #{file} -Value 1"])
+def test_a_path_given_as_an_argument_is_read_from_its_default(write: str) -> None:
+    for payload in (_payload(write), _payload("", write)):
+        for persistent in ("C:\\ProgramData\\x.txt", "C:\\Program Files\\x.txt"):
+            payload["payload_arguments"] = _argument(persistent)
+            assert destructive_without_cleanup(payload) == ["Set-Content outside temp"], persistent
+        payload["payload_arguments"] = _argument("%TEMP%\\x.txt")
+        assert destructive_without_cleanup(payload) == []
+
+
+def test_a_default_with_a_space_stays_one_argument() -> None:
+    payload = _payload("copy x.dll #{file}", payload_arguments=_argument("C:\\Program Files\\x.dll"))
+    assert destructive_without_cleanup(payload) == ["copy outside temp"]
+
+
+def test_a_value_the_payload_does_not_give_is_never_guessed() -> None:
+    write = 'Set-Content -Path "#{file}" -Value 1'
+    for arguments in ([], None, _argument(None), _argument(""), _argument("C:\\x.txt", "document")):
+        assert destructive_without_cleanup(_payload(write, payload_arguments=arguments)) == []
+
+
+async def test_healthcheck_names_the_prerequisite_and_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows: list[dict[str, Any]] = [
+        {"inject_id": "i1", "inject_title": "Prepared", "inject_injector_contract": "c1"},
+        {"inject_id": "i2", "inject_title": "Both", "inject_injector_contract": "c2"},
+        {"inject_id": "i3", "inject_title": "Off", "inject_injector_contract": "c1", "inject_enabled": False},
+    ]
+    contracts = {"c1": _wrapped(_payload(WRITE_SCRIPT)), "c2": _wrapped(_payload(DOWNLOAD, SERVICE))}
+    methods: list[str] = []
+    api = _healthcheck_api(rows, contracts)
+
+    async def recorded(base_url: str, headers: Any, method: str, path: str, action: str, **kw: Any) -> Any:
+        methods.append(method)
+        return await api(base_url, headers, method, path, action, **kw)
+
+    monkeypatch.setattr(simulations, "_api", recorded)
+    executor = CallableToolExecutor()
+    build_tools(TOKEN, executor)
+    result = await executor.execute_tool(
+        ToolCall(id="h", name="manage_openaev_scenario", arguments={"action": "healthcheck", "scenario_id": "s1"})
+    )
+    assert not result.is_error, result.content
+    assert (
+        "ERROR destructive_without_cleanup: inject i1 (Prepared) is enabled and its payload's prerequisite "
+        "runs Set-Content outside temp with no cleanup command"
+    ) in result.content
+    assert (
+        "inject i2 (Both) is enabled and its payload runs sc create and its prerequisite "
+        "runs Invoke-WebRequest outside temp with no cleanup command"
+    ) in result.content
+    assert "i3 (Off)" not in result.content
+    # An inject that already exists is named, never disabled.
+    assert set(methods) == {"get"}
+
+
+@pytest.mark.parametrize("get_command", [WRITE_SCRIPT, DOWNLOAD])
+async def test_a_prerequisite_change_is_created_disabled(monkeypatch: pytest.MonkeyPatch, get_command: str) -> None:
+    api = _OpenAEV(_wrapped(_payload(get_command)))
+    content = await _add(monkeypatch, api)
+    assert next(c for c in api.calls if c["method"] == "post")["json"]["inject_enabled"] is False
+    assert "Created disabled: destructive without cleanup (its payload's prerequisite runs " in content
+
+
+async def test_the_override_enables_a_prerequisite_change_with_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _OpenAEV(_wrapped(_payload(DOWNLOAD)))
+    content = await _add(monkeypatch, api, allow_destructive_without_cleanup=True)
+    assert "inject_enabled" not in next(c for c in api.calls if c["method"] == "post")["json"]
+    assert api.stored["inject_enabled"] is True
+    assert not [c for c in api.calls if c["url"].endswith("/activation")]
+    assert "Warning: enabled although its payload's prerequisite runs Invoke-WebRequest outside temp" in content
+
+
+@pytest.mark.parametrize("missing", ["payload_prerequisites", "payload_arguments"])
+async def test_an_embedded_payload_missing_a_field_is_read_once_per_contract(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    full = _payload('Set-Content -Path "#{file}"', payload_arguments=_argument("C:\\ProgramData\\x.txt"))
+    contract = _wrapped({k: v for k, v in full.items() if k != missing})
+    rows = [{"inject_id": f"i{n}", "inject_title": "Prepared", "inject_injector_contract": "c1"} for n in range(1, 4)]
+    reads: list[str] = []
+    api = _healthcheck_api(rows, {"c1": contract})
+
+    async def with_payloads(base_url: str, headers: Any, method: str, path: str, action: str, **kw: Any) -> Any:
+        if path == "/api/payloads/p1":
+            reads.append(path)
+            return _Resp(full), None
+        return await api(base_url, headers, method, path, action, **kw)
+
+    monkeypatch.setattr(simulations, "_api", with_payloads)
+    executor = CallableToolExecutor()
+    build_tools(TOKEN, executor)
+    result = await executor.execute_tool(
+        ToolCall(id="h", name="manage_openaev_scenario", arguments={"action": "healthcheck", "scenario_id": "s1"})
+    )
+    assert result.content.count("ERROR destructive_without_cleanup") == 3
+    assert reads == ["/api/payloads/p1"]
+
+
+async def test_an_incomplete_payload_that_cannot_be_read_is_never_a_clean_answer() -> None:
+    async def refused(path: str, action: str) -> tuple[Any, str | None]:
+        return None, "HTTP 500"
+
+    def embedded(command: str, cleanup: str | None = None) -> dict[str, Any]:
+        return _wrapped({"payload_id": "p1", "command_content": command, "payload_cleanup_command": cleanup})
+
+    # Nothing seen yet: not checked. A change already seen: still reported. A cleanup: no read needed.
+    assert await read_contract_payload(refused, "c1", embedded("whoami")) == (None, "HTTP 500")
+    payload, err = await read_contract_payload(refused, "c1", embedded(SERVICE))
+    assert err is None and destructive_without_cleanup(payload) == ["sc create"]
+    payload, err = await read_contract_payload(refused, "c1", embedded(SERVICE, "sc delete XtmSvc"))
+    assert err is None and destructive_without_cleanup(payload) == []

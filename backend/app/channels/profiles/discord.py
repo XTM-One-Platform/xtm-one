@@ -82,4 +82,5 @@ ADAPTER = ChannelProfile(
     },
     bot_form=_BOT_FORM,
     bot_form_rank=6,
+    webhook_check_field="public_key",
 )

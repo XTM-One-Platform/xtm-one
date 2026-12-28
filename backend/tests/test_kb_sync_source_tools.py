@@ -19,7 +19,7 @@ from fastapi import HTTPException
 
 from app.api.v1 import knowledge_bases as kb_api
 from app.api.v1 import mcp_xtm
-from app.services import kb_source_microsoft_drive
+from app.services import kb_source_microsoft_drive, kb_sync
 from app.services.builtin_tool_wiring import sub_suite_functions
 from app.services.builtin_tools import kb_sync_sources as tools
 from app.services.tool_classification import infer_tool_type
@@ -111,9 +111,9 @@ async def test_the_drive_sync_reads_every_folder_and_never_an_excluded_one(monke
     client = _Client(listings)
     monkeypatch.setattr(kb_source_microsoft_drive, "_get_integration_token", AsyncMock(return_value="t"))
     monkeypatch.setattr(kb_source_microsoft_drive, "egress_client", lambda **_kw: client)
-    monkeypatch.setattr(kb_source_microsoft_drive, "_delete_stale_documents", AsyncMock(return_value=1))
-    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=1))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
     from app.services import chunking
 
     monkeypatch.setattr(chunking, "extract_text_from_file_async", AsyncMock(return_value="body"))
@@ -123,7 +123,7 @@ async def test_the_drive_sync_reads_every_folder_and_never_an_excluded_one(monke
         imported.append(name)
         return SimpleNamespace(id=uuid.uuid4()), True
 
-    monkeypatch.setattr(kb_source_microsoft_drive, "_upsert_document", _upsert)
+    monkeypatch.setattr(kb_sync, "_upsert_document", _upsert)
     db = SimpleNamespace(begin_nested=lambda: _Nested(), commit=AsyncMock())
 
     ids = await kb_source_microsoft_drive.sync_microsoft_drive(
@@ -141,7 +141,7 @@ async def test_the_drive_sync_reads_every_folder_and_never_an_excluded_one(monke
     assert not any("XX. Archives" in url for url in client.listed)
     # The stale pass runs on what was imported, so an archive file synced
     # before the exclusion is removed.
-    kb_source_microsoft_drive._delete_stale_documents.assert_awaited_once()
+    kb_sync._delete_stale_documents.assert_awaited_once()
 
 
 def test_a_stored_list_setting_is_read_as_a_list_or_lines():

@@ -478,7 +478,7 @@ async def test_an_admin_s_agent_lists_and_opens_every_agent_and_run_unless_stric
     if strict:
         assert len(session.statements) == 1
 
-    runs, session = await builder("list_runs", [1, [run], [(run.agent_id, "Agent")]], scope="all")
+    runs, session = await builder("list_runs", [[(run.status, 1)], [run], [(run.agent_id, "Agent")]], scope="all")
     assert ("AGENT_TOOLS_STRICT_ADMIN_ACCESS is set" in runs) is strict
     assert ("all runs (admin)" in runs) is not strict
     assert len(session.statements) == (0 if strict else 3)

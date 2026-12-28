@@ -1236,6 +1236,7 @@ async def _execute_instruction_body(
                         pinned_integrations=action.get("pinned_integrations"),
                         loop_outcome_out=loop_outcome,
                         on_checkpoint=checkpoint.offer,
+                        oversight_surface=True,
                     ),
                     timeout=timeout,
                 )

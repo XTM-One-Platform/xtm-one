@@ -195,6 +195,7 @@ ADAPTER = WebhookAdapter(
         unusable_refusal="Invalid HubSpot signature",
     ),
     webhook_secret=webhook_secret,
+    webhook_secret_key="client_secret",  # noqa: S106 - a key name, not a secret
     batch=EventBatch(read=_batch_event, object_scope="crm_object_type"),
     delivery_id=_delivery_id,
     secret_headers=("x-hubspot-signature", "x-hubspot-signature-v2", "x-hubspot-signature-v3"),

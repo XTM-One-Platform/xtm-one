@@ -2038,13 +2038,18 @@ report_path = ".xtm/vitest.xml"
 # allow-list, lifecycle scripts off, nothing linked); office-addin-check then
 # installs that lock and runs the job's `npm run check` (tsc and vitest) on
 # the same image. Read the lock with sandbox_checkout_diff before the commit.
+# npm writes the registry it resolved against in every `resolved`, and the
+# mirror is the only one the container reaches: lock_upstream_urls.py maps it
+# back to registry.npmjs.org and fails the check when the mirror host is left
+# (#7165; tests/test_npm_lock_upstream.py guards the committed lock).
 # office-addin-install is a pre-push guard on the manifest and its lock: a
 # package.json bump pushed without its regenerated package-lock.json fails
 # `npm ci` (EUSAGE, out of sync) in CI one round later, so the commit names it.
 [check.office-addin-lock-update]
-description = "regenerate apps/microsoft-office/package-lock.json after a dependency bump in its package.json (toolchain-node, registry allow-list, scripts off; links nothing)"
-argv = ["npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"]
+description = "regenerate apps/microsoft-office/package-lock.json after a dependency bump in its package.json (toolchain-node through the registry mirror, the lock written with the registry.npmjs.org URLs, scripts off; links nothing)"
+argv = ["sh", "-c", "npm install --package-lock-only --ignore-scripts --no-audit --no-fund && python3 ../../backend/scripts/lock_upstream_urls.py package-lock.json"]
 cwd = "apps/microsoft-office"
+needs = ["backend/scripts/lock_upstream_urls.py"]
 timeout = 900
 image = "toolchain-node"
 report = "lines"

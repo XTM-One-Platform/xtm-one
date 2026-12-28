@@ -5687,6 +5687,8 @@ async def send_message(
                         # name both identities (FR-017b), as the web chat and the
                         # platform stream already do.
                         impersonated_by=getattr(user, "impersonated_by", None),
+                        # A product's embedded panel or an API key never cleans up other agents.
+                        oversight_surface=getattr(user, "auth_credential_kind", None) == "session_jwt",
                         approved_call_ids=(
                             _appr.approved_ids(_resume_proposals, _resume_decisions)
                             if _resume_proposals and _resume_decisions is not None
@@ -9219,6 +9221,8 @@ async def run_chat_connection(conn: ChatConnection, conversation_id: str, auth: 
                                     # see the ``segment_complete``
                                     # branch in ``_on_event``.
                                     deliver_segments=True,
+                                    # Its transport admits a signed-in session alone.
+                                    oversight_surface=True,
                                     on_checkpoint=_turn_checkpoint.offer,
                                     prebuilt_llm=_turn_prebuilt_llm,
                                     investigations_out=_turn_investigations,

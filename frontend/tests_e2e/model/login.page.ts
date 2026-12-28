@@ -70,6 +70,10 @@ export class LoginPage {
     await accept.click();
   }
 
+  /**
+   * Sign out through the user menu. It ends the session on the server: call it
+   * only from a test that signed in itself, never on the shared `storageState`.
+   */
   async logout(): Promise<void> {
     await this.page.getByTestId('user-menu-trigger').click();
     await this.page.getByTestId('user-menu-sign-out').click();

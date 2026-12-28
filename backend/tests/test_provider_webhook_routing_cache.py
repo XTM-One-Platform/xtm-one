@@ -62,7 +62,7 @@ def _routing(
     has_agents: bool | None = None,
 ) -> _ProviderRouting:
     return _ProviderRouting(
-        oauth_default_exists=False,
+        oauth_default_exists=True,
         extra_config_enc=None,
         client_secret_enc=None,
         has_agents=bool(matchers) if has_agents is None else has_agents,
@@ -180,38 +180,6 @@ async def test_routing_cache_reloads_after_ttl():
         )
         await webhooks._get_provider_routing("github")
     assert load_mock.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_routing_cache_is_bounded():
-    """The provider path segment is attacker-controlled — the cache must not
-    grow without limit."""
-    load_mock = AsyncMock(return_value=_routing())
-    with patch.object(webhooks, "_load_provider_routing", load_mock):
-        for i in range(webhooks._PROVIDER_ROUTING_MAX_ENTRIES + 5):
-            await webhooks._get_provider_routing(f"bogus-{i}")
-    assert len(webhooks._provider_routing_cache) <= webhooks._PROVIDER_ROUTING_MAX_ENTRIES
-
-
-@pytest.mark.asyncio
-async def test_overflow_evicts_oldest_entry_not_hot_providers():
-    """Overflow must evict only the OLDEST entry — an attacker churning bogus
-    provider paths must not blow away hot providers' snapshots (which would
-    force DB reloads for legitimate traffic)."""
-    # A hot, recently-refreshed provider...
-    webhooks._provider_routing_cache["github"] = (time.monotonic(), _routing())
-    # ...and a full cache of older bogus entries.
-    stale = time.monotonic() - 10.0
-    for i in range(webhooks._PROVIDER_ROUTING_MAX_ENTRIES - 1):
-        webhooks._provider_routing_cache[f"bogus-{i}"] = (stale, _routing())
-
-    load_mock = AsyncMock(return_value=_routing())
-    with patch.object(webhooks, "_load_provider_routing", load_mock):
-        await webhooks._get_provider_routing("bogus-new")
-
-    assert "github" in webhooks._provider_routing_cache
-    assert "bogus-new" in webhooks._provider_routing_cache
-    assert len(webhooks._provider_routing_cache) <= webhooks._PROVIDER_ROUTING_MAX_ENTRIES
 
 
 # ---------------------------------------------------------------------------

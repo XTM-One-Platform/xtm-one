@@ -454,9 +454,14 @@ async def cancel_scheduled_work_item(
     work_item_id: str,
     user: User = Depends(get_current_user),
 ) -> dict:
-    """Cancel one of the caller's scheduled work items before it runs (audited)."""
+    """Cancel a scheduled work item before it runs (audited): the caller's own, anyone's for an administrator."""
     try:
-        item = await scheduled_service.cancel_scheduled_work_item(work_item_id, user_id=str(user.id), via="rest")
+        item = await scheduled_service.cancel_scheduled_work_item(
+            work_item_id,
+            user_id=str(user.id),
+            via="rest",
+            administrator=person_writer(is_admin=True, user_id=user.id) if user.is_admin else None,
+        )
     except ScheduledWorkItemError as exc:
         raise _scheduled_refusal(exc) from exc
     if item is None:

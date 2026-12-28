@@ -34,14 +34,13 @@ export function offersSlackEventsUrl(
 
 /**
  * The app-level webhook path Settings > OAuth defaults gives the administrator
- * for a provider, or `null` when there is none to give. The provider hook keys
- * a Slack message as a plain `message`, which never triggers "New Slack
- * message" assignments, so Slack gets the events endpoint instead, under the
- * rule of {@link offersSlackEventsUrl}.
+ * for a provider, or `null` when there is none to give. Slack gets its events
+ * endpoint, under the rule of {@link offersSlackEventsUrl}; any other provider
+ * the provider hook the catalog names for it.
  */
 export function oauthDefaultWebhookPath(
-  catalogEntry: Pick<ProviderCatalogItem, "provider" | "extra_fields">,
+  catalogEntry: Pick<ProviderCatalogItem, "provider" | "extra_fields" | "provider_webhook_path">,
 ): string | null {
-  if (catalogEntry.provider !== "slack") return `/api/hooks/providers/${catalogEntry.provider}`;
+  if (catalogEntry.provider !== "slack") return catalogEntry.provider_webhook_path ?? null;
   return offersSlackEventsUrl(catalogEntry) ? "/api/v1/integrations/notifications/slack" : null;
 }

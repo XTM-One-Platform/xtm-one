@@ -135,6 +135,7 @@ import {
   optionSourceMessage,
 } from "./security-options";
 import { ConfigCode, ConfigText } from "./ConfigText";
+import { SecurityAuditObjects } from "./SecurityAuditObjects";
 
 // ---------------------------------------------------------------------------
 // Settings > Access and security > Security audit: the report of
@@ -1120,15 +1121,16 @@ function FindingItem({
             )}
           </div>
           {finding.reopened && <ReopenedNote reopening={finding.reopened} />}
-          <p className="content-compact leading-relaxed text-default-secondary">
+          <p className="break-words content-compact leading-relaxed text-default-secondary">
             <ConfigText text={finding.description} />
           </p>
+          <SecurityAuditObjects finding={finding} />
           {finding.recommendation && (
             <div className="flex gap-2 rounded-sm border border-accent/20 bg-accent/5 p-3" data-testid="security-audit-recommendation">
               <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
               <div className="min-w-0 space-y-0.5 content-compact">
                 <p className="font-medium text-default-primary">{t_i18n("Recommendation")}</p>
-                <p className="leading-relaxed text-default-secondary">
+                <p className="break-words leading-relaxed text-default-secondary">
                   <ConfigText text={finding.recommendation} />
                 </p>
                 {linkedOption && <OptionLink optionKey={linkedOption} />}
@@ -1369,9 +1371,10 @@ function DismissedFindingItem({
             </Tip>
           </div>
           {finding.dismissed && <DismissalMeta dismissal={finding.dismissed} severity={finding.severity} />}
-          <p className="content-compact leading-relaxed text-default-secondary">
+          <p className="break-words content-compact leading-relaxed text-default-secondary">
             <ConfigText text={finding.description} />
           </p>
+          <SecurityAuditObjects finding={finding} />
         </div>
       </div>
     </li>
@@ -1877,11 +1880,12 @@ function ControlDetails({
                       </Badge>
                     )}
                   </p>
-                  <p className="mt-1">
+                  <p className="mt-1 break-words">
                     <ConfigText text={finding.description} />
                   </p>
+                  <SecurityAuditObjects finding={finding} />
                   {finding.recommendation && (
-                    <p className="mt-1">
+                    <p className="mt-1 break-words">
                       <span className="font-medium text-default-primary">{t_i18n("Recommendation")}</span>
                       {" - "}
                       <ConfigText text={finding.recommendation} />

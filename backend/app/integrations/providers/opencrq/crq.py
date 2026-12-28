@@ -32,6 +32,7 @@ from ._common import (
     _client,
     _fmt_amount,
     _fmt_rate,
+    _fmt_run_time,
     _fmt_usd,
     _grc_link,
     _no_covered_technique,
@@ -724,6 +725,30 @@ def _empty_what_if_reason(latest: dict[str, Any] | None, err: str | None) -> str
     )
 
 
+def _what_if_date(dates: Any, err: str | None) -> str:
+    """When the control what-ifs were computed, from ``getFigureFamilyDates`` (*dates*, or the read's *err*).
+
+    OpenCRQ dates them by the oldest run still supplying one of the rows, so a date before the current
+    ALE does not say that every row is that old.
+    """
+    dates = dates if isinstance(dates, dict) else {}
+    levers = dates.get("levers")
+    levers = levers if isinstance(levers, dict) else {}
+    computed = _fmt_run_time(levers.get("computedAt"))
+    if err or not computed:
+        why = _one_line(err, 300) if err else "OpenCRQ gave none"
+        return (
+            f"The date these what-ifs were computed could not be read ({why}): they may be older than the current ALE."
+        )
+    if not levers.get("olderThanHeadline"):
+        return f"Computed on {computed}, with the current ALE."
+    headline = _fmt_run_time(dates.get("headlineAt"))
+    return (
+        f"Computed on {computed}, before the current ALE{f' of {headline}' if headline else ''}: some or all "
+        f"rows may be out of date. Recompute with {_LEVERS_RECOMPUTE}."
+    )
+
+
 def register(base_url: str, headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
     async def run_opencrq_crq_simulation(risk_scenario_id: str = "", family: str = "", tenant_id: str = "") -> str:
         if not risk_scenario_id:
@@ -1007,6 +1032,15 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                     client=client,
                 )
                 return _empty_what_if_reason(latest, latest_err)
+            dates, dates_err = await _trpc(
+                base_url,
+                headers,
+                "crqIndicators.getFigureFamilyDates",
+                "get CRQ figure dates",
+                input={"riskScenarioId": risk_scenario_id},
+                tenant_id=tenant or "",
+                client=client,
+            )
             capabilities, names_err = await _trpc(
                 base_url,
                 headers,
@@ -1046,7 +1080,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 + (f" [no gain: {_one_line(r['zeroReason'], 120)}]" if r.get("zeroReason") else "")
             )
         return _quarantined(
-            f"Control upgrade what-if results ({total}, largest ALE reduction first):",
+            f"Control upgrade what-if results ({total}, largest ALE reduction first):\n{_what_if_date(dates, dates_err)}",
             "\n".join(lines),
             "CRQ what-if results (control capability names)",
             more,
@@ -1718,7 +1752,8 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 "Get the control upgrade what-if results of an OpenCRQ risk "
                 "scenario: how much upgrading each control's strength or "
                 "coverage would reduce the ALE (useful for "
-                "prioritizing remediation). An empty answer says why: no run "
+                "prioritizing remediation). Gives the date they were computed and "
+                "says when they are older than the current ALE. An empty answer says why: no run "
                 "computed them yet (compute them with run_opencrq_crq_simulation "
                 "family levers) or no control acts on the scenario."
             ),

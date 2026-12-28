@@ -39,7 +39,7 @@ from starlette.requests import Request
 
 from app.api.v1 import mcp_oauth
 from app.core.config import settings
-from app.services import mcp_oauth_clients
+from app.services import mcp_client_access, mcp_oauth_clients
 from app.services.mcp_oauth_clients import (
     CLIENT_METADATA_REFUSED,
     MAX_DOCUMENT_BYTES,
@@ -795,9 +795,9 @@ async def test_a_document_clients_refresh_family_ends_after_90_days(monkeypatch,
 
 def test_a_document_clients_last_refresh_token_lives_to_the_family_end_only():
     started = time.time() - 80 * 86400
-    deadline = mcp_oauth._refresh_family_deadline(CLIENT_ID, started)
+    deadline = mcp_client_access.grant_deadline(CLIENT_ID, started)
     assert deadline == pytest.approx(started + 90 * 86400)
-    assert mcp_oauth._refresh_family_deadline("mcp-registered", started) is None
+    assert mcp_client_access.grant_deadline("mcp-registered", started) is None
 
 
 @pytest.mark.asyncio
@@ -840,6 +840,7 @@ async def test_a_document_client_exchanges_its_code(monkeypatch):
     assert json.loads(response.body)["access_token"]
     (entry,) = stored
     assert entry.pop("family_started_at") == pytest.approx(time.time(), abs=5)
+    assert entry.pop("grant").redirect_host == "localhost"
     assert entry == {
         "user_id": "8f0e0e9c-63d5-4a61-9a5e-0b7f1c2d3e4f",
         "client_id": CLIENT_ID,

@@ -164,6 +164,35 @@ def _legacy_graph_assignment(raw: str | bytes) -> str | None:
     return raw if is_valid_uuid(raw) else None
 
 
+async def legacy_graph_subscription_assignments(redis: Redis) -> tuple[int, list[str]]:
+    """How many records are stored, and the assignments of those holding only an assignment id, sorted and unique.
+
+    A notification for such a subscription is accepted without a ``clientState``
+    unless verification is required (:func:`_expected_client_state`). Read for the
+    Security Audit.
+    """
+    found: set[str] = set()
+    total = 0
+
+    async def _read(keys: list[str | bytes]) -> None:
+        for raw in await redis.mget(keys):
+            if isinstance(raw, (str, bytes)) and _parse_graph_record(raw) is None:
+                legacy = _legacy_graph_assignment(raw)
+                if legacy is not None:
+                    found.add(legacy)
+
+    chunk: list[str | bytes] = []
+    async for key in redis.scan_iter(match=f"{GRAPH_SUBSCRIPTION_KEY_PREFIX}*", count=1000):
+        total += 1
+        chunk.append(key)
+        if len(chunk) >= GRAPH_RECORD_FETCH_CHUNK:
+            await _read(chunk)
+            chunk = []
+    if chunk:
+        await _read(chunk)
+    return total, sorted(found)
+
+
 def _expected_client_state(raw: str | bytes | None, strict: bool) -> tuple[str, str | None] | None:
     """``(assignment id, clientState)`` of a subscription record, ``None`` when unusable.
 

@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## The shared webhook address serves GitHub and LinkedIn with an OAuth default only
+
+**No migration. Action needed only if you configured `/api/hooks/providers/<provider>` by hand.**
+
+- **What changes**: `/api/hooks/providers/<provider>` serves GitHub and LinkedIn only, and only when an OAuth default is configured for that provider. It answers `404` otherwise. Other integrations receive their events on their own address or by polling, as before. GitHub and LinkedIn with an OAuth default need no change.
+- **Action**: if you configured this address by hand, for another service or with no OAuth default, use the address shown on your integration or assignment. For Slack events, that is `/api/v1/integrations/notifications/slack`, shown in `Settings` > `Integrations` > `OAuth Defaults`.
+- **Security Audit**: `integrations.provider_webhook_unverified` and `integrations.provider_webhook_verified` now name GitHub and LinkedIn only, and only with an OAuth default.
+
 ## MCP client self-registration is off by default: `MCP_DCR_ENABLED`
 
 **The migration `w7117dcroff1` runs by itself. Action needed only where MCP clients must register themselves.**
@@ -792,7 +800,7 @@ now matches no delivery and is logged, and the others run.
 
 | Finding | Severity | Meaning | What to do |
 |---|---|---|---|
-| `channels.teams_graph_notifications_unverified` | warning | A Teams bot is configured and `/api/channels/teams/graph-notifications` still accepts notifications that do not prove their subscription, as earlier releases did. It counts the monitored channels, those whose subscription uses the derivable clientState, those whose record cannot be read or decrypted and those with no record, and the notifications accepted that way in the last 7 days. | Turn verification on when you are ready (below). |
+| `channels.teams_graph_notifications_unverified` | info | A Teams bot is configured and `/api/channels/teams/graph-notifications` still accepts notifications that do not prove their subscription, as earlier releases did. It counts the monitored channels, those whose subscription uses the derivable clientState, those whose record cannot be read or decrypted and those with no record, and the notifications accepted that way in the last 7 days. | Turn verification on when you are ready (below). |
 | `channels.teams_graph_notifications_verified` | pass | Verification in force. | - |
 
 **To turn verification on:** turn on **Require verified integration notifications** in Settings > Security > Security options, or set `INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION=true` (the variable wins and locks the field). It is one switch for every notification the platform cannot verify: it also refuses the unverified Slack, Microsoft Graph and LinkedIn notifications of integrations (next entry). Every Teams channel notification that does not prove its subscription is then refused, and the next maintenance pass replaces the subscriptions whose clientState is derivable or cannot be decrypted. Microsoft allows one subscription per channel, so each is deleted before its replacement is created: what it was still delivering is accepted for four hours (Graph's retry horizon) and what was posted in between is read back from Graph. If Graph refuses to create a replacement, that channel's follow-ups stop until a later pass creates it, and the log says `Graph subscription creation failed`. Turning the option off restores the default within seconds; a subscription already replaced stays replaced.
