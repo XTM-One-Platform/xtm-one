@@ -296,9 +296,9 @@ the call site.
 ## Channel Bot API Detail
 
 - `GET /channel-bots/catalog` — list available channel bot providers and required fields
-- `GET /channel-bots` — list channel bots (includes company-managed)
+- `GET /channel-bots` — list channel bots (includes company-managed); `stored_extra_keys` names the extra-config fields that hold a value, never a value
 - `POST /channel-bots` — create channel bot (**Admin**; always company-managed)
-- `PUT /channel-bots/{id}` — update channel bot (**Admin**)
+- `PUT /channel-bots/{id}` — update channel bot (**Admin**); a field left out keeps its value, an extra-config key sent empty is removed
 - `DELETE /channel-bots/{id}` — delete channel bot (**Admin**)
 - `GET /channel-bots/{id}/tools` — list tools provided by this channel bot
 - `POST /channel-bots/{id}/test-tool` — test a channel bot tool
