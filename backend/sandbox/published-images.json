@@ -12,7 +12,7 @@
     }
   },
   "dev": {
-    "version": "0.14",
+    "version": "0.15",
     "inputs": {
       "sandbox-dev": "47fa45e412dc215128dffc5dd5f050c9d22bf25daa70c6df6869a6233a0a84e6"
     }
