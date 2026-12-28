@@ -15995,6 +15995,8 @@
   "The work item is back with its agent, with your answer.": "El elemento de trabajo vuelve a su agente, con tu respuesta.",
   "Failed to send the answer": "No se pudo enviar la respuesta",
   "Try again, or reload the item if it changed.": "Inténtalo de nuevo, o recarga el elemento si ha cambiado.",
+  "This decision changed": "Esta decisión ha cambiado",
+  "More was added to it since you opened it, so your answer was not sent. Read the card again, then answer.": "Se añadieron elementos desde que la abrió, por lo que su respuesta no se envió. Vuelva a leer la tarjeta y responda.",
   "Or answer in your own words": "O responde con tus propias palabras",
   "Only an administrator can answer a company-managed work item.": "Solo un administrador puede responder a un elemento de trabajo gestionado por la empresa.",
   "Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.": "Solo un administrador o un miembro de un grupo cuyo rol incluye «Decidir sobre casos CTEM» puede responder a esta decisión.",
