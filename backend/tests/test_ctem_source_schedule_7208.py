@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import inspect
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -86,7 +87,7 @@ def test_every_read_keeps_its_slot_its_cadence_and_its_retry() -> None:
     declared = [
         *(reads.declared(provider) for provider in sources.SCHEDULED_READERS),
         *(ctem_scanner_findings.schedule_of(p) for p in ctem_scanner_findings.READERS),
-        *(ctem_crypto_sync.schedule_of(p) for p in ctem_crypto_sync.READERS),
+        *(ctem_crypto_sync.schedule_of(p) for p in sources.CRYPTO_READERS),
     ]
     scanners = ("tenable", "qualys", "rapid7", "crowdstrike", "sentinelone", "defender")
     assert {r.slot: (r.cadence, r.backoff, r.lease, r.on_demand) for r in declared} == {
@@ -152,13 +153,22 @@ async def test_the_pass_read_and_the_asset_write_read_run_the_module_declared(mo
 
 def test_every_module_declared_for_deliveries_serves_them() -> None:
     """A delivery reaches its provider's module through the registry; a provider that declares none acts on nothing."""
-    assert set(sources.DELIVERY_READERS) == {"aikido", "github"}
+    assert set(sources.DELIVERY_READERS) == {"aikido", "github", "openaev", "opencti", "wiz"}
+    assert set(sources.DELIVERY_READERS) == {row.provider for row in ctem_signal_listeners.LISTENERS}
     for provider in sources.DELIVERY_READERS:
         declared = deliveries.of(provider)
-        assert declared.act is not None and declared.acts_on, provider
+        assert declared.signal is not None, provider
+        assert (declared.act is None) is (not declared.acts_on), provider
         assert (declared.complete is None) is (not declared.completes), provider
         assert all(ctem_signal_listeners.records_event(provider, key) for key in declared.acts_on), provider
-    assert deliveries.of("wiz") == deliveries.SourceDeliveries()
+    assert deliveries.of("snyk") == deliveries.SourceDeliveries()
+
+
+def test_every_module_declared_for_cryptography_reads_it() -> None:
+    """The reads start in this order: a source that declares one is placed by its ``order``, never by an import."""
+    assert list(sources.CRYPTO_READERS) == ["wiz", "crowdstrike", "cloudflare", "openaev"]
+    for provider, module in sources.CRYPTO_READERS.items():
+        assert inspect.iscoroutinefunction(importlib.import_module(module).read_crypto), provider
 
 
 def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> None:
