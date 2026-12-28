@@ -18,6 +18,7 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCasePhase, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
+import { setApartNoteText } from "./case-events";
 import {
   ACTOR_TYPE_LABEL,
   AUDIT_PHASE_LABEL,
@@ -141,6 +142,8 @@ export function CaseAuditTrail({
     );
   };
   const rowIcon = (row: AuditRow) => (row.kind === "run" ? caseEventIcon("run") : caseEventIcon(row.event.kind, row.event.to));
+  // The stored text of an event, a set-apart note in words (#7056): its stored reason is a key, never searched or exported.
+  const storedText = (r: AuditRow) => (r.kind === "event" ? (setApartNoteText(r.event, t_i18n) ?? r.event.reason) : null);
   const change = (r: AuditRow, forCsv = false) => (r.kind === "event" && r.event.kind !== "gate" ? changeText(r.event, forCsv) : null);
 
   const columns: DataTableColumn<AuditRow>[] = [
@@ -223,7 +226,7 @@ export function CaseAuditTrail({
       header: "Details",
       exportOnly: true,
       cell: () => null,
-      csv: (r) => (r.kind === "event" ? (r.event.reason ?? "") : r.run.id),
+      csv: (r) => (r.kind === "event" ? (storedText(r) ?? "") : r.run.id),
     },
   ];
 
@@ -282,7 +285,7 @@ export function CaseAuditTrail({
           rowLines={rowLinesOf(shown, (r) => Boolean(actionLines?.(r)))}
           defaultSort={{ key: "at", direction: "desc" }}
           defaultPageSize={25}
-          searchFields={(r) => [actorName(r), actionText(r), r.kind === "event" ? r.event.reason : null]}
+          searchFields={(r) => [actorName(r), actionText(r), storedText(r)]}
           searchPlaceholder={t_i18n("Search the history")}
           filtersInPill
           filters={[

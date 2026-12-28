@@ -7,7 +7,7 @@ import en from "@/i18n/lang/en.json";
 import es from "@/i18n/lang/es.json";
 import fr from "@/i18n/lang/fr.json";
 import ja from "@/i18n/lang/ja.json";
-import { OBSOLETE_EVIDENCE_REQUEST, caseEventLabel, caseEventSubject, evidenceRequestStep } from "./case-events";
+import { OBSOLETE_EVIDENCE_REQUEST, caseEventLabel, caseEventSubject, evidenceRequestStep, setApartNote, setApartNoteText } from "./case-events";
 
 const t = (key: string, values?: Record<string, string | number>) =>
   Object.entries(values ?? {}).reduce((text, [k, v]) => text.replace(`{${k}}`, String(v)), key);
@@ -50,6 +50,36 @@ describe("member events name their member (#4352)", () => {
   it("gives no subject to an event about no member", () => {
     expect(caseEventSubject(ev({ kind: "state", to: "resolved" }), t)).toBeNull();
     expect(caseEventSubject(ev({ kind: "note", reason: "a note", issue: "opencti:CVE-2024-1111" }), t)).toBeNull();
+  });
+});
+
+describe("a set-apart note reads from its content (#7056)", () => {
+  const REASON = "set apart #4331: no affected product read on these members";
+  const note = (to: string | null) => ev({ kind: "note", to, reason: REASON, headline: REASON });
+  const said = (catalog: Record<string, string>) => (key: string, values?: Record<string, string | number>) => t(catalog[key], values);
+
+  it("names the devices set apart, in each language, never the stored reason", () => {
+    for (const catalog of [en, es, fr, ja] as Record<string, string>[]) {
+      const text = setApartNoteText(note("lab-reported, lab-silent"), said(catalog));
+      expect(text).toContain("lab-reported, lab-silent");
+      expect(text).not.toContain("#4331");
+    }
+    expect(setApartNoteText(note("lab-silent"), said(en))).toBe("Set apart because the inventory lists no affected product on these devices: lab-silent");
+  });
+
+  it("says no device is set apart any more once the list is empty", () => {
+    expect(setApartNoteText(note("none"), said(en))).toBe("No device is set apart any more");
+    expect(setApartNoteText(note("none"), said(fr))).toBe("Plus aucun appareil n’est mis à part");
+    expect(setApartNote(note("none"), t)?.names).toBeNull();
+  });
+
+  it("marks a list stored at the column width as cut", () => {
+    expect(setApartNote(note("a".repeat(300)), t)?.names).toBe(`${"a".repeat(300)}…`);
+  });
+
+  it("leaves any other note to its own words", () => {
+    expect(setApartNoteText(ev({ kind: "note", to: "none", reason: "Patch window agreed" }), t)).toBeNull();
+    expect(setApartNoteText(ev({ kind: "state", to: "resolved", reason: REASON }), t)).toBeNull();
   });
 });
 

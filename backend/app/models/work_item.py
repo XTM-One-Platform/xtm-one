@@ -43,7 +43,7 @@ items: a work-item assignment or flow never receives an item with an
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, event, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, event, inspect, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -265,6 +265,13 @@ class WorkItem(Base):
     # an item that finished before the column existed.
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # When the item last became ``blocked``; NULL while it is not. A later note
+    # or edit does not move it, as it moves ``last_activity_at``: a merge queue
+    # removal read afterwards is compared with it (#7063). Written by the mapper
+    # listener below on every ORM status change; NULL on an item blocked before
+    # the column existed, or by a bulk UPDATE (scheduled one-off actions only).
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Refreshed on every meaningful update; drives the derived ``stale`` flag.
     last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
@@ -290,7 +297,23 @@ def stamp_completion(item: WorkItem, now: datetime | None = None) -> None:
         item.completed_at = None
 
 
+def stamp_blocked(item: WorkItem, now: datetime | None = None) -> None:
+    """Keep ``blocked_at`` in step with ``status``.
+
+    An item that becomes ``blocked`` gets *now*, whatever an earlier block left
+    behind (a bulk UPDATE reopens items without this listener); one written
+    again while blocked keeps the time it was blocked.
+    """
+    if item.status == "blocked":
+        previous = inspect(item).attrs.status.history.deleted
+        if item.blocked_at is None or (previous and previous[0] != "blocked"):
+            item.blocked_at = now or datetime.now(UTC)
+    elif item.blocked_at is not None:
+        item.blocked_at = None
+
+
 @event.listens_for(WorkItem, "before_insert")
 @event.listens_for(WorkItem, "before_update")
-def _stamp_completion(_mapper: object, _connection: object, target: WorkItem) -> None:
+def _stamp_status_times(_mapper: object, _connection: object, target: WorkItem) -> None:
     stamp_completion(target)
+    stamp_blocked(target)

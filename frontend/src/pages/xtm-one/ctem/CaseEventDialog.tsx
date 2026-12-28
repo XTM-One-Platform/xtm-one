@@ -23,7 +23,7 @@ import { GATE_LABEL } from "./case-gates";
 import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, caseEventIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
-import { evidenceRequestStep, isRecordEvidence } from "./case-events";
+import { evidenceRequestStep, isRecordEvidence, setApartNoteText } from "./case-events";
 import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
 import { caseRunHref } from "./case-run-href";
 
@@ -168,7 +168,9 @@ export function CaseEventDialog({
   const change = event && event.kind !== "gate" ? changeText(event) : null;
   const record = event?.kind === "gate" && event.from ? gateRecordOf(gates, event.from) : null;
   const fullNote = event?.kind === "note" ? (event.reason ?? "").trim() || (event.headline ?? "").trim() : "";
-  const { prose: note, references } = splitNoteReferences(fullNote);
+  // A set-apart note is drawn from its content (#7056), as plain text: a device name is never markdown.
+  const apart = event ? setApartNoteText(event, t_i18n) : null;
+  const { prose: note, references } = splitNoteReferences(apart ? "" : fullNote);
   // The member in words, never its id (#1936): a signal by its name, an issue by its CVE.
   const issue = event ? eventIssueLabel(event, t_i18n) : null;
   // An applied change's evidence is its `{ids, rollback}` JSON, drawn in words on the
@@ -268,14 +270,18 @@ export function CaseEventDialog({
                 </dl>
               )}
 
-              {note && (
+              {(apart || note) && (
                 <section className="flex flex-col gap-1" aria-label={t_i18n("Note")}>
                   <h4 className="flex items-center gap-1.5 content-compact text-default-secondary">
                     <CaseIcon name={caseEventIcon("note")} />
                     {t_i18n("Note")}
                   </h4>
                   {/* Markdown, HTML shown as typed and never run (#4361, #4375 B3): older plain notes keep their line breaks. */}
-                  <MarkdownText text={note} breaks htmlAsText className="content-base" testId="ctem-case-event-note" />
+                  {apart ? (
+                    <p className="content-base break-words" data-testid="ctem-case-event-note">{apart}</p>
+                  ) : (
+                    <MarkdownText text={note} breaks htmlAsText className="content-base" testId="ctem-case-event-note" />
+                  )}
                 </section>
               )}
 
