@@ -2319,7 +2319,16 @@ rows left unreviewed after a re-query make the verdict `verdict_scope: partial` 
 rule's hits item open. `record_ctem_signal` (tool or API) refuses a triage that is not partial
 while it or the rule's hits signal names rows not reviewed
 (`ctem_signals.triage_coverage_refusal`, `SignalCoverageRefusedError`, the counts in the
-message). A `pir-desk:` key the gate does
+message). What the rows change on the case (#7180, `ctem_hunt_triage`) is read from the triage's counts,
+never from the words of its verdict: `rows_about_threat` counts the rows about the hunted threat, those
+left unexplained included. A full triage (every row reviewed) with that count at 0 clears the rule: its
+triage and its hits signal stay on the case as evidence and give it no priority, due date, risk scenario
+or asset. Hits with no triage yet join the case and name their hosts, but move neither its priority, its
+due date nor its risk scenarios; when their triage is recorded and does not clear them, the gate decides
+them again and the case takes their urgency. A partial triage, or one without the count, never clears.
+Hits seen after a clearing triage wait for the next one. The part held is kept under
+`decision.hunt_triage` (`state` `cleared` or `waiting`). So the desk triages before it records hits when
+the gate runs without approval, and records them first when it waits for a person. A `pir-desk:` key the gate does
 not recognise stays `subject_unresolved` and the tool's `hint` names the forms it knows.
 Cards no desk signal names (filed before the desk recorded signals, or a threat case another
 source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is

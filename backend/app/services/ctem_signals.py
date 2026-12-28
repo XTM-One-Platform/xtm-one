@@ -444,6 +444,8 @@ PIR_DESK_TRIAGE_SUFFIX = ":triage"
 _PIR_DESK_HITS_PREFIX = "pir-desk:hits:"
 #: #6413: the evidence value of a triage verdict that covers only the rows reviewed.
 PARTIAL_VERDICT_SCOPE = "partial"
+#: #7180: the triage evidence key counting the rows about the hunted threat, those left unexplained included.
+ROWS_ABOUT_THREAT = "rows_about_threat"
 
 
 def _row_count(value: object) -> int | None:
@@ -477,6 +479,23 @@ def pir_desk_triage_rule_key(dedupe_key: object) -> str | None:
         return None
     rule = key[: -len(PIR_DESK_TRIAGE_SUFFIX)]
     return rule if len(rule) > len(_PIR_DESK_HITS_PREFIX) else None
+
+
+def triage_clears(triage_evidence: object, hits_evidence: object) -> bool:
+    """#7180: whether a PIR desk triage reviewed every row of its rule and found none about the threat (pure).
+
+    Read from the counts alone (``rows_about_threat``, ``rows_total``, ``rows_reviewed``), never from the words of
+    the verdict. A partial triage, one that misses a count, or one that reviewed fewer rows than the rule's hits
+    signal names clears nothing.
+    """
+    triage = triage_evidence if isinstance(triage_evidence, dict) else {}
+    if str(triage.get("verdict_scope") or "").strip().lower() == PARTIAL_VERDICT_SCOPE:
+        return False
+    total, reviewed, missing = _rows_not_reviewed(triage)
+    if _row_count(triage.get(ROWS_ABOUT_THREAT)) != 0 or total is None or reviewed is None:
+        return False
+    hits_total, _, _ = _rows_not_reviewed(hits_evidence)
+    return not missing and reviewed >= max(total, hits_total or 0)
 
 
 def triage_coverage_refusal(triage_evidence: object, hits_evidence: object) -> str | None:

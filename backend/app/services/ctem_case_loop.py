@@ -2245,6 +2245,23 @@ def park_not_running(signal: Any, case: Any) -> None:
     }
 
 
+def take_urgency(
+    db: AsyncSession, case: CtemCase, severity: str | None, hours: int | None, scenarios: list[str], *, now: datetime
+) -> None:
+    """A second signal on the same fix: the most urgent severity and the earliest SLA win, the scenarios add up."""
+    urgency = case_due.urgency_of(case)
+    if severity and (case.severity is None or _SEVERITY_RANK[severity] < _SEVERITY_RANK.get(case.severity, 9)):
+        case.severity = severity
+    if hours:
+        due = now + timedelta(hours=hours)
+        current = rules.as_utc(case.sla_due_at)
+        if current is None or current > due:
+            case_due.move_sla(case, due)
+    if (moved := case_due.moved_event(case, urgency, now)) is not None:
+        db.add(moved)
+    case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
+
+
 async def open_from_signal(
     db: AsyncSession,
     signal: CtemSignal,
@@ -2395,18 +2412,7 @@ async def open_from_signal(
             case.owner_group_id = route.team_id
             db.add(ctem_case_owner.owner_event(case.id, route, now=now, actor=rules.SYSTEM_ACTOR))
     else:
-        # A second signal on the same fix: the most urgent severity and the earliest SLA win.
-        urgency = case_due.urgency_of(case)
-        if severity and (case.severity is None or _SEVERITY_RANK[severity] < _SEVERITY_RANK.get(case.severity, 9)):
-            case.severity = severity
-        if hours:
-            due = now + timedelta(hours=hours)
-            current = rules.as_utc(case.sla_due_at)
-            if current is None or current > due:
-                case_due.move_sla(case, due)
-        if (moved := case_due.moved_event(case, urgency, now)) is not None:
-            db.add(moved)
-        case.risk_scenario_ids = sorted(set(case.risk_scenario_ids or []) | set(scenarios))
+        take_urgency(db, case, severity, hours, scenarios, now=now)
         if not case.product_label:  # #2755: a case opened without its product takes the one a joining signal names
             case.product_label = _product_label(signal)
         elif (weighted := cve_evidence_product(signal)) and _replaces_label(case, weighted):

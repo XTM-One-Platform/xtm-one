@@ -55,10 +55,13 @@ def _dict(value: Any) -> dict[str, Any]:
 def named_devices(subject_kind: Any, subject_ref: Any, evidence: Any, decision: Any = None) -> Devices:
     """The devices a signal is about (pure)."""
     from app.services import ctem_case_loop as loop
+    from app.services.ctem_hunt_triage import CLEARED, held_state
     from app.services.ctem_primary_assets import decision_assets, is_opaque_identifier
     from app.services.ctem_signal_sources import ONE_DEVICE_EVENTS
     from app.services.ctem_signals import finding_ref_id
 
+    if held_state(decision) == CLEARED:
+        return Devices()  # #7180: the hosts of hunt rows found not to be about the threat.
     ev = _dict(evidence)
     subject = [str(subject_ref or "")] if str(subject_kind or "") == "asset" else []
     given = [*subject, *loop._evidence_values(ev, _HOST_KEYS), *decision_assets(decision)]

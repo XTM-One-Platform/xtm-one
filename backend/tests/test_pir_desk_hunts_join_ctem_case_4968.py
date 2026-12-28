@@ -97,10 +97,11 @@ def test_every_package_prompt_joins_the_case_before_the_delegation(name):
 @pytest.mark.parametrize("name", ["PIR match created", pir.REPORT_CONTAINED, pir.FOLLOWUP_DUE])
 def test_hits_are_case_evidence_and_their_card_waits_only_on_the_gate(name):
     prompt = _seeded(name)["prompt"]
-    assert "record them first as evidence on the threat's CTEM case" in prompt
+    assert "The signal joins the threat's open case" in prompt
     assert "dedupe_key pir-desk:hits:" in prompt
     assert f"fleet gate {PIR_HUNT_HITS_TRIAGE_GATE}" in prompt
-    assert "When it runs without approval, triage the hits yourself" in prompt
+    assert "When the gate runs without approval, triage a rule's rows yourself before you record any" in prompt
+    assert "When it waits, record the rule's hits signal first" in prompt
     assert "names the gate key and the level (or pin) that made it wait" in prompt
 
 

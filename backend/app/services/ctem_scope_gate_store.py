@@ -68,6 +68,7 @@ from app.models.ctem_signal import (
     CtemSignal,
 )
 from app.services import ctem_finding_subject as finding_subject
+from app.services import ctem_hunt_triage as hunt_triage
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_signals as signals
 from app.services.ctem.scoping.same_finding import FindingMarks
@@ -631,6 +632,9 @@ async def _read_related(
             part = part.where(CtemSignal.recorded_by == key[3])
         if not device:
             part = part.where(_not_dismissed())
+        if kind == "threat":
+            # #7180: hunt rows cleared or not triaged yet confirm nothing about the threat.
+            part = part.where(CtemSignal.decision[(hunt_triage.HELD_KEY, "state")].as_string().is_(None))
         order: list[Any] = [CtemSignal.id]
         if may is not None and after is not None:
             part = part.where(may, CtemSignal.id > uuid.UUID(after))
@@ -3520,7 +3524,9 @@ async def evaluate(
         note_scores_due(row, at)
     else:
         row.state = decision.state
-        row.decision = decision.record
+        # #7180: rows of a hunt their triage cleared, or not triaged yet, move nothing on the threat's case.
+        held = await hunt_triage.reading(db, row)
+        row.decision = decision.record if held is None else hunt_triage.hold(decision.record, held)
         if accepted is not None and decision.record.get("reason_code") == accepted[1]:
             from app.services.ctem_accepted_device import note_sighting
             from app.services.ctem_settled_relevance import HOLD_RULE
@@ -3614,6 +3620,7 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     gate_changed = gate_changed and row.state in GATED_STATES and not dismissed(row)
     # #5238: a ``version_not_affected`` discard too: the asset may now report a version below the fix.
     if not created and not re_decided_on_sighting(row) and not gate_changed:
+        await _follow_hunt_triage(db, row, sighted_again=True, events=pending)
         return pending  # any other re-sighting raises nothing (#1409)
 
     def recorded(verdict: str | None) -> None:
@@ -3648,7 +3655,10 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
     timings: dict[str, float] = {}
     token = _EVALUATE_TIMINGS.set(timings)
     try:
-        return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
+        pending = await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
+        # #7180: a triage decides what the hits of its rule, recorded before it, change on their case.
+        await _follow_hunt_triage(db, row, sighted_again=not created, events=pending)
+        return pending
     finally:
         _EVALUATE_TIMINGS.reset(token)
         from app.services.ctem_signal_inbox import add_record_seconds
@@ -3658,6 +3668,34 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
 
 #: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
 _EVALUATE_STEPS = ("reads", "related", "resolve", "accepted", "decide", "inventory", "join")
+
+
+async def _follow_hunt_triage(db: AsyncSession, row: CtemSignal, *, sighted_again: bool, events: Any) -> None:
+    """#7180: apply what the triage of a hunt rule says of its signals to their case; never raises."""
+    if not hunt_triage.is_hits(row):
+        return
+    key = row.dedupe_key
+    try:
+        async with db.begin_nested():
+            for member, held in await hunt_triage.changed(db, row, sighted_again=sighted_again):
+                before, state = dict(member.decision or {}), member.state
+                if hunt_triage.decided_again(member, held):
+                    try:
+                        async with db.begin_nested():
+                            member.state = "new"
+                            await evaluate(db, member)
+                            decided = member.state != "new"
+                            member.decision = hunt_triage.as_joined(member.decision, before) if decided else before
+                            member.state = state
+                    except Exception:
+                        logger.warning("CTEM hunt signal %s keeps its earlier decision", key, exc_info=True)
+                        await _reread_expired(db, member)
+                        member.state, member.decision = state, before
+                raises = hunt_triage.held_state(before) is not None
+                await hunt_triage.settle(db, member, held, raises=raises, events=events)
+    except Exception:
+        logger.warning("CTEM hunt triage of %s not applied", key, exc_info=True)
+        await _reread_expired(db, row)
 
 
 async def _reread_expired(db: AsyncSession, row: Any) -> None:
