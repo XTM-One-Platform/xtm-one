@@ -208,12 +208,17 @@ async def retrying_connect(*args: Any, **kwargs: Any) -> Any:
     )
 
 
+def is_connection_lost(exc: BaseException) -> bool:
+    """Whether *exc* is a statement whose connection was lost: SQLAlchemy found it closed and invalidated it."""
+    return isinstance(exc, sa_exc.DBAPIError) and exc.connection_invalidated
+
+
 def database_unavailable_reason(exc: BaseException) -> str | None:
     """Why ``exc`` means the database cannot serve requests right now, or ``None`` when it does not."""
     if isinstance(exc, sa_exc.TimeoutError):
         return "no database connection became free in time"
     if isinstance(exc, sa_exc.DBAPIError):
-        return "database connection lost" if exc.connection_invalidated else None
+        return "database connection lost" if is_connection_lost(exc) else None
     if is_transient_connect_error(exc):
         return "database unreachable"
     return None
@@ -309,7 +314,7 @@ def sqlstates_in_chain(exc: BaseException) -> set[str]:
 def _is_transient_database_failure(exc: BaseException) -> bool:
     if isinstance(exc, sa_exc.TimeoutError):  # no pooled connection became free
         return True
-    if isinstance(exc, sa_exc.DBAPIError) and exc.connection_invalidated:
+    if is_connection_lost(exc):
         return True
     if DATABASE_CONNECT_NOTE in getattr(exc, "__notes__", ()):
         return isinstance(exc, TimeoutError) or is_transient_connect_error(exc)
@@ -340,6 +345,31 @@ def is_transient_database_error(exc: BaseException) -> bool:
     if sqlstates_in_chain(exc) & _TRANSIENT_SQLSTATES:
         return True
     return any(_is_transient_database_failure(link) for link in _cause_chain(exc))
+
+
+#: What a tool answers when the database went away during its call. An earlier step of the
+#: call may have written, so it never says that nothing was read or changed.
+DATABASE_LOST_ANSWER = (
+    "The platform lost its database connection, or could not get one, so the result of this call is unknown. "
+    "If the call only reads, retry it in a few seconds. If it writes, check what it changed before you retry."
+)
+#: The same for any other database error, a refused statement included.
+DATABASE_ERROR_ANSWER = (
+    "A database error on the platform stopped this call, so its result is unknown. The same call may fail again. "
+    "If it writes, check what it changed before you retry. The error is in the platform's log."
+)
+
+
+def database_error_answer(exc: BaseException) -> str | None:
+    """The sentence a tool answers for a database error, or ``None`` when *exc* is not one.
+
+    ``str()`` of a SQLAlchemy error holds the statement and its parameters, and a failed
+    connect the server's address: neither goes into a tool's answer, the caller logs the
+    error. Only *exc* itself counts: an error raised from a database one has its own words.
+    """
+    if not isinstance(exc, sa_exc.SQLAlchemyError) and DATABASE_CONNECT_NOTE not in getattr(exc, "__notes__", ()):
+        return None
+    return DATABASE_LOST_ANSWER if is_transient_database_error(exc) else DATABASE_ERROR_ANSWER
 
 
 async def retry_while_database_unavailable[T](
