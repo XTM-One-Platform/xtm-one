@@ -6,7 +6,7 @@ made. NULL means unknown: a run stored before the column stays as it is.
 Nullable JSON, no default, no backfill: catalogue-only.
 
 Revision ID: r7067intreads1
-Revises: w7063blockat1
+Revises: w7117dcroff1
 """
 
 from collections.abc import Sequence
@@ -19,7 +19,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "r7067intreads1"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "w7063blockat1"
+down_revision: str | Sequence[str] | None = "w7117dcroff1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
