@@ -987,6 +987,8 @@ export interface CtemCaseAssetRow {
   apart_reason: string | null;
   /** #6772: why no product is read on an asset the inventory holds: it lists no software on it at all. Absent on an older API. */
   unread_reason?: "no_software_listed" | null;
+  /** #7056: the version the case's own signal reports on a device the inventory reads no product of the case on. Absent on an older API. */
+  signal_version?: string | null;
   /** The caller cannot see the issue behind this row: its name only. */
   restricted: boolean;
   /** #6338: the row's one state, and the date of the reading it rests on. */

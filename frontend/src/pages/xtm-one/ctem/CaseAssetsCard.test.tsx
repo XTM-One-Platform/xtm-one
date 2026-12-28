@@ -173,6 +173,17 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(noDataShort({ ...never, in_inventory: false })).toBe("not_in_inventory");
   });
 
+  it("names the version a signal reports, never that no source reports the product (#7056)", () => {
+    const reported = row("e", "no_data", { in_inventory: true, state_at: null, signal_version: "1.4" });
+    expect(shortReason(reported)).toBe("Signal only (no data reason)");
+    expect(stateReason(reported, (p) => p)).toEqual({
+      key: "A signal of this case reports version {version}, but the inventory does not list this product on the device",
+      values: { version: "1.4" },
+    });
+    expect(noDataShort({ ...reported, in_inventory: false })).toBe("not_in_inventory");
+    expect(noDataShort({ ...reported, signal_version: null })).toBe("no_source");
+  });
+
   it("explains each state from the row's own data", () => {
     expect(stateReason(row("a", "exposed"), provider)).toEqual({ key: "{source} reports it open", values: { source: "Microsoft Defender XDR" } });
     const otherOpen = row("b", "exposed", {

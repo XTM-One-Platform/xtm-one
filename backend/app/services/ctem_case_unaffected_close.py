@@ -444,21 +444,12 @@ async def _live_assets(
     return {str(s.asset_id) for s in sources if staleness.live_twin(s, live, since) is not None}
 
 
-async def read_case_rows(
-    db: AsyncSession, case: Any, signals: list[Any], named: SignalNames | None = None
-) -> list[dict[str, Any]]:
-    """The affected-asset rows of a patch case as its page reads them, from its open signals (#4331 path).
-
-    #6688: *named* are the names of the signals, a device its source names by id under its own name.
-    """
+async def _read_members(db: AsyncSession, case: Any, named: SignalNames) -> dict[str, Any]:
+    """The inventory's answer on the members of a patch case, ready for ``ctem_case_versions.set_apart_unaffected``."""
     from app.services import ctem_case_assets as case_assets
     from app.services import ctem_case_versions as versions
 
-    named = named or await _names_of(db, case, signals)
-    issues = named.issues()
-    if not issues:
-        return []
-    answer = await versions.assets_for_case(db, case, issues)
+    answer = await versions.assets_for_case(db, case, named.issues())
     rows = answer.get("assets") or []
     await case_assets.resolve_named_rows(
         db,
@@ -470,6 +461,60 @@ async def read_case_rows(
     case_assets.mark_inventory_rows(rows)
     # #6772: nor is one the inventory lists no software on.
     await versions.mark_software_known(db, case, answer)
+    return answer
+
+
+async def set_apart_members(db: AsyncSession, case: Any, signals: list[Any]) -> list[str] | None:
+    """The inventory names of the members the table of a patch case sets apart (#7056), the "set apart" note's list.
+
+    One rule for the table and the note: ``ctem_case_versions.set_apart_unaffected`` with the versions *signals* report,
+    then the case's table, where a finding still open keeps its device affected. ``None`` when the case names no asset
+    or when a read is not whole: the note then says nothing, never a device the next read takes back. Raises when the
+    devices of the signals cannot be told.
+    """
+    from app.models.organization_asset import OrganizationAsset
+    from app.services import ctem_case_asset_table as asset_table
+    from app.services import ctem_case_versions as versions
+
+    named = await _names_of(db, case, signals)
+    if not named.issues():
+        return None
+    answer = await _read_members(db, case, named)
+    if not versions.set_apart_is_whole(answer):
+        return None
+    versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
+    apart = {
+        str(row["asset_id"]): str(row["name"])
+        for row in answer.get("assets") or ()
+        if row.get("apart_reason") == versions.APART_PRODUCT_NOT_SEEN
+    }
+    if not apart:
+        return []
+    table = (await asset_table.read(db, case, answer))["asset_table"]
+    if table["findings_unread"]:
+        return None
+    for row in table["rows"]:
+        if row["apart_reason"] != versions.APART_PRODUCT_NOT_SEEN:
+            apart.pop(str(row["asset_id"]), None)
+    asset = OrganizationAsset
+    shown = await db.execute(select(asset.id, asset.name).where(asset.id.in_([uuid.UUID(a) for a in apart])))
+    apart |= {str(asset_id): str(name) for asset_id, name in shown.all() if name}
+    return sorted(apart.values())
+
+
+async def read_case_rows(
+    db: AsyncSession, case: Any, signals: list[Any], named: SignalNames | None = None
+) -> list[dict[str, Any]]:
+    """The affected-asset rows of a patch case as its page reads them, from its open signals (#4331 path).
+
+    #6688: *named* are the names of the signals, a device its source names by id under its own name.
+    """
+    from app.services import ctem_case_versions as versions
+
+    named = named or await _names_of(db, case, signals)
+    if not named.issues():
+        return []
+    answer = await _read_members(db, case, named)
     # #6264: a member whose own signal reports a running version is never set apart.
     versions.set_apart_unaffected(answer, versions.signal_versions_of(signals, named))
     if int(answer.get("more_assets") or 0):
