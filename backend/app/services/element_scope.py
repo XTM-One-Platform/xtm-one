@@ -55,7 +55,6 @@ The stricter wins wherever two selections meet (:class:`RunScope`):
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -148,7 +147,6 @@ def _element_types() -> Iterator[tuple[str, dict[str, Any]]]:
             yield provider, element
 
 
-@functools.cache
 def enforceable_scope_labels() -> dict[str, str]:
     """The element-binding keys a provider enforces, with how a person reads them, in the order a refusal lists them."""
     enforced = [(provider, element) for provider, element in _element_types() if element.get("enforceable_as")]
