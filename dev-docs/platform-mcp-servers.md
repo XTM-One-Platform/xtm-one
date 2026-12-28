@@ -123,8 +123,15 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   and 60 for the platform per minute, refused while Redis cannot count them;
   a document is fresh for its `max-age` (5 min to 1 h) and a known client is
   then served from its entry for 24 h more whenever a refetch is refused a
-  budget or cannot reach the document. It is accepted only as a public client
-  with a printable ASCII URL, a `client_name` (MCP 2025-11-25; no control or
+  budget or cannot reach the document. It is accepted only as a public client:
+  `none` is its `token_endpoint_auth_method` or one of its
+  `token_endpoint_auth_methods_supported` (a document with neither field is
+  public; a list that is not one of strings is refused). A client that prefers
+  `private_key_jwt` and also lists `none` therefore signs in with PKCE alone:
+  its `jwks_uri` is never fetched, and a `client_assertion` sent to
+  `/mcp/oauth/token` is not read and proves nothing. Grant types other than
+  `authorization_code` and `refresh_token` are ignored. The document also needs
+  a printable ASCII URL, a `client_name` (MCP 2025-11-25; no control or
   formatting character) and redirect URIs that are HTTPS or loopback, and
   the request must be able to succeed (supported PKCE method, a redirect URI
   that may receive a code) before anything is fetched. Every refusal is

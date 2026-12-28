@@ -38,8 +38,8 @@ Two kinds of ``client_id`` reach ``/mcp/oauth/authorize`` and ``/mcp/oauth/token
 - **The document** must name its own URL as ``client_id``, carry a
   ``client_name`` (MCP 2025-11-25, "Client ID Metadata Documents"; NFKC
   normalised, no control or formatting character), list redirect URIs this
-  server accepts (:func:`redirect_uri_allowed`), and be a public client:
-  ``token_endpoint_auth_method`` absent or ``none``.
+  server accepts (:func:`redirect_uri_allowed`), and describe a client that can
+  sign in as a public one, with PKCE and no key (:func:`_check_public_client`).
 - **The cache**: the fields kept of a valid document (a few kilobytes at
   most) are fresh for its ``Cache-Control`` ``max-age``, bounded by
   :data:`MIN_CACHE_SECONDS` / :data:`MAX_CACHE_SECONDS` (:data:`DEFAULT_CACHE_SECONDS`
@@ -286,6 +286,25 @@ def displayed_client_name(name: str | None) -> str:
     return collapsed if len(collapsed) <= MAX_CLIENT_NAME_LENGTH else f"{collapsed[:MAX_CLIENT_NAME_LENGTH]}..."
 
 
+def _check_public_client(document: dict[str, Any]) -> None:
+    """Refuse a document whose client cannot sign in as a public client.
+
+    ``token_endpoint_auth_methods_supported`` lists the methods the client can
+    use, ``token_endpoint_auth_method`` the one it prefers. ``none`` in either is
+    enough: it is the one method this server offers a client that has no secret
+    here, so a client that prefers ``private_key_jwt`` and also lists ``none``
+    signs in with PKCE alone, and its keys are never fetched. A document naming
+    no method at all is a public client.
+    """
+    listed = "token_endpoint_auth_methods_supported" in document
+    supported = document["token_endpoint_auth_methods_supported"] if listed else []
+    if not isinstance(supported, list) or not all(isinstance(method, str) for method in supported):
+        raise ClientMetadataError("token_endpoint_auth_methods_supported must be a list of strings")
+    preferred = document.get("token_endpoint_auth_method", None if listed else "none")
+    if preferred != "none" and "none" not in supported:
+        raise ClientMetadataError("only clients that can use the token endpoint auth method none are accepted")
+
+
 def validate_metadata_document(client_id: str, document: object) -> dict[str, Any]:
     """The client a document describes, or :class:`ClientMetadataError`.
 
@@ -307,9 +326,9 @@ def validate_metadata_document(client_id: str, document: object) -> dict[str, An
         if not redirect_uri_allowed(uri):
             raise ClientMetadataError("a redirect URI is neither HTTPS nor a loopback address")
 
-    auth_method = document.get("token_endpoint_auth_method", "none")
-    if auth_method != "none":
-        raise ClientMetadataError("only public clients (token_endpoint_auth_method none) are accepted")
+    _check_public_client(document)
+    # Another grant type listed beside it is ignored: the client is given
+    # authorization_code and refresh_token only (_transient_client).
     grant_types = document.get("grant_types")
     if grant_types is not None and (not isinstance(grant_types, list) or "authorization_code" not in grant_types):
         raise ClientMetadataError("grant_types must include authorization_code")
