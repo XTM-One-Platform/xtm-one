@@ -36,7 +36,6 @@ from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import TRUNCATE_SNIPPET
-from app.core.db_availability import database_error_answer
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.integration_tool_slug import derive_tool_slug, tool_slug_error
 from app.core.module_versions import registered_version_reader
@@ -1941,7 +1940,7 @@ class _SafeIntegrationExecutor(CallableToolExecutor):
             logger.exception("Integration tool '%s' execution failed", call.name)
             return ToolResult(
                 tool_call_id=call.id,
-                content=f"Error executing tool '{call.name}': {database_error_answer(exc) or exc}",
+                content=f"Error executing tool '{call.name}': {exc}",
                 is_error=True,
             )
 
@@ -6647,6 +6646,9 @@ async def _build_integration_tools_inner(
         acting_user_id=_acting_user_id,
     )
 
+    from app.services.agent_accounts.providers import runs_agent_accounts
+    from app.services.agent_accounts.sent_log import origin_of
+
     # The integrations routed through a relay group: their tools, and
     # every request those tools make, leave from a relay, never from here.
     from app.services.relays import load_egress_routes
@@ -7202,12 +7204,14 @@ async def _build_integration_tools_inner(
                 # Pass integration_id to the Notion provider so it can track
                 # cross-run 404 failures on stale Notion references and emit
                 # an escalated WARNING after repeated misses.
-                # Microsoft: the mailbox an agent's send goes through, so that
-                # mailbox's new_email poller skips it.
-                # WhatsApp: the integration whose received messages its read
-                # tools return.
-                if provider in ("notion", "microsoft", "whatsapp"):
+                if provider == "notion":
                     _builder_kwargs["integration_id"] = str(integration_id)
+                # An integration agent accounts run on: the tools log every
+                # message they send in the activity log of the accounts on it,
+                # with what produced the run.
+                if runs_agent_accounts(provider):
+                    _builder_kwargs["integration_id"] = str(integration_id)
+                    _builder_kwargs["send_origin"] = origin_of(context)
                 # Platform email: the agent the daily limit counts and the
                 # person its audit entry is anchored on.
                 if provider == "platform_email":
@@ -7217,12 +7221,6 @@ async def _build_integration_tools_inner(
                 # guard (one answer per conversation across its runs).
                 if provider == "microsoft" and context.get("agent_id"):
                     _builder_kwargs["agent_id"] = str(context["agent_id"])
-                # Microsoft, WhatsApp: what produced the run, logged with every
-                # message sent through an agent account on the integration.
-                if provider in ("microsoft", "whatsapp"):
-                    from app.services.agent_accounts.sent_log import origin_of
-
-                    _builder_kwargs["send_origin"] = origin_of(context)
                 # OpenAPI integrations carry their own API: pre-load the
                 # converted spec (selected tools + auth option) and the
                 # decrypted config the sync builder needs. No spec → no tools.
