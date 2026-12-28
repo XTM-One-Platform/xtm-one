@@ -134,7 +134,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               <Tip content={t.descriptionTip} container={viewport} side="bottom">
                 <span
                   tabIndex={t.descriptionTip ? 0 : undefined}
-                  className={cn("whitespace-pre-line", t.descriptionTip && TIP_WRAP_FOCUS_RING)}
+                  // A block, so the focus ring is one box around a sentence on two lines.
+                  className={cn("whitespace-pre-line", t.descriptionTip && ["inline-block", TIP_WRAP_FOCUS_RING])}
                 >
                   {t.description}
                 </span>
