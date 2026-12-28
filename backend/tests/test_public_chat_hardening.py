@@ -156,10 +156,10 @@ def _patch_chat_pipeline(monkeypatch, *, integration_tools: list[str] | None = N
             self.artifact_scope = artifact_scope
             recorder["mcp_managers"].append(self)
 
-        def declare_servers(self, servers) -> None:
+        def declare_servers(self, servers: dict[str, str]) -> None:
             return None
 
-        def executor_for(self, runtime):
+        def executor_for(self, runtime: object) -> object:
             return self
 
         async def connect_server(self, runtime):

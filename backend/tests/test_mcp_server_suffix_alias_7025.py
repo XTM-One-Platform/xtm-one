@@ -70,7 +70,7 @@ def _orders(*batches: tuple[str, tuple[str, ...]]) -> list[Any]:
 @pytest.mark.parametrize(
     "batches", _orders(("builtin", ("get_agent", "only_here")), (OPS, ("get_agent", "list_cases")))
 )
-async def test_the_suffixed_name_runs_on_the_server_it_names(batches) -> None:
+async def test_the_suffixed_name_runs_on_the_server_it_names(batches: Any) -> None:
     for index in (0, 1):
         composite, ran = _compose(*batches)
         executor = _both(composite)[index]
@@ -96,7 +96,7 @@ def test_the_alias_is_never_offered() -> None:
 
 
 @pytest.mark.parametrize("batches", _orders(("builtin", ("get_agent",)), (OPS, ("get_agent", "list_cases"))))
-async def test_a_removed_or_denied_server_tool_is_refused_not_replaced_by_the_platforms(batches) -> None:
+async def test_a_removed_or_denied_server_tool_is_refused_not_replaced_by_the_platforms(batches: Any) -> None:
     suffixed = shadowed_server_tool_name("get_agent", OPS)
     composite, ran = _compose(*batches)
     denied = cast(
@@ -114,7 +114,7 @@ async def test_a_removed_or_denied_server_tool_is_refused_not_replaced_by_the_pl
 
 
 @pytest.mark.parametrize("batches", _orders((OPS, ("update_case",)), (LAB, ("update_case",))))
-async def test_a_tool_another_server_replaced_is_not_reached_by_the_first_servers_suffix(batches) -> None:
+async def test_a_tool_another_server_replaced_is_not_reached_by_the_first_servers_suffix(batches: Any) -> None:
     composite, ran = _compose(*batches)
     replaced, kept = batches[0][0], batches[1][0]
     for executor in _both(composite):
@@ -125,7 +125,7 @@ async def test_a_tool_another_server_replaced_is_not_reached_by_the_first_server
 
 
 @pytest.mark.parametrize("batches", _orders((PARIS, ("read_case",)), (LONDON, ("update_case",)), ("builtin", ("x",))))
-async def test_a_suffix_two_servers_share_names_neither(batches) -> None:
+async def test_a_suffix_two_servers_share_names_neither(batches: Any) -> None:
     assert shadowed_server_tool_name("a", PARIS) == shadowed_server_tool_name("a", LONDON)
     composite, ran = _compose(*batches)
     for executor in _both(composite):
@@ -205,6 +205,10 @@ def test_load_tools_accepts_the_suffixed_name() -> None:
 # --- the real loader and manager -------------------------------------------
 
 
+#: The calls that reached a connection: (server name, tool name).
+_Ran = list[tuple[str, str]]
+
+
 class _DB:
     def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
@@ -227,7 +231,7 @@ def _server(name: str, *tools: str, transport: str = "streamable_http") -> Any:
 
 
 @pytest.fixture
-def ran(monkeypatch) -> list[tuple[str, str]]:
+def ran(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
 
     async def _runtime(srv: Any, *_args: Any) -> MCPServerRuntime:
@@ -243,13 +247,13 @@ def ran(monkeypatch) -> list[tuple[str, str]]:
     return calls
 
 
-async def _load(composite: CompositeToolExecutor, *servers: Any, allowed: dict | None = None) -> None:
+async def _load(composite: CompositeToolExecutor, *servers: Any, allowed: dict[str, list[str]] | None = None) -> None:
     manager = await load_mcp_tools(cast(Any, _DB(list(servers))), [s.id for s in servers], composite, allowed)
     assert isinstance(manager, MCPManager)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-async def test_a_tool_name_two_servers_offer_runs_on_the_server_its_definition_names(ran, reverse) -> None:
+async def test_a_tool_name_two_servers_offer_runs_on_the_server_its_definition_names(ran: _Ran, reverse: bool) -> None:
     servers = [_server(OPS, "update_case", "get_agent"), _server(LAB, "update_case", "get_agent")]
     if reverse:
         servers.reverse()
@@ -272,7 +276,7 @@ async def test_a_tool_name_two_servers_offer_runs_on_the_server_its_definition_n
     ]
 
 
-async def test_a_tool_one_servers_scope_leaves_out_never_runs_there(ran) -> None:
+async def test_a_tool_one_servers_scope_leaves_out_never_runs_there(ran: _Ran) -> None:
     ops, lab = _server(OPS, "update_case", "read_case"), _server(LAB, "update_case")
     composite = CompositeToolExecutor()
     await _load(composite, ops, lab, allowed={str(ops.id): ["read_case"]})
@@ -283,7 +287,9 @@ async def test_a_tool_one_servers_scope_leaves_out_never_runs_there(ran) -> None
 
 
 @pytest.mark.parametrize("london", ["no_tool_allowed", "not_loaded", "same_name"])
-async def test_a_bound_server_that_offers_nothing_still_makes_the_suffix_uncertain(ran, monkeypatch, london) -> None:
+async def test_a_bound_server_that_offers_nothing_still_makes_the_suffix_uncertain(
+    ran: _Ran, monkeypatch: pytest.MonkeyPatch, london: str
+) -> None:
     monkeypatch.setattr("app.tools.mcp_client.stdio_mcp_servers_disabled", lambda: True)
     paris = _server(PARIS, "update_case")
     other = _server(
@@ -299,7 +305,7 @@ async def test_a_bound_server_that_offers_nothing_still_makes_the_suffix_uncerta
     assert ran == []
 
 
-async def test_the_widget_runs_each_servers_tools_on_that_server(ran, monkeypatch) -> None:
+async def test_the_widget_runs_each_servers_tools_on_that_server(ran: _Ran, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.api.v1.public_chat import _add_widget_mcp_servers
 
     async def _connect(self: MCPConnection, *, force: bool = False) -> None:
