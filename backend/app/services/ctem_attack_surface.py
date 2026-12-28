@@ -4,7 +4,7 @@
 
 An opt-in, scheduled pass reads the outside view of the organization's owned
 domains and address ranges from every connected attack-surface provider the
-profile declares (``_readers``: Shodan, Censys, Google Threat Intelligence ASM), merges
+profile declares (``SURFACE_READERS``: each reader is in its vendor's package), merges
 them into one observation per public host
 (``models/ctem_surface_observation.py``) and diffs it, in code, against the
 previous pass and against the profile. Each difference is a signal of the
@@ -41,9 +41,10 @@ import ipaddress
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from typing import Any, Protocol
 
 from sqlalchemy import Text, cast, func, select
@@ -52,12 +53,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_surface_observation import CtemSurfaceObservation
 from app.models.ctem_surface_pass import CtemSurfacePass
 from app.services import ctem_surface_crypto as crypto
+from app.services.ctem_signal_sources import SURFACE_READERS
 from app.services.ctem_surface_crypto import TlsPosture
 
 logger = logging.getLogger(__name__)
 
-#: The providers the pass can read today, by integration provider name (``_readers`` builds them).
-SUPPORTED_PROVIDERS: tuple[str, ...] = ("shodan", "censys", "gti")
+#: The providers the pass can read today, by integration provider name: those declaring a ``surface_read``.
+SUPPORTED_PROVIDERS: Collection[str] = SURFACE_READERS
 #: Providers XTM One connects that cannot fill an observation, with the reason (``dev-docs/ctem-attack-surface.md``).
 NOT_SUPPORTED: dict[str, str] = {
     "securityscorecard": "the API answers scores and findings per issue type, not a host inventory with its open ports",
@@ -2265,15 +2267,6 @@ def _located(
     return None if posture.empty else posture
 
 
-def _readers() -> dict[str, Any]:
-    """The reader of each supported provider, built from the integration's credential."""
-    from app.integrations.providers.censys.surface import CensysSurfaceReader
-    from app.integrations.providers.gti.surface import GtiAsmSurfaceReader
-    from app.integrations.providers.shodan.surface import ShodanSurfaceReader
-
-    return {"shodan": ShodanSurfaceReader, "censys": CensysSurfaceReader, "gti": GtiAsmSurfaceReader}
-
-
 def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[Observation]:
     """One observation per host across providers: ports and certificate names joined, the
     first address and DNS target kept, resolving when any provider saw it resolve."""
@@ -2360,15 +2353,15 @@ async def _reader_of(db: AsyncSession, integration_id: str) -> SurfaceReader | s
         return f"the attack surface provider {integration_id!r} is not an integration id"
     if integration is None:
         return f"the attack surface integration {integration_id} no longer exists"
-    build = _readers().get(integration.provider)
-    if build is None:
+    module = SURFACE_READERS.get(integration.provider)
+    if module is None:
         why = NOT_SUPPORTED.get(integration.provider)
         return f"{integration.provider} has no attack surface pass" + (f": {why}" if why else " yet")
     owner = str(integration.user_id) if integration.user_id else None
     token = await _get_token(db, integration_id, integration.provider, user_id=owner, integ=integration)
     if not token:
         return f"no credential could be resolved for the {integration.provider} attack surface integration"
-    reader: SurfaceReader = build(str(token).strip())
+    reader: SurfaceReader = import_module(module).READER(str(token).strip())
     return reader
 
 

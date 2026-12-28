@@ -14,7 +14,14 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-from app.integrations.providers.github.code_findings import CODE_SCANNING, DEPENDABOT, SECRET_SCANNING
+from app.integrations.providers.github._common import GITHUB_API, _headers
+from app.integrations.providers.github.code_findings import (
+    CODE_SCANNING,
+    DEPENDABOT,
+    GITHUB_SECRETS,
+    SECRET_SCANNING,
+)
+from app.integrations.providers.github.code_findings import GITHUB as ALERTS
 from app.services.inventory.connectors.code import (
     _PAGE,
     FEATURE_OFF,
@@ -22,6 +29,8 @@ from app.services.inventory.connectors.code import (
     MAX_DEPENDENCIES,
     RATE_LIMITED,
     SBOM_NOT_ENABLED,
+    CodeFindingsRead,
+    CodeHost,
     _activity_tag,
     _Dependencies,
     _get,
@@ -344,3 +353,35 @@ async def _github_dependencies(client: Any, api: str, headers: dict[str, str], r
         return github_sbom_software(document, repository=row["name"], manifests=index), "", ""
     except (sbom_parser.SbomError, ValueError) as exc:
         return [], "", str(exc)[:200]
+
+
+async def _github_findings(
+    client: Any, api: str, headers: dict[str, str], row: dict[str, Any], result: CodeFindingsRead
+) -> None:
+    """The open alerts of one repository on *result*, under its full name: the asset key its deliveries write."""
+    found = await _github_alerts(client, api, headers, row)
+    if found.gaps.pop(SECRET_SCANNING, ""):
+        result.secrets_unread[row["name"]] = found.reasons[SECRET_SCANNING]
+    if found.gaps:
+        result.unread[row["name"]] = "; ".join(found.gaps.values())
+    if found.read:
+        result.findings[row["name"]] = found.alerts
+        result.scopes[row["name"]] = {f"{row['external_id']}:{kind}" for kind in found.read}
+
+
+#: What the package declares (``code_host``).
+HOST = CodeHost(
+    required_scopes=("repo (or Contents: read and Metadata: read on a fine-grained token)", "read:org"),
+    credential=lambda token: (token, GITHUB_API),
+    headers=_headers,
+    host_of=lambda _api: GITHUB_HOST,
+    list_repositories=_list_github,
+    row=github_repo_row,
+    dependencies=_github_dependencies,
+    findings=_github_findings,
+    owners_filter="organizations",
+    owners_path=f"/user/orgs?per_page={_PAGE}",
+    owners_key="login",
+    specs=(ALERTS, GITHUB_SECRETS),
+    secrets=(SECRET_SCANNING, SECRET_SCANNING_PERMISSION),
+)

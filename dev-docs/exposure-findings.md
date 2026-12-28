@@ -86,7 +86,7 @@ closes nothing.
 
 A source read as several lists closes list by list (#6860). GitHub's open
 Dependabot, code scanning and secret scanning alerts
-(`inventory/connectors/code.GITHUB_ALERT_LISTS`) each fail, are reported and
+(`GITHUB_ALERT_LISTS` of `providers/github/code_host.py`) each fail, are reported and
 close alone: `covers` tells `record` which issue ids the read speaks of
 (`alert_scope`), and an issue of a list not read whole stays open behind its
 row (`exposure_finding_issues.keep_uncovered`). A 404 on the secret scanning

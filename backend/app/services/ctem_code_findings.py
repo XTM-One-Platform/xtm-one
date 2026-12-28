@@ -73,6 +73,8 @@ class FindingSpec:
     source_name: str = ""
     #: #6860: the alert lists of the read this spec takes; empty for a source read as one list.
     lists: tuple[str, ...] = ()
+    #: #6860: the list a source id comes from, as the read names the lists it read whole; ``None`` without *lists*.
+    scope_of: Callable[[str], str] | None = None
     #: #6860: the findings one commit of the routing holds; ``0``: one transaction.
     batch_size: int = 0
 
@@ -129,19 +131,11 @@ DEFENDER_TVM = FindingSpec(
 )
 
 
-def spec_of(source: str) -> FindingSpec:
-    """The finding spec of a findings reader *source* (GitLab by default)."""
-    from app.integrations.providers.github.code_findings import GITHUB
-    from app.integrations.providers.gitlab.code_findings import GITLAB
-
-    return {"defender": DEFENDER_TVM, "github": GITHUB}.get(source, GITLAB)
-
-
 def specs_of(source: str) -> tuple[FindingSpec, ...]:
-    """#6860: every spec the read of *source* is recorded under, one record each."""
-    from app.integrations.providers.github.code_findings import GITHUB, GITHUB_SECRETS
+    """#6860: every spec the read of the code host *source* is recorded under, one record each, as it declares them."""
+    from app.services.inventory.connectors.code import code_host
 
-    return (GITHUB, GITHUB_SECRETS) if source == "github" else (spec_of(source),)
+    return code_host(source).specs
 
 
 def of_spec(read: Any, spec: FindingSpec) -> tuple[dict[str, list[dict[str, Any]]], Callable[[str], bool] | None]:
@@ -150,9 +144,8 @@ def of_spec(read: Any, spec: FindingSpec) -> tuple[dict[str, list[dict[str, Any]
     A repository is there only when one of the spec's lists was read whole on it, and an id the predicate refuses is
     from a list that was not: it is never closed by this read. ``None``: the read is one list, it speaks of all.
     """
-    from app.integrations.providers.github.code_findings import alert_scope
-
-    if not spec.lists:
+    scope_of = spec.scope_of
+    if not spec.lists or scope_of is None:
         return read.findings, None
     findings: dict[str, list[dict[str, Any]]] = {}
     covered: set[str] = set()
@@ -161,7 +154,7 @@ def of_spec(read: Any, spec: FindingSpec) -> tuple[dict[str, list[dict[str, Any]
         if mine:
             covered |= mine
             findings[repository] = [f for f in read.findings.get(repository) or [] if f["kind"] in spec.lists]
-    return findings, lambda external_id: alert_scope(external_id) in covered
+    return findings, lambda external_id: scope_of(external_id) in covered
 
 
 def gone_ids(stored: set[str], current: set[str], read_projects: set[str]) -> set[str]:
@@ -271,6 +264,7 @@ async def _still_pinned(
     """``(reason, facts)`` when the dependency list still pins the package of the gone finding *key* (#4207)."""
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem.sources.packages import still_listed
+    from app.services.inventory.connectors.code import LABELS
 
     evidence = (
         await db.execute(
@@ -290,7 +284,8 @@ async def _still_pinned(
     package = str(evidence.get("affected_package") or "")
     manifest = str(evidence.get("manifest_path") or "the dependency list")
     facts = {"finding": key, "package": package, "pinned": version, "manifest": manifest}
-    return f"GitLab no longer lists {key} but {manifest} still pins {package} {version}"[:300], facts
+    source = LABELS.get(provider, provider)
+    return f"{source} no longer lists {key} but {manifest} still pins {package} {version}"[:300], facts
 
 
 #: #5403: findings one layer write and its routing hold at once. A read is written to the layer, routed and released
