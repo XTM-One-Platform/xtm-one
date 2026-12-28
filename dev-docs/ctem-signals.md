@@ -304,9 +304,7 @@ Defender integration is connected; taking it off the path stops the recording.
 Read-only: nothing is written to Defender.
 
 Vulnerability scanners on one shared finding model (#3927, slice 2,
-`ctem_scanner_findings`, the reader of each vendor in
-`integrations/providers/<vendor>/findings.py`, their shared model in
-`services/ctem/sources/scanner_findings.py`): each scanner reader answers `ScannerFinding`s per
+`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
 scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
 MACs; the CVE; the scanner's check id; severity; the installed and fixed
 versions the scanner wrote in its own output, never guessed; first and last
@@ -912,7 +910,7 @@ published advisories only, and `repository_advisory.reported` reaches no assignm
 selects no event (`webhooks._CONFIDENTIAL_EVENTS`).
 
 The open secret scanning alerts are also read daily and recorded as their deliveries are
-(`GITHUB_SECRETS` of `providers/github/code_findings.py`): same source, path, id and switch, so an alert older
+(`ctem_code_findings.GITHUB_SECRETS`): same source, path, id and switch, so an alert older
 than the webhook opens its case and a delivered one no second. They are routed in batches of
 100, and a run cut by an error is continued by the next one. A signal an agent recorded under
 another id is not matched to its alert.
@@ -1688,7 +1686,7 @@ order:
      integration (the provider once when the name is the provider's) and "the
      purge starter's credential";
    - path 5 (#2641, #2643): the open findings of every enabled OpenAEV listener
-     source (`openaev_findings`, no age limit by default), read through
+     source (`openaev_findings`, declared by its package, no age limit by default), read through
      `POST /api/findings/search` with the purge starter's credential and fed
      to `note_event` as the provisioned `finding_created` trigger delivers them
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
@@ -1853,7 +1851,7 @@ not in `steps.resync.counts.paths` (finished) nor in the job's `skip`
 finished (#3157): it is resumed, also from a job whose resync ended `done`, so a
 source fixed after the job (a credential re-authorized) is replayed without a new
 purge. Before the delete step a job with a resync writes `preflight`
-`{at, routes: {<a declared source> | openaev_findings: ok | the error}}`
+`{at, routes: {<a declared route>: ok | the error}}`
 (`ctem_signal_resync.preflight`, 30 s per route at most): the credential-bound
 routes checked as they will read; it never refuses nor stops the purge. `POST /api/v1/ctem-signals/purge/resume-resync` `{job_id, confirm}`
 (administrators; the tool `resume_ctem_signal_resync`, `always_ask`) checks the

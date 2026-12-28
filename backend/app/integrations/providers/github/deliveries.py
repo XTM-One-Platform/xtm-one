@@ -3,7 +3,7 @@
 """The GitHub webhook deliveries as CTEM signals: a Dependabot, secret scanning or code scanning alert, an advisory.
 
 ``ctem_signal_listeners`` holds the table of the events and records; this module reads the payload, and closes what a
-closed Dependabot alert opened (#4207).
+closed alert opened (#2436, #4207).
 """
 
 from __future__ import annotations
@@ -164,8 +164,7 @@ def dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, An
     resolves the signal to the repository asset. The package, the vulnerable range and the
     first patched version come from the alert; nothing is written back to GitHub.
     """
-    from app.integrations.providers.github.code_host import GITHUB_HOST
-    from app.services.inventory.connectors.code import repository_key
+    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
 
     alert, repository = _dependabot_parts(payload)
     external_id = dependabot_alert_id(payload)
@@ -263,8 +262,7 @@ def _repository_advisory_signal(payload: Mapping[str, Any]) -> dict[str, Any] | 
     (full name, id, identity key) as for a Dependabot alert. Only an advisory in state
     ``published`` counts: a private report or a draft records nothing.
     """
-    from app.integrations.providers.github.code_host import GITHUB_HOST
-    from app.services.inventory.connectors.code import repository_key
+    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
 
     advisory, repository = _dict(payload.get("repository_advisory")), _dict(payload.get("repository"))
     if _text(advisory.get("state")).lower() != "published":
@@ -320,8 +318,7 @@ def scanning_alert_id(payload: Mapping[str, Any]) -> str:
 
 
 def _repository_assets(repository: Mapping[str, Any]) -> list[str]:
-    from app.integrations.providers.github.code_host import GITHUB_HOST
-    from app.services.inventory.connectors.code import repository_key
+    from app.services.inventory.connectors.code import GITHUB_HOST, repository_key
 
     full_name, repo_id = _text(repository.get("full_name")), repository.get("id")
     assets = [full_name]
@@ -424,9 +421,7 @@ def signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     return dependabot_signal(row, payload)
 
 
-async def close_dependabot(
-    event_key: str, payload: Mapping[str, Any], integration_id: str | None, _replay: bool = False
-) -> None:
+async def close_dependabot(event_key: str, payload: Mapping[str, Any], integration_id: str | None) -> None:
     """A Dependabot closing delivery (#4207): a person's ``dismissed`` closes; ``fixed`` and ``auto_dismissed`` check.
 
     The version the alert's manifest pins on the default branch is read first
@@ -447,4 +442,23 @@ async def close_dependabot(
         await listeners.contradict_at_source("github", external_id, verdict.note, verdict.facts)
 
 
-DELIVERIES = SourceDeliveries(signal=signal, acts_on=DEPENDABOT_CLOSING_EVENTS, act=close_dependabot)
+async def close_alert(event_key: str, payload: Mapping[str, Any], integration_id: str | None, _replay: bool) -> None:
+    """A closing delivery: a Dependabot alert is checked first; a resolved secret or a fixed code alert (#2436) closes."""
+    if event_key in DEPENDABOT_CLOSING_EVENTS:
+        await close_dependabot(event_key, payload, integration_id)
+    else:
+        await listeners.close_at_source("github", scanning_alert_id(payload))
+
+
+def reopened_id(event_key: str, payload: Mapping[str, Any]) -> str:
+    """The id of the alert a reopening delivery is about (#4363)."""
+    return dependabot_alert_id(payload) if event_key in DEPENDABOT_REOPENING_EVENTS else scanning_alert_id(payload)
+
+
+DELIVERIES = SourceDeliveries(
+    signal=signal,
+    acts_on=(*DEPENDABOT_CLOSING_EVENTS, *SECRET_SCANNING_CLOSING_EVENTS, *CODE_SCANNING_CLOSING_EVENTS),
+    act=close_alert,
+    reopens_on=(*DEPENDABOT_REOPENING_EVENTS, *SCANNING_REOPENING_EVENTS),
+    reopened_id=reopened_id,
+)
