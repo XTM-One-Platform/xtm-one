@@ -1359,7 +1359,7 @@ _LEAKED_TOOL_CALL_NUDGE = (
 # the steer, then ends the turn with a TEXT-ONLY answer whose closing PROMISES
 # to resume the pre-steer task. The loop's text-only exit then ends the turn:
 # the promise is the last message and the original task is silently abandoned.
-# When the run was steered, tools are still offered and budget remains, the
+# When a person steered the run, tools are still offered and budget remains, the
 # run's own model is asked one short question about that closing
 # (:func:`_closing_announces_work`), in whatever language it was written, and
 # a closing that announces work is re-prompted ONCE: either do the remaining
@@ -2550,15 +2550,25 @@ class SteeringMessage:
     message instead of being blocked until the turn ends.
     ``files`` holds ``app.llm.base.FileRef`` objects (typed loosely to
     avoid a circular import at module load).
+
+    ``from_person`` is declared by whoever queues the item: false for a text
+    no person wrote (the notice of a finished background task, an agent's note
+    on a held work item). A plain string is a person's message.
     """
 
     text: str
     files: list[Any] | None = None
+    from_person: bool = True
 
 
 def steering_text(item: str | SteeringMessage) -> str:
     """Return the plain text of a steering queue item (str or rich)."""
     return item.text if isinstance(item, SteeringMessage) else item
+
+
+def steering_from_person(item: str | SteeringMessage) -> bool:
+    """Whether a person wrote a steering queue item, as its producer declared it."""
+    return item.from_person if isinstance(item, SteeringMessage) else True
 
 
 def drain_steering_queue(
@@ -11797,8 +11807,9 @@ async def run_agent_loop(
     leaked_tool_recoveries: int = 0
     had_tool_calls_this_run: bool = False
     # Steering resume-promise guard: ``steered_this_run`` records that at
-    # least one mid-run steering message was injected; ``resume_promise_nudged``
-    # is the one-shot latch that caps the guard at a single extra LLM round.
+    # least one mid-run message a person wrote was injected (a platform notice
+    # does not count); ``resume_promise_nudged`` is the one-shot latch that
+    # caps the guard at a single extra LLM round.
     steered_this_run: bool = False
     resume_promise_nudged: bool = False
     # Friction finalisation guard (#8528): one extra round, once per run, to
@@ -13196,7 +13207,7 @@ async def run_agent_loop(
         if _steered and isinstance(steering_queue, SteeringQueue):
             _steered = await steering_queue.admit(_steered)
         if _steered:
-            steered_this_run = True
+            steered_this_run = steered_this_run or any(map(steering_from_person, _steered))
             _steered_new_files: list = []
             for _steer_item in _steered:
                 _steer_files = _steer_item.files if isinstance(_steer_item, SteeringMessage) else None
@@ -15815,7 +15826,7 @@ async def run_agent_loop(
                     continue
 
                 # ── Steering resume-promise guard ─────────────────────────
-                # The run was steered mid-turn and the model now ends the
+                # A person steered the run mid-turn and the model now ends the
                 # turn with a text-only answer whose CLOSING promises to
                 # resume the pre-steer task, as the run's own model reads it
                 # (one short call, on a steered run only). Exiting here would

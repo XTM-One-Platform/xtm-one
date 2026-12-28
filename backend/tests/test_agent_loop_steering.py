@@ -1229,6 +1229,50 @@ async def test_the_closing_is_read_on_a_steered_run_only() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("folded", "closings_read"),
+    [
+        ([("[Platform] a task finished", True)], []),
+        ([("BlackRock is validated", False)], [_PROMISE_TEXT]),
+        # The notice of a task taken with, or after, a person's message hides nothing of it.
+        ([("BlackRock is validated", False), ("[Platform] a task finished", True)], [_PROMISE_TEXT]),
+    ],
+)
+async def test_only_a_message_a_person_wrote_makes_the_closing_read(folded, closings_read) -> None:
+    """A task's notice folded into the run reaches the model and pays for no question."""
+    from app.services.chat_turn_guard import SteeringPayload
+    from app.services.parent_wake import PartnerAnswerQueue
+
+    llm, _queue, _events, _on_event, tool = _steering_harness(
+        [
+            _tool_call_response("stub"),
+            ChatResponse(content=_PROMISE_TEXT, model="stub"),
+            ChatResponse(content="All done.", model="stub"),
+        ]
+    )
+    queue = PartnerAnswerQueue("c1")
+    pending = list(folded)
+
+    async def _fold(event: dict) -> None:
+        while event.get("status") == "tool_start" and pending:
+            text, platform_text = pending.pop(0)
+            queue.put_fold(text, SteeringPayload(text=text, platform_text=platform_text))
+
+    await run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="Do ComCyberMI")],
+        tools=[tool],
+        executor=_NoopExecutor(),
+        max_iterations=8,
+        on_event=_fold,
+        steering_queue=queue,
+    )
+
+    assert [m.content for m in llm.calls[1] if m.role == "user"][1:] == [text for text, _ in folded]
+    assert llm.closings_read == closings_read
+
+
+@pytest.mark.asyncio
 async def test_a_structured_answer_is_not_read_as_a_closing() -> None:
     llm, queue, _events, on_event, tool = _steering_harness(
         [_tool_call_response("stub"), ChatResponse(content='{"status": "done"}', model="stub")]

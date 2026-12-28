@@ -112,6 +112,8 @@ class CompanyManagedWriter:
     # The administrator writing in person: they also write the rows of every
     # fleet, each write audited (``services/fleet_oversight.py``). Never an agent.
     administrator_id: uuid.UUID | None = None
+    # A person writes in person: neither an agent, a flow nor the platform.
+    is_person: bool = False
 
 
 def person_writer(*, is_admin: bool, user_id: str | uuid.UUID | None = None) -> CompanyManagedWriter:
@@ -120,7 +122,12 @@ def person_writer(*, is_admin: bool, user_id: str | uuid.UUID | None = None) -> 
     *user_id* names the person: an administrator then also writes the rows of a
     fleet another person owns (``fleet_oversight``).
     """
-    return CompanyManagedWriter(bool(is_admin), "admins", administrator_id=_as_uuid(user_id) if is_admin else None)
+    return CompanyManagedWriter(
+        bool(is_admin),
+        "admins",
+        administrator_id=_as_uuid(user_id) if is_admin else None,
+        is_person=True,
+    )
 
 
 def agent_writer(

@@ -123,7 +123,9 @@ def world(monkeypatch):
                 "claim_notes": list(item.claim_notes or []),
             }
 
-        async def _offer(item_id, holder_run_id, note, *, title=None, writer_run_ids=None, any_item=False):
+        async def _offer(
+            item_id, holder_run_id, note, *, title=None, writer_run_ids=None, any_item=False, from_person=False
+        ):
             offers.append({"item": str(item_id), "holder": str(holder_run_id), "note": note, "title": title})
             return True
 
