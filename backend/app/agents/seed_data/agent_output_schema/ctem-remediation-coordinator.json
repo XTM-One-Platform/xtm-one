@@ -4,7 +4,7 @@
     "actions": {
       "type": "array",
       "maxItems": 3,
-      "description": "The actions of the week, ranked by loss avoided per effort.",
+      "description": "The actions of the week, ranked by loss avoided per effort: only something to do. Empty when the request only reads.",
       "items": {
         "type": "object",
         "properties": {
@@ -45,6 +45,21 @@
           }
         },
         "required": ["title", "asset", "change", "evidence", "owner_role", "mode", "ticket_draft", "retest"],
+        "additionalProperties": false
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "What was read or checked, one entry per check, with nothing to do for it.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "description": "What was checked."},
+          "asset": {"type": "string"},
+          "evidence": {"type": "string", "description": "What the read returned and its source."},
+          "retest": {"type": "string", "description": "The later check that would confirm it, when one is needed."}
+        },
+        "required": ["title", "asset", "evidence"],
         "additionalProperties": false
       }
     },

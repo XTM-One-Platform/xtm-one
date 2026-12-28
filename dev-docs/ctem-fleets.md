@@ -1886,7 +1886,9 @@ slots (EDR/XDR, SIEM, beside ticketing and notification), under
 `configuration`, `control_restored`), pushed, ids, rollback}: one
 `applied_change` event in the remediation phase that moves an open case to
 `remediating`. The answer lists the other live detection changes on the same
-technique and scope as facts; the agent judges them (#6381). Sigma stays
+technique and scope as facts; the agent judges them (#6381). A read-only check
+is not an action: it goes in the output's optional `findings` list, `actions`
+stays empty, and ROI counts no `remediation_ticket_drafted` for it (#7188). Sigma stays
 detection (converted and deployed as a rule); only indicators and the EDR custom
 rules that support it go to prevention mode. The re-test still closes the case.
 
