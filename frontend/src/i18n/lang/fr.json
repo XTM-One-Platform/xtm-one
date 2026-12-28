@@ -13157,6 +13157,8 @@
   "Tool check": "Contrôle par outil",
   "Runs when: {condition}": "S'exécute si : {condition}",
   "Called by the platform with no model call, before the gate prompt. A run whose check fails is skipped with no tokens spent.": "Appelé par la plateforme sans appel de modèle, avant le prompt de filtrage. Une exécution dont le contrôle échoue est ignorée sans consommer de jetons.",
+  "This check may never be evaluated": "Ce contrôle risque de ne jamais être évalué",
+  "May answer plain text only: {tools}. The check is then not evaluated and every run starts. Use a tool that answers data, or a gate prompt.": "Peut ne répondre qu'en texte brut : {tools}. Le contrôle n'est alors pas évalué et chaque exécution démarre. Utilisez un outil qui renvoie des données, ou un prompt de filtrage.",
   "Read-only tool, e.g. list_work_items": "Outil en lecture seule, p. ex. list_work_items",
   "Tool arguments (JSON)": "Arguments de l'outil (JSON)",
   "Runs when the result is not empty": "S'exécute si le résultat n'est pas vide",
