@@ -9,7 +9,7 @@ factor enrolment they did not make
 (``user.account.report_suspicious_activity_by_enduser``), and a session seen
 from a second network (``security.session.detect_client_roaming``).
 
-A scheduled read (:func:`scheduled_pass`, hourly per connected Okta
+A scheduled read (:data:`SCHEDULE`, hourly per connected Okta
 integration) asks the System Log for those event types over the last
 :data:`LOOKBACK_HOURS` and keeps, per Okta user, the newest one
 (:func:`risk_findings`). An identity at risk is one path 10 signal
@@ -29,7 +29,6 @@ that fails or is cut records and closes nothing.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import uuid
@@ -40,6 +39,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
@@ -308,68 +308,14 @@ async def sync(db: AsyncSession, organization_id: uuid.UUID, *, reader: Reader =
 # ── the schedule ────────────────────────────────────────────────────────
 
 CADENCE_SECONDS = 3600
-_SLOT_KEY = "ctem:okta-risk-sync"
-_RUNNING: set[asyncio.Task[Any]] = set()
-_TASK_NAME = "ctem-okta-risk-sync"
 
-
-async def _take_slot(seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY, "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run
-        return False
-
-
-async def source_off() -> bool:
-    """Whether ``okta:sync`` is excluded from path 10 (off by default): then no slot is taken and Okta is not read."""
-    from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
-    from app.services.organizations import get_primary
-
-    cached = cached_exclusions()
-    if cached is None:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return True
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
-    else:
-        excluded = cached[1]
-    return is_excluded(excluded, TRIGGER_PATH, PROVIDER, SOURCE_KIND)
-
-
-async def _run() -> None:
-    from app.core.database import async_session
-    from app.services.organizations import get_primary
-
-    try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync(db, primary.id)
-        logger.info("CTEM Okta risk sync: %s", counts)
-    except Exception:
-        logger.warning("CTEM Okta risk sync failed", exc_info=True)
-
-
-async def scheduled_pass(_deadline: float = 0.0) -> bool:
-    """Start, detached, the hourly Okta risk read when the source is on and the slot is free; whether it started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return False
-    if any(t.get_name() == _TASK_NAME and not t.done() for t in _RUNNING):
-        return False
-    if await source_off():
-        return False
-    if not await _take_slot(CADENCE_SECONDS):
-        return False
-    task = asyncio.create_task(_run(), name=_TASK_NAME)
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
-    return True
+#: The hourly read of the Okta identities at risk, off until an administrator includes ``okta:sync``.
+SCHEDULE = ScheduledRead(
+    label="Okta risk",
+    provider=PROVIDER,
+    paths=(TRIGGER_PATH,),
+    slot="ctem:okta-risk-sync",
+    task="ctem-okta-risk-sync",
+    cadence=CADENCE_SECONDS,
+    run=lambda db, organization_id, _paths: sync(db, organization_id),
+)

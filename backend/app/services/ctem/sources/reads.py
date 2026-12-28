@@ -4,7 +4,7 @@
 
 A source gives a ``SourceReading`` (``contract``): its provider, its trigger paths, how each kind of finding
 becomes a signal (:class:`~app.services.ctem_code_findings.FindingSpec`) and the read itself. Everything else is here:
-the 6-hour slot, the paths an administrator included, the integrations taken off a path, the credential of
+the 6-hour cadence (``schedule``), the integrations taken off a path, the credential of
 each connected integration, and the recording through ``ctem_code_findings.record_findings``.
 
 What a read says of a finding it no longer sees open is explicit, never deduced from its absence:
@@ -19,15 +19,14 @@ A read that failed or was cut records nothing, closes nothing and says nothing.
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import logging
 import uuid
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources import schedule
 from app.services.ctem.sources.contract import SOURCE_KIND, SourceRead, SourceReading
 
 logger = logging.getLogger(__name__)
@@ -122,73 +121,20 @@ async def _read(reading: SourceReading, token: str, paths: tuple[str, ...], inte
 
 # ── the schedule ────────────────────────────────────────────────────────
 
-_RUNNING: set[asyncio.Task[Any]] = set()
 
-
-def _task_name(provider: str) -> str:
-    return f"ctem-{provider}-findings-sync"
-
-
-async def _take_slot(provider: str, seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(f"ctem:{provider}-findings-sync", "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run
-        return False
-
-
-async def paths_on(reading: SourceReading) -> tuple[str, ...]:
-    """The paths of *reading* an administrator included (every one is off by default)."""
-    from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
-    from app.services.organizations import get_primary
-
-    cached = cached_exclusions()
-    if cached is None:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return ()
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
-    else:
-        excluded = cached[1]
-    return tuple(p for p in reading.paths if not is_excluded(excluded, p, reading.provider, SOURCE_KIND))
-
-
-async def _run(reading: SourceReading, paths: tuple[str, ...]) -> None:
-    from app.core.database import async_session
-    from app.services.organizations import get_primary
-
-    try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync(db, primary.id, reading, paths)
-        logger.info("CTEM %s findings sync: %s", reading.provider, counts)
-    except Exception:
-        logger.warning("CTEM %s findings sync failed", reading.provider, exc_info=True)
+def schedule_of(reading: SourceReading) -> schedule.ScheduledRead:
+    """The 6-hourly read of *reading*, of the paths an administrator included alone."""
+    return schedule.ScheduledRead(
+        label=f"{reading.provider} findings",
+        provider=reading.provider,
+        paths=reading.paths,
+        slot=f"ctem:{reading.provider}-findings-sync",
+        task=f"ctem-{reading.provider}-findings-sync",
+        cadence=CADENCE_SECONDS,
+        run=lambda db, organization_id, paths: sync(db, organization_id, reading, paths),
+    )
 
 
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
     """Start, detached, each source that is on, not running and whose slot is free; the providers started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return []
-    started: list[str] = []
-    for reading in readings():
-        name = _task_name(reading.provider)
-        if any(t.get_name() == name and not t.done() for t in _RUNNING):
-            continue
-        paths = await paths_on(reading)
-        if not paths or not await _take_slot(reading.provider, CADENCE_SECONDS):
-            continue
-        task = asyncio.create_task(_run(reading, paths), name=name)
-        _RUNNING.add(task)
-        task.add_done_callback(_RUNNING.discard)
-        started.append(reading.provider)
-    return started
+    return [reading.provider for reading in readings() if await schedule.start(schedule_of(reading))]

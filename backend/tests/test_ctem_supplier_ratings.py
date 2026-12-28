@@ -28,6 +28,7 @@ from app.services import (
     ctem_supplier_ratings,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
 INTEGRATION = "7b1c2d3e-4f50-4617-8a9b-0c1d2e3f4a5b"
@@ -307,24 +308,25 @@ async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: py
 
 async def test_the_pass_never_runs_on_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
-    assert await ctem_supplier_ratings.scheduled_pass() is False
+    assert await schedule.start(ctem_supplier_ratings.SCHEDULE) is False
 
 
 async def test_the_pass_takes_no_slot_while_the_source_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     taken: list[int] = []
 
-    async def _slot(seconds: int, *, only_free: bool) -> bool:
+    async def _slot(_key: str, seconds: int) -> bool:
         taken.append(seconds)
         return True
 
-    monkeypatch.setattr(ctem_supplier_ratings, "_set_slot", _slot)
+    monkeypatch.setattr(schedule, "take_slot", _slot)
     off = {"third_party_event": {("securityscorecard", "sync")}}
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, off))
-    assert await ctem_supplier_ratings.scheduled_pass() is False and taken == []
-    assert await ctem_supplier_ratings.source_off() is True
+    rated = ctem_supplier_ratings.SCHEDULE
+    assert await schedule.start(rated) is False and taken == []
+    assert await schedule.paths_on(rated.provider, rated.paths) == ()
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
-    assert await ctem_supplier_ratings.source_off() is False
+    assert await schedule.paths_on(rated.provider, rated.paths) == ("third_party_event",)
 
 
 @pytest.mark.parametrize("field", ["included", "excluded"])

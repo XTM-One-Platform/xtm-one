@@ -4,7 +4,7 @@
 
 Prisma Cloud (CSPM) evaluates its policies on the cloud resources of the
 onboarded accounts and raises one alert per resource that violates a policy. A
-scheduled read (:func:`scheduled_pass`, every :data:`CADENCE_SECONDS`) asks each
+scheduled read (:data:`SCHEDULE`, every :data:`CADENCE_SECONDS`) asks each
 connected Prisma Cloud integration for its open alerts of every age
 (``POST /v2/alert``, time range ``to_now`` / ``EPOCH``, status ``open``) of the
 policy types each source reads, mirroring the Wiz model of #3925:
@@ -41,7 +41,6 @@ on copilot. Read-only: nothing is written to Prisma Cloud.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -50,6 +49,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
@@ -419,69 +419,14 @@ async def sync(
 # ── the schedule ────────────────────────────────────────────────────────
 
 CADENCE_SECONDS = 6 * 3600
-_SLOT_KEY = "ctem:prisma-cloud-alerts-sync"
-_RUNNING: set[asyncio.Task[Any]] = set()
-_TASK_NAME = "ctem-prisma-cloud-alerts-sync"
 
-
-async def _take_slot(seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY, "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run
-        return False
-
-
-async def paths_on() -> tuple[str, ...]:
-    """The paths whose ``prisma_cloud:sync`` source is included (all off by default)."""
-    from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
-    from app.services.organizations import get_primary
-
-    cached = cached_exclusions()
-    if cached is None:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return ()
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
-    else:
-        excluded = cached[1]
-    return tuple(p for p in PATHS if not is_excluded(excluded, p, PROVIDER, SOURCE_KIND))
-
-
-async def _run(paths: tuple[str, ...]) -> None:
-    from app.core.database import async_session
-    from app.services.organizations import get_primary
-
-    try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync(db, primary.id, paths)
-        logger.info("CTEM Prisma Cloud alerts sync: %s", counts)
-    except Exception:
-        logger.warning("CTEM Prisma Cloud alerts sync failed", exc_info=True)
-
-
-async def scheduled_pass(_deadline: float = 0.0) -> bool:
-    """Start, detached, the Prisma Cloud alerts read when a source is on and the slot is free; whether it started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return False
-    if any(t.get_name() == _TASK_NAME and not t.done() for t in _RUNNING):
-        return False
-    paths = await paths_on()
-    if not paths:
-        return False
-    if not await _take_slot(CADENCE_SECONDS):
-        return False
-    task = asyncio.create_task(_run(paths), name=_TASK_NAME)
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
-    return True
+#: The 6-hourly read of the Prisma Cloud alerts, of the paths an administrator included alone.
+SCHEDULE = ScheduledRead(
+    label="Prisma Cloud alerts",
+    provider=PROVIDER,
+    paths=PATHS,
+    slot="ctem:prisma-cloud-alerts-sync",
+    task="ctem-prisma-cloud-alerts-sync",
+    cadence=CADENCE_SECONDS,
+    run=lambda db, organization_id, paths: sync(db, organization_id, paths),
+)

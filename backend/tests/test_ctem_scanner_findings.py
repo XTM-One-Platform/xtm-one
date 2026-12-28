@@ -28,6 +28,7 @@ from app.services import (
     ctem_source_reopen,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
 ASSET = "5b4f2a10-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
@@ -660,11 +661,8 @@ async def test_the_pass_starts_nothing_without_its_slot(monkeypatch: pytest.Monk
     async def _no_slot(_p: str, _s: int) -> bool:
         return False
 
-    async def _on(_p: str) -> bool:
-        return False
-
-    monkeypatch.setattr(ctem_scanner_findings, "source_off", _on)
-    monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _no_slot)
+    monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
+    monkeypatch.setattr(schedule, "take_slot", _no_slot)
     assert await ctem_scanner_findings.scheduled_pass() == []
 
 
@@ -672,17 +670,17 @@ async def test_a_source_taken_off_path_1_takes_no_slot_and_reads_nothing(monkeyp
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     taken: list[str] = []
 
-    async def _slot(provider: str, _s: int) -> bool:
-        taken.append(provider)
+    async def _slot(key: str, _s: int) -> bool:
+        taken.append(key)
         return True
 
-    monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _slot)
+    monkeypatch.setattr(schedule, "take_slot", _slot)
     off = {(p, "sync") for p in ctem_scanner_findings.READERS}
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {"new_vulnerability": off}))
     assert await ctem_scanner_findings.scheduled_pass() == [] and taken == []
-    assert await ctem_scanner_findings.source_off("tenable") is True
+    assert await schedule.paths_on("tenable", ("new_vulnerability",)) == ()
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
-    assert await ctem_scanner_findings.source_off("tenable") is False
+    assert await schedule.paths_on("tenable", ("new_vulnerability",)) == ("new_vulnerability",)
 
 
 async def test_an_integration_taken_off_the_source_is_never_exported(monkeypatch: pytest.MonkeyPatch) -> None:

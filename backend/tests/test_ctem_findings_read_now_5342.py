@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from app.services import ctem_code_findings_sync as sync
 from app.services import ctem_signal_sources as sources
 from app.services import exposure_findings as ef
+from app.services.ctem.sources import schedule
 
 IID = uuid.UUID("9f0c0000-0000-4000-8000-000000000042")
 OTHER = "9f0c0000-0000-4000-8000-000000000043"
@@ -116,7 +117,7 @@ async def test_read_now_starts_the_read_of_that_integration_and_releases_the_loc
     job = await sync.start_read_now(_Db(), IID, trigger="read_now", actor="admin")  # type: ignore[arg-type]
     assert job["provider"] == "github" and job["integration_id"] == str(IID) and job["state"] == "running"
     assert json.loads(redis.store["ctem:code-findings:running:github"])["job_id"] == job["job_id"]
-    await asyncio.gather(*list(sync._RUNNING))
+    await asyncio.gather(*list(schedule.RUNNING))
     assert ran == [("github", str(IID))]
     assert "ctem:code-findings:running:github" not in redis.store
 

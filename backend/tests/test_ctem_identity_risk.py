@@ -28,6 +28,7 @@ from app.services import (
     ctem_source_reopen,
 )
 from app.services import ctem_signal_sources as sources
+from app.services.ctem.sources import schedule
 
 ORG = uuid.uuid4()
 INTEGRATION = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c"
@@ -317,23 +318,23 @@ async def test_an_integration_taken_off_the_source_is_never_read(monkeypatch: py
 
 async def test_the_pass_never_runs_on_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: True), raising=False)
-    assert await ctem_identity_risk.scheduled_pass() is False
+    assert await schedule.start(ctem_identity_risk.SCHEDULE) is False
 
 
 async def test_the_pass_takes_no_slot_while_the_source_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     taken: list[int] = []
 
-    async def _slot(seconds: int, *, only_free: bool) -> bool:
+    async def _slot(_key: str, seconds: int) -> bool:
         taken.append(seconds)
         return True
 
-    monkeypatch.setattr(ctem_identity_risk, "_set_slot", _slot)
+    monkeypatch.setattr(schedule, "take_slot", _slot)
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {"credential_leak": {("entra", "sync")}}))
-    assert await ctem_identity_risk.scheduled_pass() is False and taken == []
-    assert await ctem_identity_risk.source_off() is True
+    assert await schedule.start(ctem_identity_risk.SCHEDULE) is False and taken == []
+    assert await schedule.paths_on("entra", ctem_identity_risk.SCHEDULE.paths) == ()
     monkeypatch.setattr(sources, "cached_exclusions", lambda: (ORG, {}))
-    assert await ctem_identity_risk.source_off() is False
+    assert await schedule.paths_on("entra", ctem_identity_risk.SCHEDULE.paths) == ("credential_leak",)
 
 
 @pytest.mark.parametrize("field", ["included", "excluded"])

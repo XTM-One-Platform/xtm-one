@@ -37,6 +37,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources import schedule
 from app.services.ctem_code_findings import FindingSpec
 from app.services.exposure_finding_holds import DeviceActivity, activity_of
 
@@ -1193,27 +1194,6 @@ RUN_LEASE_SECONDS = 2 * 3600
 #: #5314: findings routed per committed batch: memory bounded by the batch, not by the read (~158,000 Defender rows).
 ROUTE_BATCH = 1000
 _SLOT_KEY = "ctem:scanner-sync:{provider}"
-_RUNNING: set[asyncio.Task[Any]] = set()
-
-
-async def _take_slot(provider: str, seconds: int) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY.format(provider=provider), "1", nx=True, ex=seconds))
-    except Exception:  # no Redis: no slot, no run (an export is too costly to run every tick)
-        return False
-
-
-async def _keep_slot(provider: str, seconds: int) -> None:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        await client.set(_SLOT_KEY.format(provider=provider), "1", ex=seconds)
-    except Exception:
-        logger.debug("CTEM scanner sync slot not kept: Redis unavailable")
 
 
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
@@ -1277,7 +1257,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             # A reader counts each of its lists on its own: the run never reads fewer rows than it said.
             _exported["rows"] = max(_exported["rows"], rows)
             # #5403: a long read renews the run lease page by page, so a read that outlives it is never run twice.
-            await _keep_slot(provider, RUN_LEASE_SECONDS)
+            await schedule.keep_slot(_SLOT_KEY.format(provider=provider), RUN_LEASE_SECONDS)
             await exposure_findings.record_run(
                 db,
                 _iid,
@@ -1326,7 +1306,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             _progress: dict[str, int] = progress,
         ) -> None:
             _progress["routed"] = routed
-            await _keep_slot(provider, RUN_LEASE_SECONDS)
+            await schedule.keep_slot(_SLOT_KEY.format(provider=provider), RUN_LEASE_SECONDS)
             await exposure_findings.record_run(
                 db,
                 _iid,
@@ -1424,69 +1404,23 @@ async def _store_crypto(
         logger.warning("CTEM %s crypto inventory not stored", provider, exc_info=True)
 
 
-async def source_off(provider: str) -> bool:
-    """Whether ``<provider>:sync`` is excluded from path 1: then no slot is taken and Tenable is not read.
-
-    The exclusion map is the one the recorders trust (30 s cache, else the primary organization's profile).
-    """
-    from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
-    from app.services.organizations import get_primary
-
-    cached = cached_exclusions()
-    if cached is None:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return True
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
-    else:
-        excluded = cached[1]
-    return is_excluded(excluded, TRIGGER_PATH, provider, SOURCE_KIND)
-
-
-async def _run(provider: str) -> None:
-    from app.core.database import async_session
-    from app.core.gc_policy import long_job
-    from app.services.organizations import get_primary
-
-    try:
-        with long_job():
-            async with async_session() as db:
-                primary = await get_primary(db)
-                if primary is None:
-                    return
-                counts = await sync_provider(db, provider, primary.id)
-        # #5314: the slot was a lease while the run ran; only a run that ended keeps it for the cadence.
-        await _keep_slot(provider, BACKOFF_SECONDS if counts["failed"] else CADENCE_HOURS * 3600)
-        logger.info("CTEM %s scanner sync: %s", provider, counts)
-    except Exception:
-        await _keep_slot(provider, BACKOFF_SECONDS)
-        logger.warning("CTEM %s scanner sync failed", provider, exc_info=True)
+def schedule_of(provider: str) -> schedule.ScheduledRead:
+    """The daily sync of *provider*: under a lease while it runs (#5314), read on demand with path 1 off (#4642)."""
+    return schedule.ScheduledRead(
+        label=f"{provider} scanner",
+        provider=provider,
+        paths=(TRIGGER_PATH,),
+        slot=_SLOT_KEY.format(provider=provider),
+        task=f"ctem-scanner-sync:{provider}",
+        cadence=CADENCE_HOURS * 3600,
+        backoff=BACKOFF_SECONDS,
+        lease=RUN_LEASE_SECONDS,
+        on_demand=True,
+        long_job=True,
+        run=lambda db, organization_id, _paths: sync_provider(db, provider, organization_id),
+    )
 
 
 async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
     """Start, detached, the sync of each scanner provider whose daily slot is free; the providers started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return []
-    started = []
-    for provider in READERS:
-        if any(t.get_name() == f"ctem-scanner-sync:{provider}" and not t.done() for t in _RUNNING):
-            continue
-        if await source_off(provider):
-            from app.services.exposure_findings import source_in_demand
-
-            # #4642: demand-driven: a source off path 1 is still read when a destination asks for it.
-            if not source_in_demand(f"{provider}:{SOURCE_KIND}", routed=False):
-                continue
-        # #5314: a lease, not the 24 h slot: a run killed before it ends frees it and the provider is read again.
-        if not await _take_slot(provider, RUN_LEASE_SECONDS):
-            continue
-        task = asyncio.create_task(_run(provider), name=f"ctem-scanner-sync:{provider}")
-        _RUNNING.add(task)
-        task.add_done_callback(_RUNNING.discard)
-        started.append(provider)
-    return started
+    return [provider for provider in READERS if await schedule.start(schedule_of(provider))]

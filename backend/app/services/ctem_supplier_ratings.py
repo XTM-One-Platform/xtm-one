@@ -26,7 +26,6 @@ Never runs on copilot.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import uuid
@@ -37,6 +36,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ctem.sources.schedule import ScheduledRead
 from app.services.ctem_code_findings import FindingSpec
 
 logger = logging.getLogger(__name__)
@@ -329,18 +329,6 @@ async def tracked_organizations(db: AsyncSession) -> dict[str, TrackedOrganizati
 
 CADENCE_HOURS = 24
 BACKOFF_SECONDS = 3600
-_SLOT_KEY = "ctem:supplier-ratings-sync:securityscorecard"
-_RUNNING: set[asyncio.Task[Any]] = set()
-
-
-async def _set_slot(seconds: int, *, only_free: bool) -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY, "1", nx=only_free, ex=seconds))
-    except Exception:  # no Redis: no slot, no run
-        return False
 
 
 async def sync_securityscorecard(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
@@ -383,56 +371,14 @@ async def sync_securityscorecard(db: AsyncSession, organization_id: uuid.UUID) -
     return counts
 
 
-async def source_off() -> bool:
-    """Whether ``securityscorecard:sync`` is off on path 11 (default off: until an administrator includes it)."""
-    from app.core.database import async_session
-    from app.services.ctem_signal_sources import cached_exclusions, excluded_sources, is_excluded, remember_exclusions
-    from app.services.organizations import get_primary
-
-    cached = cached_exclusions()
-    if cached is None:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return True
-            excluded = await excluded_sources(db, primary.id)
-        remember_exclusions(primary.id, excluded)
-    else:
-        excluded = cached[1]
-    return is_excluded(excluded, TRIGGER_PATH, PROVIDER, SOURCE_KIND)
-
-
-async def _run() -> None:
-    from app.core.database import async_session
-    from app.services.organizations import get_primary
-
-    try:
-        async with async_session() as db:
-            primary = await get_primary(db)
-            if primary is None:
-                return
-            counts = await sync_securityscorecard(db, primary.id)
-        if counts["failed"]:
-            await _set_slot(BACKOFF_SECONDS, only_free=False)
-        logger.info("CTEM SecurityScorecard sync: %s", counts)
-    except Exception:
-        await _set_slot(BACKOFF_SECONDS, only_free=False)
-        logger.warning("CTEM SecurityScorecard sync failed", exc_info=True)
-
-
-async def scheduled_pass(_deadline: float = 0.0) -> bool:
-    """Start, detached, the daily SecurityScorecard read when its slot is free; whether it started."""
-    from app.core.config import settings
-
-    if settings.is_copilot_like:
-        return False
-    if any(not t.done() for t in _RUNNING):
-        return False
-    if await source_off():
-        return False
-    if not await _set_slot(CADENCE_HOURS * 3600, only_free=True):
-        return False
-    task = asyncio.create_task(_run(), name="ctem-supplier-ratings-sync:securityscorecard")
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
-    return True
+#: The daily read of the tracked suppliers' ratings, off until an administrator includes the source.
+SCHEDULE = ScheduledRead(
+    label="SecurityScorecard",
+    provider=PROVIDER,
+    paths=(TRIGGER_PATH,),
+    slot="ctem:supplier-ratings-sync:securityscorecard",
+    task="ctem-supplier-ratings-sync:securityscorecard",
+    cadence=CADENCE_HOURS * 3600,
+    backoff=BACKOFF_SECONDS,
+    run=lambda db, organization_id, _paths: sync_securityscorecard(db, organization_id),
+)

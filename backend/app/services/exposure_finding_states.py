@@ -41,6 +41,7 @@ from app.integrations.finding_states import (
     StateRead,
     finding_states,
 )
+from app.services.ctem.sources import schedule
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,6 @@ CADENCE_SECONDS = 3600
 RUN_KEY = "state_check"
 _SLOT_KEY = "ctem:exposure-finding-states"
 _TASK_NAME = "ctem-exposure-finding-states"
-_RUNNING: set[asyncio.Task[Any]] = set()
 
 Reader = Callable[..., Awaitable[StateRead]]
 
@@ -368,16 +368,6 @@ async def check_all(organization_id: uuid.UUID, *, session_factory: Any = None) 
 # ── the schedule ────────────────────────────────────────────────────────
 
 
-async def _take_slot() -> bool:
-    try:
-        from app.core.redis import redis_client
-
-        client = await redis_client()
-        return bool(await client.set(_SLOT_KEY, "1", nx=True, ex=CADENCE_SECONDS))
-    except Exception:  # no Redis: no slot, no run
-        return False
-
-
 async def _run() -> None:
     from app.core.database import async_session
     from app.services.organizations import get_primary
@@ -398,9 +388,9 @@ async def scheduled_pass(_deadline: float = 0.0) -> bool:
     """Start the hourly check, detached, when its slot is free; whether it started."""
     from app.core.config import settings
 
-    if settings.is_copilot_like or any(not task.done() for task in _RUNNING) or not await _take_slot():
+    if settings.is_copilot_like or schedule.is_running(_TASK_NAME):
         return False
-    task = asyncio.create_task(_run(), name=_TASK_NAME)
-    _RUNNING.add(task)
-    task.add_done_callback(_RUNNING.discard)
+    if not await schedule.take_slot(_SLOT_KEY, CADENCE_SECONDS):
+        return False
+    schedule.launch(_TASK_NAME, _run())
     return True

@@ -23,6 +23,7 @@ from app.services import (
 )
 from app.services import ctem_signal_sources as sources
 from app.services.builtin_tools.ctem_signals import signal_sources_report
+from app.services.ctem.sources import schedule
 from app.services.inventory.connectors import code
 
 ORG = uuid.uuid4()
@@ -117,7 +118,7 @@ def intake(monkeypatch: pytest.MonkeyPatch) -> _Intake:
     monkeypatch.setattr(exposure_findings, "record_run", kept.record_run)
     monkeypatch.setattr(exposure_findings, "last_runs", kept.last_runs)
     monkeypatch.setattr(integration_tools, "_get_token", AsyncMock(return_value="token"))
-    monkeypatch.setattr(ctem_scanner_findings, "_keep_slot", AsyncMock())
+    monkeypatch.setattr(schedule, "keep_slot", AsyncMock())
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", AsyncMock())
     monkeypatch.setattr(exposure_finding_inventory, "modes", AsyncMock(return_value={}))
     monkeypatch.setattr(

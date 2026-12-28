@@ -309,6 +309,7 @@ def test_a_process_with_an_interval_thaw_ignores_the_end_of_a_job() -> None:
 async def test_the_syncs_and_the_scanner_runs_are_long_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core import database
     from app.services import background_role, ctem_scanner_findings, organizations
+    from app.services.ctem.sources import schedule
     from app.services.inventory import sync
 
     worker = _Worker(live=MILLION)
@@ -333,7 +334,7 @@ async def test_the_syncs_and_the_scanner_runs_are_long_jobs(monkeypatch: pytest.
     monkeypatch.setattr(sync, "run_due_syncs", _due)
     monkeypatch.setattr(organizations, "get_primary", _no_primary)
     assert await background_role.run_due_syncs_once() == 1
-    await ctem_scanner_findings._run("defender")
+    await schedule.run_now(ctem_scanner_findings.schedule_of("defender"), ())
     assert seen == [1, 1] and worker.policy._long_jobs == 0
 
 

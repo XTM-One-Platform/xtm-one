@@ -94,7 +94,7 @@ def test_every_endpoint_source_is_audited() -> None:
 def test_each_findings_owner_is_scheduled_apart_from_the_inventory(source: str) -> None:
     owner = FINDINGS_OWNER[source]
     passes = (APP / "services/ctem_background_passes.py").read_text(encoding="utf-8")
-    assert f"{owner}.scheduled_pass" in passes
+    assert f"{owner}.scheduled_pass" in passes or f"schedule.start({owner}.SCHEDULE)" in passes
     if owner == "ctem_scanner_findings":
         from app.services import ctem_scanner_findings
 
