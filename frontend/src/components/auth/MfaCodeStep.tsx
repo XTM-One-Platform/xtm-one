@@ -16,12 +16,17 @@
  */
 
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AlertCircle, ArrowLeft, KeyRound, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useVerifyMfa } from "@/hooks/api/useAuthApi";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
+
+/** The API's answer for a challenge that can no longer complete a sign-in
+ *  (expired, already used, or out of codes): only a new sign-in helps. */
+const CLOSED_CHALLENGE_DETAIL = "Invalid or expired verification session";
 
 export function MfaCodeStep({
   mfaToken,
@@ -43,6 +48,9 @@ export function MfaCodeStep({
   const [code, setCode] = useState("");
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [error, setError] = useState("");
+  const [closed, setClosed] = useState(false);
+  const navigate = useNavigate();
+  const backToSignIn = onCancel ?? (() => navigate("/login"));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,44 +70,54 @@ export function MfaCodeStep({
       await verifyMfa.mutateAsync({ mfa_token: mfaToken, code: trimmed });
       onVerified();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      const message = err instanceof Error ? err.message : "Something went wrong";
+      if (message === CLOSED_CHALLENGE_DETAIL) {
+        setClosed(true);
+        setError(t_i18n("Your verification session has expired. Please sign in again."));
+      } else {
+        setError(message);
+      }
       setCode("");
     }
   };
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      <div className="flex items-start gap-3 rounded-sm bg-accent/5 px-4 py-3">
-        {useRecoveryCode ? (
-          <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-        ) : (
-          <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-        )}
-        <p className="content-base text-default-secondary">
-          {useRecoveryCode
-            ? t_i18n("Enter one of the recovery codes you saved when you enabled two-factor authentication.")
-            : email
-              ? t_i18n("Open your authenticator app and enter the 6-digit code for {email}.", { email })
-              : t_i18n("Open your authenticator app and enter the 6-digit code to finish signing in.")}
-        </p>
-      </div>
+      {!closed && (
+        <div className="flex items-start gap-3 rounded-sm bg-accent/5 px-4 py-3">
+          {useRecoveryCode ? (
+            <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+          ) : (
+            <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+          )}
+          <p className="content-base text-default-secondary">
+            {useRecoveryCode
+              ? t_i18n("Enter one of the recovery codes you saved when you enabled two-factor authentication.")
+              : email
+                ? t_i18n("Open your authenticator app and enter the 6-digit code for {email}.", { email })
+                : t_i18n("Open your authenticator app and enter the 6-digit code to finish signing in.")}
+          </p>
+        </div>
+      )}
 
-      <div className="space-y-2">
-        <label className="content-base font-medium text-default-secondary">
-          {useRecoveryCode ? t_i18n("Recovery code") : t_i18n("Verification code")}
-        </label>
-        <Input aria-label={useRecoveryCode ? t_i18n("Recovery code") : t_i18n("Verification code")}
-          // `one-time-code` is what lets iOS/Android offer the code from the
-          // notification, and password managers autofill it.
-          autoComplete="one-time-code"
-          autoFocus
-          inputMode={useRecoveryCode ? "text" : "numeric"}
-          value={code}
-          onChange={(e) => { setCode(e.target.value); if (error) setError(""); }}
-          placeholder={useRecoveryCode ? "XXXX-XXXX-XXXX-XXXX" : "123456"}
-          className={cn(!useRecoveryCode && "text-center text-lg tracking-[0.4em] font-mono-plex")}
-        />
-      </div>
+      {!closed && (
+        <div className="space-y-2">
+          <label className="content-base font-medium text-default-secondary">
+            {useRecoveryCode ? t_i18n("Recovery code") : t_i18n("Verification code")}
+          </label>
+          <Input aria-label={useRecoveryCode ? t_i18n("Recovery code") : t_i18n("Verification code")}
+            // `one-time-code` is what lets iOS/Android offer the code from the
+            // notification, and password managers autofill it.
+            autoComplete="one-time-code"
+            autoFocus
+            inputMode={useRecoveryCode ? "text" : "numeric"}
+            value={code}
+            onChange={(e) => { setCode(e.target.value); if (error) setError(""); }}
+            placeholder={useRecoveryCode ? "XXXX-XXXX-XXXX-XXXX" : "123456"}
+            className={cn(!useRecoveryCode && "text-center text-lg tracking-[0.4em] font-mono-plex")}
+          />
+        </div>
+      )}
 
       {error && (
         <div className="flex items-center gap-2.5 rounded-sm bg-feedback-error-primary/10 px-4 py-3 animate-in fade-in slide-in-from-top-2 duration-300">
@@ -108,38 +126,47 @@ export function MfaCodeStep({
         </div>
       )}
 
-      <Button type="submit" className="w-full" disabled={verifyMfa.isPending}>
-        {verifyMfa.isPending ? (
-          <span className="flex items-center gap-2">
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            {t_i18n("Verifying...")}
-          </span>
-        ) : (
-          t_i18n("Verify")
-        )}
-      </Button>
+      {closed ? (
+        // The challenge can no longer sign in: the only way on is a new sign-in.
+        <Button type="button" className="w-full" onClick={backToSignIn}>
+          {t_i18n("Back to sign in")}
+        </Button>
+      ) : (
+        <>
+          <Button type="submit" className="w-full" disabled={verifyMfa.isPending}>
+            {verifyMfa.isPending ? (
+              <span className="flex items-center gap-2">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                {t_i18n("Verifying...")}
+              </span>
+            ) : (
+              t_i18n("Verify")
+            )}
+          </Button>
 
-      <div className={cn("flex items-center content-compact", onCancel ? "justify-between" : "justify-end")}>
-        {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="flex items-center gap-1.5 text-default-secondary hover:text-default-primary hover:underline"
-          >
-            <ArrowLeft className="h-3 w-3" />
-            {t_i18n("Back to sign in")}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => { setUseRecoveryCode(!useRecoveryCode); setCode(""); setError(""); }}
-          className="text-accent hover:underline"
-        >
-          {useRecoveryCode
-            ? t_i18n("Use your authenticator app")
-            : t_i18n("Use a recovery code")}
-        </button>
-      </div>
+          <div className={cn("flex items-center content-compact", onCancel ? "justify-between" : "justify-end")}>
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="flex items-center gap-1.5 text-default-secondary hover:text-default-primary hover:underline"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                {t_i18n("Back to sign in")}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => { setUseRecoveryCode(!useRecoveryCode); setCode(""); setError(""); }}
+              className="text-accent hover:underline"
+            >
+              {useRecoveryCode
+                ? t_i18n("Use your authenticator app")
+                : t_i18n("Use a recovery code")}
+            </button>
+          </div>
+        </>
+      )}
     </form>
   );
 }

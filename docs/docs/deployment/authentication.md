@@ -90,6 +90,13 @@ Any RFC 6238 authenticator app works, including Google Authenticator, Microsoft 
 
 Enrollment is two-phase on purpose: scanning the QR is not enough, the user must type a code back to prove the app was enrolled correctly. Until they do, nothing changes about how they sign in — closing the tab halfway cannot lock anyone out.
 
+### The code step
+
+The code step completes one sign-in: another session takes a new sign-in, first factor included. It checks 5 codes at most; past them, or after 5 minutes, the user signs in again. A wrong code before that can be typed again.
+
+!!! note "While Redis cannot be reached"
+    Which code steps completed a sign-in, and how many codes each checked, is kept in Redis. While Redis cannot be reached, sign-in keeps working and these two limits are not applied; a code is still accepted once. With `RATE_LIMIT_FAIL_MODE=closed`, the code step answers `503` instead, as the other sign-in routes do.
+
 ### Recovery codes
 
 Enabling two-factor issues **10 single-use recovery codes**, displayed once and never again. Each one signs the user in once, in place of the app, if they lose their device. Users can generate a fresh set (invalidating the old one) from their profile, which requires a current code from the app.

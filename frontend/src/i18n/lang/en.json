@@ -2741,6 +2741,7 @@
   "Enter a name...": "Enter a name...",
   "Enter a query above to test semantic search against the {count} embedded chunks.": "Enter a query above to test semantic search against the {count} embedded chunks.",
   "Enter a recovery code": "Enter a recovery code",
+  "Your verification session has expired. Please sign in again.": "Your verification session has expired. Please sign in again.",
   "Enter a search query to test against this knowledge base...": "Enter a search query to test against this knowledge base...",
   "Enter a support code": "Enter a support code",
   "Enter a valid positive integer dimension before validating.": "Enter a valid positive integer dimension before validating.",
