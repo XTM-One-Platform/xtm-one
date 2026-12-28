@@ -258,9 +258,7 @@ class TestThePartnerGetsNoPlatformBuilderReach:
         from app.services.sub_agent import create_sub_agent_task
 
         assert "PARTNER_TASK_PAYLOAD_KEY: in_partner_task()" in inspect.getsource(create_sub_agent_task)
-        assert "partner_task_scope(queued_partner_task(payload), principal=" in inspect.getsource(
-            SubAgentAdapter.execute
-        )
+        assert "reopened_partner_scope(payload)" in inspect.getsource(SubAgentAdapter.execute)
         assert queued_partner_task({PARTNER_TASK_PAYLOAD_KEY: True}) is True
         for payload in ({}, {PARTNER_TASK_PAYLOAD_KEY: "true"}, None):
             assert queued_partner_task(payload) is False
@@ -287,7 +285,7 @@ class TestThePartnerGetsNoPlatformBuilderReach:
         ):
             assert queued_partner_principal(bad) is None
         assert "PARTNER_PRINCIPAL_PAYLOAD_KEY: partner_principal_payload()" in inspect.getsource(create_sub_agent_task)
-        assert "principal=queued_partner_principal(payload)" in inspect.getsource(SubAgentAdapter.execute)
+        assert "reopened_partner_scope(payload)" in inspect.getsource(SubAgentAdapter.execute)
 
     async def test_the_executor_names_the_partner_that_sent_the_task(
         self, monkeypatch: pytest.MonkeyPatch, executed: object

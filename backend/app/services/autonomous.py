@@ -4477,31 +4477,42 @@ async def _dispatch_inbox_item(
     healthy, so no dispatch attempt is counted against it, and the error goes
     on to the caller).
     """
-    from app.services.work_item import bounded_trigger_item, release_work_item_claim
+    from app.a2a.partner_scope import reopened_partner_scope
+    from app.services.work_item import (
+        bounded_trigger_item,
+        release_work_item_claim,
+        stored_partner_scope,
+        withdraw_revoked_partner_item,
+    )
     from app.services.work_item_context import with_requester
 
     structlog.contextvars.bind_contextvars(agent=agent.name, assignment=assignment.name)
     try:
         acts_for = getattr(assignment, "run_as_user_id", None) or getattr(assignment, "user_id", None)
         handed = await with_requester(item, acts_for=acts_for)
-        run_id = await trigger_assignment(
-            assignment=assignment,
-            agent=agent,
-            payload={
-                "trigger_type": "work_item",
-                "work_item_id": item["id"],
-                "work_item": bounded_trigger_item(handed),
-            },
-            db=db,
-            trigger_context={
-                "type": "work_item",
-                "work_item_id": item["id"],
-                "correlation_key": item.get("correlation_key"),
-                "triggered_at": datetime.now(UTC).isoformat(),
-            },
-            skip_if_active=True,
-            max_active_runs=cap,
-        )
+        if await withdraw_revoked_partner_item(item["id"]):
+            return None
+        # An item filed in an A2A partner's task starts its run in that task's
+        # scope, read from the claimed row.
+        with reopened_partner_scope(await stored_partner_scope(item["id"])):
+            run_id = await trigger_assignment(
+                assignment=assignment,
+                agent=agent,
+                payload={
+                    "trigger_type": "work_item",
+                    "work_item_id": item["id"],
+                    "work_item": bounded_trigger_item(handed),
+                },
+                db=db,
+                trigger_context={
+                    "type": "work_item",
+                    "work_item_id": item["id"],
+                    "correlation_key": item.get("correlation_key"),
+                    "triggered_at": datetime.now(UTC).isoformat(),
+                },
+                skip_if_active=True,
+                max_active_runs=cap,
+            )
     except AssignmentOwnerDeactivatedError:
         await release_work_item_claim(work_item_id=item["id"], user_id=owner_user_id, writer=writer)
         return None
@@ -4775,7 +4786,7 @@ async def _process_work_item_assignments(db: AsyncSession, *, path: str = "tick"
                         writer=writer,
                     )
                     if claim.get("claimed"):
-                        item = candidate
+                        item = claim.get("work_item") or candidate
                         break
                 if item is None:
                     break  # the pool is spent; the next pass takes the rest
