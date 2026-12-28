@@ -24,6 +24,7 @@ from app.services import ctem_retest_launches as launches
 from app.services import decision_router, work_item_chat_answer
 from app.services import work_item as wi
 from app.services.builtin_tools import build_work_item_tools
+from app.services.company_managed_writes import person_writer
 from app.services.decision_ask import card_revision, full_context
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -266,6 +267,31 @@ async def test_a_click_on_the_card_read_before_a_join_approves_nothing(world: Si
     item, rows = await _read(world)
     assert item.payload["answer"]["option"] == "approve" and item.payload["inject_ids"] == ["i1", "i2"]
     assert [r.status for r in rows] == ["cancelled", "answered"]
+
+
+@pytest.mark.integration
+async def test_do_it_on_the_card_read_before_a_join_approves_nothing(world: SimpleNamespace) -> None:
+    """Do it answers the recommended option: it is held to the card that was read, as a click on the option is."""
+    async with world.sessions() as session:
+        await _join(session, world)
+        await session.commit()
+
+    async def _do_it(revision: int) -> Any:
+        return await wi.ask_work_item(
+            str(world.item),
+            user_id=str(world.person),
+            action="do",
+            writer=person_writer(is_admin=False, user_id=world.person),
+            ask_revision=revision,
+        )
+
+    with pytest.raises(wi.WorkItemAskRefusedError, match="changed since you read it"):
+        await _do_it(0)
+    item, _ = await _read(world)
+    assert item.needs_human is True and "answer" not in item.payload
+    assert (await _do_it(1))["via"] == "answer"
+    item, _ = await _read(world)
+    assert item.payload["answer"]["option"] == "approve"
 
 
 @pytest.mark.integration

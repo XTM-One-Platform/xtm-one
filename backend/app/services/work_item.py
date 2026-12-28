@@ -7227,6 +7227,7 @@ async def ask_work_item(
     text: str | None = None,
     asked_by: str | None = None,
     writer: CompanyManagedWriter,
+    ask_revision: int | None = None,
 ) -> dict | None:
     """A person sends Re-check, It's solved or Do it to an item's agent (#774).
 
@@ -7241,7 +7242,8 @@ async def ask_work_item(
     one of the owner's inboxes takes this item (its correlation prefix and
     priority, the dispatch's own rule), else a run (#4111). On an item waiting
     for a decision with options, Do it answers the recommended option through
-    :func:`answer_work_item` (``via`` "answer", the decision listener hears it)
+    :func:`answer_work_item` (``via`` "answer", the decision listener hears it),
+    refused when the card asks more than *ask_revision*, the one they read (#7131),
     and It's solved is refused (:func:`ask_answer_option`). Returns ``{"item",
     "agent", "via"}``, ``None`` when the item is not found or not writable.
     Raises :class:`WorkItemAskRefusedError` with the reason in words.
@@ -7330,7 +7332,12 @@ async def ask_work_item(
         # answer_work_item takes its own lock: the ask's session is closed first.
         try:
             view = await answer_work_item(
-                work_item_id, user_id=user_id, option=answer_option, answered_by=asked_by, writer=writer
+                work_item_id,
+                user_id=user_id,
+                option=answer_option,
+                answered_by=asked_by,
+                writer=writer,
+                ask_revision=ask_revision,
             )
         except (WorkItemNotWaitingError, ValueError) as exc:
             raise WorkItemAskRefusedError(str(exc)) from exc

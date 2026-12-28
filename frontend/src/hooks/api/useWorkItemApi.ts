@@ -278,11 +278,12 @@ export function useAskWorkItem() {
   return useMutation<
     { item: AnsweredWorkItem; agent: { id: string; name: string }; via: "inbox" | "run" | "holder" | "answer" },
     Error,
-    { id: string; action: "recheck" | "solved" | "do"; text?: string }
+    { id: string; action: "recheck" | "solved" | "do"; text?: string; ask_revision?: number }
   >({
     mutationFn: ({ id, ...body }) => api.post(`/work-items/${id}/ask`, body),
     meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["work-items"] }),
+    // Refused too: Do it answers the card, which may ask more than the one that was read (#7131).
+    onSettled: () => qc.invalidateQueries({ queryKey: ["work-items"] }),
   });
 }
 

@@ -214,7 +214,12 @@ export function useAskTheAgent(onDone?: () => void) {
   const send = async (item: WorkItem, action: SentAskAction, text?: string): Promise<boolean> => {
     if (aiOff) return false;
     try {
-      const sent = await ask.mutateAsync({ id: item.id, action, text: text?.trim() || undefined });
+      const sent = await ask.mutateAsync({
+        id: item.id,
+        action,
+        text: text?.trim() || undefined,
+        ask_revision: item.ask?.revision,
+      });
       toast(sentToast(t_i18n, sent, recommendedOption(item)?.label ?? null));
       onDone?.();
       return true;

@@ -866,7 +866,7 @@ A card the platform widens while it waits (a re-test joins a launch approval,
 #7131, `ctem_retest_launches.join_open_launch`) counts the change in
 `ask.revision` and opens a new decision row in place of the open one, so a card
 or link already sent answers nothing. The web cards send the revision they
-showed as `ask_revision`; `answer_work_item` compares it under the item's lock
+showed as `ask_revision`, Do it included; `answer_work_item` compares it under the item's lock
 and refuses an older one with a 409. An ask its agent rewrites keeps its row
 (`reask`, #2264) and its revision. The
 missed scheduled one-off decision (reschedule or cancel) and the e2e through

@@ -935,6 +935,8 @@ class WorkItemAsk(BaseModel):
     action: Literal["recheck", "solved", "do"]
     # It's solved: what changed, in the person's words (optional).
     text: str | None = None
+    # Do it answers the card: the ``ask.revision`` the person read, 0 when it carries none (#7131).
+    ask_revision: int = 0
 
 
 @router.post("/{work_item_id}/ask")
@@ -953,6 +955,7 @@ async def ask_work_item(
             user_id=str(user.id),
             action=body.action,
             text=body.text,
+            ask_revision=body.ask_revision,
             asked_by=getattr(user, "full_name", None) or getattr(user, "email", None),
             writer=person_writer(is_admin=user.is_admin, user_id=user.id),
         )
