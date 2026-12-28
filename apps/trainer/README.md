@@ -47,5 +47,5 @@ pull; the script prints the pushed digest, for `TRAINER_IMAGE_DIGEST`.
 The event, config, data and metric modules need no GPU:
 
 ```bash
-cd apps/trainer && uv run --with pytest==8.4.2 --no-project python -m pytest
+cd apps/trainer && uv run --with pytest==9.2.0 --no-project python -m pytest
 ```

@@ -44,7 +44,7 @@ jobs:
 
       - name: Run the trainer tests
         working-directory: apps/trainer
-        run: uv run --python 3.12 --with pytest==8.4.2 --no-project python -m pytest -q
+        run: uv run --python 3.12 --with pytest==9.2.0 --no-project python -m pytest -q
 
       - name: The release script parses
         run: bash -n apps/trainer/scripts/release-build.sh

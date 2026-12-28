@@ -6282,3 +6282,14 @@ async def test_update_mcp_server_refuses_a_switch_to_stdio_while_the_platform_di
     assert "stdio MCP servers are disabled on this platform" in result.content
     assert srv.transport == "streamable_http"
     assert created[0].commits == 0
+
+
+def test_undoing_a_patch_on_the_tools_facade_restores_the_submodule():
+    from app.services.builtin_tools import agent_builder
+
+    name = "_apply_agent_company_managed_toggle"
+    original = vars(agent_builder)[name]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(builtin_tools_module, name, lambda: None)
+        patch.setattr(builtin_tools_module, name, lambda: None)
+    assert vars(agent_builder)[name] is original

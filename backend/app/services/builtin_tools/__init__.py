@@ -663,6 +663,10 @@ def __getattr__(name: str) -> object:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+#: What each submodule held under a name first written through the facade.
+_FORWARDED: dict[str, dict[ModuleType, object]] = {}
+
+
 class _CompatModule(ModuleType):
     """Module subclass that mirrors attribute writes onto submodules.
 
@@ -673,13 +677,25 @@ class _CompatModule(ModuleType):
     by the tool closures because they read the rebound module global at
     call time.  To preserve those semantics verbatim, writes to this facade
     are mirrored onto every submodule that defines the same name.
+
+    Deleting such a name puts the submodules' own values back: that is how
+    pytest undoes the patch of a name the facade does not hold itself.
     """
 
     def __setattr__(self, name: str, value: object) -> None:
+        if name not in self.__dict__:
+            held = {mod: mod.__dict__[name] for mod in _SUBMODULES if name in mod.__dict__}
+            if held:
+                _FORWARDED[name] = held
         super().__setattr__(name, value)
         for mod in _SUBMODULES:
             if name in mod.__dict__:
                 ModuleType.__setattr__(mod, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        super().__delattr__(name)
+        for mod, value in _FORWARDED.pop(name, {}).items():
+            ModuleType.__setattr__(mod, name, value)
 
 
 sys.modules[__name__].__class__ = _CompatModule

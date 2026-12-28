@@ -736,7 +736,7 @@ def _reset_security_options_snapshot(monkeypatch):
     from app.core import security_options
     from app.core.config import settings
 
-    monkeypatch.setattr(settings, "_environment_fields", frozenset())
+    monkeypatch.setitem(settings.__pydantic_private__, "_environment_fields", frozenset())
     security_options.reset_snapshot()
     yield
     security_options.reset_snapshot()
