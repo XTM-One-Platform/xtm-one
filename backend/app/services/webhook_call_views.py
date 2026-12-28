@@ -14,23 +14,25 @@
 """The recorded webhook calls as an administrator reads them, on the page and through an agent.
 
 ``webhook_call_store`` keeps ids; this names them: the integration, assignment,
-flow or signal source each call was sent to. One reading for both surfaces, so
-they never disagree. The callers check that the reader is an administrator.
+flow or signal source each call was sent to. What a call reached is stored with
+the names of its time: an object that still exists shows the name it has now, one
+deleted since keeps the stored name and says so. One reading for both surfaces,
+so they never disagree. The callers check that the reader is an administrator.
 """
 
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import canonical_ip, safe_uuid
-from app.services import webhook_call_store
+from app.services import webhook_call_reach, webhook_call_store
 from app.services.webhook_call_store import CallFilter
-from app.services.webhook_deliveries import OUTCOMES, VERDICTS
+from app.services.webhook_deliveries import INTEGRATION, OUTCOMES, REACHED_KINDS, SIGNAL_SOURCE, VERDICTS
 
 #: The most values one filter may name.
 MAX_FILTER_VALUES = 50
@@ -45,6 +47,7 @@ def checked_filter(
     verdicts: Iterable[str] = (),
     outcomes: Iterable[str] = (),
     addresses: Iterable[str] = (),
+    reached: Iterable[str] = (),
     run_id: str = "",
     call_id: str = "",
     **rest: Any,
@@ -62,6 +65,13 @@ def checked_filter(
         except ValueError:
             raise InvalidCallFilterError(f"{address!r} is not an IP address.") from None
         parsed_addresses.append(canonical_ip(address) or address)
+    objects = []
+    for key in reached:
+        kind, _, value = key.partition(":")
+        object_id = safe_uuid(value)
+        if kind not in REACHED_KINDS or object_id is None:
+            raise InvalidCallFilterError(f"reached must be kind:id, its kind one of {', '.join(REACHED_KINDS)}.")
+        objects.append(f"{kind}:{object_id}")
     for name, value in (("run_id", run_id), ("call_id", call_id)):
         if value and safe_uuid(value) is None:
             raise InvalidCallFilterError(f"{name} must be a UUID.")
@@ -69,13 +79,21 @@ def checked_filter(
         verdicts=verdicts,
         outcomes=outcomes,
         addresses=tuple(parsed_addresses),
+        reached=tuple(objects),
         run_id=run_id.lower(),
         call_id=call_id.lower(),
         **rest,
     )
     if any(
         len(values) > MAX_FILTER_VALUES
-        for values in (wanted.verdicts, wanted.outcomes, wanted.addresses, wanted.providers, wanted.targets)
+        for values in (
+            wanted.verdicts,
+            wanted.outcomes,
+            wanted.addresses,
+            wanted.providers,
+            wanted.targets,
+            wanted.reached,
+        )
     ):
         raise InvalidCallFilterError(f"At most {MAX_FILTER_VALUES} values per filter.")
     if wanted.since and wanted.until and wanted.since > wanted.until:
@@ -144,6 +162,40 @@ async def _run_links(db: AsyncSession, run_ids: Iterable[str]) -> dict[str, dict
     return links
 
 
+def _shown_object(entry: Mapping[str, Any], live: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """One object a call reached, as it is now; the name it had then once it is deleted."""
+    now = live.get(webhook_call_reach.key_of(entry))
+    name = str((now or {}).get("name") or entry["name"])
+    integrations = [key.partition(":")[2] for key in (now or {}).get("owners", ()) if key.startswith(f"{INTEGRATION}:")]
+    return {
+        "kind": entry["kind"],
+        "id": entry["id"],
+        # A source is stored under the key of its provider, which its page takes with the integration.
+        "name": provider_name(name) if entry["kind"] == SIGNAL_SOURCE else name,
+        "source_key": f"{name}:{integrations[0]}" if entry["kind"] == SIGNAL_SOURCE and integrations else None,
+        "deleted": now is None,
+    }
+
+
+def _shown_reached(reached: Mapping[str, Any] | None, live: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
+    """What a call reached; ``None`` when it was not recorded."""
+    if reached is None:
+        return None
+    return {
+        "objects": [
+            {
+                **_shown_object(entry, live),
+                "outcome": entry["outcome"],
+                "reason_code": entry["reason_code"],
+                "runs": entry.get("runs", []),
+                "calls": entry.get("calls", 1),
+            }
+            for entry in reached["objects"]
+        ],
+        "cut": bool(reached["cut"]),
+    }
+
+
 async def read(
     db: AsyncSession,
     wanted: CallFilter,
@@ -160,6 +212,9 @@ async def read(
     )
     names = await _target_names(db, {*calls.targets, *(row["target"] for row in calls.rows)})
     links = await _run_links(db, (run_id for row in calls.rows for run_id in row["runs"]))
+    live = await webhook_call_reach.live(
+        db, {*calls.reached, *(key for row in calls.rows for key in webhook_call_reach.keys_of(row["reached"]))}
+    )
     return {
         "since": calls.since.isoformat(),
         "until": calls.until.isoformat(),
@@ -172,6 +227,7 @@ async def read(
                 "target_name": names.get(row["target"]),
                 "provider_name": provider_name(row["provider"]),
                 "run_links": [links[run_id] for run_id in row["runs"] if run_id in links],
+                "reached": _shown_reached(row["reached"], live),
             }
             for row in calls.rows
         ],
@@ -182,6 +238,11 @@ async def read(
             {"provider": key, "name": provider_name(key), "count": count} for key, count in calls.providers.items()
         ],
         "targets": [{"target": key, "name": names.get(key), "count": count} for key, count in calls.targets.items()],
+        "reached": [
+            {**_shown_object({"kind": kind, "id": object_id, "name": name}, live), "count": count}
+            for key, (name, count) in calls.reached.items()
+            for kind, _, object_id in (key.partition(":"),)
+        ],
         "senders": calls.senders,
         "senders_total": calls.senders_total,
         "left_out": calls.left_out,

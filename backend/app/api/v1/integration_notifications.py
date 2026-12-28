@@ -263,6 +263,7 @@ async def microsoft_graph_notification(request: Request):
             # The integration the trigger reads, as the poller picks it (a
             # Graph notification comes from a Microsoft integration).
             integration_id = trigger_integration_id({**trigger_config, "provider": "microsoft"}, agent)
+            webhook_deliveries.note_reached(webhook_deliveries.INTEGRATION, integration_id)
             access = None
             if integration_id:
                 # The event comes from this integration and goes to a run
@@ -324,7 +325,7 @@ async def microsoft_graph_notification(request: Request):
             # path - notification or a poll after a lapse - reads it first.
             msg_id = payload.get("message_id") or ""
             if msg_id and not await claim_seen(redis, wf.id, msg_id):
-                webhook_deliveries.note_duplicate()
+                webhook_deliveries.note_duplicate(wf.id)
                 continue
             filter_config = trigger_filter(trigger_config)
             if filter_config:
@@ -704,6 +705,9 @@ async def linkedin_social_action_notification(request: Request):
                 if wf_event and wf_event != mapped_event and wf_event != "linkedin_social_action":
                     continue
 
+                webhook_deliveries.note_reached(
+                    webhook_deliveries.INTEGRATION, trigger_integration_id({**config, "provider": "linkedin"}, agent)
+                )
                 # Build a rich payload with notification data
                 decorated_source = _json_object(notif.get("decoratedSourcePost"))
                 decorated_generated = _json_object(notif.get("decoratedGeneratedActivity"))
