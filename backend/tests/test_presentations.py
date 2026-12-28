@@ -3199,7 +3199,7 @@ def test_frontend_share_toggle_reopens_on_for_a_deck_shared_with_people_only():
     too.
     """
     sharing = (BACKEND_ROOT / "app" / "services" / "presentation_sharing.py").read_text(encoding="utf-8")
-    assert "await apply_group_share_fields(db, entity, changes, partial=True)" in sharing
+    assert "await apply_group_share_fields(db, entity, changes, partial=True, acting_user_id=user.id)" in sharing
 
     card = (FRONTEND_ROOT / "src" / "components" / "ui" / "principal-sharing-card.tsx").read_text(encoding="utf-8")
     enabled = card[card.index("const enabled =") :]

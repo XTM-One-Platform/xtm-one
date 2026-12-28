@@ -186,9 +186,39 @@ def test_only_entries_naming_a_new_bot_are_channel_additions():
 
 
 @pytest.mark.asyncio
+async def test_integration_additions_accept_a_withheld_binding_from_the_owner_only():
+    owner, held, lent = uuid.uuid4(), str(uuid.uuid4()), str(uuid.uuid4())
+    agent = SimpleNamespace(
+        user_id=owner,
+        integration_bindings={"github": [lent], "jira": [held]},
+        integration_withholding={"integration_ids": [held]},
+        is_company_managed=False,
+    )
+    db = _LookupDB()
+    owner_user = SimpleNamespace(id=owner, is_admin=False)
+
+    async def _write(user, value, baseline=None):
+        await rule.assert_integration_additions_allowed(
+            db, user=user, agent=agent, value=value, baseline=baseline, user_group_ids=[]
+        )
+
+    await _write(_USER, {"github": [lent]})
+    await _write(owner_user, {"jira": [held]})
+    # Already on the assignment: saving it again is accepted.
+    await _write(_USER, {"jira": [held]}, baseline={"jira": [held]})
+    assert db.lookups == 0
+
+    with pytest.raises(HTTPException) as exc:
+        await _write(_USER, {"jira": [held]})
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_integration_additions_skip_the_row_and_the_agent():
     stored, agents_own, new = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
-    agent = SimpleNamespace(integration_bindings={"github": [agents_own]}, is_company_managed=False)
+    agent = SimpleNamespace(
+        user_id=uuid.uuid4(), integration_bindings={"github": [agents_own]}, is_company_managed=False
+    )
     db = _LookupDB()
 
     await rule.assert_integration_additions_allowed(

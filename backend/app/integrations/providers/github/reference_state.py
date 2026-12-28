@@ -918,6 +918,14 @@ def dequeued_from_timeline(repo: str, number: int, data: Any) -> PullRequestEven
     )
 
 
+async def read_queue_removal(repo: str, number: int, token: str) -> PullRequestEvent | None:
+    """The latest merge queue removal of open pull request *repo*#*number* now out of the queue, else ``None``."""
+    owner, name, err = parse_repo(repo)
+    if err or number <= 0:
+        return None
+    return await _merge_queue_removal(owner, name, number, token)
+
+
 async def _merge_queue_removal(owner: str, name: str, number: int, token: str) -> PullRequestEvent | None:
     """The latest merge queue removal of open pull request *number*, ``None`` when none or unreadable."""
     async with egress_client(timeout=REQUEST_TIMEOUT_SECONDS) as client:

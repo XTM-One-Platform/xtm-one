@@ -288,3 +288,78 @@ async def test_two_removals_of_one_head_wake_both_kinds_of_items_twice(monkeypat
         item_id = uuid.UUID(waiting["id"])
         assert await refs_mod._apply_dequeue_to_item(item_id, read, datetime.now(UTC), polled=True) is None
         assert (await _get(user, waiting))["status"] == "blocked"
+
+
+async def test_a_removal_no_delivery_reported_wakes_the_bound_item_a_note_was_written_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The time of the block is kept through a later note, and the poll tells the removal once (#7063)."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.integrations import reference_state
+    from app.models.work_item import WorkItem
+    from app.services import work_item_blocked_refs as refs_mod
+    from app.services import work_item_pull_requests as wipr
+
+    head = "a" * 40
+    woken: list[str] = []
+
+    async def dispatch(_item_id: object, done: wipr.CiCompleted, _now: object) -> str:
+        woken.append(done.conclusion)
+        return "not dispatched: no work_item inbox of its owner takes it"
+
+    async def ci(_repo: str, _number: int, _token: str) -> dict[str, object]:
+        return {"head_sha": head, "draft": False, "conclusion": "success"}
+
+    async def token(_db: object, _provider: str, _user_id: object) -> str:
+        return "tok"
+
+    async with _database() as sessions:
+        user = await _member(sessions)
+        verdict = {"head_sha": head, "dispatched": [f"{head}:success:workflow:1"]}
+        bound = await wi_service.create_work_item(
+            user_id=str(user.id),
+            title="Owns the pull request",
+            owner_agent_id=owner_of(user.id),
+            payload={"pull_requests": [{"repo": REPO, "number": 231, "head_sha": head, "ci": verdict}]},
+            writer=WRITER,
+        )
+        item_id = uuid.UUID(bound["id"])
+
+        async def row() -> WorkItem:
+            async with sessions() as db:
+                found: WorkItem = await db.get(WorkItem, item_id)
+                return found
+
+        assert (await row()).blocked_at is None
+        await wi_service.update_work_item(
+            bound["id"], user_id=str(user.id), status="blocked", blocked_reason="waits for its merge", writer=WRITER
+        )
+        blocked = (await row()).blocked_at
+        assert blocked is not None
+        removed_at = datetime.now(UTC)
+        await wi_service.update_work_item(bound["id"], user_id=str(user.id), note="still queued", writer=WRITER)
+        noted = await row()
+        assert noted.blocked_at == blocked and noted.last_activity_at > removed_at
+
+        async def removal(repo: str, number: int, _token: str) -> PullRequestEvent:
+            return PullRequestEvent(
+                kind="dequeued",
+                repo=repo,
+                pr_numbers=(number,),
+                head_sha=head,
+                conclusion="failed_checks",
+                closed_at=removed_at.isoformat(),
+            )
+
+        monkeypatch.setattr(wipr, "_dispatch", dispatch)
+        monkeypatch.setattr(refs_mod, "reference_token", token)
+        monkeypatch.setattr(reference_state, "_PULL_REQUEST_CI_READERS", {"github": ci})
+        monkeypatch.setattr(reference_state, "_QUEUE_REMOVAL_READERS", {"github": removal})
+        for minutes in (5, 15):
+            monkeypatch.setattr(wipr, "_ci_polled", {})
+            await wipr.poll_pull_request_ci(datetime.now(UTC) + timedelta(minutes=minutes))
+            assert woken == ["dequeued"]
+
+        await wi_service.update_work_item(bound["id"], user_id=str(user.id), status="open", writer=WRITER)
+        assert (await row()).blocked_at is None

@@ -139,6 +139,25 @@ def pull_request_ci_readers() -> dict[str, PullRequestCiReader]:
     return dict(_PULL_REQUEST_CI_READERS)
 
 
+#: ``(repo, number, token)`` -> the ``dequeued`` event of the latest removal of an OPEN pull
+#: request that is out of its merge queue now, dated by the code host; ``None`` when it is
+#: queued, closed, was never removed, or cannot be read. A parked work item whose pull request
+#: left the queue with no delivery (#7063).
+QueueRemovalReader = Callable[[str, int, str], Awaitable[PullRequestEvent | None]]
+
+_QUEUE_REMOVAL_READERS: dict[str, QueueRemovalReader] = {}
+
+
+def register_queue_removal_reader(provider: str, reader: QueueRemovalReader) -> None:
+    """Register *provider*'s merge queue removal reader. Idempotent (last wins)."""
+    _QUEUE_REMOVAL_READERS[provider] = reader
+
+
+def queue_removal_readers() -> dict[str, QueueRemovalReader]:
+    """Every registered merge queue removal reader, by provider."""
+    return dict(_QUEUE_REMOVAL_READERS)
+
+
 #: ``(event, token)`` -> the delivered ``dequeued`` *event* dated with the code host's own
 #: removal time, ``None`` when it cannot be read. Only a delivery is dated: it proves the
 #: removal, the read never decides whether there was one (#7031).

@@ -29,7 +29,7 @@ import { useFormatter } from "@/i18n";
 import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { workItemPath } from "@/lib/task-routes";
 import { useOpenCaseDecision } from "./CaseDecisionDialog";
-import { caseEventLabel } from "./case-events";
+import { caseEventLabel, setApartNoteText } from "./case-events";
 import { PQC_DEADLINE_RISK_LABELS, pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, freeTextAnswer, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
@@ -468,7 +468,7 @@ export function GateDecisionRecord({
           )}
           {nextState && <CaseStateChip state={nextState} />}
           {nextGate && isGateOutcome(next.to) && <span className="font-medium">{t_i18n(GATE_OUTCOME_LABEL[next.to])}</span>}
-          {next.headline && <span className="min-w-0 text-default-secondary">{next.headline}</span>}
+          {next.headline && <span className="min-w-0 break-words text-default-secondary">{setApartNoteText(next, t_i18n) ?? next.headline}</span>}
           <span className="whitespace-nowrap text-default-secondary">{when(next.at)}</span>
         </span>
       </CaseDetailField>,

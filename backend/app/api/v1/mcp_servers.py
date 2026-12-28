@@ -62,6 +62,7 @@ from app.api.v1.helpers import (
     require_allowed_mcp_server_url,
     require_allowed_token_url,
     resolve_owner_names,
+    share_grants_held,
     user_visible_query,
     wants_access_restriction,
 )
@@ -627,8 +628,9 @@ async def update_mcp_server(
         srv.investigation_tool_name = (body.investigation_tool_name or "").strip() or None
     if "investigation_argument" in body.model_fields_set:
         srv.investigation_argument = (body.investigation_argument or "").strip() or None
+    grants_before = share_grants_held(srv)
     # Group sharing
-    await apply_group_share_fields(db, srv, body, partial=True)
+    await apply_group_share_fields(db, srv, body, partial=True, acting_user_id=user.id)
 
     await handle_company_managed_toggle(
         db,
@@ -641,7 +643,7 @@ async def update_mcp_server(
 
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
-    await apply_user_share_fields(db, srv, body, partial=True)
+    await apply_user_share_fields(db, srv, body, partial=True, acting_user_id=user.id, grants_before=grants_before)
 
     # Owner transfer (admin only)
     await apply_owner_transfer(

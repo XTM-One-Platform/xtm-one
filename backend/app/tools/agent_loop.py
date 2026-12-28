@@ -81,7 +81,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 import jsonschema
 
 from app.core.cpu_time import CpuStopwatch
-from app.core.redaction import redacted_stream_callbacks
+from app.core.redaction import redact_known_secrets, redacted_stream_callbacks
 from app.core.turn_writer import bound as turn_writer_bound
 from app.core.turn_writer import ensure_single_writer, superseded_reason, superseded_write_refusal
 from app.core.utils import format_exception_message
@@ -896,6 +896,10 @@ _SEMANTIC_COMPACTION_ID_TABLE_MAX_TOKENS = 6_144
 _SEMANTIC_COMPACTION_ID_ENTRY_CONTEXT_CHARS = 100
 _SEMANTIC_COMPACTION_RERUN_HINTS = 20
 _SEMANTIC_COMPACTION_RERUN_ARGS_CHARS = 300
+# Arguments of the write calls shown to the summariser (#7074), per call and per
+# compaction: what the agent wrote through a tool is nowhere else in the turns.
+_SEMANTIC_COMPACTION_WRITE_ARGS_CHARS = 1_500
+_SEMANTIC_COMPACTION_WRITE_ARGS_TOTAL_CHARS = 12_000
 # Name and observation kind of the summariser call's generation.
 _COMPACTION_GENERATION = "context_compaction"
 
@@ -7273,6 +7277,16 @@ def _is_curation_stub(content: str) -> bool:
     return content.startswith(("[Earlier ", "[Duplicate ", "[Pruned tool result"))
 
 
+#: What a model that no longer sees a tool result is told about it, wherever the
+#: loop removes one (#7074): agents took "I cannot see it any more" for "I never
+#: read it" and withdrew correct values from permanent records. It never says
+#: that what was written is right, only that its absence proves nothing.
+#: Short on purpose: every later request carries it once per cleared result.
+_REMOVED_IS_NOT_UNREAD = "Not seeing a result now is no evidence a value is wrong or was never read."
+#: The same with the way to settle a doubt, for every removal that leaves a read
+#: to make. A stub that must not invite a call carries the first sentence alone.
+_REMOVED_RESULT_RULE = _REMOVED_IS_NOT_UNREAD + " Withdraw or correct it only if a new read differs."
+
 #: The stale-clearing stub of a TEXT result - the one curation stub that tells
 #: the model the data is gone AND that it may re-call the tool
 #: (``_clear_stale_tool_results`` writes it, ``_is_refetchable_stub`` reads it
@@ -7289,12 +7303,12 @@ def _is_curation_stub(content: str) -> bool:
 #: :func:`_tool_result_digest`) or empty, and the sentence says the result was
 #: not empty and must be re-called before anything is stated about it: a stub
 #: that gave only a size read as "no rows" to a model writing its conclusion,
-#: a silent false negative (#2722).
+#: a silent false negative (#2722). It ends with :data:`_REMOVED_RESULT_RULE`.
 _REFETCHABLE_STUB_TEMPLATE = (
     "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
     "working context focused; the result was not empty, but its content is no "
     "longer shown and it is re-fetchable. Re-call the tool before stating "
-    "anything about it.]"
+    "anything about it. " + _REMOVED_RESULT_RULE + "]"
 )
 #: The same stub when the call is still in the dedup cache (#4596): a re-call
 #: is answered from it without running the tool, so the stub says the
@@ -7305,7 +7319,17 @@ _REFETCHABLE_STUB_CACHED_TEMPLATE = (
     "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
     "working context focused; the result was not empty and is unchanged: ONE "
     "re-call returns it whole from the cache, without running the tool again. "
-    "Re-call the tool before stating anything about it.]"
+    "Re-call the tool before stating anything about it. " + _REMOVED_RESULT_RULE + "]"
+)
+#: The stub of a cleared result whose call may have CHANGED something (#7074):
+#: inviting a re-call there invites a second write. It says the call ran, that
+#: repeating it is not the way back to its result, and that a read is. Never
+#: matched by :data:`_REFETCHABLE_STUB_RE`: the breaker counts a repeat of it.
+_CLEARED_WRITE_STUB_TEMPLATE = (
+    "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
+    "working context focused; its content is no longer shown. The call already "
+    "ran and may have changed data: do NOT repeat it to see its result, check "
+    "what it did with a read. " + _REMOVED_RESULT_RULE + "]"
 )
 
 
@@ -8243,6 +8267,7 @@ def _clear_stale_tool_results(
     *,
     is_unseen: UnseenPredicate | None = None,
     is_cached_call: Callable[[str, object], bool] | None = None,
+    is_write_call: Callable[[str, object], bool] | None = None,
 ) -> int:
     """Keep the most-recent tool-result bytes; stub older, re-fetchable ones.
 
@@ -8277,6 +8302,9 @@ def _clear_stale_tool_results(
     *is_cached_call(tool name, arguments)* says whether a re-call of the
     cleared result is answered from the dedup cache: its stub is then
     :data:`_REFETCHABLE_STUB_CACHED_TEMPLATE` (unchanged, one re-call).
+    *is_write_call(tool name, arguments)* says whether the call may have
+    changed something: its stub is then :data:`_CLEARED_WRITE_STUB_TEMPLATE`,
+    which never invites the call again (#7074).
     """
     tool_indices = [i for i, m in enumerate(messages) if m.role == "tool"]
     if len(tool_indices) <= 1:
@@ -8317,22 +8345,24 @@ def _clear_stale_tool_results(
             # existing note, or builds one from the still-attached files).
             stub = (
                 f"[Earlier {msg.name or 'tool'} result ({body_len:,} chars) "
-                "cleared to keep the working context focused.]"
+                f"cleared to keep the working context focused. {_REMOVED_IS_NOT_UNREAD}]"
             )
             _drop_tool_result_files(msg, replace_content=stub)
         else:
-            # The ONE stub that invites a re-call (``_is_refetchable_stub``):
-            # the loop breaker forgives the re-read it invites. It names what
+            # The stub of a read is the ONE that invites a re-call
+            # (``_is_refetchable_stub``): the loop breaker forgives the re-read
+            # it invites; the stub of a write invites none. It names what
             # the call addressed, so the re-read is that window alone.
             # It keeps a digest of the body, so it never reads as empty (#2722).
             if call_arguments is None:
                 call_arguments = _tool_call_arguments_by_result(messages)
             _arguments = call_arguments.get(idx)
-            _template = (
-                _REFETCHABLE_STUB_CACHED_TEMPLATE
-                if is_cached_call is not None and _arguments is not None and is_cached_call(msg.name or "", _arguments)
-                else _REFETCHABLE_STUB_TEMPLATE
-            )
+            if is_write_call is not None and is_write_call(msg.name or "", _arguments):
+                _template = _CLEARED_WRITE_STUB_TEMPLATE
+            elif is_cached_call is not None and _arguments is not None and is_cached_call(msg.name or "", _arguments):
+                _template = _REFETCHABLE_STUB_CACHED_TEMPLATE
+            else:
+                _template = _REFETCHABLE_STUB_TEMPLATE
             stub = _template.format(
                 tool=msg.name or "tool",
                 target=_tool_call_target(_arguments),
@@ -8535,6 +8565,7 @@ def _curate_tool_results(
     is_unseen: UnseenPredicate,
     is_protected: UnseenPredicate,
     is_cached_call: Callable[[str, object], bool] | None = None,
+    is_write_call: Callable[[str, object], bool] | None = None,
     flush: bool = False,
 ) -> None:
     """Run the three curation passes, keeping their rewrites only as a batch.
@@ -8548,7 +8579,13 @@ def _curate_tool_results(
     """
     before = [(m, m.content, m.files) for m in messages if m.role == "tool"]
     _collapse_redundant_tool_results(messages, is_unseen=is_unseen)
-    _clear_stale_tool_results(messages, live_budget_chars, is_unseen=is_protected, is_cached_call=is_cached_call)
+    _clear_stale_tool_results(
+        messages,
+        live_budget_chars,
+        is_unseen=is_protected,
+        is_cached_call=is_cached_call,
+        is_write_call=is_write_call,
+    )
     _clear_stale_tool_result_files(messages, files_budget_bytes=files_budget_bytes, is_unseen=is_unseen)
     chars = sum(len(content or "") - len(m.content or "") for m, content, _ in before)
     image_bytes = sum(_tool_result_vision_bytes(files) - _tool_result_vision_bytes(m.files) for m, _, files in before)
@@ -8562,6 +8599,14 @@ def _curate_tool_results(
             msg.content, msg.files = content, files
     elif chars > 0 or image_bytes > 0:
         logger.info("Tool-result curation: freed %s chars and %s image bytes", f"{chars:,}", f"{image_bytes:,}")
+
+
+#: A result :func:`_prune_session_context` already stubbed: pruning it again
+#: frees nothing.
+_PRUNED_STUB_RE = re.compile(r"\[Pruned tool result — originally [\d,]+ chars\. ")
+#: A pruned body at least this long leaves :data:`_REMOVED_IS_NOT_UNREAD` in its
+#: stub. A shorter one keeps the bare stub: the prune must free what it can.
+_PRUNED_STUB_RULE_MIN_CHARS = 400
 
 
 def _prune_session_context(
@@ -8605,7 +8650,11 @@ def _prune_session_context(
     if len(tool_indices) <= _RECENT_TOOL_RESULTS_KEEP:
         return
 
-    prunable = tool_indices[:-_RECENT_TOOL_RESULTS_KEEP]
+    # Whole bodies first: a stub curation left frees little and says how to
+    # settle a doubt about its result, so it goes only when they are not enough.
+    prunable = sorted(
+        tool_indices[:-_RECENT_TOOL_RESULTS_KEEP], key=lambda i: _is_curation_stub(messages[i].content or "")
+    )
 
     pruned_chars = 0
     pruned_count = 0
@@ -8614,11 +8663,14 @@ def _prune_session_context(
         if is_unseen is not None and is_unseen(msg):
             continue
         original_len = len(msg.content)
-        if original_len <= 200:
+        if original_len <= 200 or _PRUNED_STUB_RE.match(msg.content):
             continue
         summary = (
             f"[Pruned tool result — originally {original_len:,} chars. Content omitted to stay within context budget.]"
         )
+        if original_len >= _PRUNED_STUB_RULE_MIN_CHARS:
+            # Said only where the body frees far more than the sentence costs.
+            summary = f"{summary[:-1]} {_REMOVED_IS_NOT_UNREAD}]"
         weight = message_payload_chars(msg)
         # The pruned body loses its files too; the note keeps the file ids and
         # the read_file_content path in the stub.
@@ -9005,6 +9057,12 @@ _IN_LOOP_COMPACTION_SYSTEM_PROMPT = (
     "whose middle was elided comes with an 'Identifiers in the elided part' "
     "table: carry every row of it verbatim, never write that an id was not "
     "captured when the table holds it.\n"
+    "- Every value the agent already wrote, in its answers or in the "
+    "'Arguments of the write call' lines: keep it VERBATIM, with what it was "
+    "written about and the tool it came from when the transcript shows it. A "
+    "tool result cut or cleared here was returned in full to the agent: never "
+    "write that a value was not read, not found or unverified because its "
+    "result is not shown whole.\n"
     "- Decisions made and conclusions reached so far.\n"
     "- What still remains to be done.\n"
     "Do NOT invent information, do NOT add pleasantries, and do NOT write a "
@@ -9103,52 +9161,104 @@ def _elided_identifier_table(text: str, cap: int, budget: int) -> tuple[str, int
     return table, len(table)
 
 
-def _rerun_hint(tool_call: ToolCall | None, tool_name: str) -> str:
-    """``re-run <tool>(<args>)`` for an elided tool result, arguments bounded."""
-    args = ""
-    if tool_call is not None and tool_call.arguments:
-        try:
-            args = json.dumps(tool_call.arguments, ensure_ascii=False, sort_keys=True, default=str)
-        except (TypeError, ValueError):
-            args = str(tool_call.arguments)
-        if len(args) > _SEMANTIC_COMPACTION_RERUN_ARGS_CHARS:
-            args = args[:_SEMANTIC_COMPACTION_RERUN_ARGS_CHARS] + "…"
+def _call_arguments_text(arguments: object) -> str:
+    """A call's arguments as one JSON text, the run's known secret values masked; ``""`` for none."""
+    if not arguments:
+        return ""
+    shown = redact_known_secrets(arguments)
+    try:
+        return json.dumps(shown, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return str(shown)
+
+
+def _rerun_hint(arguments: object, tool_name: str, *, is_write: bool = False) -> str:
+    """``re-run <tool>(<args>)`` for an elided tool result, arguments bounded.
+
+    The hint of a call that may have changed something (*is_write*) names the
+    call and forbids repeating it for its result (#7074).
+    """
+    args = _call_arguments_text(arguments)
+    if len(args) > _SEMANTIC_COMPACTION_RERUN_ARGS_CHARS:
+        args = args[:_SEMANTIC_COMPACTION_RERUN_ARGS_CHARS] + "…"
+    if is_write:
+        return (
+            f"{tool_name}({args}) already ran and may have changed data: do NOT repeat it "
+            "to see its result, check what it did with a read"
+        )
     return f"re-run {tool_name}({args}) to read the rest"
+
+
+def _written_arguments(
+    messages: list[ChatMessage], is_write_call: Callable[[str, object], bool] | None
+) -> dict[tuple[int, int], str]:
+    """``(message index, call index)`` -> the arguments of each write call of *messages*.
+
+    What the agent wrote through a tool (a note, a ticket) is in the call's
+    arguments alone, so the summariser keeps the values only if it is shown
+    them (#7074). Each is cut to a head+tail window of
+    ``_SEMANTIC_COMPACTION_WRITE_ARGS_CHARS`` and all of them share
+    ``_SEMANTIC_COMPACTION_WRITE_ARGS_TOTAL_CHARS``, spent newest call first.
+    """
+    written: dict[tuple[int, int], str] = {}
+    if is_write_call is None:
+        return written
+    left = _SEMANTIC_COMPACTION_WRITE_ARGS_TOTAL_CHARS
+    for index in range(len(messages) - 1, -1, -1):
+        m = messages[index]
+        if m.role != "assistant" or not m.tool_calls:
+            continue
+        for position in range(len(m.tool_calls) - 1, -1, -1):
+            tc = m.tool_calls[position]
+            if not tc.arguments or not is_write_call(tc.name, tc.arguments):
+                continue
+            text = _excerpt_for_transcript(_call_arguments_text(tc.arguments), _SEMANTIC_COMPACTION_WRITE_ARGS_CHARS)
+            if len(text) > left:
+                return written
+            left -= len(text)
+            written[index, position] = text
+    return written
 
 
 def _inloop_transcript_parts(
     messages: list[ChatMessage],
+    is_write_call: Callable[[str, object], bool] | None = None,
 ) -> tuple[str, list[str], int]:
-    """The summariser transcript of *messages*, its re-run hints and id chars.
+    """The summariser transcript of *messages*, its re-run hints and verbatim chars.
 
     Returns the transcript (see :func:`_build_inloop_transcript`), one
     ``re-run <tool>(<args>)`` hint per elided tool result (at most
-    ``_SEMANTIC_COMPACTION_RERUN_HINTS``) and the characters of identifier
-    tables the transcript carries, which sizes the summary budget.
+    ``_SEMANTIC_COMPACTION_RERUN_HINTS``) and the characters the summary must
+    carry verbatim - the identifier tables and the arguments of the write calls
+    (*is_write_call*, :func:`_written_arguments`) - which size its budget.
     """
     cap = _SEMANTIC_COMPACTION_TRANSCRIPT_MSG_CHARS
-    calls_by_id: dict[str, ToolCall] = {}
-    for m in messages:
-        if m.role == "assistant" and m.tool_calls:
-            for tc in m.tool_calls:
-                calls_by_id[tc.id] = tc
+    call_arguments = _tool_call_arguments_by_result(messages)
+    written = _written_arguments(messages, is_write_call)
     parts: list[str] = []
     hints: list[str] = []
     id_budget = _SEMANTIC_COMPACTION_ID_TABLE_TOTAL_CHARS
-    id_chars = 0
-    for m in messages:
+    verbatim_chars = sum(len(text) for text in written.values())
+    for index, m in enumerate(messages):
         content = (m.content or "").strip()
         if m.role == "assistant":
             label = "Assistant"
             if m.tool_calls:
                 label = f"Assistant (called: {_format_tool_call_names(m.tool_calls)})"
             body = _excerpt_for_transcript(content, cap)
-            parts.append(f"{label}: {body}".rstrip())
+            part = f"{label}: {body}".rstrip()
+            for position, tc in enumerate(m.tool_calls or []):
+                if (index, position) in written:
+                    part += f"\nArguments of the write call {tc.name}: {written[index, position]}"
+            parts.append(part)
         elif m.role == "tool":
             tool_name = m.name or "tool"
             part = f"Tool ({tool_name}): {_excerpt_for_transcript(content, cap)}"
             if len(content) > cap:
-                hint = _rerun_hint(calls_by_id.get(m.tool_call_id or ""), tool_name)
+                arguments = call_arguments.get(index)
+                hint = _rerun_hint(
+                    arguments, tool_name, is_write=is_write_call is not None and is_write_call(tool_name, arguments)
+                )
                 part += f"\n[Body elided: {hint}]"
                 if len(hints) < _SEMANTIC_COMPACTION_RERUN_HINTS:
                     hints.append(hint)
@@ -9156,12 +9266,12 @@ def _inloop_transcript_parts(
                 if table:
                     part += "\n" + table
                     id_budget -= used
-                    id_chars += used
+                    verbatim_chars += used
             parts.append(part)
         elif m.role == "user":
             parts.append(f"User: {_excerpt_for_transcript(content, cap)}")
         # ``system`` messages in the middle are transient nudges — skip them.
-    return "\n\n".join(p for p in parts if p.strip()), hints, id_chars
+    return "\n\n".join(p for p in parts if p.strip()), hints, verbatim_chars
 
 
 def _build_inloop_transcript(messages: list[ChatMessage]) -> str:
@@ -9179,20 +9289,46 @@ def _build_inloop_transcript(messages: list[ChatMessage]) -> str:
     return _inloop_transcript_parts(messages)[0]
 
 
-def _with_rerun_hints(summary: str, hints: list[str]) -> str:
-    """*summary* followed by the re-run hints of the elided tool results.
+def _holds_removed_result(messages: list[ChatMessage]) -> bool:
+    """Whether a summary of *messages* stands for a tool result the model no longer sees whole.
+
+    A result the transcript cuts, one curation or a prune already stubbed or
+    truncated (the usual case: curation flushes right before a compaction), or
+    an earlier summary, whose own guard is cut with it (#7074).
+    """
+    for m in messages:
+        content = (m.content or "").strip()
+        if m.role == "tool":
+            if (
+                len(content) > _SEMANTIC_COMPACTION_TRANSCRIPT_MSG_CHARS
+                or _is_curation_stub(content)
+                or _TRUNCATION_STUB_RE.match(content)
+            ):
+                return True
+        elif m.role == "user" and content.startswith(_SEMANTIC_COMPACTION_MARKER):
+            return True
+    return False
+
+
+def _with_rerun_hints(summary: str, hints: list[str], *, removed: bool) -> str:
+    """*summary*, the re-run hints of the elided tool results, then the removed-result rule.
 
     Added after the summariser answers, so the way back to an elided body
-    never depends on the summariser keeping it (#2382).
+    never depends on the summariser keeping it (#2382). *removed*
+    (:func:`_holds_removed_result`) adds :data:`_REMOVED_RESULT_RULE`, last: a
+    cut that keeps the end keeps it.
     """
-    if not summary or not hints:
+    if not summary:
         return summary
-    lines = "\n".join(f"- {h}" for h in hints)
-    return (
-        f"{summary}\n\nTool results whose body was elided from this summary "
-        f"(re-read them before writing an id they held; never declare such an "
-        f"id wrong from memory):\n{lines}"
-    )
+    if hints:
+        lines = "\n".join(f"- {h}" for h in hints)
+        summary += (
+            "\n\nTool results whose body was elided from this summary (never write a value "
+            f"they held from memory: read it again first):\n{lines}"
+        )
+    if removed:
+        summary += f"\n\nThis summary stands for tool results no longer shown whole. {_REMOVED_RESULT_RULE}"
+    return summary
 
 
 class _SummaryRetryUnaffordableError(Exception):
@@ -9209,6 +9345,7 @@ async def _summarize_messages_for_context(
     merge_usage: UsageHook | None = None,
     reason: str | None = None,
     can_retry: CompactionRetryCheck | None = None,
+    is_write_call: Callable[[str, object], bool] | None = None,
 ) -> str:
     """Return a high-fidelity LLM summary of *middle*, or ``""`` on failure.
 
@@ -9248,12 +9385,16 @@ async def _summarize_messages_for_context(
     summariser takes no budget reservation, so *can_retry* (the loop's run
     budget check) is asked first: when it refuses, the cut summary returns
     ``""`` as one still cut does.
+
+    *is_write_call(tool name, arguments)* says which calls may have changed
+    something: their arguments reach the summariser, and their hint never
+    says to run them again (#7074).
     """
-    transcript, rerun_hints, id_chars = _inloop_transcript_parts(middle)
+    transcript, rerun_hints, verbatim_chars = _inloop_transcript_parts(middle, is_write_call)
     if not transcript.strip():
         return ""
-    # A summary that must carry identifier tables gets the room for them.
-    summary_max_tokens = _SEMANTIC_COMPACTION_ID_TABLE_MAX_TOKENS if id_chars else _SEMANTIC_COMPACTION_MAX_TOKENS
+    # A summary that must carry identifier tables or written values gets the room for them.
+    summary_max_tokens = _SEMANTIC_COMPACTION_ID_TABLE_MAX_TOKENS if verbatim_chars else _SEMANTIC_COMPACTION_MAX_TOKENS
 
     from app.llm.base import ChatMessage as LLMMessage
 
@@ -9361,7 +9502,7 @@ async def _summarize_messages_for_context(
         # A cut summary would replace the middle turns with a partial account.
         logger.warning("Semantic compaction summary still cut at max_tokens - falling back to deterministic prune")
         return ""
-    return _with_rerun_hints((resp.content or "").strip(), rerun_hints)
+    return _with_rerun_hints((resp.content or "").strip(), rerun_hints, removed=_holds_removed_result(middle))
 
 
 async def _semantic_compact_session_context(
@@ -9376,6 +9517,7 @@ async def _semantic_compact_session_context(
     on_event: OnEventCallback | None = None,
     merge_usage: UsageHook | None = None,
     can_retry: CompactionRetryCheck | None = None,
+    is_write_call: Callable[[str, object], bool] | None = None,
 ) -> bool:
     """Replace the OLDEST turns with one high-fidelity LLM summary, in place.
 
@@ -9412,6 +9554,7 @@ async def _semantic_compact_session_context(
     *merge_usage* is the loop's usage hook, handed to the summariser call
     (:func:`_summarize_messages_for_context`), which records its usage there,
     and *can_retry* the loop's check before a cut summary is asked again.
+    *is_write_call* tells it the calls that may have changed something.
     """
     groups = _build_evictable_message_groups(messages)
     if len(groups) < 2:
@@ -9470,6 +9613,7 @@ async def _semantic_compact_session_context(
         merge_usage=merge_usage,
         reason=reason,
         can_retry=can_retry,
+        is_write_call=is_write_call,
     )
     if not summary:
         return False
@@ -9531,6 +9675,7 @@ async def _compact_for_empty_recovery(
     keep: UnseenPredicate | None = None,
     merge_usage: UsageHook | None = None,
     can_retry: CompactionRetryCheck | None = None,
+    is_write_call: Callable[[str, object], bool] | None = None,
 ) -> int:
     """Shrink the session before an empty-response retry / forced-answer backstop.
 
@@ -9572,8 +9717,9 @@ async def _compact_for_empty_recovery(
     tool-call group verbatim anyway, which is where a pinned result sits).
 
     ``merge_usage`` is the loop's usage hook the summariser call records its
-    usage through, and ``can_retry`` its check before a cut summary is asked
-    again (see :func:`_summarize_messages_for_context`).
+    usage through, ``can_retry`` its check before a cut summary is asked
+    again and ``is_write_call`` its test of a call that may have changed
+    something (see :func:`_summarize_messages_for_context`).
     """
     total = _transcript_chars(messages)
     if total < _EMPTY_RESPONSE_RECOVERY_TRIGGER_CHARS:
@@ -9591,6 +9737,7 @@ async def _compact_for_empty_recovery(
         on_event=on_event,
         merge_usage=merge_usage,
         can_retry=can_retry,
+        is_write_call=is_write_call,
     ):
         new_total = _transcript_chars(messages)
         if new_total < total:
@@ -12218,6 +12365,18 @@ async def run_agent_loop(
             return False
         return _cached_read(_dedup_key(orig, arguments, _cosmetic_arguments)) is not None
 
+    def _call_may_have_written(name: str, arguments: object) -> bool:
+        """Whether a call of the tool *name* with *arguments* may have changed something.
+
+        By the effects its definition declares, unless it declares this call
+        read-only. What the loop says of such a call once its result is gone
+        never invites it again (#7074).
+        """
+        orig = _tool_name_map.get(name, name)
+        return _is_write_tool(orig, _effects_of(orig)) and not _call_is_read_only(
+            _surface.definitions.get(orig), arguments if isinstance(arguments, dict) else None
+        )
+
     def _consume_transcript(iter_outcome: dict[str, Any] | None = None, *, phase: str = "iteration") -> None:
         """A provider request completed on ``messages``: record it.
 
@@ -13599,6 +13758,7 @@ async def run_agent_loop(
                 is_unseen=_is_unseen_tool_result,
                 is_protected=_is_protected_tool_body,
                 is_cached_call=_stub_call_is_cached,
+                is_write_call=_call_may_have_written,
                 flush=_transcript_chars(messages) > _compaction_trigger_chars,
             )
 
@@ -13672,6 +13832,7 @@ async def run_agent_loop(
                         on_event=on_event,
                         merge_usage=_merge_compaction_usage,
                         can_retry=_compaction_retry_affordable,
+                        is_write_call=_call_may_have_written,
                     )
                     if _compaction_spent and _call_refused_after_compaction():
                         # The call made nowhere does not count: the next
@@ -14092,6 +14253,7 @@ async def run_agent_loop(
                         on_event=on_event,
                         merge_usage=_merge_compaction_usage,
                         can_retry=_compaction_retry_affordable,
+                        is_write_call=_call_may_have_written,
                         keep=file_recovery.is_pinned,
                     )
                     if (_compaction_spent or _call_sized()) and _call_refused_after_compaction():
@@ -14914,6 +15076,7 @@ async def run_agent_loop(
                         on_event=on_event,
                         merge_usage=_merge_compaction_usage,
                         can_retry=_compaction_retry_affordable,
+                        is_write_call=_call_may_have_written,
                         keep=file_recovery.is_pinned,
                     )
                     if (_compaction_spent or _call_sized()) and _call_refused_after_compaction():
@@ -19215,6 +19378,7 @@ async def run_agent_loop(
             on_event=on_event,
             merge_usage=_merge_compaction_usage,
             can_retry=_backstop_compaction_retry_affordable,
+            is_write_call=_call_may_have_written,
             keep=file_recovery.is_pinned,
         )
         if _compaction_spent:
@@ -19477,6 +19641,7 @@ async def run_agent_loop(
             on_event=on_event,
             merge_usage=_merge_compaction_usage,
             can_retry=_backstop_compaction_retry_affordable,
+            is_write_call=_call_may_have_written,
             keep=file_recovery.is_pinned,
         )
         if _compaction_spent:
