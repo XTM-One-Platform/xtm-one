@@ -1009,6 +1009,43 @@ async def _check_sso(findings: list[AuditFinding], sso: object | None) -> None:
         )
 
 
+async def _check_password_reset_without_local_sign_in(findings: list[AuditFinding], sso: object | None) -> None:
+    """Whether a password reset link signs people in while local sign-in is off."""
+    if sso is UNREADABLE_ROW or stored_value(sso, "sso_config", "local_auth_enabled"):
+        return
+    if settings.password_reset_requires_local_sign_in:
+        findings.append(
+            AuditFinding(
+                id="authentication.password_reset_refused_without_local_sign_in",
+                category="authentication",
+                severity="pass",
+                title="No password is reset while local sign-in is off",
+                description="PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN is true: reset links are neither sent nor accepted.",
+                control="authentication.password_reset_requires_local_sign_in",
+            )
+        )
+        return
+    findings.append(
+        AuditFinding(
+            id="authentication.password_reset_without_local_sign_in",
+            category="authentication",
+            severity="warning",
+            title="A password reset still signs people in while local sign-in is off",
+            description=(
+                "Local Authentication is off, but a password reset link still works and opens a session for an "
+                "account that has a password: that sign-in does not go through the identity provider. Two-factor "
+                "authentication, where the account has it, is still asked."
+            ),
+            recommendation=(
+                "To refuse resets while Local Authentication is off, set PASSWORD_RESET_REQUIRES_LOCAL_SIGN_IN=true "
+                "on the platform. Keep one administrator who signs in through SSO first: the bootstrap administrator "
+                "cannot reset its password then either."
+            ),
+            control="authentication.password_reset_requires_local_sign_in",
+        )
+    )
+
+
 async def _check_self_registration(findings: list[AuditFinding], sso: object | None) -> None:
     """Who can create an account from the sign-in page (``auth.register``)."""
     if sso is UNREADABLE_ROW:
@@ -6249,6 +6286,7 @@ async def build_security_audit_report(db: AsyncSession) -> SecurityAuditReport:
     await _check_secret_vaults(db, findings)
     await _check_authentication(db, findings, sso_row)
     await _check_sso(findings, sso_row)
+    await _check_password_reset_without_local_sign_in(findings, sso_row)
     await _check_self_registration(findings, sso_row)
     await _check_mfa(db, findings, sso_row)
     await _check_sessions(findings)

@@ -590,6 +590,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         evidence="The audit log records each password sign-in (login_method: local).",
     ),
     SecurityControl(
+        id="authentication.password_reset_requires_local_sign_in",
+        title="No password reset while local sign-in is off",
+        setting="password_reset_requires_local_sign_in",
+        hardened="true",
+        enforced=_is_true("password_reset_requires_local_sign_in"),
+        impact=(
+            "While local sign-in is off, Forgot password sends nothing, an administrator cannot issue "
+            "a reset link, and a link already sent is refused, the bootstrap administrator's included. "
+            "Keep an administrator who signs in through SSO."
+        ),
+    ),
+    SecurityControl(
         id="authentication.min_password_length",
         title="Passwords of 12 characters or more",
         setting="min_password_length",

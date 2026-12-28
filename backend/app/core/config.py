@@ -2975,6 +2975,11 @@ class Settings(BaseSettings):
     # the step runs, the save warns, and the Security Audit lists the flows.
     # Read from the environment only.
     flow_targets_owner_reach_strict: bool = False
+    # While local sign-in is off (SSO only), no password is reset by a link: none
+    # is sent, by the person or by an administrator, and those already sent are
+    # refused. False by default: a reset works whether local sign-in is on or
+    # off, and the Security Audit warns. Read from the environment only.
+    password_reset_requires_local_sign_in: bool = False
     # Opt-out for per-user sandbox usage quota counting (usage_type="sandbox"
     # rows in quota_usage). False by default — sandbox calls are metered like
     # llm_proxy/agentic usage out of the box. Set True for self-hosted/on-prem
