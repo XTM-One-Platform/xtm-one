@@ -118,11 +118,11 @@ def _sync_patches(query_mock):
         patch("app.services.kb_source_notion._query_notion_database_pages", new=query_mock),
         patch("app.services.kb_source_notion._persist_stale_child_dbs", new=AsyncMock()),
         patch(
-            "app.services.kb_source_notion._delete_stale_documents",
+            "app.services.kb_sync._delete_stale_documents",
             new=AsyncMock(return_value=0),
         ),
-        patch("app.services.kb_source_notion._recount_kb_stats", new=AsyncMock()),
-        patch("app.services.kb_source_notion.enqueue_documents", new=AsyncMock()),
+        patch("app.services.kb_sync._recount_kb_stats", new=AsyncMock()),
+        patch("app.services.kb_sync.enqueue_documents", new=AsyncMock()),
     )
 
 

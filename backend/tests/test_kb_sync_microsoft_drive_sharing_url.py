@@ -181,9 +181,9 @@ async def test_sync_microsoft_drive_sharing_url_uses_resolver(monkeypatch):
     )
 
     # Stub out post-sync DB helpers so we don't need a real session
-    monkeypatch.setattr(kb_source_microsoft_drive, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
     # Track every URL that httpx would call
     called_urls: list[str] = []
@@ -246,9 +246,9 @@ async def test_sync_microsoft_drive_plain_path_does_not_use_resolver(monkeypatch
         AsyncMock(return_value="fake-token"),
     )
 
-    monkeypatch.setattr(kb_source_microsoft_drive, "_delete_stale_documents", AsyncMock(return_value=0))
-    monkeypatch.setattr(kb_source_microsoft_drive, "_recount_kb_stats", AsyncMock())
-    monkeypatch.setattr(kb_source_microsoft_drive, "enqueue_documents", AsyncMock())
+    monkeypatch.setattr(kb_sync, "_delete_stale_documents", AsyncMock(return_value=0))
+    monkeypatch.setattr(kb_sync, "_recount_kb_stats", AsyncMock())
+    monkeypatch.setattr(kb_sync, "enqueue_documents", AsyncMock())
 
     called_urls: list[str] = []
 

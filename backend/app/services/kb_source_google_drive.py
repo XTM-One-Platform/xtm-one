@@ -22,14 +22,12 @@ from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.providers.google import DRIVE_API
 from app.models.knowledge_base import KnowledgeBase
-from app.services.kb_helpers import enqueue_documents
 from app.services.kb_source_reader import KBSource, SyncRequest, SyncResult
 from app.services.kb_sync import (
     MAX_DRIVE_FILE_SIZE_BYTES,
-    _delete_stale_documents,
+    SyncWriter,
     _get_integration_token,
-    _recount_kb_stats,
-    _upsert_document,
+    is_gone,
 )
 
 logger = logging.getLogger(__name__)
@@ -43,6 +41,7 @@ async def sync_google_drive(
     integration_id: str | None = None,
     *,
     sync_source_id: str | None = None,
+    statement_timeout_secs: int | None = None,
 ) -> list[str]:
     """Sync files from Google Drive into a knowledge base (full-refresh).
 
@@ -51,14 +50,22 @@ async def sync_google_drive(
         integration_id: Explicit integration to use (optional).
         sync_source_id: The :class:`KBSyncSource` behind this sync, owner
             of the documents it imports; None for a one-shot import.
+        statement_timeout_secs: The raised ``statement_timeout`` of each
+            transaction of the sync; None keeps the pool's.
 
     Returns list of all synced document IDs.
     """
     token = await _get_integration_token(db, user_id, "google", integration_id=integration_id)
     headers = {"Authorization": f"Bearer {token}"}
 
-    all_doc_ids: set[str] = set()
-    embed_doc_ids: list[str] = []
+    writer = SyncWriter(
+        db,
+        kb,
+        "google_drive",
+        item_label="Google Drive file",
+        sync_source_id=sync_source_id,
+        statement_timeout_secs=statement_timeout_secs,
+    )
 
     supported_mimes = {
         "text/plain",
@@ -116,10 +123,20 @@ async def sync_google_drive(
                         folder_queue.append((file_id, subfolder_prefix))
                         continue
 
+                    if mime in google_export:
+                        export_mime, ext = google_export[mime]
+                        doc_name = f"{name}{ext}" if not name.endswith(ext) else name
+                    elif mime in supported_mimes and int(f.get("size", 0)) <= MAX_DRIVE_FILE_SIZE_BYTES:
+                        doc_name = name
+                    else:
+                        continue
+                    # Include path prefix for documents in subfolders
+                    display_name = f"{path_prefix}{doc_name}"
+                    web_url = f.get("webViewLink", "")
+
                     warning: str | None = None
                     try:
                         if mime in google_export:
-                            export_mime, ext = google_export[mime]
                             export_resp = await client.get(
                                 f"{DRIVE_API}/files/{file_id}/export",
                                 headers=headers,
@@ -127,12 +144,7 @@ async def sync_google_drive(
                             )
                             export_resp.raise_for_status()
                             content = export_resp.text
-                            doc_name = f"{name}{ext}" if not name.endswith(ext) else name
-
-                        elif mime in supported_mimes:
-                            size = int(f.get("size", 0))
-                            if size > MAX_DRIVE_FILE_SIZE_BYTES:
-                                continue
+                        else:
                             dl_resp = await client.get(
                                 f"{DRIVE_API}/files/{file_id}",
                                 headers=headers,
@@ -157,29 +169,6 @@ async def sync_google_drive(
                                     )
                             else:
                                 content = dl_resp.text
-                            doc_name = name
-                        else:
-                            continue
-
-                        # Include path prefix for documents in subfolders
-                        display_name = f"{path_prefix}{doc_name}" if path_prefix else doc_name
-
-                        web_url = f.get("webViewLink", "")
-                        async with db.begin_nested():
-                            doc, needs_embed = await _upsert_document(
-                                db,
-                                kb,
-                                display_name,
-                                content,
-                                "google_drive",
-                                source_url=web_url,
-                                sync_source_id=sync_source_id,
-                                extraction_warning=warning,
-                            )
-                            if doc:
-                                all_doc_ids.add(str(doc.id))
-                                if needs_embed:
-                                    embed_doc_ids.append(str(doc.id))
 
                     except Exception as e:
                         logger.warning(
@@ -187,14 +176,18 @@ async def sync_google_drive(
                             name,
                             format_exception_message(e),
                         )
+                        if not is_gone(e):
+                            writer.unread(web_url, filename=display_name)
+                        continue
+
+                    await writer.add(
+                        display_name, display_name, content, source_url=web_url, extraction_warning=warning
+                    )
 
                 if not page_token:
                     break
 
-    deleted = await _delete_stale_documents(db, kb, "google_drive", all_doc_ids, sync_source_id=sync_source_id)
-    await _recount_kb_stats(db, kb, content_changed=bool(embed_doc_ids or deleted))
-    await db.commit()
-    await enqueue_documents(embed_doc_ids)
+    deleted = await writer.finish()
 
     if deleted:
         logger.info(
@@ -202,7 +195,7 @@ async def sync_google_drive(
             deleted,
             kb.name,
         )
-    return list(all_doc_ids)
+    return list(writer.synced_ids)
 
 
 class GoogleDriveSource(KBSource):
@@ -219,6 +212,7 @@ class GoogleDriveSource(KBSource):
                 folder_id=request.config.get("folder_id", "root"),
                 integration_id=request.integration_id,
                 sync_source_id=request.source_id,
+                statement_timeout_secs=request.statement_timeout_secs,
             )
         )
 
