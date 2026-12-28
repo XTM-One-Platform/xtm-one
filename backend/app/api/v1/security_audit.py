@@ -5223,18 +5223,20 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
             AuditFinding(
                 id="mcp.dynamic_client_registration_on",
                 category="mcp",
-                severity="info",
+                severity="warning",
                 title=f"MCP clients can register themselves ({registered} registered)",
                 description=(
                     "POST /mcp/oauth/register hands an OAuth client to any caller, without "
-                    "authentication, as the MCP specification requires; it is throttled and capped at "
+                    "authentication, which the MCP specification allows and does not require. It is off by "
+                    "default; on, it is throttled and capped at "
                     f"MCP_DCR_MAX_CLIENTS ({settings.mcp_dcr_max_clients}), and a registered client still "
                     "needs a person to sign in and consent."
                 ),
                 recommendation=(
-                    "If no MCP client signs in with OAuth here, "
+                    "Unless an MCP client that has no client metadata document must sign in with OAuth here, "
                     + where_to_set("mcp_dcr_enabled", "false")
-                    + ": MCP clients then connect with an API key."
+                    + ": clients already registered keep working, and a new one signs in with its metadata "
+                    "document or connects with an API key."
                 ),
                 control="mcp.dynamic_client_registration",
             )
