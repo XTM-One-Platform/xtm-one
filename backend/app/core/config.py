@@ -2962,6 +2962,13 @@ class Settings(BaseSettings):
     # security. Checked where the process starts (``tools/mcp_client.py``),
     # whatever path asked.
     disable_stdio_mcp_servers: bool = True
+    # Where stdio servers may run (the switch above is false): only an
+    # administrator adds one, by hand or by import, or changes the transport,
+    # command, arguments or environment of one. False by default: everyone who
+    # may add an MCP server may add a stdio one, as before. The saved servers
+    # keep running in both cases; the Security Audit names those owned by people
+    # who are not administrators. Read from the environment only, like the switch.
+    stdio_mcp_servers_admin_only: bool = False
     # A flow's agent and Trigger assignment nodes run only what the flow's owner
     # can see (every agent and assignment for an admin's or a company-managed
     # flow); a step whose target is out of that reach fails. False by default:
