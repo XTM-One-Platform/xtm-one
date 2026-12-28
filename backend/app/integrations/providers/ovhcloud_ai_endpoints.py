@@ -364,6 +364,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name=ovhcloud_ai_endpoints_list_models.__name__,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List the OVHcloud AI Endpoints models: each model's vendor, kind (chat, embedding, or speech, "
                 "image and other), context window, output cap and USD prices per million input and output tokens, "

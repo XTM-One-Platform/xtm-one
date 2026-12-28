@@ -2767,6 +2767,7 @@ def build_fleet_tools(
         ToolDefinition(
             name="get_fleet_health",
             effects=Effects.READ,
+            answers_data=True,
             description="A fleet's health findings with evidence ids, fix (auto/owner/remind) and advice; healthy when none.",
             input_schema={
                 "type": "object",

@@ -517,6 +517,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         ToolDefinition(
             name=LIST_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Risks people accepted, first to end first. Precedents to read before asking a person. "
                 "hidden: entries of cases you do not see."
@@ -540,6 +541,7 @@ def build_accepted_risk_tools(*, user_id: str, agent_id: str) -> tuple[list[Tool
         ToolDefinition(
             name=GET_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description="One accepted risk whole, with its history and the signals held.",
             input_schema={
                 "type": "object",

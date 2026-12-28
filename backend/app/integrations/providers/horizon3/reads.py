@@ -431,6 +431,7 @@ def register(
         return ToolDefinition(
             name=name,
             effects=Effects.READ,
+            answers_data=True,
             description=description,
             input_schema={"type": "object", "properties": properties, "required": required},
             source=SOURCE,

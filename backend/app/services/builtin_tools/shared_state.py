@@ -2129,6 +2129,7 @@ def build_shared_state_tools(
         ToolDefinition(
             name="get_shared_state",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Read the shared, cross-run state under an exact key; call it at "
                 "the start of a run to continue from the fleet's state. Shows the "

@@ -5405,6 +5405,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_ctem_cases",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "CTEM cases you can see, top priority first. matched: the filtered total; counts by state: "
                 "narrowed by asset only. Null count: unknown (aggregates_reason); scope.hidden_cases: refused; "
@@ -5441,6 +5442,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="get_ctem_case",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "One CTEM case: fix, member issues, assets, primary assets, latest "
                 "history. Null count: unknown for you. asset_id is the inventory id; source_ids[].external_id "
@@ -5960,6 +5962,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="list_ctem_case_header_texts",
             effects=Effects.READ,
+            answers_data=True,
             description="Header texts of every case and needs_rewrite: fields with an id or loop step.",
             input_schema={
                 "type": "object",
@@ -5991,6 +5994,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="find_ctem_case_owner",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Groups and people a CTEM case can be given to, by name or email (2+ chars): owner_group_id "
                 "or owner_user_id for update_ctem_case."

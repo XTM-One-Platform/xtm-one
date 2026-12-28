@@ -448,6 +448,7 @@ def register(ctx: NotionContext, executor: Any) -> list[ToolDefinition]:
         ToolDefinition(
             name="get_notion_view",
             effects=Effects.READ,
+            answers_data=True,
             priority=2,
             description="Read one Notion view whole as JSON: type, data source, filter, sorts, quick filters, configuration.",
             input_schema={

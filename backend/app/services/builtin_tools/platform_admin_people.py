@@ -213,6 +213,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
             source=source,
             name=GET_DEPARTMENTS,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Departments, their directory values, the group rules in priority order and the unassigned people. "
                 "people=true lists each department's people and what decided: main, directory or groups. Admins only."
@@ -292,6 +293,7 @@ def build_platform_admin_people_tools(user_id: str) -> tuple[list[Any], dict[str
             source=source,
             name=GET_USER_QUOTA,
             effects=Effects.READ,
+            answers_data=True,
             description="A person's agentic quota: own override, limit in force and its source, usage. Admins only.",
             input_schema={
                 "type": "object",

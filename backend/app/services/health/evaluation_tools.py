@@ -313,6 +313,7 @@ _DEFINITIONS = [
     ToolDefinition(
         name="get_health_evaluation",
         effects=Effects.READ,
+        answers_data=True,
         description="A Platform Health evaluation's runs: subject, model, status, progress and headline scores.",
         input_schema={"type": "object", "properties": {"evaluation_id": _ID}, "required": ["evaluation_id"]},
         source=_SOURCE,

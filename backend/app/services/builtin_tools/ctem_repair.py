@@ -124,6 +124,7 @@ def build_ctem_repair_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         ToolDefinition(
             name=PASSES_TOOL,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Admin: latest CTEM attack surface passes, newest first: providers, coverage per domain or "
                 "range, hosts observed, signals per path."

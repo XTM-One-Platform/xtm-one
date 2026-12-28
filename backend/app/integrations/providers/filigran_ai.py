@@ -745,6 +745,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="extract_stix",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Extract STIX 2.1 cyber threat intelligence from files attached "
                 "to the conversation. Each file is sent to the Filigran AI STIX "
@@ -758,6 +759,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="extract_entities_relations",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Extract entities and relationships from files attached to the "
                 "conversation (non-STIX format). Results from all files are merged "
@@ -775,6 +777,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="extract_ttp",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Extract TTPs (Tactics, Techniques and Procedures) from files "
                 "attached to the conversation using Filigran AI. Results from all "

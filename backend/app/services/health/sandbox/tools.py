@@ -325,6 +325,7 @@ _DEFINITIONS = [
     ToolDefinition(
         name="get_sandbox_run",
         effects=Effects.READ,
+        answers_data=True,
         description="A sandbox run's status and report, by its id or its flow run's id.",
         input_schema={"type": "object", "properties": {"run_id": _ID}, "required": ["run_id"]},
         source=_SOURCE,

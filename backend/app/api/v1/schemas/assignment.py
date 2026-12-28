@@ -159,6 +159,9 @@ class AssignmentResponse(BaseModel):
     activation_prompt: str | None = None
     # The tool-capable gate evaluated before the LLM gate; null = none.
     activation_check: dict | None = None
+    # The check's tools not declared to answer data: their checks may never be
+    # evaluated (#7083). Filled on one assignment, empty on lists.
+    activation_check_text_tools: list[str] = []
     prompt: str
     delay: str | None = None
     tool_sources: list[str] | None = None

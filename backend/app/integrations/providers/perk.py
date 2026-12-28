@@ -711,6 +711,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="read_perk_trip",
             effects=Effects.READ,
+            answers_data=True,
             description="Get full details of a specific trip by ID, including locations and booker.",
             priority=0,
             input_schema={
@@ -1006,6 +1007,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="read_perk_cost_center",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Get a cost center by ID: its users, approver, delegate, additional approvers, companies and ERP code."
             ),
@@ -1092,6 +1094,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ToolDefinition(
             name="list_perk_custom_fields",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Get the custom field values of a trip (project codes, events, "
                 "client names...). Perk exposes custom fields per trip only."

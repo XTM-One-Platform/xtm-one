@@ -71,6 +71,7 @@ def _definitions() -> list[ToolDefinition]:
         ToolDefinition(
             name="list_training_plan",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description="The Training planning board: every job as a plan item, most urgent first.",
             input_schema={
@@ -85,6 +86,7 @@ def _definitions() -> list[ToolDefinition]:
         ToolDefinition(
             name="get_training_job",
             effects=Effects.READ,
+            answers_data=True,
             source="builtin:platform",
             description=(
                 "One training job as a self-contained plan item: plan, settings, data, runner and GPUs, progress, "

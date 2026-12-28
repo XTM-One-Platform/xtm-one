@@ -5076,6 +5076,7 @@ def build_tools(
         ToolDefinition(
             name="list_defender_incidents",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List Microsoft Defender XDR incidents, newest first. Filter by status "
                 "(active, resolved, redirected), severity (high/medium/low/"

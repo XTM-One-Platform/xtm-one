@@ -16,8 +16,10 @@ def test_the_property_defaults_off_and_contact_tools_declare_it() -> None:
     assert ToolDefinition(name="t", description="d").personal_records is False
     providers = Path(__file__).resolve().parents[1] / "app" / "integrations" / "providers"
     declared = set()
+    # The other flags of the definition may stand in any order before it.
+    pattern = re.compile(r'name="(\w+)",\n(?:\s+\w+=[\w.]+,\n)*?\s+personal_records=True,')
     for path in (providers / "hubspot.py", providers / "ses.py", providers / "drata" / "personnel.py"):
-        declared |= set(re.findall(r'name="(\w+)",\n\s+effects=[\w.]+,\n\s+personal_records=True,', path.read_text()))
+        declared |= set(pattern.findall(path.read_text()))
     assert declared == {
         "search_hubspot_contacts",
         "get_hubspot_contact",

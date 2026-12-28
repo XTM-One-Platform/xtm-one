@@ -735,6 +735,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ToolDefinition(
             name="list_roi_units",
             effects=Effects.READ,
+            answers_data=True,
             description="List the ROI units of work (key, rate role, minutes, source).",
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_source(),
@@ -742,6 +743,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ToolDefinition(
             name="get_roi_declarations",
             effects=Effects.READ,
+            answers_data=True,
             description="Read the ROI unit an agent, assignment or fleet counts.",
             input_schema={"type": "object", "properties": subject, "required": ["subject_type", "subject_id"]},
             source=_source(),
@@ -784,6 +786,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ToolDefinition(
             name="get_roi_report",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "ROI report. mine/platform: totals, rows paged by value, idle agents counted "
                 "unless include_idle; detail: scope agent/fleet."
@@ -805,6 +808,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ToolDefinition(
             name="list_roi_records",
             effects=Effects.READ,
+            answers_data=True,
             description='List ROI records, newest first; "unreviewed" is the review queue.',
             input_schema={
                 "type": "object",
@@ -822,6 +826,7 @@ def build_roi_tools(user_id: str) -> tuple[list[ToolDefinition], CallableToolExe
         ToolDefinition(
             name="get_roi_chat_series",
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 'ROI "From chat, estimated": decks, reports, videos, documents built in chat, '
                 "low estimate per line, separate from automation."

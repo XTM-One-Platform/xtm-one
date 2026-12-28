@@ -150,7 +150,7 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
     ``web`` group. :func:`build_builtin_tool_catalog` is the registry by group.
 
     Returns a dict mapping ``builtin_id`` to a list of
-    ``{name, description, input_schema}`` dicts.  Tool builders are called
+    ``{name, description, input_schema, answers_data}`` dicts.  Tool builders are called
     with dummy parameters so no real side-effects occur.
 
     The keys are the platform's registry of built-in ids: every id the runtime
@@ -186,6 +186,7 @@ def build_builtin_tool_member_catalog(*, include_disabled: bool = False) -> dict
                 "name": d.name,
                 "description": d.description,
                 "input_schema": d.input_schema,
+                "answers_data": d.answers_data,
             }
             for d in defs
         ]

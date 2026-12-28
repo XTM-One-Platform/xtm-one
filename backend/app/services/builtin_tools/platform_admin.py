@@ -866,6 +866,7 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=GET_PLATFORM_AI_SETTINGS,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Read the platform AI settings bounding every agent run: the wait policy (ceilings, env locks), "
                 "the default reasoning effort, the default model (serving_providers), default_routes and "
@@ -966,6 +967,7 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=GET_PLATFORM_STORAGE_REPORT,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "What fills the object store: bytes and objects per category (file:SOURCE, "
                 "tombstone:SOURCE, working prefixes, unattributed) and per prefix, attributed_pct, the largest "
@@ -999,6 +1001,7 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=GET_COST_CARRIERS,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "Who carries the quota and cost of agents and fleets instead of their owner, since when, and whether "
                 "active (false: deactivated, the owner pays). Admins only."
@@ -1037,6 +1040,7 @@ def build_platform_admin_tools(
             source="builtin:platform_insights",
             name=LIST_OAUTH_DEFAULTS,
             effects=Effects.READ,
+            answers_data=True,
             description=(
                 "List the admin OAuth defaults (Settings > Integrations > OAuth Defaults): per provider, whether a client id, a "
                 "client secret and extra config are stored (has_client_id, has_client_secret, has_extra_config) "
