@@ -72,6 +72,9 @@ STORED_READS: dict[str, str] = {
         "_verify_provider_signatures decrypts the webhook config (extra_config_enc) only; the OAuth default's "
         "client secret it is handed is read through reveal_webhook_client_secret in the LinkedIn gate"
     ),
+    "api/v1/channel_bots.py:_stored_extra_keys": (
+        "names the extra_config keys that hold a value for the settings form: no value, reference or not, leaves it"
+    ),
     "api/v1/channel_bots.py:update_channel_bot": (
         "merges the posted extra_config keys into the stored document as written: a reference stays a "
         "reference, which the channel adapters resolve through reveal_json_field"

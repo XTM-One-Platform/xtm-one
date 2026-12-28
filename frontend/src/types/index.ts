@@ -1432,6 +1432,8 @@ export interface ChannelBot {
   has_client_id: boolean;
   has_client_secret: boolean;
   has_extra_config: boolean;
+  /** Extra-config keys holding a stored value (names only). */
+  stored_extra_keys?: string[];
   allowed_receive_channels: AllowedChannel[] | null;
   allowed_publish_channels: AllowedChannel[] | null;
   /** The token / app password read from a vault, and their recent failures. */
