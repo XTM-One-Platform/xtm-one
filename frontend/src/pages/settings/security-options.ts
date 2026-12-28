@@ -33,9 +33,6 @@ export const SECURITY_OPTION_LABELS = {
   api_key_max_lifetime_days: "API key maximum lifetime (days)",
   mcp_dcr_enabled: "MCP client self-registration",
   mcp_cimd_enabled: "MCP client metadata documents",
-  mcp_end_access_on_password_change: "End MCP client access on a password change",
-  mcp_registered_client_access_limit: "90-day limit for self-registered MCP clients",
-  mcp_require_resource: "Require MCP clients to name their server",
   mcp_outbound_dcr_enabled: "Automatic MCP OAuth client registration",
   oauth_token_url_strict: "Strict OAuth token URL checks",
   oauth_token_dev_trusted_origins: "Loopback token URL origins (development)",
@@ -99,12 +96,6 @@ export const SECURITY_OPTION_DESCRIPTIONS = {
     "Let external MCP clients register themselves with this platform (an unauthenticated endpoint, rate limited).",
   mcp_cimd_enabled:
     "Let an MCP client sign in with its own HTTPS metadata document instead of registering (claude.ai, Claude Code, VS Code). The platform fetches it from a public address, bounded and cached.",
-  mcp_end_access_on_password_change:
-    "Once a person's password changes or is reset, every MCP client they authorized before must ask for their authorization again. API keys keep working. Off, clients keep their access.",
-  mcp_registered_client_access_limit:
-    "Make an MCP client that registered itself ask for authorization again after 90 days, as a client with a metadata document already does. Off, it keeps its access while it renews it at least every 30 days.",
-  mcp_require_resource:
-    "Refuse an MCP client that asks for access without naming a server (the resource parameter), and an access given that way before. An older client that does not send it then needs an API key.",
   mcp_outbound_dcr_enabled:
     "Let the platform register itself with a remote MCP server; off requires a client ID for every server.",
   oauth_token_url_strict:
@@ -234,9 +225,6 @@ export const SECURITY_OPTION_FINDINGS: Partial<Record<keyof typeof SECURITY_OPTI
   ],
   mcp_dcr_enabled: [{ id: "mcp.dynamic_client_registration_on", recommends: true }],
   mcp_cimd_enabled: [{ id: "mcp.client_id_metadata_documents_on", recommends: true }],
-  mcp_end_access_on_password_change: [{ id: "mcp.access_kept_on_password_change", recommends: true }],
-  mcp_registered_client_access_limit: [{ id: "mcp.registered_client_access_unlimited", recommends: true }],
-  mcp_require_resource: [{ id: "mcp.resource_not_required", recommends: true }],
   oauth_token_url_strict: [
     { id: "integrations.oauth_token_url_strict_off", recommends: true },
     { id: "integrations.oauth_token_url_strict_on" },
@@ -254,6 +242,8 @@ export const SECURITY_OPTION_FINDINGS: Partial<Record<keyof typeof SECURITY_OPTI
     { id: "assignments.webhook_without_secret", recommends: true },
     { id: "assignments.webhook_without_secret_refused" },
     { id: "assignments.webhook_secrets_configured" },
+    { id: "assignments.flow_webhook_without_secret" },
+    { id: "assignments.flow_webhook_secrets_configured" },
   ],
   webhook_exact_event_matching: [
     { id: "assignments.legacy_event_matching", recommends: true },
@@ -263,9 +253,12 @@ export const SECURITY_OPTION_FINDINGS: Partial<Record<keyof typeof SECURITY_OPTI
     { id: "integrations.slack_integrations_unverified", recommends: true },
     { id: "integrations.slack_events_unverified", recommends: true },
     { id: "integrations.linkedin_notifications_unverified", recommends: true },
+    { id: "integrations.graph_subscriptions_unverified", recommends: true },
     { id: "integrations.admin_app_scope_not_applied", recommends: true },
     { id: "integrations.provider_webhook_unverified", recommends: true },
     { id: "integrations.notifications_verified" },
+    { id: "integrations.graph_subscriptions_unread" },
+    { id: "integrations.graph_subscriptions_verified" },
     { id: "integrations.provider_webhook_verified" },
     { id: "integrations.slack_integrations_polled" },
     { id: "integrations.linkedin_notifications_dropped" },

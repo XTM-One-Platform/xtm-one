@@ -37,7 +37,9 @@ The contract every security change follows:
    secretless webhook, a token URL on loopback, a credential issued over
    plain HTTP, the answers a connected guard does not evaluate), never the
    mere existence of the switch. While in use, a protection that is off is a
-   warning, one that only monitors info, one enforced a pass.
+   warning, one that only monitors info, one enforced a pass. A secretless
+   webhook is a warning at a predictable address, info when its caller must
+   know a long random id.
 6. **No silent pass**: a check that can warn also reports its pass when what
    it protects is in use, so the report shows what is enforced.
 
@@ -721,6 +723,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         ),
     ),
     SecurityControl(
+        id="access.platform_config_requires_sign_in",
+        title="The platform configuration is short before sign-in",
+        setting="platform_config_requires_sign_in",
+        hardened="true",
+        enforced=_is_true("platform_config_requires_sign_in"),
+        impact=(
+            "A probe or a product that reads the version, the instance ID, the license details or the "
+            "connection status on GET /api/v1/platform/config without signing in gets them empty: it "
+            "has to send an API key. The sign-in page and signed-in people see no change."
+        ),
+    ),
+    SecurityControl(
         id="access.flow_targets_owner_reach_strict",
         title="Flows run only the agents and assignments their owner can see",
         setting="flow_targets_owner_reach_strict",
@@ -1325,8 +1339,9 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         enforced=_is_true("user_urls_public_only"),
         impact=(
             "A website source of a knowledge base whose host is, or resolves to, an address that is not "
-            "publicly routable (a private network, the platform's own host) no longer syncs; the pages "
-            "already synced stay. Cloud metadata addresses are refused in both modes."
+            "publicly routable (a private network, the platform's own host) no longer syncs, and a skill "
+            "whose URL leads there is no longer fetched or refreshed; the pages already synced and the "
+            "skill's last content stay. Cloud metadata addresses are refused in both modes."
         ),
         evidence="Each refused connection is logged at WARNING with the host and the kind of address.",
     ),
@@ -1486,41 +1501,6 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
             "client documents."
         ),
         evidence="Each document the platform refuses is logged with its URL and the reason.",
-    ),
-    SecurityControl(
-        id="mcp.end_access_on_password_change",
-        title="MCP client access ends on a password change",
-        setting="mcp_end_access_on_password_change",
-        hardened="true",
-        enforced=_is_true("mcp_end_access_on_password_change"),
-        impact=(
-            "Once a person's password changes or is reset, every MCP client they authorized before "
-            "must ask for their authorization again. API keys keep working."
-        ),
-    ),
-    SecurityControl(
-        id="mcp.registered_client_access_limit",
-        title="MCP access of self-registered clients limited to 90 days",
-        setting="mcp_registered_client_access_limit",
-        hardened="true",
-        enforced=_is_true("mcp_registered_client_access_limit"),
-        impact=(
-            "An MCP client that registered itself must ask the person for authorization again 90 "
-            "days after the last one, as a client with a metadata document already does. An access "
-            "older than that ends at its next refresh."
-        ),
-    ),
-    SecurityControl(
-        id="mcp.require_resource",
-        title="MCP clients name the server they access",
-        setting="mcp_require_resource",
-        hardened="true",
-        enforced=_is_true("mcp_require_resource"),
-        impact=(
-            "An authorization that sends no resource parameter (RFC 8707) is refused, and so is an "
-            "access given without one: an older MCP client that does not send it can no longer "
-            "sign in and needs an API key."
-        ),
     ),
     SecurityControl(
         id="mcp.outbound_dynamic_client_registration",

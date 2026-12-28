@@ -36,13 +36,7 @@ from app.core.security import JWT_CLOCK_SKEW_LEEWAY
 from app.llm.provider_access import bind_acting_user
 from app.models.user import User
 from app.services.api_key_access import ApiKeySurface, looks_like_api_key, resolve_api_key
-from app.services.mcp_client_access import (
-    GRANTED_AT_CLAIM,
-    access_ended,
-    ended_by_password_change,
-    record_use,
-    resource_missing,
-)
+from app.services.mcp_client_access import GRANTED_AT_CLAIM, access_ended, record_use
 
 logger = logging.getLogger(__name__)
 
@@ -107,9 +101,8 @@ async def try_oauth_token(
     server MUST check the token was issued for it, so only a client of
     a handshake-era revision keeps the old acceptance.
 
-    A token of a client whose access the person ended since is refused, and so
-    is one a security option ends: a token given before a password change, or
-    one with no ``aud`` (``services/mcp_client_access.py``).
+    A token of a client whose access the person ended since is refused
+    (``services/mcp_client_access.py``).
     """
     try:
         payload = jwt.decode(
@@ -132,12 +125,6 @@ async def try_oauth_token(
             resource_path,
         )
         return None
-    if resource_missing(audience):
-        logger.warning(
-            "Rejected an MCP OAuth token with no audience: MCP_REQUIRE_RESOURCE is on (endpoint=%s)",
-            resource_path,
-        )
-        return None
     if audience and not _audience_matches(audience, resource_path):
         logger.warning(
             "Rejected an MCP OAuth token minted for another resource (endpoint=%s)",
@@ -156,10 +143,7 @@ async def try_oauth_token(
         return None
     client_id = payload.get("client_id")
     if client_id:
-        granted_at = payload.get(GRANTED_AT_CLAIM) or payload.get("iat")
-        if ended_by_password_change(granted_at, user.password_changed_at):
-            return None
-        if await access_ended(str(user_id), client_id, granted_at):
+        if await access_ended(str(user_id), client_id, payload.get(GRANTED_AT_CLAIM) or payload.get("iat")):
             return None
         await record_use(str(user_id), client_id)
     return user
