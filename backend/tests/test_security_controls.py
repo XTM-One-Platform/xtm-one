@@ -359,6 +359,7 @@ EXPECTED_CATEGORY_BY_CHECK: dict[str, str] = {
     "_check_runners": "tools",
     "_check_custom_tool_sandbox": "tools",
     "_check_stdio_mcp_servers": "tools",
+    "_check_user_urls": "tools",
     "_check_sandbox_features": "tools",
     "_node_permission_finding": "tools",
     "_check_tool_call_budget": "tools",
