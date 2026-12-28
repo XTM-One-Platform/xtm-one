@@ -25,6 +25,8 @@ from ._common import (
     comment_body,
     format_issue,
     jira_request,
+    list_field_notes,
+    named_fields,
     text_to_adf,
 )
 
@@ -113,7 +115,9 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         ``jql`` is canonical; ``query`` is an accepted alias. Pass ``fields`` to
         request specific fields - including custom field ids (e.g.
         ['summary','status','customfield_11226']) or the special tokens '*all' /
-        '*navigable' - so custom field values come back in the results.
+        '*navigable' - so custom field values come back in the results. A named
+        field reads 'none' when empty and is listed at the end when Jira left it
+        out, so neither is mistaken for the other.
         """
         jql_value, jql_err = _coerce_str("jql", jql)
         if jql_err is not None:
@@ -158,9 +162,11 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
         issues = data.get("issues", [])
         if not issues:
             return f"No issues found for JQL: {effective_jql}"
+        named = named_fields(fields_value)
         lines = [f"Found {len(issues)} issue(s):"]
         for issue in issues:
-            lines.append(format_issue(issue))
+            lines.append(format_issue(issue, named=named))
+        lines.extend(list_field_notes(issues, named))
         token = data.get("nextPageToken")
         if token:
             lines.append(f'\n[More results available - pass next_page_token="{token}"]')
@@ -589,8 +595,9 @@ def register(base: str, headers: dict[str, str], executor: CallableToolExecutor)
                         "type": "array",
                         "items": {"type": "string"},
                         "description": (
-                            "Fields to return (include custom field ids like "
-                            "customfield_11226, or '*all' / '*navigable')"
+                            "Field ids to return, exact case (assignee, duedate, "
+                            "customfield_11226), or '*all' / '*navigable'. Only returned "
+                            "fields are shown; a named empty one reads 'none'."
                         ),
                     },
                 },
