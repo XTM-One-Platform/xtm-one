@@ -5,7 +5,7 @@ Pinned without a database and without OpenAEV:
 - the "at risk" list names only the uncovered expectations of the injects the running options play; the
   uncovered injects outside the launch are counted in one clause, never listed;
 - a running option that names no injects plays the set the gate's payload approved, and the whole scenario only
-  when the payload approved none; the line, the option effect and the recommendation move read that same scope;
+  when the payload approved none; the line and the option effect read that same scope;
 - next to a security system collector ERROR, a collector that ran recently is said to run, never "not in error";
 - the repair judgement reads the same scope.
 """
@@ -169,7 +169,7 @@ def test_the_ids_of_an_option_win_over_the_payload() -> None:
     assert healthcheck.UNSCORED_LEAD in _effect(uncovered, "A")
 
 
-def test_the_recommendation_moves_to_the_run_the_payload_bounds() -> None:
+def test_the_run_the_payload_bounds_is_scored_beside_a_repair_that_cannot_work() -> None:
     # The repair cannot clear A's Detection; the plain run plays the approved, answered inject B.
     ask = _ask(None)
     ask["options"].insert(
@@ -183,6 +183,6 @@ def test_the_recommendation_moves_to_the_run_the_payload_bounds() -> None:
     )
     ask["recommendation"] = "R"
     out = healthcheck.apply_errors(ask, _COLLECTOR, payload={"approved_inject_ids": ["b"]}, coverage=_coverage())
-    assert out["recommendation"] == "A"
+    assert out["recommendation"] == "R"
     assert healthcheck.UNREPAIRABLE_LEAD in _context(out)
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")

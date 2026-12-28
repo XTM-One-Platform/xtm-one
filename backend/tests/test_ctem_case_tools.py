@@ -756,6 +756,28 @@ async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
     assert "updated" in body
 
 
+async def test_a_note_that_waits_for_a_person_is_written_and_warns_without_a_card(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#7190: the note is stored as the agent wrote it; the answer says no decision card is open."""
+    from app.services import ctem_gate_order
+
+    open_keys: set[str] = set()
+
+    async def _open(_db: object, _case_id: str) -> set[str]:
+        return set(open_keys)
+
+    monkeypatch.setattr(ctem_gate_order, "open_gate_item_keys", _open)
+    note = "The upgrade plan is ready; this waits for a person."
+    body = json.loads(await env.call("update_ctem_case", case_id=str(env.case.id), note=note))
+    assert "note" in body["updated"]["changed"]
+    assert any(getattr(row, "reason", None) == note for row in env.db.added)
+    assert "no decision card" in body["updated"]["warning"]
+    open_keys.add(f"ctem:mobilize:{env.case.id}")
+    body = json.loads(await env.call("update_ctem_case", case_id=str(env.case.id), note=note))
+    assert "warning" not in body["updated"]
+
+
 _FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "what-if", "expected_loss_after": "what-if"}
 #: The case facts every remediation call passes (#4793).
 SUMMARY = (

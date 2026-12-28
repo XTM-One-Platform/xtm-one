@@ -59,7 +59,7 @@ def _effect(ask: dict[str, Any], key: str) -> str:
 
 
 @pytest.mark.parametrize("payload", [None, {"approved_inject_ids": ["scan", "edr"]}], ids=["whole", "approved"])
-def test_a_findings_only_step_moves_nothing_and_is_never_left_out(payload: Any) -> None:
+def test_a_findings_only_step_is_no_fault_and_is_never_left_out(payload: Any) -> None:
     out = healthcheck.apply_errors(_BROAD, _COLLECTOR, payload=payload, coverage=_coverage(_SCAN, _SCORED))
     context = _full(out)
     assert "Findings only, no score: Port scan." in context
@@ -67,7 +67,6 @@ def test_a_findings_only_step_moves_nothing_and_is_never_left_out(payload: Any) 
     assert healthcheck.HEALTHCHECK_LEAD not in context
     assert "leaves those injects out" not in context
     assert out["recommendation"] == "A"
-    assert healthcheck.MOVED_LEAD not in context
     assert all(healthcheck.UNSCORED_LEAD not in str(o["effect"]) for o in out["options"])
     assert healthcheck.apply_errors(out, _COLLECTOR, payload=payload, coverage=_coverage(_SCAN, _SCORED)) == out
 
@@ -76,7 +75,7 @@ def test_a_step_that_also_holds_an_answerable_expectation_is_judged_as_before() 
     out = healthcheck.apply_errors(_BROAD, _COLLECTOR, coverage=_coverage(_MIXED))
     assert "Detection on 1 inject (Mixed step)" in _full(out)
     assert healthcheck.FINDINGS_LEAD not in _full(out)
-    assert out["recommendation"] == "B"
+    assert out["recommendation"] == "A"
     assert healthcheck.UNSCORED_LEAD in _effect(out, "A")
 
 
@@ -95,7 +94,7 @@ def test_another_failing_check_still_warns_without_the_collector() -> None:
     assert "Findings only, no score: Port scan." in context
 
 
-def test_waiting_for_a_repair_is_not_recommended_for_a_findings_only_step() -> None:
+def test_waiting_for_a_repair_says_it_is_useless_for_a_findings_only_step() -> None:
     ask = {
         "question": "Run the port scan?",
         "context": "The service answers from the internet.",
@@ -106,7 +105,7 @@ def test_waiting_for_a_repair_is_not_recommended_for_a_findings_only_step() -> N
         "recommendation": "R",
     }
     out = healthcheck.apply_errors(ask, _COLLECTOR, coverage=_coverage(_SCAN))
-    assert out["recommendation"] == "A"
+    assert out["recommendation"] == "R"
     assert "no repair changes what a run gives" in _full(out)
     assert "leaves those injects out" not in _full(out)
     assert healthcheck.UNSCORED_LEAD not in _effect(out, "A")

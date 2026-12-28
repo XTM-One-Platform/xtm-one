@@ -5,8 +5,8 @@ Reproduces the decision-card lab card (sanitised): the agent recommends the full
 hosts and declares ``verdict_source_by_option {"B": "edr_direct"}``; C repairs the collector first; D completes the
 scenario and E validates manually (both run nothing and leave the failing collector in place).
 
-The platform move never lands on an option that leaves the fault in place: B (whose results avoid the failing
-check) when declared, else the repair C, and the verdict line reads plainly.
+The recommendation stays A (#7190): the card shows the check, the filing agent is warned, and the verdict line
+reads plainly.
 """
 
 from __future__ import annotations
@@ -70,16 +70,14 @@ def _full(ask: dict[str, Any]) -> str:
     return str(ask.get("context_full") or ask.get("context") or "")
 
 
-_LEAVES_FAULT = {"D", "E"}
-
-
-def test_the_lab_card_recommends_the_option_whose_declared_source_avoids_the_check() -> None:
-    out = healthcheck.apply_errors(_card(), _COLLECTOR, payload=_PAYLOAD)
-    assert out["recommendation"] == "B"
-    assert out["recommendation"] not in _LEAVES_FAULT
-    full = _full(out)
-    assert f"{healthcheck.MOVED_LEAD} from A to B" in full
-    assert healthcheck.apply_errors(out, _COLLECTOR, payload=_PAYLOAD) == out
+def test_the_lab_card_keeps_the_agent_recommendation_and_shows_the_check() -> None:
+    for payload in (_PAYLOAD, None):
+        healthcheck.take_warnings()
+        out = healthcheck.apply_errors(_card(), _COLLECTOR, payload=payload)
+        assert out["recommendation"] == "A"
+        assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
+        assert healthcheck.run_warning("A", _COLLECTOR) in healthcheck.take_warnings()
+        assert healthcheck.apply_errors(out, _COLLECTOR, payload=payload) == out
 
 
 def test_the_verdict_source_line_reads_plainly() -> None:
@@ -93,17 +91,8 @@ def test_the_verdict_source_line_reads_plainly() -> None:
     assert "read through a direct read" not in _full(out)
 
 
-def test_without_a_declared_source_the_repair_is_recommended() -> None:
-    out = healthcheck.apply_errors(_card(), _COLLECTOR)
-    assert out["recommendation"] == "C"
-    assert out["recommendation"] not in _LEAVES_FAULT
-    assert healthcheck.REPAIR_LEAD in _full(out)
-    assert healthcheck.apply_errors(out, _COLLECTOR) == out
-
-
-def test_a_declared_source_on_the_chosen_option_keeps_it() -> None:
-    card = _card()
-    card["recommendation"] = "B"
-    out = healthcheck.apply_errors(card, _COLLECTOR, payload=_PAYLOAD)
+def test_a_declared_source_on_the_chosen_option_needs_no_warning() -> None:
+    healthcheck.take_warnings()
+    out = healthcheck.apply_errors({**_card(), "recommendation": "B"}, _COLLECTOR, payload=_PAYLOAD)
     assert out["recommendation"] == "B"
-    assert healthcheck.MOVED_LEAD not in _full(out)
+    assert healthcheck.take_warnings() == []

@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#5643: a company-managed validation gate reads its healthcheck, and the platform's own gap never moves the card.
+"""#5643: a company-managed validation gate reads its healthcheck as a person, or says why it could not.
 
 Pinned without a database and without OpenAEV:
 - a company-managed item (no owning user) is read as the person its filing run acts for, else the
   decision's recipient (``work_item._case_reader``), so the healthcheck read gets an identity;
-- a gate read through that identity: OK leaves the card and the recommendation as written, ERROR leads
-  and moves as before (#5302);
-- when no identity resolves and nothing is recorded, the card leads with the unread line and its reason,
-  the recommendation stays the agent's and no "moved by the platform" line is written;
-- an OpenAEV-side read failure (HTTP error) still moves, and says so (#5507 unchanged).
+- a gate read through that identity: OK leaves the card as written, ERROR leads it;
+- when no identity resolves and nothing is recorded, the card leads with the unread line and its reason;
+- an OpenAEV-side read failure (HTTP error) says so on the card and to the filing agent (#5507);
+- the recommendation is the agent's in every case (#7190).
 """
 
 from __future__ import annotations
@@ -126,10 +125,9 @@ async def test_a_company_managed_gate_reads_its_healthcheck_as_the_run_person(
     assert readers == [str(person)] * 2
     assert ok["recommendation"] == "A"
     assert healthcheck.UNREAD_LEAD not in _full(ok)
-    assert healthcheck.MOVED_LEAD not in _full(ok)
     error, _ = await _gate(monkeypatch, reader, [{"type": "security_system_collector", "status": "ERROR"}])
     assert healthcheck.HEALTHCHECK_LEAD in str(error["context"])
-    assert error["recommendation"] == "B"
+    assert error["recommendation"] == "A"
 
 
 async def test_no_reader_keeps_the_recommendation_and_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -139,20 +137,21 @@ async def test_no_reader_keeps_the_recommendation_and_says_why(monkeypatch: pyte
     assert healthcheck.UNREAD_LINE in str(out["context"])
     assert healthcheck.NO_READER in full
     assert out["recommendation"] == "A"
-    assert healthcheck.MOVED_LEAD not in full
 
 
-async def test_an_openaev_read_failure_still_moves_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_openaev_read_failure_keeps_the_recommendation_and_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    healthcheck.take_warnings()
     out, readers = await _gate(monkeypatch, "u-1", None)
     assert readers == ["u-1"] * 2
     assert healthcheck.UNREAD_LINE in str(out["context"])
-    assert out["recommendation"] == "B"
-    assert f"{healthcheck.MOVED_LEAD} from A to B" in _full(out)
+    assert out["recommendation"] == "A"
+    (warning,) = healthcheck.take_warnings()
+    assert "option A" in warning and "could not be read" in warning
 
 
-def test_apply_errors_without_move_keeps_the_recommendation_and_is_idempotent() -> None:
-    once = healthcheck.apply_errors(_ASK, None, reason=healthcheck.NO_READER, move=False)
-    twice = healthcheck.apply_errors(once, None, reason=healthcheck.NO_READER, move=False)
+def test_an_unread_card_is_idempotent() -> None:
+    once = healthcheck.apply_errors(_ASK, None, reason=healthcheck.NO_READER)
+    twice = healthcheck.apply_errors(once, None, reason=healthcheck.NO_READER)
     assert once["recommendation"] == "A"
     assert twice == once
     assert _full(twice).count(healthcheck.UNREAD_LEAD) == 1

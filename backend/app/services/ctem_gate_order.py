@@ -149,23 +149,21 @@ def announces_person_wait(note: object) -> bool:
     return isinstance(note, str) and bool(_ANNOUNCED_PERSON_WAIT.search(note))
 
 
-def announced_wait_refusal(note: object, case_id: str, open_keys: set[str]) -> str | None:
-    """Why an agent's case note announcing a person's decision is refused, else ``None`` (#5873). Pure.
+def announced_wait_warning(note: object, case_id: str, open_keys: set[str]) -> str | None:
+    """The warning of a case note announcing a person's decision with no open card (#5873, #7190), else ``None``. Pure.
 
-    A loop run that writes "this waits for a person" and files no decision card leaves the
-    case with nobody asked: the note is refused until one open ``needs_human`` item keyed
-    ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`open_gate_item_keys`), so the run
-    files the card or fails visibly, never ends on the prose alone.
+    A loop run that writes "this waits for a person" and files no decision card may leave the case with
+    nobody asked. The note is written as the agent wrote it; the answer says that no open ``needs_human``
+    item keyed ``ctem:<x>:<case id>`` exists (*open_keys*, :func:`open_gate_item_keys`).
     """
     if not announces_person_wait(note):
         return None
     if any(key.startswith("ctem:") and key.endswith(case_id) for key in open_keys):
         return None
     return (
-        "the note says the next step waits for a person, and no open decision item of this case exists: file "
-        f"it first with create_work_item (correlation_key ctem:, then what it decides, then :{case_id}, for "
-        f"instance ctem:mobilize:{case_id}; needs_human true, an ask with its question, options and "
-        "recommendation, addressed to the person or team who decides), then write the note; nothing was written"
+        "the note is written and says the next step waits for a person, but no decision card of this case is "
+        "open, so nobody is asked: when a person has to decide, file one with create_work_item (correlation_key "
+        f"ctem:, then what it decides, then :{case_id}, for instance ctem:mobilize:{case_id}; needs_human true)"
     )
 
 

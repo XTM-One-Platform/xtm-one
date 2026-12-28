@@ -3,7 +3,7 @@
 
 Pinned without a database and without OpenAEV:
 - a partial scenario whose healthcheck is in ERROR leads with the error line, asks the stock partial question,
-  keeps the agent's question in the full context and moves a whole-scope recommendation to the sample;
+  keeps the agent's question in the full context and the agent's recommendation (#7190);
 - a healthcheck that cannot be read (no credentials, HTTP 500, empty body, exception) is ``None``, logs a
   warning naming the path, and the card leads with the unread line and the recorded precondition;
 - an agent context over 800 characters keeps the sentence that names the empty collector;
@@ -101,7 +101,7 @@ async def test_a_partial_scenario_with_a_collector_error_keeps_the_agent_questio
     assert healthcheck.HEALTHCHECK_LEAD in str(out["context"])
     assert out["question"] == scenario_mod.PARTIAL_QUESTION
     assert _AGENT_QUESTION in _full(out)
-    assert out["recommendation"] != "A"
+    assert out["recommendation"] == "A"
 
 
 async def test_an_unread_healthcheck_leads_with_the_unread_line_and_the_precondition(
@@ -111,11 +111,11 @@ async def test_an_unread_healthcheck_leads_with_the_unread_line_and_the_precondi
     context = str(out["context"])
     assert healthcheck.UNREAD_LINE in context
     assert f"{healthcheck.PRECONDITION_LEAD} SECURITY_SYSTEM_COLLECTOR EMPTY / ERROR" in context
-    assert out["recommendation"] != "A"
+    assert out["recommendation"] == "A"
     # Unread is never healthy: without a precondition the line still leads.
     bare = await _gate(monkeypatch, None, figures="2/2")
     assert healthcheck.UNREAD_LINE in str(bare["context"])
-    assert bare["recommendation"] == "B"
+    assert bare["recommendation"] == "A"
 
 
 def _resp(content: bytes) -> Any:

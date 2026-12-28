@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""#6185 fix 6: the recommended option of a validation card is achievable.
+"""#6185 fix 6: a recommended option that waits for a repair says what the repair is, and whether it can work.
 
 Regression fixture (sanitised) from a validation card under a failing security system collector check:
 - a recommended option that runs only after a repair says what the repair is and who owns it;
 - when the platform read (#6171) shows the repair cannot clear the check (the collector ran recently, the
-  failing expectations sit on an inject the launch leaves out), the repair is not recommended as written: the
-  recommendation moves to the bounded launch a collector answers, else to an option that runs nothing;
+  failing expectations sit on an inject the launch leaves out), the card and the write warning say so and the
+  recommendation stays the agent's (#7190);
 - the card is idempotent, and every line holds to the reader rules.
 """
 
@@ -95,37 +95,20 @@ def test_the_agent_check_names_the_endpoint_owners() -> None:
     assert "the endpoint owners (the OpenAEV agents back online)" in line
 
 
-def test_a_repair_that_cannot_clear_the_check_is_not_recommended() -> None:
+def test_a_repair_that_cannot_clear_the_check_stays_recommended_and_says_why() -> None:
     coverage = _coverage(datetime.now(UTC) - timedelta(minutes=5))
     assert healthcheck.repair_cannot_clear(_COLLECTOR, coverage)
+    healthcheck.take_warnings()
     out = healthcheck.apply_errors(_card(), _COLLECTOR, coverage=coverage)
-    # The bounded launch a collector answers is achievable and scored: it is recommended instead.
-    assert out["recommendation"] == "B"
+    assert out["recommendation"] == "A"
     context = str(out["context"])
     assert healthcheck.UNREPAIRABLE_LEAD in context
     assert "option A waits for a collector repair" in context
     assert healthcheck.REPAIR_LEAD not in _full(out)
-    assert "cannot clear the failing check" in _full(out)
+    # The filing agent reads the same reason in its answer.
+    (warning,) = healthcheck.take_warnings()
+    assert healthcheck.repair_line("A", _COLLECTOR, coverage) in warning
     assert healthcheck.apply_errors(out, _COLLECTOR, coverage=coverage) == out
-
-
-def test_without_an_answered_launch_the_recommendation_runs_nothing() -> None:
-    coverage = _coverage(datetime.now(UTC) - timedelta(minutes=5))
-    card = _card()
-    manual = {"key": "D", "label": "Validate manually", "effect": "An analyst checks the EDR by hand."}
-    card["options"] = [card["options"][0], card["options"][2], manual]
-    out = healthcheck.apply_errors(card, _COLLECTOR, coverage=coverage)
-    assert out["recommendation"] == "D"
-
-
-def test_the_cleanup_is_never_recommended_in_place_of_the_repair() -> None:
-    # As for every platform move (#5302): never onto the cleanup; the card says the repair cannot clear the check.
-    coverage = _coverage(datetime.now(UTC) - timedelta(minutes=5))
-    card = _card()
-    card["options"] = [card["options"][0], card["options"][2]]
-    out = healthcheck.apply_errors(card, _COLLECTOR, coverage=coverage)
-    assert out["recommendation"] == "A"
-    assert healthcheck.UNREPAIRABLE_LEAD in str(out["context"])
 
 
 def test_unregistered_tool_types_make_the_repair_unable_to_clear_even_without_a_recent_run() -> None:
