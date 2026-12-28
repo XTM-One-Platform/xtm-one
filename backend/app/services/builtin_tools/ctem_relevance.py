@@ -476,9 +476,6 @@ _PRODUCT_WORDS = re.compile(r"\s*(?:/|,|\+|&|\band\b)\s*", re.IGNORECASE)
 _LABEL_NOTE = re.compile(r"\s*\([^()]*\)\s*$")
 #: A joining word that tells no product apart: ``Backup & Replication`` is ``Backup and Replication`` (#6426).
 _JOINERS = frozenset({"and"})
-#: The categories an inventory result says no connected source reads (``"uncovered": [...]``, #4605).
-_UNCOVERED = re.compile(r'"uncovered":\s*\[([^\]]*)\]')
-_CATEGORY = re.compile(r'"category":\s*"([^"]{1,60})"')
 
 
 def _normalized(text: str) -> str:
@@ -602,8 +599,6 @@ class CallRows:
     rows: int | None
     ids: tuple[str, ...] = ()
     names: tuple[str, ...] = ()
-    #: The categories the result says no connected source inventories (#6426): a zero there is unreadable.
-    uncovered: tuple[str, ...] = ()
     #: The values of the arguments that name a product, an asset or a CVE, filters left out (#6587).
     searched: tuple[str, ...] = ()
     #: The call is filtered on internet-facing assets: a read of the surface, whatever else it names (#6587).
@@ -643,7 +638,6 @@ class CallRows:
             rows=rows,
             ids=tuple(dict.fromkeys(_ROW_ID.findall(result))),
             names=tuple(dict.fromkeys(names)),
-            uncovered=tuple(dict.fromkeys(c for block in _UNCOVERED.findall(result) for c in _CATEGORY.findall(block))),
             searched=tuple(
                 dict.fromkeys(_argument_values({k: v for k, v in arguments.items() if k in _PRODUCT_ARGUMENTS}))
             ),
@@ -833,14 +827,6 @@ def _unsearched_why(read: dict[str, Any], missing: Sequence[str]) -> str:
     )
 
 
-def _uncovered_why(read: dict[str, Any], gaps: Sequence[CallRows]) -> str:
-    categories = ", ".join(dict.fromkeys(c for call in gaps for c in call.uncovered))
-    return (
-        f"exposure read {read.get('product')!r} (inventory) set from none to unreadable: {gaps[0].name} answered "
-        f"that no connected source inventories {categories}, so its 0 is not proof of absence."
-    )
-
-
 def _check_read_results(
     threat: dict[str, Any],
     calls: Sequence[CallRows],
@@ -857,12 +843,8 @@ def _check_read_results(
     for index, read in enumerate(reads if isinstance(reads, list) else []):
         if not isinstance(read, dict):
             continue
+        # #7176: the coverage note of a zero is about the inventory, not about the part nobody searched.
         missing = unsearched_parts(read, calls)
-        gaps = [call for call in _matched_calls(read, calls) if call.uncovered] if missing else []
-        if gaps:
-            read["result"] = READ_UNREADABLE
-            sentences.append(_uncovered_why(read, gaps))
-            continue
         if missing:
             read["result"] = READ_NOT_RUN
             sentences.append(_unsearched_why(read, missing))

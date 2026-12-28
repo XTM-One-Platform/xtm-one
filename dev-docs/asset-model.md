@@ -690,7 +690,10 @@ override, kept across syncs; then a CPE a source reported; else `unresolved`). T
 the Software tab and `GET /organization-context/software` replace it, and `GET /assets/by-software` lists the
 assets running a product.
 - `search_software` answers the organization's Software entities (synced and hand-typed, with
-  versions, CPE and asset count); `get_organization` refuses the former `software` category.
+  versions, CPE and asset count); `get_organization` refuses the former `software` category. A text search
+  that finds nothing answers, beside its `hint`, the `coverage` block of `find_assets_running` (#7176): the
+  asset categories no connected source inventories. The block is about the inventory, not about
+  the product searched: in the threat relevance check, a product no call searched stays `not_run` whatever it says.
   The name `tech_stack` is retired with no alias (Sam, 24 Nov 2026): the category, the rows section, the
   import and sync section and the outbound pairing are all `software`. `s1495swprofile01` turned each profile
   tech stack row into a hand-typed Software (a hand CPE kept as the override) and renamed stored category

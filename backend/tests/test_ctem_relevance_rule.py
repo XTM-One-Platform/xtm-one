@@ -974,22 +974,65 @@ def test_the_exact_label_searched_keeps_the_read_none_on_every_rerun() -> None:
         assert "Platform correction" not in out["reason"]
 
 
-def test_a_matching_call_with_an_uncovered_category_makes_the_read_unreadable_not_not_run() -> None:
+def _kev_with_coverage(product: str, *searches: tuple[str, dict[str, str]]) -> dict[str, Any]:
+    """A known-exploited threat under the bar whose inventory *searches* each answer 0 with the coverage note."""
     from app.services.builtin_tools.ctem_relevance import correct_relevance_answer
     from app.tools.base import FinalizeTurnCall
 
     threat = json.loads(_answer(40, False, _KEV_40_FACTORS))["threats"][0]
-    reads = [{"product": "IIS/.NET Framework", "source": "inventory", "result": "none", "pointer": None}]
+    reads = [
+        {"product": product, "source": "inventory", "result": "none", "pointer": None},
+        {"product": "Internet-facing hosts", "source": "discovery", "result": "none", "pointer": None},
+    ]
     threat.update(known_exploited=True, exposure_confirmed=False, exposure_reads=reads)
     coverage = {"uncovered": [{"category": "network_device", "sources_that_would": ["x"]}], "note": "0 means not"}
-    zero = "Assets running it: 0 matching; end of the results.\n" + json.dumps({"items": [], "coverage": coverage})
-    results = [FinalizeTurnCall("find_assets_running", {"product": "IIS"}, zero)]
+    zero = "Results: 0 matching; end of the results.\n" + json.dumps({"items": [], "coverage": coverage})
+    results = [
+        *(FinalizeTurnCall(tool, args, zero) for tool, args in searches),
+        FinalizeTurnCall("search_assets", {"internet_facing": ["yes"]}, _rows_result("Assets", [])),
+    ]
     content = json.dumps({"threats": [threat]})
-    out = json.loads(correct_relevance_answer(content, 50, calls=["find_assets_running"], results=results))
-    threat_out = out["threats"][0]
-    assert threat_out["exposure_reads"][0]["result"] == "unreadable"
-    assert "set from none to unreadable" in threat_out["reason"] and "network_device" in threat_out["reason"]
-    assert "not_run" not in threat_out["reason"]
+    out = correct_relevance_answer(content, 50, calls=[r.name for r in results], results=results)
+    answered: dict[str, Any] = json.loads(out)["threats"][0]
+    return answered
+
+
+@pytest.mark.parametrize(
+    "search", [("find_assets_running", {"product": "IIS"}), ("search_software", {"query": "IIS"})], ids=lambda s: s[0]
+)
+def test_a_part_nobody_searched_is_not_run_whatever_the_coverage_note_says(search: tuple[str, dict[str, str]]) -> None:
+    """#7176 (reverses #6426 on this point): the note lists what the inventory lacks, not what the product is."""
+    out = _kev_with_coverage("IIS/.NET Framework", search)
+    assert out["exposure_reads"][0]["result"] == "not_run"
+    assert out["below_bar_settled"] is False
+    assert "no call of the run searched .NET Framework" in out["reason"]
+    assert "unreadable" not in out["reason"]
+
+
+@pytest.mark.parametrize(
+    ("product", "searches"),
+    [
+        ("FortiOS", [("search_software", {"query": "FortiOS"})]),
+        (
+            "Palo Alto PAN-OS / GlobalProtect (CVE-2026-0257)",
+            [
+                ("find_assets_running", {"product": "PAN-OS", "vendor": "Palo Alto Networks"}),
+                ("search_software", {"query": "GlobalProtect"}),
+            ],
+        ),
+        (
+            "Veeam Backup & Replication (CVE-2023-27532)",
+            [("find_assets_running", {"product": "Veeam Backup & Replication", "vendor": "Veeam"})],
+        ),
+    ],
+    ids=["one product", "vendor and product apart", "ampersand and note"],
+)
+def test_a_fully_searched_none_stays_as_written_beside_the_coverage_note(
+    product: str, searches: list[tuple[str, dict[str, str]]]
+) -> None:
+    out = _kev_with_coverage(product, *searches)
+    assert [r["result"] for r in out["exposure_reads"]] == ["none", "none"]
+    assert out["below_bar_settled"] is True
 
 
 def test_a_call_no_word_ties_to_the_read_contradicts_nothing() -> None:
