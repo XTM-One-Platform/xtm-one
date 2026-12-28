@@ -68,11 +68,14 @@ from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.redis import redis_client
 from app.core.security import bcrypt_checkpw_async, bcrypt_hashpw_async
+from app.core.suite_products import PRODUCT_NAMES
 from app.core.xtm_auth import XTM_JWKS_PATH, sign_platform_jwt
 from app.models.oauth_client import OAuthClient
 from app.models.user import User, is_platform_admin
+from app.services import mcp_client_access
 from app.services.audit import log_audit
 from app.services.branding import get_branding, get_cached_branding
+from app.services.mcp_client_access import ClientGrant
 from app.services.mcp_oauth_clients import (
     cached_refusal,
     displayed_client_name,
@@ -305,8 +308,13 @@ def _create_mcp_access_token(
     *,
     client_id: str,
     resource: str | None = None,
+    granted_at: float | None = None,
 ) -> str:
-    """Issue a JWT access token scoped to the MCP resource server."""
+    """Issue a JWT access token scoped to the MCP resource server.
+
+    *granted_at* is when the person authorized the client: a person who ends the
+    client's access ends the tokens of every authorization given until then.
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": user_id,
@@ -318,6 +326,8 @@ def _create_mcp_access_token(
     }
     if resource:
         payload["aud"] = resource
+    if granted_at is not None:
+        payload[mcp_client_access.GRANTED_AT_CLAIM] = granted_at
     return jwt.encode(payload, settings.secret_key, algorithm=settings.jwt_algorithm)
 
 
@@ -413,6 +423,7 @@ async def _store_auth_code(
     resource: str | None,
     scope: str | None = None,
     nonce: str | None = None,
+    client_name: str | None = None,
 ) -> None:
     redis = await redis_client()
     data = json.dumps(
@@ -425,6 +436,8 @@ async def _store_auth_code(
             "resource": resource,
             "scope": scope,
             "nonce": nonce,
+            "client_name": client_name,
+            "granted_at": time.time(),
         }
     )
     await redis.set(f"{REDIS_PREFIX_CODE}{code}", data, ex=AUTH_CODE_TTL_SECONDS)
@@ -454,11 +467,13 @@ async def _store_refresh_token(
     client_id: str,
     resource: str | None,
     family_started_at: float,
+    grant: ClientGrant,
 ) -> None:
     """Store a refresh token; *family_started_at* is when its authorization was granted.
 
     Carried across rotations, so the family of a metadata-document client ends
-    :data:`DOCUMENT_CLIENT_REFRESH_FAMILY_DAYS` after its authorization.
+    :data:`DOCUMENT_CLIENT_REFRESH_FAMILY_DAYS` after its authorization. So is
+    *grant*, which puts the client on the person's list of authorized clients.
     """
     redis = await redis_client()
     data = json.dumps(
@@ -467,6 +482,7 @@ async def _store_refresh_token(
             "client_id": client_id,
             "resource": resource,
             "family_started_at": family_started_at,
+            "grant": grant.as_dict(),
         }
     )
     ttl = REFRESH_TOKEN_EXPIRE_DAYS * 86400
@@ -474,6 +490,14 @@ async def _store_refresh_token(
     if deadline is not None:
         ttl = max(1, min(ttl, int(deadline - time.time())))
     await redis.set(f"{REDIS_PREFIX_REFRESH}{token_hash}", data, ex=ttl)
+    await mcp_client_access.record_grant(
+        user_id,
+        grant,
+        client_id=client_id,
+        resource=resource,
+        granted_at=family_started_at,
+        expires_at=time.time() + ttl,
+    )
 
 
 async def _consume_refresh_token(token: str) -> dict | None:
@@ -1202,6 +1226,26 @@ def _client_presentation(client: OAuthClient, client_id: str, redirect_uri: str)
     }
 
 
+def _access_coverage(resource: str, app_name: str) -> str:
+    """What the tokens of a request reach, in the words of the consent page.
+
+    A request naming a ``resource`` gets tokens for that endpoint alone; one
+    naming none gets tokens every MCP endpoint accepts, so all are named.
+    *app_name* is already escaped; every other word is this module's own.
+    """
+    names = {
+        "user": "your agents",
+        "global": "the shared agents",
+        "xtm": f"the {app_name} tools",
+        **PRODUCT_NAMES,
+    }
+    endpoint = mcp_client_access.endpoint_of(resource)
+    if endpoint is None:
+        *others, last = (names[name] for name in mcp_client_access.MCP_ENDPOINTS)
+        return f"everything {app_name} offers ({', '.join(others)} and {last})"
+    return names.get(endpoint, f"an address {app_name} does not serve")
+
+
 def _consent_html(
     *,
     client_name: str,
@@ -1247,6 +1291,7 @@ def _consent_html(
     else:
         headline = f"<strong>{html_module.escape(client_name) or 'An application'}</strong>"
         details = ""
+    coverage = _access_coverage(resource, app_name)
     error = html_module.escape(error)
     client_id = html_module.escape(client_id)
     redirect_uri = html_module.escape(redirect_uri)
@@ -1455,7 +1500,7 @@ def _consent_html(
   <h2>Authorize Application</h2>
   <div class="scope-info">
     {headline} wants to access
-    your agents via MCP.
+    {coverage} via MCP.
     {details}
   </div>
   {error_block}
@@ -1732,6 +1777,7 @@ async def _grant_authorization_code(
         resource=resource or None,
         scope=scope or None,
         nonce=(nonce or None) if scope else None,
+        client_name=client_row.client_name,
     )
 
     # Audit the grant — same visibility as a local ``auth.login``, so an admin
@@ -2353,7 +2399,16 @@ async def _handle_authorization_code(data: dict, db: AsyncSession) -> JSONRespon
     # resource server accepts it (``mcp_auth._audience_matches``), and no
     # refresh token.
     sign_in = user is not None
-    access_token = _create_mcp_access_token(user_id, client_id=client_id, resource=client_id if sign_in else resource)
+    # The person authorized the client when the code was minted.
+    granted_at = code_data.get("granted_at") or time.time()
+    if not sign_in and await mcp_client_access.access_ended(user_id, client_id, granted_at):
+        return JSONResponse(
+            content={"error": "invalid_grant", "error_description": "Authorization code expired or invalid"},
+            status_code=400,
+        )
+    access_token = _create_mcp_access_token(
+        user_id, client_id=client_id, resource=client_id if sign_in else resource, granted_at=granted_at
+    )
     content: dict[str, Any] = {
         "access_token": access_token,
         "token_type": "bearer",
@@ -2367,7 +2422,8 @@ async def _handle_authorization_code(data: dict, db: AsyncSession) -> JSONRespon
             user_id=user_id,
             client_id=client_id,
             resource=resource,
-            family_started_at=time.time(),
+            family_started_at=granted_at,
+            grant=ClientGrant.new(code_data.get("client_name"), urlparse(code_data["redirect_uri"]).hostname),
         )
         content["refresh_token"] = refresh_token
     if user is not None:
@@ -2378,6 +2434,16 @@ async def _handle_authorization_code(data: dict, db: AsyncSession) -> JSONRespon
         content=content,
         headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
     )
+
+
+async def _grant_of_unlisted_token(db: AsyncSession, client_id: str) -> ClientGrant:
+    """The grant of a refresh token stored before grants were recorded, named from its
+    registration (a metadata document is not fetched for a name: its host is shown).
+    Where the code was sent was not kept, so it is left empty."""
+    if is_metadata_document_url(client_id):
+        return ClientGrant.new(None, None)
+    name = await db.scalar(select(OAuthClient.client_name).where(OAuthClient.client_id == client_id))
+    return ClientGrant.new(name, None)
 
 
 async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
@@ -2427,8 +2493,17 @@ async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
 
     user_id = token_data["user_id"]
     resource = token_data.get("resource")
+    if await mcp_client_access.access_ended(user_id, client_id, token_data.get("family_started_at")):
+        return JSONResponse(
+            content={
+                "error": "invalid_grant",
+                "error_description": "Refresh token expired or invalid",
+            },
+            status_code=400,
+        )
+    grant = ClientGrant.of(token_data) or await _grant_of_unlisted_token(db, client_id)
 
-    new_access = _create_mcp_access_token(user_id, client_id=client_id, resource=resource)
+    new_access = _create_mcp_access_token(user_id, client_id=client_id, resource=resource, granted_at=family_started_at)
 
     # Rotate refresh token (required for public clients per OAuth 2.1)
     new_refresh = _generate_refresh_token()
@@ -2439,6 +2514,7 @@ async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
         client_id=client_id,
         resource=resource,
         family_started_at=family_started_at,
+        grant=grant,
     )
 
     return JSONResponse(
@@ -2459,8 +2535,9 @@ async def _handle_refresh_token(data: dict, db: AsyncSession) -> JSONResponse:
 async def revoke_token(request: Request):
     """OAuth 2.0 Token Revocation (RFC 7009).
 
-    Accepts a refresh token and removes it from Redis.  Access tokens
-    are JWTs and cannot be revoked (they expire naturally).
+    Accepts a refresh token and removes it from Redis, and its authorization
+    from the person's list.  Access tokens are JWTs and cannot be revoked here
+    (they expire naturally); the person ends them from their profile.
     """
     data = await _read_oauth_params(request)
     if data is None:
@@ -2470,8 +2547,9 @@ async def revoke_token(request: Request):
     if not token:
         return JSONResponse(content={}, status_code=200)
 
-    redis = await redis_client()
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
-    await redis.delete(f"{REDIS_PREFIX_REFRESH}{token_hash}")
+    token_data = await _consume_refresh_token(token)
+    grant = ClientGrant.of(token_data) if token_data else None
+    if token_data and grant:
+        await mcp_client_access.forget_grant(token_data["user_id"], grant)
 
     return JSONResponse(content={}, status_code=200)

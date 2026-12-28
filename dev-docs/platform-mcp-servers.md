@@ -156,6 +156,20 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   drives the browser and reads the `Location` of that POST (a webview
   intercepting redirects, a headless harness) must follow the page instead;
   every grant answers through that one helper.
+- the person keeps the last word: `services/mcp_client_access.py` records each
+  authorization (a *grant*, carried across refresh rotations) in Redis per
+  person, and the time they ended a client's access. `Profile > MCP Endpoint >
+  Authorized applications` (`GET` / `DELETE /api/v1/mcp-client-access`) lists
+  the clients and ends one: every refresh token, pending code and access token
+  (claim `granted_at`, else `iat`) of a grant given until then is refused, for
+  that person only. A refresh token stored before the record existed keeps
+  working, joins the list at its next refresh, and is ended with its client.
+  The check of an access token fails open when Redis is unreachable (it lives
+  an hour); a refresh token cannot be read at all then.
+- the consent page names what the access covers, from the same
+  `MCP_ENDPOINTS` table: the one endpoint of the request's `resource`, or
+  every endpoint when it names none. A new `/mcp/<path>` endpoint is added
+  there (`tests/test_mcp_client_access.py` fails until it is).
 
 At tool-execution time XTM One mints a **short-lived Ed25519 JWT for the
 calling user** (the same cross-platform JWT used by the embedded chat,

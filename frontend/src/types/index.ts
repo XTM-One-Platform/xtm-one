@@ -18255,6 +18255,21 @@ export interface OwnerTransferResult {
   keep_access: boolean;
 }
 
+/** `GET /mcp-client-access`: one MCP client the signed-in person authorized. */
+export interface AuthorizedMcpClient {
+  client_id: string;
+  /** What the client says it is; may be empty. */
+  client_name: string;
+  /** The host its metadata document is served from; `null` when it registered itself. */
+  client_host: string | null;
+  /** Where its authorizations were sent; empty when it was not recorded. */
+  redirect_hosts: string[];
+  /** The MCP endpoints it reaches (`user`, `xtm`, a product id...); `null` = every one. */
+  endpoints: string[] | null;
+  authorized_at: string;
+  last_used_at: string;
+}
+
 /** `GET /login-history`: the signed-in person's own last successful sign-ins. */
 export interface LoginHistory {
   /** Number shown platform-wide; 0 = the history is hidden. */
