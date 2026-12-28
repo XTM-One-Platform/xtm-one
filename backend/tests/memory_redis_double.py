@@ -121,10 +121,11 @@ async def run_user_memory_script(redis, script, keys_and_args) -> int:
             await redis.set(keys[4], args[0], ex=int(args[1]))
         if args[2]:
             await redis.set(keys[2], args[2], ex=int(args[3]))
-        if args[6:]:
-            for raw in reversed(args[6:]):
+        if args[7:]:
+            for raw in reversed(args[7:]):
                 await redis.lpush(keys[1], raw)
             await redis.set(keys[3], args[4], ex=int(args[5]))
+        await redis.set(keys[5], "1", ex=int(args[6]))
         return 1
     if script == _WRITE_ENTRIES_SCRIPT:
         return await write_entries(redis, keys_and_args)

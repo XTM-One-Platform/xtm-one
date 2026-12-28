@@ -140,14 +140,21 @@ async def test_an_account_id_carries_nothing(monkeypatch, spelling):
     assert redis.data == before
 
 
-async def test_a_purged_visitor_memory_stays_purged(monkeypatch):
+@pytest.mark.parametrize("carried_first", [True, False])
+async def test_a_purged_visitor_memory_stays_purged(monkeypatch, carried_first):
     redis = MemoryRedis()
     use_memory_redis(monkeypatch, redis)
     agent_id, visitor_id = uuid.uuid4(), str(uuid.uuid4())
     _seed(redis, visitor_id, agent_id, uuid.uuid4())
-    await user_memory.purge_user_memory(visitor_memory_identity(agent_id, visitor_id))
+    identity = visitor_memory_identity(agent_id, visitor_id)
+    if carried_first:
+        assert await carry_visitor_memory(_FakeDB(), agent_id, visitor_id)
+    await user_memory.purge_user_memory(identity)
+    # The purge generation expires after a day, long before the source does.
+    del redis.data[f"user_mem:generation:{identity}"]
 
     assert not await carry_visitor_memory(_FakeDB(), agent_id, visitor_id)
+    assert not (await load_user_memory(identity))["entries"]
 
 
 def test_visitor_memory_identity_is_namespaced():

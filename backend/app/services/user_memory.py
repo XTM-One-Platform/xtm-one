@@ -369,19 +369,28 @@ async def update_entries(
 
 # ── Visitors of the public widget ────────────────────────────────────────────
 
+# Set by the carry-over and by every purge of a visitor's identity: nothing is
+# carried to it again. It outlives the source, whose 30 days the sweep renews
+# at most once: the notes it drops expire 72 hours after they were last stated,
+# and nothing writes the source any more. Outside the ``user_mem:`` family,
+# which a purge deletes.
+_CARRIED_KEY = "user_memory_carried:{identity}"
+_CARRIED_TTL = 3 * MEDIUM_TERM_TTL
+
 # Writes a carried memory only while the visitor's identity holds nothing and
-# was never purged, so two turns at once carry it over once. KEYS: the five
-# tiers, then the generation. ARGV: entries, entries TTL, medium, medium TTL,
-# counter, interactions TTL, then the interactions, newest first.
+# has no carried marker, so two turns at once carry it over once. KEYS: the
+# five tiers, then the marker. ARGV: entries, entries TTL, medium, medium TTL,
+# counter, interactions TTL, marker TTL, then the interactions, newest first.
 _CARRY_VISITOR_SCRIPT = """
 if redis.call('EXISTS', unpack(KEYS)) > 0 then return 0 end
 if ARGV[1] ~= '' then redis.call('SET', KEYS[5], ARGV[1], 'EX', ARGV[2]) end
 if ARGV[3] ~= '' then redis.call('SET', KEYS[3], ARGV[3], 'EX', ARGV[4]) end
-if #ARGV > 6 then
-    for i = 7, #ARGV do redis.call('RPUSH', KEYS[2], ARGV[i]) end
+if #ARGV > 7 then
+    for i = 8, #ARGV do redis.call('RPUSH', KEYS[2], ARGV[i]) end
     redis.call('EXPIRE', KEYS[2], ARGV[6])
     redis.call('SET', KEYS[4], ARGV[5], 'EX', ARGV[6])
 end
+redis.call('SET', KEYS[6], '1', 'EX', ARGV[7])
 return 1
 """
 
@@ -409,7 +418,7 @@ async def carry_visitor_memory(db: AsyncSession, agent_id: uuid.UUID | str, visi
     identity = visitor_memory_identity(agent_id, visitor_id)
     if visitor_id.startswith("visitor:"):  # already an identity, never a visitor's own id
         return False
-    target = (*profile_keys(identity), _generation_key(identity))
+    target = (*profile_keys(identity), _CARRIED_KEY.format(identity=identity))
     if await redis.exists(*target) or not await redis.exists(*profile_keys(visitor_id)):
         return False
     if await redis.exists(account_tombstone(visitor_id)) or await _names_an_account(db, visitor_id):
@@ -451,6 +460,7 @@ async def carry_visitor_memory(db: AsyncSession, agent_id: uuid.UUID | str, visi
         str(medium_ttl if medium_ttl > 0 else MEDIUM_TERM_TTL),
         str(pending),
         str(recent_ttl if recent_ttl > 0 else SHORT_TERM_TTL),
+        str(_CARRIED_TTL),
         *own,
     )
     return bool(await carried)
@@ -1069,11 +1079,14 @@ async def _move_generation(redis, identity: str, *also_delete: str) -> list:
     """Move the purge generation and delete *also_delete* in one transaction.
 
     One step: a writer that read the new generation also read what the
-    deletion left, never what it removed.
+    deletion left, never what it removed. A visitor's identity is marked as
+    carried with it, so what was deleted is not copied again from its source.
     """
     pipe = redis.pipeline(transaction=True)
     pipe.incr(_generation_key(identity))
     pipe.expire(_generation_key(identity), SHORT_TERM_TTL)
+    if identity.startswith("visitor:"):
+        pipe.set(_CARRIED_KEY.format(identity=identity), "1", ex=_CARRIED_TTL)
     if also_delete:
         pipe.delete(*also_delete)
     return await pipe.execute()
