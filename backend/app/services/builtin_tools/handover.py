@@ -173,8 +173,24 @@ def _collected_shape(collected: object) -> str:
     return "$collected holds one value: read it with $collected."
 
 
-def _collected_summary(merged: Mapping[str, object], task_count: int, output_key: str) -> str:
+def _index_ranges(indexes: Iterable[int]) -> str:
+    """Ascending item indexes as text: ``0-2, 5``."""
+    ranges: list[list[int]] = []
+    for index in indexes:
+        if ranges and index == ranges[-1][1] + 1:
+            ranges[-1][1] = index
+        else:
+            ranges.append([index, index])
+    return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in ranges)
+
+
+def _collected_summary(
+    merged: Mapping[str, object], task_count: int, output_key: str, notes: Iterable[str] = ()
+) -> str:
     """The ``collect_task_results`` answer: what was stored, told truthfully.
+
+    *notes* (the tasks left out, the items of an unfinished task, #7048) come
+    right under the count, before the index, which can be long.
 
     The item count, the keys the items carry (with how many items carry each),
     every item by index with its identifying fields and the length of its long
@@ -195,6 +211,7 @@ def _collected_summary(merged: Mapping[str, object], task_count: int, output_key
     lines = [
         f"Collected {len(items)} items from {task_count} tasks, stored as `$collected` "
         f"(items under `{base}`, indexed 0 to {len(items) - 1}).",
+        *notes,
         f"Keys of the items: {shown or 'none'}.",
     ]
     first = items[0] if items else None
@@ -269,6 +286,41 @@ def _stopped_unfinished(result: Mapping[str, object]) -> bool:
     reason other than waiting on its own tasks (#2810): it will not continue,
     so its answer is the caller's to read now."""
     return bool(result.get("stop_detail")) and result.get("stop_reason") != "waiting_on_tasks"
+
+
+def _collectable_answer(result: Mapping[str, object] | None) -> str | None:
+    """The stored answer ``collect_task_results`` may read, or ``None`` (#7048).
+
+    A completed task's, and that of a task stopped before its work was done,
+    as ``get_full_task_result`` reads them. The one rule of collection and of
+    the fields protected until it (``_note_uncollected_fields``).
+    """
+    if not result:
+        return None
+    if result.get("status") != "completed" and not (
+        result.get("status") == "incomplete" and _stopped_unfinished(result)
+    ):
+        return None
+    answer = result.get("result")
+    return answer if isinstance(answer, str) and answer else None
+
+
+def _collect_state(result: Mapping[str, object] | None) -> str:
+    """How a requested task stands, as ``collect_task_results`` names it (#7048)."""
+    if not result:
+        return "not found"
+    status = str(result.get("status"))
+    if status == "incomplete":
+        if not _stopped_unfinished(result):
+            return (
+                "still waiting on its own background tasks, its answer is not final "
+                "(list_background_tasks shows the task that continues it, if any)"
+            )
+        return f"incomplete ({' '.join(str(result.get('stop_detail')).split())[:300]})"
+    if status in ("failed", "cancelled"):
+        error = " ".join(str(result.get("error") or "").split())[:300]
+        return f"{status}: {error}" if error else status
+    return status if status == "completed" else f"still {status}"
 
 
 def _schema_violation_line(result: Mapping[str, object]) -> str:
@@ -771,17 +823,21 @@ def build_sub_agent_tools(
         extra_json: str = "",
         item_key: str = "",
     ) -> str:
-        """Collect completed task results and store them as a session variable.
+        """Collect finished task results and store them as a session variable.
 
         Fetches results from the given task IDs, parses JSON, extracts items
         (handles ``response`` arrays/dicts and ``raw_configuration`` nesting),
         and merges everything into a single object stored as ``$collected``.
         Use ``$collected`` as a tool argument value in the next tool call —
         the platform resolves it automatically.
+
+        A task stopped before its work was done is read too, and the answer
+        names the indexes of its items; every requested task that gave no item
+        is named with its reason (#7048).
         """
         import json as _json
 
-        from app.services.sub_agent import get_task_result_by_id
+        from app.services.sub_agent import get_task_result
 
         _id_keys = ("id", "injector_contract_id", "contract_id", "payload_id")
         item_key = (item_key or "").strip()
@@ -793,9 +849,17 @@ def build_sub_agent_tools(
         merged: dict = {}
         task_count = 0
         _seq = 0
+        # The task being read, whether it stopped unfinished, and its items.
+        _task_id = ""
+        _unfinished = False
+        _given = 0
+        # The items of ``merged`` an unfinished task gave, and per unfinished
+        # task the items left out because another task holds the same id.
+        unfinished_keys: dict[object, str] = {}
+        superseded: dict[str, dict[object, None]] = {}
 
         def _merge_item(item: object) -> None:
-            nonlocal _seq
+            nonlocal _seq, _given
             raw = item.get("raw_configuration", item) if isinstance(item, dict) else item
             if not isinstance(raw, dict):
                 return
@@ -807,6 +871,16 @@ def build_sub_agent_tools(
             if key is None:
                 key = f"_item_{_seq}"
             _seq += 1
+            _given += 1
+            if _unfinished and key in merged and key not in unfinished_keys:
+                # A finished item is never replaced by an unfinished one.
+                superseded.setdefault(_task_id, {})[key] = None
+                return
+            holder = unfinished_keys.pop(key, None)
+            if holder is not None and holder != _task_id:
+                superseded.setdefault(holder, {})[key] = None
+            if _unfinished:
+                unfinished_keys[key] = _task_id
             merged[key] = raw
 
         def _is_envelope(value: object) -> bool:
@@ -901,30 +975,71 @@ def build_sub_agent_tools(
                     return
             _merge_item(data)
 
-        for tid in ids:
-            # The acting user's tasks only, as ``get_task_result`` reads them:
-            # a full id of an earlier run's task is collected, another
-            # user's task is not (#6383).
-            text = await get_task_result_by_id(tid, user_id=user_id)
-            if not text:
+        left_out: list[str] = []
+        stopped: dict[str, str] = {}
+        # One read per task: a short id and the full id of one task are the same task.
+        for tid, refusal in dict.fromkeys(await _resolved_task_ids(ids)):
+            if refusal is not None:
+                left_out.append(f"- {refusal}")
                 continue
-            task_count += 1
+            # The acting user's tasks only: a full id of an earlier run's task
+            # is collected, another user's task is not found (#6383).
+            result = await get_task_result(db, tid, user_id)
+            state = _collect_state(result)
+            text = _collectable_answer(result)
+            if result is None or text is None:
+                no_answer = result is not None and (result["status"] == "completed" or _stopped_unfinished(result))
+                left_out.append(f"- {tid}: {state}{', it stored no answer' if no_answer else ''}")
+                continue
             try:
-                parsed = _json.loads(text) if isinstance(text, str) else text
-            except (_json.JSONDecodeError, TypeError):
+                parsed = _json.loads(text)
+            except _json.JSONDecodeError:
+                left_out.append(f"- {tid}: {state}, its answer is not JSON")
                 continue
-            if isinstance(parsed, list):
-                _extract_items(parsed)
-            elif isinstance(parsed, dict):
-                items = parsed.get("response", parsed)
-                _extract_items(items)
+            _task_id, _unfinished, _given = tid, result["status"] != "completed", 0
+            _extract_items(parsed.get("response", parsed) if isinstance(parsed, dict) else parsed)
+            if not _given:
+                left_out.append(f"- {tid}: {state}, no item in its answer")
+            elif _unfinished:
+                stopped[tid] = state
             else:
-                continue
+                task_count += 1
+
+        # The indexes of the unfinished items, read off the final stored set:
+        # an item left out or replaced makes a task's items non-contiguous.
+        indexes: dict[str, list[int]] = {}
+        for index, key in enumerate(merged):
+            if key in unfinished_keys:
+                indexes.setdefault(unfinished_keys[key], []).append(index)
+        unfinished_lines: list[str] = []
+        for tid, state in stopped.items():
+            taken = list(superseded.get(tid, ()))
+            lost = ""
+            if taken:
+                named = ", ".join(_index_value(key) for key in taken[:_COLLECTED_KEYS_SHOWN])
+                more = f" and {len(taken) - _COLLECTED_KEYS_SHOWN} more" if len(taken) > _COLLECTED_KEYS_SHOWN else ""
+                lost = f"; left out, another task's item with the same id is kept: {named}{more}"
+            if tid in indexes:
+                task_count += 1
+                unfinished_lines.append(f"- {tid}: {state}: items [{_index_ranges(indexes[tid])}]{lost}")
+            else:
+                left_out.append(f"- {tid}: {state}, none of its items is stored{lost}")
 
         if not merged:
-            return "No items could be extracted from the provided task results."
+            lines = ["No items could be extracted from the provided task results.", *left_out]
+            if session_vars is not None and "$collected" in session_vars:
+                lines.append("`$collected` still holds what an earlier call stored: it is not the result of this call.")
+            return "\n".join(lines)
 
-        result_obj: dict = {}
+        notes: list[str] = []
+        if unfinished_lines:
+            notes.append("Unfinished items: these tasks stopped before their work was done, so check their items:")
+            notes.extend(unfinished_lines)
+        if left_out:
+            notes.append("Requested tasks that gave no item:")
+            notes.extend(left_out)
+
+        result_obj: dict[str, Any] = {}
         if extra_json and extra_json.strip():
             with contextlib.suppress(_json.JSONDecodeError, TypeError):
                 result_obj.update(_json.loads(extra_json))
@@ -943,7 +1058,7 @@ def build_sub_agent_tools(
                 with contextlib.suppress(Exception):
                     await session_persist()
 
-        return _collected_summary(merged, task_count, output_key)
+        return _collected_summary(merged, task_count, output_key, notes)
 
     async def _read_collected(path: str) -> str:
         """One ``$collected`` value by path, whole up to ``_COLLECTED_READ_CHARS`` (#2686)."""
@@ -1106,9 +1221,11 @@ def build_sub_agent_tools(
                 name="collect_task_results",
                 effects=Effects.CHANGES,
                 description=(
-                    "Collect and merge completed background task results into a "
+                    "Collect and merge finished background task results into a "
                     "session variable. Fetches results from the given task IDs, "
                     "extracts structured items, and stores them as `$collected`. "
+                    "The answer names each task that gave no item and the items "
+                    "of a task that stopped unfinished. "
                     "Use `$collected` as a tool argument value in your next tool "
                     "call — the platform resolves it to the full data automatically. "
                     "This avoids passing large JSON payloads through the conversation."
@@ -1286,28 +1403,31 @@ def _register_task_result_readers(
             lines.append(f"{tid[:12]}: {status['status']}{detail}{suffix}")
             if status.get("status") in _FILE_HANDOVER_STATUSES:
                 finished_file_ids.extend(file_ids)
-            if status.get("status") == "completed":
+            if status.get("status") in ("completed", "incomplete"):
                 await _note_uncollected_fields(tid)
         return await _with_result_files("\n".join(lines), finished_file_ids)
 
     async def _note_uncollected_fields(task_id: str) -> None:
-        """Record the long text fields of a completed task's structured result (#2686).
+        """Record the long text fields of a finished task's structured result (#2686).
 
         Until ``collect_task_results`` stores them, a write call that types one
         of these fields is refused with "collect first" (the loop reads the
-        session key ``UNCOLLECTED_FIELDS_KEY``). Best effort: a result that is
-        not JSON records nothing.
+        session key ``UNCOLLECTED_FIELDS_KEY``), so only an answer collection
+        reads is recorded (``_collectable_answer``). Best effort: a result that
+        is not JSON records nothing.
         """
         import json as _json
 
-        from app.services.sub_agent import get_task_result_by_id
+        from app.services.sub_agent import get_task_result
         from app.tools.agent_loop import UNCOLLECTED_FIELDS_KEY
 
         if session_vars is None or "$collected" in session_vars:
             return
         with contextlib.suppress(Exception):
-            text = await get_task_result_by_id(task_id, user_id=user_id)
-            parsed = _json.loads(text) if isinstance(text, str) else text
+            text = _collectable_answer(await get_task_result(db, task_id, user_id))
+            if text is None:
+                return
+            parsed = _json.loads(text)
             fields = set(session_vars.get(UNCOLLECTED_FIELDS_KEY) or ())
             fields.update(long_text_fields(parsed))
             if fields:
