@@ -663,6 +663,7 @@ async def test_the_chain_mark_changes_nothing_the_task_runs():
         "error_out",
         "messages_out",
         "quota_receipt_token",
+        "read_record",
     }
     assert flagged.keys() == plain.keys()
     for key in flagged.keys() - per_run:

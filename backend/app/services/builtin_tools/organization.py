@@ -252,6 +252,7 @@ def build_organization_context_tool(
         source=_SOURCE,
         priority=0,
         core=True,
+        own_records=True,
     )
     # The inventory query functions are the "Inventory and findings" tile's (#5222,
     # builtin_tools/inventory_tile.py): the company context offers the profile alone.

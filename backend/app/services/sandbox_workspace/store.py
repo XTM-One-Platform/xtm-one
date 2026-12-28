@@ -599,17 +599,33 @@ class WorkspaceStore(_BaseStore):
             row = await db.get(SandboxWorkspace, workspace_id)
             return self._record(row) if row is not None else None
 
-    async def entries(self, workspace_id: uuid.UUID) -> dict[str, ManifestEntry]:
+    async def _entry_rows(self, workspace_id: uuid.UUID) -> Any:
         from sqlalchemy import select
 
         from app.models.sandbox_workspace import SandboxWorkspaceFile as F
 
         async with self._sessions() as db:
-            rows = (
+            return (
                 await db.execute(
                     select(F.path, F.size, F.sha256, F.mtime, F.updated_at).where(F.workspace_id == workspace_id)
                 )
             ).all()
+
+    async def entries(self, workspace_id: uuid.UUID) -> dict[str, ManifestEntry]:
+        """The manifest, read once more on a new session when the connection was lost during the read."""
+        from app.core.db_availability import is_connection_lost
+
+        try:
+            rows = await self._entry_rows(workspace_id)
+        except Exception as exc:
+            if not is_connection_lost(exc):
+                raise
+            logger.warning(
+                "Sandbox workspace %s: database connection lost while reading its files, reading once more",
+                workspace_id,
+                exc_info=True,
+            )
+            rows = await self._entry_rows(workspace_id)
         return {
             path: ManifestEntry(
                 path=path, size=int(size), sha256=sha, mtime=float(mtime), written_at=updated_at.timestamp()

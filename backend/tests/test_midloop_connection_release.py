@@ -394,7 +394,7 @@ def test_skill_refresh_releases_before_http_loop():
 
     _assert_release_before(
         _source(_refresh_stale_skills),
-        "async with egress_client(",
+        "async with guarded_client(",
         "_refresh_stale_skills",
     )
 
