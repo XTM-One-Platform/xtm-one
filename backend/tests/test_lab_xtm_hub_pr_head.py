@@ -66,7 +66,8 @@ def test_the_api_runs_on_the_lab_stores_with_the_development_seeds():
 def test_the_front_calls_the_api_through_the_preview_and_never_google_fonts(tmp_path):
     module = _module()
     env = module.front_env(tmp_path / "mock.js")
-    assert env["NEXT_PUBLIC_CLIENT_HTTP_API"] == "/"
+    # Empty: the front takes window.location.origin. A relative "/" fails in the browser with "Invalid URL".
+    assert env["NEXT_PUBLIC_CLIENT_HTTP_API"] == ""
     assert env["SERVER_HTTP_API"] == f"http://127.0.0.1:{module.API_PORT}/"
     assert env["NEXT_FONT_GOOGLE_MOCKED_RESPONSES"] == str(tmp_path / "mock.js")
 
@@ -260,6 +261,74 @@ def test_the_start_refuses_a_checkout_missing_a_sub_path(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as refused:
         module.hub_checkout()
     assert "lacks apps/frontend" in str(refused.value)
+
+
+def _front_checkout(tmp_path, scripts: dict[str, str]):
+    """A checkout with every sub path of the lab, its front declaring *scripts*."""
+    root = tmp_path / "xtm-hub"
+    (root / "apps" / "backend").mkdir(parents=True)
+    (root / "apps" / "frontend").mkdir()
+    for name in ("package.json", "yarn.lock", ".yarnrc.yml", "tsconfig.json"):
+        (root / name).write_text("{}", encoding="utf-8")
+    manifest = root / "apps" / "frontend" / "package.json"
+    manifest.write_text(json.dumps({"scripts": scripts}), encoding="utf-8")
+    return root
+
+
+def test_a_renamed_generator_script_stops_the_start_before_the_long_steps(monkeypatch, tmp_path):
+    module = _module()
+    _front_checkout(tmp_path, {"generate": "graphql-codegen", "build": "next build"})
+    monkeypatch.setattr(module.lab, "CHECKOUT", tmp_path)
+    monkeypatch.delenv("LAB_XTM_HUB_CHECKOUT", raising=False)
+    monkeypatch.setattr(module, "toolchain", lambda: pytest.fail("the toolchain was downloaded first"))
+    with pytest.raises(SystemExit) as refused:
+        module.main()
+    assert "has no script 'codegen'" in str(refused.value) and "its scripts: build, generate." in str(refused.value)
+
+
+def test_the_front_runs_the_generator_script_the_checkout_declares(monkeypatch, tmp_path):
+    module = _module()
+    root = _front_checkout(tmp_path, {module.GENERATOR_SCRIPT: "graphql-codegen --config codegen.ts"})
+    monkeypatch.setattr(module.lab, "CHECKOUT", tmp_path)
+    monkeypatch.delenv("LAB_XTM_HUB_CHECKOUT", raising=False)
+    monkeypatch.setattr(module, "toolchain", lambda: ("node", "yarn.js", {"PATH": "/pinned"}))
+    for owner, name in (
+        (module.lab, "start_stores"),
+        (module.lab.stores, "ensure_database"),
+        (module.licenses, "stub_uuid_ossp"),
+        (module, "start_elasticsearch"),
+        (module.lab, "spawn"),
+    ):
+        monkeypatch.setattr(owner, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(module.licenses, "DATABASE", module.licenses.DATABASE)
+    ran = []
+
+    def run(name, argv, *, cwd, env):
+        ran.append((argv, cwd, env))
+        if name == module.GENERATOR_SCRIPT:
+            raise SystemExit("far enough")
+
+    monkeypatch.setattr(module.lab, "run", run)
+    with pytest.raises(SystemExit, match="far enough"):
+        module.main()
+    assert ran[-1] == (["node", "yarn.js", "codegen"], root / "apps" / "frontend", {"PATH": "/pinned"})
+
+
+def test_a_generator_hook_calling_node_by_name_gets_the_pinned_one_and_its_failure_stops_the_lab(monkeypatch, tmp_path):
+    """codegen.ts post-processes its output with "node scripts/postprocess-codegen.mjs": node, by name."""
+    module = _module()
+    monkeypatch.setattr(module.lab, "ROOT", tmp_path)
+    monkeypatch.setattr(module.lab, "CACHE", tmp_path / "cache")
+    for tool, name in (("node", "node"), ("yarn", "yarn.js")):
+        binary = tmp_path / "cache" / tool / "package" / "bin" / name
+        binary.parent.mkdir(parents=True)
+        binary.write_text('#!/bin/sh\necho pinned > "$1"\nexit 3\n', encoding="utf-8")
+    node, _, env = module.toolchain()
+    assert env["PATH"].split(":")[0] == str(node.parent)
+    seen = tmp_path / "seen"
+    with pytest.raises(SystemExit, match="codegen exited with 3"):
+        module.lab.run(module.GENERATOR_SCRIPT, ["/bin/sh", "-c", f"node {seen}"], cwd=tmp_path, env=env)
+    assert seen.read_text(encoding="utf-8") == "pinned\n"
 
 
 def test_the_declaration_comment_names_every_sub_path():
