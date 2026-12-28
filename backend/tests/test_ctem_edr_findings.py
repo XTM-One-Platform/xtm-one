@@ -8,6 +8,7 @@ SentinelOne ``/web/api/v2.1/agents`` and ``/installed-applications/cves`` pages)
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -323,7 +324,9 @@ async def test_the_crowdstrike_vulnerability_sync_never_touches_its_crypto_inven
     monkeypatch.setattr(sources, "platform_connected_ids", _connected)
     monkeypatch.setattr(sources, "excluded_integrations", _none)
     monkeypatch.setattr(integration_tools, "_get_token", _token)
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "crowdstrike", _reader)
+    monkeypatch.setattr(
+        crowdstrike_findings, "FINDINGS", dataclasses.replace(crowdstrike_findings.FINDINGS, read=_reader)
+    )
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", _store)
     assert "crowdstrike" in ctem_crypto_sync.READERS
     await ctem_scanner_findings.sync_provider(_Db(), "crowdstrike", ORG)  # type: ignore[arg-type]

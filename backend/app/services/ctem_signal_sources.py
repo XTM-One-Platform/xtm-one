@@ -350,6 +350,10 @@ ASSET_WRITE_READERS: Mapping[str, str] = _DeclaredView(
 DELIVERY_READERS: Mapping[str, str] = _DeclaredView(
     lambda declared: {p: signals.deliveries for p, signals in declared.items() if signals.deliveries}
 )
+#: #7208: the module that reads the findings each scanner lists per asset (``ctem_scanner_findings``).
+SCANNER_READERS: Mapping[str, str] = _DeclaredView(
+    lambda declared: {p: signals.scanner_read for p, signals in declared.items() if signals.scanner_read}
+)
 
 
 def attack_surface_providers() -> tuple[str, ...]:

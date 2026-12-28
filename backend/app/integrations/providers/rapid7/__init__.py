@@ -65,6 +65,7 @@ register_signal_sources(
     ),
     aliases=("insightvm",),
     order=70,
+    scanner_read=f"{__name__}.findings",
 )
 
 _PROVIDER = "Rapid7"

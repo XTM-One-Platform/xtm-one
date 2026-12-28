@@ -47,7 +47,6 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_crypto_inventory.py": "maps each source's cryptography fields",
     "services/ctem_crypto_sync.py": "reads each source's cryptography",
     "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
-    "services/ctem_scanner_findings.py": "one reader per scanner",
     "services/ctem_signal_listeners.py": "one extractor per webhook source",
     "services/ctem_surface_crypto.py": "maps Shodan and Censys certificates",
     "services/ctem_upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
@@ -227,7 +226,7 @@ def test_generic_code_passes(source: str) -> None:
 
 def test_an_adapter_names_its_source_but_no_product() -> None:
     rows = product_rules.findings(ast.parse("def read(x):\n    return x == 'wiz' or x == 'macos'"))
-    assert {r.name for r in rows if not _kept("services/ctem_scanner_findings.py", r)} == {"macos"}
+    assert {r.name for r in rows if not _kept("services/ctem_upgrade_repairs.py", r)} == {"macos"}
     assert {r.name for r in rows if not _kept("services/ctem_new.py", r)} == {"wiz", "macos"}
 
 

@@ -64,6 +64,7 @@ register_signal_sources(
         "new_vulnerability", "sync", "The Tenable scanner sync reads a vulnerability on one of your scanned assets"
     ),
     order=40,
+    scanner_read=f"{__name__}.findings",
 )
 
 _PROVIDER = "Tenable"

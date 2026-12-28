@@ -7,6 +7,7 @@ Recorded fixtures only: no live tenant, no database (a fake session holds the st
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from types import SimpleNamespace
 from typing import Any, cast
@@ -208,7 +209,7 @@ async def test_a_complete_tenable_sync_stores_its_crypto_inventory(monkeypatch: 
     monkeypatch.setattr("app.services.integration_tools._get_token", _token)
     monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
     monkeypatch.setattr(ctem_crypto_store, "store_inventory", _store)
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    monkeypatch.setattr(tenable_findings, "FINDINGS", dataclasses.replace(tenable_findings.FINDINGS, read=_reader))
     integration = str(uuid.uuid4())
 
     async def _connected_uuid(_db: Any, _providers: Any) -> dict[str, set[str]]:
@@ -268,7 +269,7 @@ async def test_a_pass_with_an_unread_integration_keeps_the_stored_refs(monkeypat
     monkeypatch.setattr("app.services.integration_tools._get_token", _token)
     monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
     monkeypatch.setattr(ctem_crypto_store, "store_inventory", _store)
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    monkeypatch.setattr(tenable_findings, "FINDINGS", dataclasses.replace(tenable_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "tenable", ORG)  # type: ignore[arg-type]
     assert counts["failed"] == 1
     assert stored == [("tenable", 1, False)]

@@ -14,6 +14,7 @@ from app.services.ctem.sources.scanner_findings import (
     CutReadError,
     ScannerFinding,
     ScannerRead,
+    ScannerReading,
     cves_of,
     mapping,
 )
@@ -154,3 +155,6 @@ async def read_crowdstrike(token: str, *, client: Any = None) -> ScannerRead:
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+FINDINGS = ScannerReading(read=read_crowdstrike)

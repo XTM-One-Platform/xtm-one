@@ -62,6 +62,7 @@ register_signal_sources(
         "new_vulnerability", "sync", "The Qualys scanner sync reads a vulnerability on one of your scanned hosts"
     ),
     order=60,
+    scanner_read=f"{__name__}.findings",
 )
 
 _PROVIDER = "Qualys"

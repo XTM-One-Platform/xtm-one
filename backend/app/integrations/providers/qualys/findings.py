@@ -15,6 +15,7 @@ from app.services.ctem.sources.scanner_findings import (
     CheckIndex,
     ScannerFinding,
     ScannerRead,
+    ScannerReading,
     cves_of,
     finding_of,
 )
@@ -226,3 +227,6 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+FINDINGS = ScannerReading(read=read_qualys)

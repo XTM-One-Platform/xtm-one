@@ -14,6 +14,7 @@ from app.services.ctem.sources.scanner_findings import (
     CutReadError,
     ScannerFinding,
     ScannerRead,
+    ScannerReading,
     cves_of,
     finding_of,
     strings,
@@ -159,3 +160,6 @@ async def read_rapid7(token: str, *, client: Any = None) -> ScannerRead:
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+FINDINGS = ScannerReading(read=read_rapid7)

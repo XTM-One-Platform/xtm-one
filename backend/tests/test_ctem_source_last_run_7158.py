@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.integrations.providers.tenable import findings as tenable_findings
 from app.services import (
     ctem_code_findings,
     ctem_code_findings_sync,
@@ -128,7 +130,7 @@ def intake(monkeypatch: pytest.MonkeyPatch) -> _Intake:
 
 
 async def _sync(monkeypatch: pytest.MonkeyPatch, reader: Any) -> None:
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", reader)
+    monkeypatch.setattr(tenable_findings, "FINDINGS", dataclasses.replace(tenable_findings.FINDINGS, read=reader))
     db = SimpleNamespace(
         get=AsyncMock(return_value=SimpleNamespace(user_id=None)), commit=AsyncMock(), rollback=AsyncMock()
     )

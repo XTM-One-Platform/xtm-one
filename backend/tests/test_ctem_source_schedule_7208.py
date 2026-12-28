@@ -160,6 +160,15 @@ def test_every_module_declared_for_deliveries_serves_them() -> None:
     assert deliveries.of("wiz") == deliveries.SourceDeliveries()
 
 
+def test_every_scanner_declared_is_read_and_recorded_under_its_own_name() -> None:
+    """The sync reaches a scanner through the registry: the module it names answers how it is read."""
+    assert set(sources.SCANNER_READERS) == {"tenable", "qualys", "rapid7", "crowdstrike", "sentinelone", "defender"}
+    exchanged = {p for p in sources.SCANNER_READERS if ctem_scanner_findings.reading_of(p).exchange is not None}
+    assert exchanged == {"defender"}, "every other credential is read with as stored"
+    for provider in sources.SCANNER_READERS:
+        assert ctem_scanner_findings.spec_of(provider).provider == provider
+
+
 async def test_a_read_starts_once_per_slot_with_the_paths_that_are_on(
     slots: dict[str, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:

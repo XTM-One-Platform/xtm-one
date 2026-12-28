@@ -26,22 +26,18 @@ the signal sources dialog: an administrator who takes it off path 1 stops it.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.providers.crowdstrike.findings import read_crowdstrike
-from app.integrations.providers.defender.findings import exchange_token, read_defender
-from app.integrations.providers.qualys.findings import read_qualys
-from app.integrations.providers.rapid7.findings import read_rapid7
-from app.integrations.providers.sentinelone.findings import read_sentinelone
-from app.integrations.providers.tenable.findings import read_tenable
-from app.services.ctem.sources import schedule
-from app.services.ctem.sources.scanner_findings import CVE_ID, ON_PAGE, OPEN_STATES, ScannerRead, strings
+from app.services.ctem.sources import connected, schedule
+from app.services.ctem.sources.scanner_findings import CVE_ID, ON_PAGE, OPEN_STATES, ScannerReading, strings
 from app.services.ctem_code_findings import FindingSpec
+from app.services.ctem_signal_sources import SCANNER_READERS
 
 logger = logging.getLogger(__name__)
 
@@ -94,29 +90,21 @@ def scanner_spec(provider: str) -> FindingSpec:
     return FindingSpec(provider, TRIGGER_PATH, LENS, SUBJECT_KIND, scanner_signal_fields, source_kind=SOURCE_KIND)
 
 
-Reader = Callable[[str], Awaitable[ScannerRead]]
-#: The exchange of a stored credential for the bearer a reader reads with: ``(bearer, reason)``.
-TokenExchange = Callable[[str, str], Awaitable[tuple[str | None, str]]]
+#: The module of each provider this sync reads, as the provider declares it (``scanner_read``).
+READERS: Mapping[str, str] = SCANNER_READERS
 
-#: The scanner and EDR readers by provider key, every one on the same finding model.
-READERS: dict[str, Reader] = {
-    "tenable": read_tenable,
-    "qualys": read_qualys,
-    "rapid7": read_rapid7,
-    "crowdstrike": read_crowdstrike,
-    "sentinelone": read_sentinelone,
-    "defender": read_defender,
-}
 
-#: #5219: the providers whose stored credential is exchanged before the read (Defender: delegated or app).
-TOKEN_EXCHANGES: dict[str, TokenExchange] = {"defender": exchange_token}
+def reading_of(provider: str) -> ScannerReading:
+    """How *provider* is read: the ``FINDINGS`` of the module it declares."""
+    reading = importlib.import_module(READERS[provider]).FINDINGS
+    if not isinstance(reading, ScannerReading):
+        raise TypeError(f"{provider}: FINDINGS is no ScannerReading")
+    return reading
 
 
 def spec_of(provider: str) -> FindingSpec:
-    """The finding spec a provider's read is recorded with: Defender keeps its own (#3927), else the scanner one."""
-    from app.services.ctem_code_findings import DEFENDER_TVM
-
-    return DEFENDER_TVM if provider == "defender" else scanner_spec(provider)
+    """The finding spec a provider's read is recorded with: the one it declares (Defender, #3927), else the scanner one."""
+    return reading_of(provider).spec or scanner_spec(provider)
 
 
 # ── the schedule ────────────────────────────────────────────────────────
@@ -139,39 +127,28 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     """
     from datetime import UTC, datetime
 
-    from app.models.integration import Integration
     from app.services import ctem_code_findings, exposure_finding_inventory, exposure_findings
-    from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
-    from app.services.integration_tools import _get_token
 
     counts = {"recorded": 0, "closed": 0, "failed": 0}
     crypto: list[Any] = []
     # #5219 S4: each integration's "Assets from findings" option (match only unless set to create).
     options = await exposure_finding_inventory.modes(db)
-    reader = READERS[provider]
-    exchange = TOKEN_EXCHANGES.get(provider)
+    reading = reading_of(provider)
     spec = spec_of(provider)
-    connected = await platform_connected_ids(db, (provider,))
-    # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
-    taken_off = await excluded_integrations(db, organization_id)
     # #4642: an integration whose intake is off is never read and keeps nothing.
     intake = await exposure_findings.intake_states(db)
     # #5382: the last run of each integration, read before this pass overwrites it: a cut read is continued.
     previous = await exposure_findings.last_runs(db)
-    for integration_id in sorted(connected.get(provider) or set()):
-        if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
-            continue
-        if not intake.get(str(integration_id).lower(), True):
-            continue
-        integration = await db.get(Integration, uuid.UUID(integration_id))
-        if integration is None:
-            continue
+    # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
+    async for source in connected.walk(
+        db, provider, organization_id, keeps=lambda iid: intake.get(str(iid).lower(), True)
+    ):
+        integration_id = source.integration_id
         started = datetime.now(UTC).isoformat()
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, provider, user_id=owner, integ=integration)
-        bearer, reason = (str(token).strip(), "") if token else (None, "no credential stored")
-        if bearer and exchange is not None:
-            bearer, reason = await exchange(bearer, integration_id)
+        bearer: str | None = source.token
+        reason = "" if source.token else "no credential stored"
+        if bearer and reading.exchange is not None:
+            bearer, reason = await reading.exchange(bearer, integration_id)
         if not bearer:
             counts["failed"] += 1
             await exposure_findings.record_run(
@@ -207,7 +184,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
         await _page(0)
         hook = ON_PAGE.set(_page)
         try:
-            read = await reader(bearer)
+            read = await reading.read(bearer)
         finally:
             ON_PAGE.reset(hook)
         if read.error:
@@ -344,7 +321,7 @@ def schedule_of(provider: str) -> schedule.ScheduledRead:
     return schedule.ScheduledRead(
         label=f"{provider} scanner",
         provider=provider,
-        paths=(TRIGGER_PATH,),
+        paths=(spec_of(provider).trigger_path,),
         slot=_SLOT_KEY.format(provider=provider),
         task=f"ctem-scanner-sync:{provider}",
         cadence=CADENCE_HOURS * 3600,

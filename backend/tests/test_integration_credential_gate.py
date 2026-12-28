@@ -252,12 +252,6 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # (integration.user_id); the token only reads the outside view of the owned
         # domains and address ranges (reader_for).
         "services/ctem_attack_surface.py",
-        # CTEM scanner sync (#3927 S2): each connected integration of a vulnerability
-        # scanner provider that the signal sources drawer keeps on (<provider>:sync),
-        # for its owner (integration.user_id); the token only reads the scanner's
-        # vulnerability findings (read_tenable, read_qualys, read_rapid7; #3927 S4: the EDR
-        # vulnerability reads read_crowdstrike, Spotlight, and read_sentinelone, application CVEs).
-        "services/ctem_scanner_findings.py",
         # The one walk of every scheduled CTEM read (#7208): each connected integration the signal
         # sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the token
         # goes to the provider's own reader, which only reads.

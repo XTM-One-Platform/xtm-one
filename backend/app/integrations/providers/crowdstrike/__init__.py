@@ -77,6 +77,7 @@ register_signal_sources(
     ),
     aliases=("falcon",),
     order=80,
+    scanner_read=f"{__name__}.findings",
 )
 
 _PROVIDER = "CrowdStrike Falcon"

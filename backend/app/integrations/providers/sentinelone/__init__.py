@@ -57,6 +57,7 @@ register_signal_sources(
         "The SentinelOne sync reads an application vulnerability on one of your devices",
     ),
     order=90,
+    scanner_read=f"{__name__}.findings",
 )
 
 _PROVIDER = "SentinelOne"

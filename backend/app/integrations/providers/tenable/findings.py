@@ -14,6 +14,7 @@ from app.services.ctem.sources.scanner_findings import (
     OPEN_STATES,
     ScannerFinding,
     ScannerRead,
+    ScannerReading,
     cves_of,
     strings,
     versions_from_output,
@@ -173,3 +174,6 @@ async def read_tenable(
     finally:
         if own:
             await http.__aexit__(None, None, None)
+
+
+FINDINGS = ScannerReading(read=read_tenable)

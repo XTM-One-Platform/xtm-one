@@ -8,6 +8,7 @@ XML, the Rapid7 InsightVM ``/vm/v4/integration`` pages): no live tenant.
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -697,7 +698,7 @@ async def test_an_integration_taken_off_the_source_is_never_exported(monkeypatch
 
     monkeypatch.setattr(sources, "platform_connected_ids", _connected)
     monkeypatch.setattr(sources, "excluded_integrations", _taken_off)
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    monkeypatch.setattr(tenable_findings, "FINDINGS", dataclasses.replace(tenable_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(_db(), "tenable", ORG)
     assert counts == {"recorded": 0, "closed": 0, "failed": 0} and read == []
 

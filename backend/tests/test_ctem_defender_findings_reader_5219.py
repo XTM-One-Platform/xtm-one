@@ -7,6 +7,7 @@ Recorded fixtures only (the ``/machines`` and ``SoftwareVulnerabilitiesByMachine
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -81,7 +82,7 @@ def _client(vulns: _Resp, machines: _Resp | None = None) -> _Client:
 
 
 def test_defender_is_a_reader_of_the_daily_scanner_pass() -> None:
-    assert ctem_scanner_findings.READERS["defender"] is defender_findings.read_defender
+    assert ctem_scanner_findings.reading_of("defender").read is defender_findings.read_defender
     assert ctem_scanner_findings.spec_of("defender") is ctem_code_findings.DEFENDER_TVM
     assert ctem_scanner_findings.spec_of("tenable").provider == "tenable"
 
@@ -199,7 +200,9 @@ def _wire(monkeypatch: pytest.MonkeyPatch, runs: list[dict[str, Any]], recorded:
     monkeypatch.setattr(exposure_findings, "intake_states", _intake)
     monkeypatch.setattr(exposure_findings, "record_run", _run)
     monkeypatch.setattr(integration_tools, "_get_token", _token)
-    monkeypatch.setitem(ctem_scanner_findings.TOKEN_EXCHANGES, "defender", _exchange)
+    monkeypatch.setattr(
+        defender_findings, "FINDINGS", dataclasses.replace(defender_findings.FINDINGS, exchange=_exchange)
+    )
     monkeypatch.setattr(ctem_code_findings, "record_findings", _record)
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", _store)
     monkeypatch.setattr(exposure_finding_inventory, "reconcile", _reconcile)
@@ -220,7 +223,7 @@ async def test_the_pass_reads_defender_with_no_asset_sync_and_keeps_its_run(monk
         }
         return scanner_findings.ScannerRead(records=records, rows=3)
 
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "defender", _reader)
+    monkeypatch.setattr(defender_findings, "FINDINGS", dataclasses.replace(defender_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "defender", ORG)  # type: ignore[arg-type]
     assert counts == {"recorded": 1, "closed": 0, "failed": 0}
     ((findings, kw),) = recorded
@@ -246,7 +249,7 @@ async def test_a_credential_that_gives_no_bearer_is_said_on_the_run(monkeypatch:
     async def _reader(_token: str) -> scanner_findings.ScannerRead:
         raise AssertionError("no bearer: never read")
 
-    monkeypatch.setitem(ctem_scanner_findings.READERS, "defender", _reader)
+    monkeypatch.setattr(defender_findings, "FINDINGS", dataclasses.replace(defender_findings.FINDINGS, read=_reader))
     counts = await ctem_scanner_findings.sync_provider(_SyncDb(), "defender", ORG)  # type: ignore[arg-type]
     assert counts["failed"] == 1 and recorded == []
     (run,) = runs
