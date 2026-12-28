@@ -179,6 +179,7 @@ from app.core.security import (
     compute_linkedin_challenge,
     configured_secret,
     decrypt_value,
+    is_linkedin_challenge_code,
     timing_safe_header_eq,
     timing_safe_str_eq,
     verify_github_signature,
@@ -2531,6 +2532,13 @@ def _token_sender(request: Request) -> TokenSender | None:
     return webhook_senders.token_sender(request.headers)
 
 
+def _signs_with_client_secret(provider: str) -> bool:
+    """Whether *provider* signs with its app's client secret, the providers loaded as :func:`_token_sender` does."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
+
+    return webhook_senders.signs_with_client_secret(provider)
+
+
 def _sender_token_headers() -> frozenset[str]:
     """The token headers of the registered senders, loaded as :func:`_token_sender` does: secrets to scrub."""
     from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
@@ -3216,17 +3224,20 @@ async def _shown_platform_url(db: AsyncSession, integration: Integration, *, con
 
 @router.get("/providers/{provider}")
 async def validate_provider_webhook(provider: str, request: Request) -> dict:
-    """Handle GET-based webhook validation challenges (e.g. LinkedIn).
+    """Answer LinkedIn's webhook validation challenge; no other provider has one.
 
     LinkedIn validates webhook ownership by sending a GET request with a
     ``challengeCode`` query parameter.  The response must include the
     ``challengeCode`` and an HMACSHA256 ``challengeResponse`` computed
     using the app's ``clientSecret``.  This is called during initial
-    registration and every 2 hours for re-validation.
+    registration and every 2 hours for re-validation.  A code that is not in
+    the documented format is a 400.
     """
     challenge_code = request.query_params.get("challengeCode", "")
     if not challenge_code:
         return {"status": "ok", "message": "No challenge code provided"}
+    if not _signs_with_client_secret(provider) or not is_linkedin_challenge_code(challenge_code):
+        raise HTTPException(status_code=400, detail="Not a webhook validation challenge")
 
     # Look up the client secret for this provider from OAuthDefault
     async with async_session() as db:

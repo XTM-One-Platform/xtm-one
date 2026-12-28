@@ -65,9 +65,13 @@ from app.integrations.providers.social_media import (
     read_post_media,
     with_summaries,
 )
+from app.integrations.webhook_senders import register_client_secret_signer
 from app.services.web_fetch import guarded_client_options
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 from app.tools.effects import Effects
+
+# LinkedIn signs its deliveries (X-LI-Signature) with the client secret of the app, not with a secret of their own.
+register_client_secret_signer("linkedin")
 
 _PROVIDER = "LinkedIn"
 _BASE_URL = "https://api.linkedin.com"

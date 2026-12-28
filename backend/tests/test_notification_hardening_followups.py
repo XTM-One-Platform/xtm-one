@@ -78,7 +78,7 @@ async def test_a_linkedin_challenge_with_an_unreadable_secret_is_a_503(monkeypat
     for module in (webhooks, integration_notifications):
         monkeypatch.setattr(module, "async_session", lambda: _Session([UNREADABLE]))
     with caplog.at_level(logging.ERROR), pytest.raises(HTTPException) as refused:
-        await answer(_request(query=b"challengeCode=abc"))
+        await answer(_request(query=b"challengeCode=890e4665-4dfe-4ab1-b689-ed553bceeed0"))
     assert refused.value.status_code == 503
     assert "cannot be answered" in refused.value.detail
     (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
