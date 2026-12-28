@@ -101,7 +101,7 @@ def _build(monkeypatch, router: _Router, token: str = _TOKEN, logins: list | Non
             logins.append((api_url, access_key_id, secret_key))
         return "jwt-recorded", ""
 
-    monkeypatch.setattr(prisma_cloud, "safe_request", router)
+    monkeypatch.setattr(client, "safe_request", router)
     monkeypatch.setattr(prisma_cloud, "request_prisma_token", _login)
     executor = CallableToolExecutor()
     prisma_cloud.build_tools(token, executor)
@@ -206,7 +206,7 @@ async def test_a_refused_login_answers_the_auth_error(monkeypatch):
         return None, "HTTP 401: the access key was refused"
 
     router = _Router()
-    monkeypatch.setattr(prisma_cloud, "safe_request", router)
+    monkeypatch.setattr(client, "safe_request", router)
     monkeypatch.setattr(prisma_cloud, "request_prisma_token", _refused)
     executor = CallableToolExecutor()
     prisma_cloud.build_tools(_TOKEN, executor)

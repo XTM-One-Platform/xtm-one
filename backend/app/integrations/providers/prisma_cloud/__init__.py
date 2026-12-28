@@ -49,18 +49,24 @@ import httpx
 from app.core.egress import egress_client
 from app.core.utils import format_exception_message
 from app.integrations.http import (
-    TRANSIENT_RETRY_STATUSES,
     app_token_cache_key,
     get_cached_app_token,
-    parse_compound_token,
-    safe_request,
     set_cached_app_token,
 )
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
-from .client import build_prisma_headers, prisma_api_url, request_prisma_token
+from .client import (
+    ACCOUNTS,
+    ALERTS,
+    PROVIDER,
+    build_prisma_headers,
+    call,
+    prisma_api_url,
+    request_prisma_token,
+    split_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +101,6 @@ register_signal_sources(
     scheduled_read=f"{__name__}.signals",
 )
 
-_PROVIDER = "Prisma Cloud"
 _SOURCE = "integration:prisma_cloud"
 _DEFAULT_TIMEOUT = 60
 # The login JWT lives 10 minutes; cache it 8 so a call never carries a token
@@ -132,7 +137,7 @@ async def validate_connection(api_url: str, access_key_id: str, secret_key: str)
         return False, f"Authentication failed: {err}. Check the access key and the API URL of the stack."
     try:
         async with egress_client(timeout=20) as client:
-            resp = await client.get(f"{prisma_api_url(api_url)}/cloud/name", headers=build_prisma_headers(token))
+            resp = await client.get(f"{prisma_api_url(api_url)}{ACCOUNTS}", headers=build_prisma_headers(token))
     except httpx.HTTPError as exc:
         return False, f"Authenticated, but the API is unreachable ({format_exception_message(exc)})."
     if resp.status_code == 403:
@@ -252,9 +257,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
     Missing credentials still build the full tool surface: the call-time guard
     then answers a clear configuration error (mirrors Wiz).
     """
-    raw_url, access_key_id, secret_key = (
-        part.strip() for part in parse_compound_token(token or "", 3, greedy_last=True)
-    )
+    raw_url, access_key_id, secret_key = split_token(token)
     api = prisma_api_url(raw_url)
     cache_key = app_token_cache_key("prisma_cloud", api, access_key_id, secret_key)
 
@@ -296,17 +299,11 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         jwt = await _jwt()
         if not jwt:
             return None, _AUTH_ERROR
-        kwargs: dict[str, Any] = {"headers": build_prisma_headers(jwt)}
-        if params:
-            kwargs["params"] = {k: v for k, v in params.items() if v not in (None, "")}
-        if body is not None:
-            kwargs["json"] = body
-        if read:
-            kwargs["retry_statuses"] = TRANSIENT_RETRY_STATUSES
+        query = {k: v for k, v in params.items() if v not in (None, "")} if params else None
         async with egress_client(timeout=_DEFAULT_TIMEOUT) as client:
-            resp, err = await safe_request(client, method, f"{api}{path}", _PROVIDER, action, **kwargs)
+            resp, err = await call(client, api, jwt, method, path, action, params=query, body=body, read=read)
         if err or resp is None:
-            return None, err or f"Error: {_PROVIDER} {action} returned no response."
+            return None, err or f"Error: {PROVIDER} {action} returned no response."
         try:
             return resp.json(), None
         except Exception:
@@ -355,7 +352,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         params["cloud.account"] = cloud_account.strip()
         params["policy.id"] = policy_id.strip()
         params["resource.id"] = resource_id.strip()
-        data, err = await _call("get", "/v2/alert", "list alerts", params=params)
+        data, err = await _call("get", ALERTS, "list alerts", params=params)
         if err:
             return err
         items = data.get("items") if isinstance(data, dict) else None
@@ -466,7 +463,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         if err:
             return err
         params = {"cloudType": checked, "onlyActive": "true" if only_active else "false"}
-        data, err = await _call("get", "/cloud/name", "list cloud accounts", params=params)
+        data, err = await _call("get", ACCOUNTS, "list cloud accounts", params=params)
         if err:
             return err
         rows = [a for a in data if isinstance(a, dict)] if isinstance(data, list) else []

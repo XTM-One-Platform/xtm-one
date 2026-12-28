@@ -294,13 +294,10 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                     "first": min(_PAGE, limit - len(result.rows)),
                     "tech": not skip_software,
                 }
-                if after:
-                    variables["after"] = after
-                data, err = await graph.query(ASSETS_QUERY, variables)
+                conn, after, err = await graph.page(ASSETS_QUERY, variables, "graphSearch", after)
                 if err:
                     result.error = err
                     return result
-                conn = data.get("graphSearch") or {}
                 if result.total is None and isinstance(conn.get("totalCount"), int):
                     result.total = conn["totalCount"]
                 for node in conn.get("nodes") or []:
@@ -314,8 +311,6 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
                     result.rows.append(row)
                     if not skip_software:
                         result.software[row["external_id"]] = technologies(entity)
-                page = conn.get("pageInfo") or {}
-                after = page.get("endCursor") if page.get("hasNextPage") else None
                 if not after:
                     break
             if result.total is None:
@@ -341,17 +336,11 @@ async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client
             projects: list[dict[str, Any]] = []
             after: str | None = None
             while True:
-                variables: dict[str, Any] = {"first": _PAGE}
-                if after:
-                    variables["after"] = after
-                data, err = await graph.query(PROJECTS_QUERY, variables)
+                conn, after, err = await graph.page(PROJECTS_QUERY, {"first": _PAGE}, "projects", after)
                 if err:
                     result.error = err
                     return result
-                conn = data.get("projects") or {}
                 projects.extend(p for p in conn.get("nodes") or [] if isinstance(p, dict))
-                page = conn.get("pageInfo") or {}
-                after = page.get("endCursor") if page.get("hasNextPage") else None
                 if not after:
                     break
             rows = [r for r in (group_row(p) for p in projects) if r and (not search or search in r["name"].lower())]
@@ -380,12 +369,9 @@ async def _members(graph: _Graph, project: str) -> tuple[list[str], bool]:
             "projectId": project,
             "first": _PAGE,
         }
-        if after:
-            variables["after"] = after
-        data, err = await graph.query(MEMBERS_QUERY, variables)
+        conn, after, err = await graph.page(MEMBERS_QUERY, variables, "graphSearch", after)
         if err:
             return members, False
-        conn = data.get("graphSearch") or {}
         for node in conn.get("nodes") or []:
             entities = node.get("entities") if isinstance(node, dict) else None
             entity = entities[0] if isinstance(entities, list) and entities else None
@@ -394,8 +380,6 @@ async def _members(graph: _Graph, project: str) -> tuple[list[str], bool]:
                 members.append(gid)
         if len(members) > MAX_MEMBERS_PER_GROUP:
             return members[:MAX_MEMBERS_PER_GROUP], False
-        page = conn.get("pageInfo") or {}
-        after = page.get("endCursor") if page.get("hasNextPage") else None
         if not after:
             return list(dict.fromkeys(members)), True
 
