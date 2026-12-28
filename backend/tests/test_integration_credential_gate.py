@@ -36,7 +36,7 @@ HELPER_MODULES = frozenset({HELPER_MODULE, "app.services.integration_user_creden
 
 #: Reads made after the rule was applied (``module:function`` -> how).
 GATED_READS: dict[str, str] = {
-    "services/event_poller.py:_poll_credential.access_token": (
+    "services/event_poller.py:_poll_credential": (
         "handed only the integration of poll_integration_events' query gated on the "
         "agent's owner (reader_clause) and the holder resolved for them"
     ),
@@ -89,10 +89,8 @@ BOUND_READS: dict[str, str] = {
         "same as _try_inline_refresh: the back-off digest of that row's ciphertext; never decrypted"
     ),
     "services/integration_tools.py:_needs_proactive_refresh": ("predicate over the build's rows"),
-    "integrations/providers/entra_delegated_tokens.py:acquire_sharepoint_token": (
-        "closure the build creates for a binding it resolves"
-    ),
-    "integrations/providers/entra_delegated_tokens.py:acquire_delegated_token": (
+    "services/integration_tools.py:_acquire_sharepoint_token": ("closure the build creates for a binding it resolves"),
+    "services/integration_tools.py:_acquire_azure_delegated_token": (
         "closure the build creates for a binding it resolves"
     ),
     "services/skill_source.py:resolve_skill_credential": (
@@ -161,7 +159,7 @@ EXEMPT_READS: dict[str, str] = {
         "is, to route the delivery; only those ids are kept, no run acts "
         "with the token"
     ),
-    "integrations/providers/github/app_installations.py:_installer_integrations": (
+    "api/oauth_callbacks.py:_installer_integrations": (
         "GET /user with the row's own token: which GitHub account it is, compared "
         "with the installer's for a state-less GitHub App install; only "
         "the account id is kept, no run acts with the token"
@@ -173,10 +171,10 @@ EXEMPT_READS: dict[str, str] = {
         "already found usable by the agent's owner; only installation ids and a "
         "keyed digest of the ciphertexts are kept, no run acts with the token"
     ),
-    "integrations/providers/github/app_installations.py:_record_on_proven": (
+    "api/oauth_callbacks.py:_record_on_proven": (
         "ciphertext compared with the one the proof was made with; never decrypted"
     ),
-    "integrations/providers/github/app_installations.py:_record_after_token_change": (
+    "api/oauth_callbacks.py:_record_after_token_change": (
         "GET /user with the row's own new token after a refresh during the "
         "proof, like _installer_integrations; only the account id is "
         "kept, no run acts with the token"
@@ -222,9 +220,8 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     # a token minted for that administrator.
     "_get_token": {
         "services/ctem_metrics_collector.py",
-        # The credential an event poll shares with the provider's tools: read for the
-        # assignment's acting user (#8991 S2d), by event_poller._poll_credential.
-        "integrations/poll_adapter.py",
+        # OpenCRQ job-run events: polled for the assignment's acting user (#8991 S2d).
+        "services/event_poller.py",
         "services/investigation_opencti_querier.py",
         # The sender's directory profile: the company directory bound to the
         # agent of the turn, for the turn's acting user; the lookup requests the
@@ -283,6 +280,10 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # owner (integration.user_id); the token only reads the detail of the repository or container
         # the delivery names by Aikido id (GET /repositories/code/{id}, GET /containers/{id}).
         "services/ctem_aikido_repo_names.py",
+        # The state pass of the findings delivered one by one (#6858): the Aikido integration that
+        # delivered each finding, for its owner (integration.user_id); the token only lists the open
+        # and snoozed issues and reads one issue (GET /issues/export, GET /issues/{id}).
+        "integrations/providers/aikido/finding_states.py",
         # CTEM code findings readers (#5219 S3): each connected GitHub or GitLab integration the
         # signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
         # token only reads the open Dependabot and code scanning alerts and the GitLab dependency
@@ -292,9 +293,18 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
         # sources drawer keeps on (prisma_cloud:sync), for its owner (integration.user_id); the
         # token only logs in and reads the open policy alerts and Code Security secrets (read-only).
         "services/ctem_prisma_alerts.py",
+        # CTEM validation platform reads (#6849): each connected NodeZero, Picus or AttackIQ integration
+        # the signal sources drawer keeps on (<provider>:sync), for its owner (integration.user_id); the
+        # token only reads findings and run results.
+        "services/ctem/sources/reads.py",
+        # CTEM case re-test (#6849): to scope and start one test, an integration the acting agent holds
+        # with write access, for the person the turn or run acts for (acting_token, after the case's
+        # validation gate); to read that run's result, the same integration for its owner.
+        "services/ctem/validation/retest.py",
         # CTEM-26 reachability assertions (#1164): the OpenAEV integration a verified
         # delivery came through, for its owner (integration.user_id); the token only
-        # reads the delivered scenario's assertion flag (stamp_reachability_assertion).
+        # reads the delivered scenario's assertion flag (stamp_reachability_assertion). The state pass
+        # (#6858) lists the open findings and reads one finding as its reader_ids (reader_connection).
         "services/ctem_openaev_events.py",
         # CTEM evidence health pass (#1161): the one OpenCRQ integration an administrator
         # declared in the profile (evidence_health.integration), for the run-as user an
@@ -363,21 +373,14 @@ PRIVATE_RESOLVERS: dict[str, set[str]] = {
     "_refresh_inline": set(),
     "_do_inline_refresh": set(),
     "_make_refresh_fn": set(),
-    # The options of one provider's builder, for a binding the build resolved.
-    "sharepoint_token_fn": {"integrations/tool_build_adapters/microsoft.py"},
+    "_make_sharepoint_token_fn": set(),
     # The post-quantum data context (#3879): the Data Map audience of the same Purview
     # integration ctem_data_context_loop already resolved with _get_token for the caller (#6760: the
     # provider's own opener builds the callback, the loop names no provider).
-    "delegated_token_fn": {
-        "integrations/providers/purview/data_context.py",
-        "integrations/tool_build_adapters/defender.py",
-        "integrations/tool_build_adapters/purview.py",
-        "integrations/tool_build_adapters/sentinel.py",
-    },
+    "_make_azure_delegated_token_fn": {"integrations/providers/purview/data_context.py"},
     "_parallel_refresh_expiring_tokens": set(),
-    "acquire_sharepoint_token": set(),
-    # The Defender integration a sync or a findings read is bound to (#5219).
-    "acquire_delegated_token": {"services/inventory/connectors/microsoft.py"},
+    "_acquire_sharepoint_token": set(),
+    "_acquire_azure_delegated_token": set(),
 }
 
 

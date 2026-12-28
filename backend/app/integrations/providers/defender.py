@@ -82,7 +82,7 @@ from app.integrations.http import (
     safe_request,
     set_cached_app_token,
 )
-from app.integrations.public_media import fetch_public_media
+from app.integrations.providers.social_media import fetch_public_media
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
@@ -1089,8 +1089,77 @@ _CATALOGUE_TACTIC_CATEGORIES = {
     "stealth": "defenseevasion",
     "defenseimpairment": "defenseevasion",
 }
-# Pages of 100 rules read to check a new rule's name and alert title (#5915).
+# Custom detection rules are read by pages of 100, at most 10 pages a call, to list them (#7024) and to
+# check a new rule's name and alert title (#5915).
 _RULE_LIST_MAX_PAGES = 10
+_RULES_PAGE_SIZE = 100
+_RULES_MAX_COUNT = _RULE_LIST_MAX_PAGES * _RULES_PAGE_SIZE
+# Oldest first, the id breaking ties: a rule created or changed between two pages moves no other rule.
+_RULES_ORDER = "createdDateTime asc,id asc"
+_RULES_SPLIT = "Split the read with an odata_filter on createdDateTime."
+_RULES_FULL_PAGE = (
+    "Possibly partial: Defender returned a full page, no link to a next one, and the same rules again when asked "
+    f"for the next ones, so more rules may remain. {_RULES_SPLIT}"
+)
+_RULES_FOREIGN_LINK = (
+    "Partial result: the link Defender gave to the next page is not on the detection rules endpoint, so it was "
+    f"not followed and rules remain unread. {_RULES_SPLIT}"
+)
+# Between the link of a page and the number of its rules already returned, in a page token. A URL
+# fragment, so never part of a Graph link.
+_RULES_POSITION_MARK = "#after="
+
+
+def _rules_not_all_read(rules: list[dict[str, Any]], problem: str) -> str:
+    """How a check on the existing rules says that it did not see them all, or cannot tell."""
+    verb = "may not all have been" if problem == _RULES_FULL_PAGE else "were not all"
+    return f"existing rules {verb} read ({len(rules)} read)"
+
+
+def _is_rules_link(link: Any) -> bool:
+    """Whether *link* is a page of the detection rules endpoint: the Graph token is sent nowhere else."""
+    return (
+        isinstance(link, str)
+        and link.lower().startswith(f"{_DETECTION_RULES_URL}?".lower())
+        and link.isprintable()
+        and "#" not in link
+    )
+
+
+def _rules_page_token(link: str, after: int) -> str:
+    """The token that reads on from the page *link*, past its first *after* rules.
+
+    The link of a page is opaque, so a cut inside it is resumed by reading that page again (#7024).
+    """
+    return f"{link}{_RULES_POSITION_MARK}{after}" if after else link
+
+
+def _rules_page_position(page_token: str) -> tuple[str, int] | None:
+    """The page link and the position a page token holds; None when it is not one of this tool's tokens."""
+    link, mark, position = str(page_token).strip().partition(_RULES_POSITION_MARK)
+    if not _is_rules_link(link):
+        return None
+    if not mark:
+        return link, 0
+    if not re.fullmatch(r"[0-9]{1,4}", position) or int(position) > _RULES_MAX_COUNT:
+        return None
+    return link, int(position)
+
+
+def _rules_skip_link(query: dict[str, Any], offset: int) -> str:
+    """The page of the detection rules that starts at *offset*, as a link."""
+    return f"{_DETECTION_RULES_URL}?{urlencode({**query, **({'$skip': offset} if offset else {})})}"
+
+
+def _rules_skip_query(link: str) -> tuple[dict[str, Any] | None, int]:
+    """The query and offset of a page addressed with $skip; (None, 0) for a link only Graph can read."""
+    query: dict[str, Any] = dict(parse_qsl(urlsplit(link).query, keep_blank_values=True))
+    offset = str(query.pop("$skip", "0"))
+    if not set(query) <= {"$top", "$filter", "$orderby"} or not re.fullmatch(r"[0-9]{1,9}", offset):
+        return None, 0
+    return query, int(offset)
+
+
 # How long a rule check waits for the ATT&CK catalogue before it goes on without it.
 _CATALOGUE_TIMEOUT_SECONDS = 20.0
 
@@ -3192,37 +3261,113 @@ def build_tools(
         granted = entra_token_errors.token_permissions(access_token or "")
         return None, _detection_permission_error(action, write=write, resp=resp, granted=granted)
 
-    async def _all_detection_rules() -> tuple[list[dict[str, Any]], str | None]:
-        """Every custom detection rule of the tenant (paged, bounded), or the read error."""
-        rules: list[dict[str, Any]] = []
-        url: str | None = _DETECTION_RULES_URL
-        params: dict[str, Any] | None = {"$top": 100}
-        for _ in range(_RULE_LIST_MAX_PAGES):
-            if not url:
-                break
-            kwargs: dict[str, Any] = {"params": params} if params else {}
-            resp, err = await _detection_request("get", url, "list custom detection rules", write=False, **kwargs)
-            if err or resp is None:
-                return rules, err or "Error: no response."
-            body = resp.json() or {}
-            rules.extend(r for r in body.get("value") or [] if isinstance(r, dict))
-            url, params = body.get("@odata.nextLink"), None
-        return rules, None
+    async def _read_detection_rules(
+        count: int, *, odata_filter: str = "", link: str = "", after: int = 0
+    ) -> tuple[list[dict[str, Any]], str | None, str | None]:
+        """Up to *count* rules, page after page: (rules, page token to read on, why the read fell short).
 
-    async def list_defender_detection_rules(odata_filter: str = "", count: int = 50) -> str:
-        """List the custom detection rules of the tenant."""
-        params: dict[str, Any] = {"$top": max(1, min(count, 100))}
-        if odata_filter:
-            params["$filter"] = odata_filter
-        resp, err = await _detection_request(
-            "get", _DETECTION_RULES_URL, "list custom detection rules", write=False, params=params
+        Both None: every rule was read. *link* and *after* resume a page token. With no rule read, the
+        third value of a failed read is the error itself. Graph's next links are followed when it sends
+        them; a tenant can also answer a full page and no link while rules remain (#7024), so a full page
+        without a link is read on with $skip, up to one page past *count* to tell whether more remain.
+        """
+        rules: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        # The query and offset of a page this tool addresses with $skip; None for a link only Graph can read.
+        query: dict[str, Any] | None = {"$orderby": _RULES_ORDER}
+        offset = 0
+        if link:
+            query, offset = _rules_skip_query(link)
+            if query is not None:
+                offset, after = offset + after, 0
+        elif odata_filter:
+            query = {"$filter": odata_filter, **(query or {})}
+        if query is not None:
+            query["$top"] = min(count, _RULES_PAGE_SIZE)
+        for _ in range(_RULE_LIST_MAX_PAGES + 1):
+            if query is not None:
+                link = _rules_skip_link(query, offset)
+                params = {**query, **({"$skip": offset} if offset else {})}
+                resp, err = await _detection_request(
+                    "get", _DETECTION_RULES_URL, "list custom detection rules", write=False, params=params
+                )
+                if err and "HTTP 400" in err and not offset and query.pop("$orderby", None):
+                    # Graph can refuse an order it does not combine with the filter: read in its own order.
+                    continue
+            else:
+                resp, err = await _detection_request("get", link, "list custom detection rules", write=False)
+            if err or resp is None:
+                err = err or "Error: no response."
+                if not rules:
+                    return rules, None, err
+                if query is not None and "HTTP 400" in err:
+                    # $skip itself is refused: the same page would be refused again, so no token leads to it.
+                    return rules, None, f"Partial result: Defender refused the next page ({err}). {_RULES_SPLIT}"
+                return rules, _rules_page_token(link, after), f"Partial result: the read stopped on an error ({err})."
+            body = resp.json() or {}
+            page = [r for r in body.get("value") or [] if isinstance(r, dict)]
+            known = len(seen)
+            for position, rule in enumerate(page[after:], start=after):
+                rule_id = str(rule.get("id") or "")
+                if rule_id and rule_id in seen:
+                    continue
+                if len(rules) >= count:
+                    if query is not None:
+                        return rules, _rules_skip_link(query, offset + position), None
+                    return rules, _rules_page_token(link, position), None
+                seen.add(rule_id)
+                rules.append(rule)
+            next_link = body.get("@odata.nextLink")
+            if next_link:
+                if not _is_rules_link(next_link):
+                    return rules, None, _RULES_FOREIGN_LINK
+                link, query, after = next_link, None, 0
+                if len(rules) >= count:
+                    break
+                continue
+            if query is None or len(page) < query["$top"]:
+                return rules, None, None
+            if len(seen) == known:
+                # A full page of rules already read: $skip was ignored, so nothing says what remains.
+                return rules, None, _RULES_FULL_PAGE
+            offset += len(page)
+            link = _rules_skip_link(query, offset)
+        return rules, link, None
+
+    async def _all_detection_rules() -> tuple[list[dict[str, Any]], str | None]:
+        """The custom detection rules of the tenant (paged, bounded), and why they are not all there, if so."""
+        rules, page_token, problem = await _read_detection_rules(_RULES_MAX_COUNT)
+        if page_token and not problem:
+            problem = f"Partial result: more rules remain past the first {len(rules)}."
+        return rules, problem
+
+    async def list_defender_detection_rules(odata_filter: str = "", count: int = 50, page_token: str = "") -> str:
+        """List the custom detection rules of the tenant, following Graph's pages up to *count* (#7024)."""
+        try:
+            count = max(1, min(int(count), _RULES_MAX_COUNT))
+        except (TypeError, ValueError):
+            return "Error: count must be an integer."
+        link, after = "", 0
+        if page_token:
+            resumed = _rules_page_position(page_token)
+            if resumed is None:
+                return (
+                    "Error: page_token must be the page_token value a previous list_defender_detection_rules "
+                    "call returned."
+                )
+            link, after = resumed
+        rules, next_page, problem = await _read_detection_rules(
+            count, odata_filter=odata_filter, link=link, after=after
         )
-        if err or resp is None:
-            return err or "Error: no response."
-        rules = resp.json().get("value", []) or []
+        if problem and not rules:
+            return problem
         listed = format_entity_list(rules, _fmt_detection_rule, noun="custom detection rule")
         if any(not _fmt_last_run(rule) for rule in rules):
             listed += f"\n\n{_NO_RUN_HISTORY}"
+        if problem:
+            listed += f"\n\n{problem}"
+        if next_page:
+            listed += f"\n\nMore custom detection rules remain: call again with page_token={next_page}"
         return listed
 
     async def get_defender_detection_rule(rule_id: str) -> str:
@@ -3379,11 +3524,16 @@ def build_tools(
             compile_problems, compiled = await _compile_query(query, period)
             if compile_problems:
                 return _not_applicable(compile_problems)
-            unchecked = (
-                f" The existing rules could not be read, so the name and alert title were not checked: {list_err}"
-                if list_err
-                else ""
-            )
+            unchecked = ""
+            if list_err and existing_rules:
+                unchecked = (
+                    f" The {_rules_not_all_read(existing_rules, list_err)}, so a duplicate name, alert title or "
+                    f"query among the others is not excluded: {list_err}"
+                )
+            elif list_err:
+                unchecked = (
+                    f" The existing rules could not be read, so the name and alert title were not checked: {list_err}"
+                )
             return f"Applicable: the rule is checked and {compiled} (nothing written).{unchecked}"
         payload: dict[str, Any] = {
             "displayName": display_name,
@@ -3427,10 +3577,15 @@ def build_tools(
                 )
             return f"{err} Read-back: no rule named {display_name!r}; it is safe to create it again."
         if err and "409" in err:
-            rules, _ = await _all_detection_rules()
+            rules, list_err = await _all_detection_rules()
             clashes = _rule_clash_problems(rules, display_name, alert_title)
             if clashes:
                 return _not_applicable(clashes)
+            if list_err:
+                return (
+                    f"{err} Defender says a rule with this name, alert title or rule id already exists; the "
+                    f"{_rules_not_all_read(rules, list_err)}, so the clashing one may be among the others: {list_err}"
+                )
             return (
                 f"{err} Defender says a rule with this name, alert title or rule id already exists; no existing rule "
                 f"reads as the display name {display_name!r} or the alert title {alert_title!r}."
@@ -5433,7 +5588,7 @@ def build_tools(
             name="list_defender_detection_rules",
             effects=Effects.READ,
             description=(
-                "List Defender XDR custom detection rules (scheduled KQL detections): "
+                "List Defender XDR custom detection rules (scheduled KQL detections), oldest first, all pages up to count: "
                 "name, id, status, schedule, severity. Run history is only on the rule's page in the "
                 "Defender portal. Needs CustomDetection.Read.All."
             ),
@@ -5444,7 +5599,11 @@ def build_tools(
                         "type": "string",
                         "description": "Raw OData $filter, e.g. isEnabled eq true",
                     },
-                    "count": {"type": "integer", "default": 50},
+                    "count": {"type": "integer", "default": 50, "description": "Rules to return, 1 to 1000"},
+                    "page_token": {
+                        "type": "string",
+                        "description": "The page_token a previous call returned, to read on (it carries the filter)",
+                    },
                 },
                 "required": [],
             },

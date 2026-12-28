@@ -132,10 +132,6 @@ ee:
   - backend/app/services/desktop_*.py
   - backend/app/services/element_scope.py
   - backend/app/services/event_poller.py
-  - backend/app/services/event_poll_pages.py
-  - backend/app/services/graph_event_polls.py
-  - backend/app/integrations/poll_adapter.py
-  - backend/app/integrations/poll_adapters/**
   - backend/app/services/failure_causes.py
   - backend/app/services/github_echo.py
   - backend/app/services/message_context.py
@@ -427,8 +423,6 @@ ee:
   - backend/app/api/auth_sso.py
   - backend/app/api/v1/settings_sso.py
   - backend/app/core/sso_helpers.py
-  - backend/app/services/sign_in_directory.py
-  - backend/app/services/sign_in_directories/**
   - frontend/src/pages/settings/SSOConfigSection.tsx
   - frontend/src/pages/settings/sso-required-fields*.ts
   - backend/app/api/v1/schemas/sso.py
@@ -485,8 +479,6 @@ ee:
   - backend/app/services/access_requests.py
   - backend/app/services/push_action_tokens.py
   - backend/app/services/teams_chat_posts.py
-  - backend/app/services/slack_posts.py
-  - backend/app/services/microsoft_posts.py
   - backend/app/services/slack_conversations.py
   - backend/app/core/turn_writer.py
   - backend/app/core/scopes.py
@@ -518,8 +510,6 @@ ee:
   - backend/app/llm/agent_model.py
   - backend/app/llm/gateway_embedding_default.py
   - backend/app/integrations/node_registry.py
-  - backend/app/integrations/webhook_adapter.py  # the rules of api/v1/webhooks.py, one module per provider
-  - backend/app/integrations/webhook_adapters/**
   # Frontend: fleets, work items, concierge, agent graph
   - frontend/src/hooks/api/useFleetApi.ts
   - frontend/src/hooks/api/useHealth*.ts
@@ -678,9 +668,6 @@ ee:
   # By precaution (EE can still become CE, never the other way): the channel bots agents
   # speak through, and the post-processing of what an agent sends.
   - backend/app/integrations/providers/*_bot.py
-  - backend/app/integrations/providers/entra_delegated_tokens.py
-  - backend/app/integrations/tool_build_adapter.py  # what an agent's tools take
-  - backend/app/integrations/tool_build_adapters/**
   - backend/app/services/outbound_markers.py
   - backend/app/services/integration_invalid_notice.py
   # Added on main since the audit (2026-11-12)
@@ -782,9 +769,9 @@ mixed:
 ce:
   - backend/app/data
   - backend/app/enterprise
-  - backend/app/integrations/connection_adapters  # how each provider connects
   - backend/app/integrations/providers/aikido  # a connector
   - backend/app/integrations/providers/airwallex  # a connector
+  - backend/app/integrations/providers/attackiq  # a connector
   - backend/app/integrations/providers/carta  # a connector
   - backend/app/integrations/providers/spendesk  # a connector
   - backend/app/integrations/providers/learnworlds  # a connector
@@ -796,6 +783,7 @@ ce:
   - backend/app/integrations/providers/entra  # a connector
   - backend/app/integrations/providers/github  # a connector
   - backend/app/integrations/providers/gti  # a connector
+  - backend/app/integrations/providers/horizon3  # a connector
   - backend/app/integrations/providers/intel471  # a connector
   - backend/app/integrations/providers/jira  # a connector
   - backend/app/integrations/providers/microsoft  # a connector
@@ -805,6 +793,7 @@ ce:
   - backend/app/integrations/providers/opencti  # a connector
   - backend/app/integrations/providers/ovhcloud  # a connector
   - backend/app/integrations/providers/pennylane  # a connector
+  - backend/app/integrations/providers/picus  # a connector
   - backend/app/integrations/providers/purview  # a connector
   - backend/app/integrations/providers/recorded_future  # a connector
   - backend/app/integrations/providers/rydoo  # a connector
@@ -814,6 +803,7 @@ ce:
   - backend/app/integrations/providers/wordsmith  # a connector
   - backend/app/integrations/providers/legora  # a connector
   - backend/app/integrations/providers/workramp  # a connector
+  - backend/app/services/ctem  # the neutral CTEM code, as the ctem_*.py modules beside it
   - backend/app/services/inventory/connectors  # the inventory sources, one module per platform (#5251)
   - backend/app/services/vault
   - backend/app/services/xtm_one_authorship

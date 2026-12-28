@@ -809,8 +809,6 @@ _PLANHAT_GUIDE_PERMISSIONS = [
 ]
 
 
-# ``serves_assignment_webhook_url``: an assignment of the provider is served a webhook URL of its own. Read by the
-# assignments API alone; the catalog API serves ``supports_assignment_webhooks``, which the interface reads.
 PROVIDER_CATALOG = {
     # --- Direct LLM-query integrations (query/evaluate external LLMs as tools) ---
     "anthropic": {
@@ -1427,9 +1425,6 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Microsoft Teams channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["team_id", "channel_id"],
-                #: Its tools hold a selection as a boundary; how the refusals name it, and in which order.
-                "enforceable_as": "Microsoft Teams channels",
-                "enforceable_rank": 3,
                 "multiple": True,
             },
         ],
@@ -1923,15 +1918,12 @@ PROVIDER_CATALOG = {
                 "description": "Select specific GitHub repositories to focus on (private repos listed, type public repo names manually)",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["full_name"],
-                "enforceable_as": "GitHub repositories",
-                "enforceable_rank": 1,
                 "multiple": True,
                 "allow_manual_input": True,
             },
         ],
         "needs_shared_webhook": True,
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "supports_webhook_management": True,
         "auth_type": "oauth",
         # OAuth app or a personal access token in the API Key field, as the
@@ -2120,8 +2112,6 @@ PROVIDER_CATALOG = {
                 "description": "Select specific Slack channels for this assignment to focus on",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["channel_id"],
-                "enforceable_as": "Slack channels",
-                "enforceable_rank": 2,
                 "multiple": True,
             },
         ],
@@ -2254,7 +2244,6 @@ PROVIDER_CATALOG = {
         "integration_category": "business_operations",
         "integration_types": ["travel"],
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": "trip_created",
@@ -2430,7 +2419,6 @@ PROVIDER_CATALOG = {
         "category": "integration",
         "integration_category": "business_operations",
         "integration_types": ["crm"],
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": "entity_created",
@@ -2461,8 +2449,6 @@ PROVIDER_CATALOG = {
                 "description": "Scope the trigger to specific HubSpot entity types (Contact, Company, Deal, Ticket, ...). Leave empty to react to every entity type.",
                 #: The metadata keys that name the element to its tools.
                 "identifiers": ["object_type"],
-                "enforceable_as": "HubSpot CRM object types",
-                "enforceable_rank": 4,
                 "multiple": True,
             },
         ],
@@ -5193,7 +5179,6 @@ PROVIDER_CATALOG = {
         # fleet and keeps it out of the Vulnerability scanner one (#1434).
         "integration_types": ["vulnerability_management", "application_security"],
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": AIKIDO_TRIGGER_EVENTS[event],
@@ -5284,7 +5269,6 @@ PROVIDER_CATALOG = {
         "integration_category": "business_operations",
         "integration_types": ["finance"],
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": AIRWALLEX_TRIGGER_EVENTS[event],
@@ -5561,7 +5545,6 @@ PROVIDER_CATALOG = {
         # Each assignment gets its own URL; the receiver checks the school's
         # signature header on it as on the integration URL.
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "available_events": [
             {
                 "event": LEARNWORLDS_TRIGGER_EVENTS[event],
@@ -7191,7 +7174,6 @@ PROVIDER_CATALOG = {
         #: header OpenCTI works in the account's own UI draft (``opencti/_common._request_headers``).
         "live_request_headers": {"opencti-draft-id": ""},
         "supports_assignment_webhooks": True,
-        "serves_assignment_webhook_url": True,
         "supported_auth_types": ["api_key", "platform_managed"],
         "available_events": [
             {
@@ -9925,6 +9907,77 @@ PROVIDER_CATALOG = {
             ),
         },
     },
+    "horizon3": {
+        "name": "Horizon3 NodeZero",
+        "description": "Autonomous pentesting - read pentests, proven weaknesses, attack paths and tripwire alerts; start pentests and 1-Click Verify",
+        "logo": "/logos/horizon3.svg",
+        "category": "integration",
+        "integration_category": "exposure_management",
+        "integration_types": ["adversarial_validation", "vulnerability_management"],
+        # An API key exchanged on POST /v1/auth for a one-hour JWT.
+        "auth_type": "api_key",
+        "supported_auth_types": ["api_key"],
+        "fields": ["api_key"],
+        "extra_fields": {
+            "region": "Region of your NodeZero Portal",
+            "webhook_secret": (
+                "Webhook token (optional - a long random secret you choose, for tripwire alerts; add it in the "
+                "NodeZero Portal as the header X-NodeZero-Webhook-Token)"
+            ),
+        },
+        "extra_field_options": {
+            "region": [
+                {"value": "us", "label": "US - horizon3ai.com"},
+                {"value": "eu", "label": "EU - horizon3ai.eu"},
+                {"value": "au", "label": "AU - horizon3ai.au"},
+            ],
+        },
+        "available_events": [
+            {
+                "event": "nodezero_tripwire_alert",
+                "label": "NodeZero tripwire alert",
+                "description": "Triggered when a tripwire NodeZero placed is tripped, tests left out",
+                "mechanism": "webhook",
+            },
+            {
+                "event": "nodezero_tripwire_test",
+                "label": "NodeZero tripwire test",
+                "description": "Triggered when someone tests a NodeZero tripwire, never by a real intrusion",
+                "mechanism": "webhook",
+            },
+            {
+                "event": "nodezero_tripwire_unlabelled",
+                "label": "NodeZero tripwire event, test or not unknown",
+                "description": "Triggered by a tripwire event that does not say whether it is a test",
+                "mechanism": "webhook",
+            },
+        ],
+        "setup_guide": {
+            "title": "Horizon3 NodeZero API Key Setup",
+            "url": "https://docs.horizon3.ai/api/getting_started/authenticate/",
+            "steps": [
+                "In the NodeZero Portal, open Settings > API Keys and create an API key.",
+                "Give it a read-only role to read pentests and feed CTEM; a role that may run pentests is needed to start one or to re-test a weakness.",
+                "Paste the key into the API Key field below and choose the region of your portal.",
+                "Click Test Connection (logs in and reads the account).",
+                "For tripwire alerts: in the NodeZero Portal, open Settings > Integrations > Add Integration > Tripwires Webhook, paste the webhook URL of this integration, add a header named X-NodeZero-Webhook-Token with the webhook token set below, then create a route for the Tripwires data set.",
+            ],
+            "permissions": [
+                {"scope": "Read-only role", "description": "Read pentests, weaknesses, attack paths and reports"},
+                {
+                    "scope": "User role",
+                    "description": "Start pentests and 1-Click Verify, manage templates and schedules",
+                },
+                {"scope": "Org Admin (portal)", "description": "Create the Tripwires Webhook connector"},
+            ],
+            "notes": (
+                "Horizon3 accepts a webhook only to a domain on its approved list: ask your Horizon3 "
+                "representative to add the domain of this platform. Starting a pentest or a re-test attacks "
+                "live systems and waits for a person's approval; bind the integration read-only to withhold "
+                "every write tool."
+            ),
+        },
+    },
     "prisma_cloud": {
         "name": "Prisma Cloud",
         "description": "Cloud security posture (Prisma Cloud CSPM) - alerts on cloud resources with their policy, resource and history, policies, onboarded cloud accounts, compliance posture per standard, the asset inventory, config RQL search over cloud resources, vulnerabilities by RQL and the proposed remediation commands; writes: dismiss, snooze and reopen alerts, remediate an alert, enable or disable a policy",
@@ -11006,8 +11059,6 @@ PROVIDER_CATALOG = {
         # Personal accounts: Sign In + Share on LinkedIn products.
         # Page (organization) accounts: Community Management API + full org scopes.
         "scopes": "r_verify openid profile w_member_social email r_profile_basicinfo",
-        # ``scopes_<value>`` for the value of this extra field, ``scopes`` without one.
-        "scopes_by_extra_field": "account_type",
         "scopes_personal": "r_verify openid profile w_member_social email r_profile_basicinfo",
         "scopes_page": "r_member_postAnalytics r_organization_followers r_organization_social rw_organization_admin r_organization_social_feed w_member_social r_member_profileAnalytics w_organization_social r_basicprofile w_organization_social_feed w_member_social_feed r_1st_connections_size",
         "authorize_url": "https://www.linkedin.com/oauth/v2/authorization",
@@ -11616,6 +11667,8 @@ _SHAPED_DUMMIES: dict[str, str] = {
     "kubernetes": "https://dummy.example.com||||__dummy__",
     # Censys' token is organization_id||personal_access_token (the id optional).
     "censys": "00000000-0000-0000-0000-000000000000||__dummy__",
+    # NodeZero's token is region||api_key.
+    "horizon3": "us||__dummy__",
     # Prisma Cloud's token is api_url||access_key_id||secret_key.
     "prisma_cloud": "https://dummy.example.com||__dummy__||__dummy__",
     # Zscaler's token is vanity_domain||cloud||customer_id||client_id||client_secret.

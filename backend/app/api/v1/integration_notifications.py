@@ -41,6 +41,7 @@ from app.core.redis import redis_client
 from app.core.security import (
     compute_linkedin_challenge,
     decrypt_value,
+    is_linkedin_challenge_code,
     verify_linkedin_signature,
 )
 from app.core.utils import format_exception_message
@@ -61,7 +62,6 @@ from app.services.graph_event_subscriptions import (
     note_notified,
     notified_event,
 )
-from app.services.graph_notification_auth import graph_notification_assignments
 from app.services.integration_credentials import agent_acting_user_id
 from app.services.integration_event_filters import (
     event_filter_reason,
@@ -74,14 +74,16 @@ from app.services.integration_event_filters import (
 )
 from app.services.integration_notification_auth import (
     admin_app_scoping_required,
+    check_slack_delivery,
+    graph_notification_assignments,
     log_across_processes,
+    slack_signing_secrets,
     verification_required,
     warn_unscoped_admin_app_delivery,
 )
 from app.services.integration_user_credentials import reader_clause, resolve_token_holder
 from app.services.relays import integration_egress_route
 from app.services.slack_events import claim_seen, dispatch_slack_message, release_seen, slack_message_skipped
-from app.services.slack_notification_auth import check_slack_delivery, slack_signing_secrets
 from app.services.trigger_integration_access import (
     TriggerIntegrationVisibility,
     assignment_acting_user_id,
@@ -509,10 +511,13 @@ async def linkedin_webhook_validation(request: Request):
     during initial registration and every 2 hours for re-validation.
     The response must include the ``challengeCode`` and an HMACSHA256
     ``challengeResponse`` computed using the app's ``clientSecret``.
+    A code that is not in the documented format is a 400.
     """
     challenge_code = request.query_params.get("challengeCode", "")
     if not challenge_code:
         return {"status": "ok", "message": "No challenge code provided"}
+    if not is_linkedin_challenge_code(challenge_code):
+        raise HTTPException(status_code=400, detail="Not a webhook validation challenge")
 
     async with async_session() as db:
         od_result = await db.execute(select(OAuthDefault).where(OAuthDefault.provider == "linkedin"))

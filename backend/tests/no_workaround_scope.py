@@ -26,25 +26,15 @@ from fnmatch import fnmatchcase
 #: is named one by one unless its whole directory is adapters by construction.
 DECLARED: dict[str, tuple[str, ...]] = {
     "adapter: the provider's own package, reached through the integration registry": ("integrations/providers/*.py",),
-    "adapter: how one provider connects and what its tools take, reached through connection_adapter and "
-    "tool_build_adapter": ("integrations/connection_adapters/*.py", "integrations/tool_build_adapters/*.py"),
     "adapter: one messaging vendor's channel, reached through channels.router": (
         "channels/discord.py",
         "channels/google_chat.py",
-        "channels/google_chat_run_notice.py",
-        "channels/microsoft_notify.py",
-        "channels/notify_channels/*.py",
-        "channels/profiles/*.py",
         "channels/slack.py",
-        "channels/slack_run_notice.py",
         "channels/teams.py",
-        "channels/teams_decision_delivery.py",
         "channels/teams_graph_verdict.py",
         "channels/teams_graph_worker.py",
-        "channels/teams_run_notice.py",
         "channels/telegram.py",
         "channels/whatsapp.py",
-        "channels/whatsapp_run_notice.py",
     ),
     "adapter: one model provider's API, reached through llm.base": (
         "llm/abliteration_provider.py",
@@ -79,8 +69,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/agent_accounts/providers/microsoft_graph.py",
         "services/agent_accounts/providers/microsoft_outlook.py",
         "services/agent_accounts/providers/microsoft_teams.py",
-        # The Graph mentions of a Teams reply, read by microsoft_teams alone.
-        "services/agent_accounts/providers/teams_mentions.py",
         "services/agent_accounts/providers/whatsapp.py",
     ),
     "adapter: one inventory source's reader, reached through inventory.connectors": (
@@ -133,24 +121,14 @@ DECLARED: dict[str, tuple[str, ...]] = {
     "adapter: one vendor's answer to a kind of investigation source, reached through investigation_queriers": (
         "services/investigation_passive_dns.py",
     ),
-    "adapter: how one vendor names a message, a mail or a task a run wrote, kept by agent_posts": (
-        "services/microsoft_posts.py",
-        "services/slack_posts.py",
-    ),
     "adapter: one vendor's events, webhooks or subscriptions": (
         "api/v1/integration_github_webhooks.py",
-        "api/v1/integration_notion_webhook.py",
-        "integrations/webhook_adapters/*.py",
-        # The polls, filters and provisioning of one provider, reached through integrations.poll_adapter.
-        "integrations/poll_adapters/*.py",
         "services/dealhub_events.py",
         "services/defender_stream.py",
         "services/docusign_connect.py",
         "services/drata_webhooks.py",
         "services/github_echo.py",
-        "services/graph_event_polls.py",
         "services/graph_event_subscriptions.py",
-        "services/graph_notification_auth.py",
         "services/jira_events.py",
         "services/jira_webhooks.py",
         "services/netsuite_events.py",
@@ -160,13 +138,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/opencti_trigger_provisioning.py",
         "services/pennylane_events.py",
         "services/slack_events.py",
-        "services/slack_notification_auth.py",
         "services/whatsapp_gateway_inbound.py",
         "services/whatsapp_inbound.py",
         "services/wordsmith_webhooks.py",
-    ),
-    "adapter: the push receivers of Microsoft Graph, Slack and LinkedIn, one published URL and wire format each": (
-        "api/v1/integration_notifications.py",
     ),
     "adapter: one messaging vendor's cards and formatting": (
         "services/decision_graph_card_tool.py",
@@ -179,16 +153,9 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/teams_format.py",
         "services/teams_link_cards.py",
     ),
-    "adapter: one directory's group names at sign-in, reached through services.sign_in_directory": (
-        "services/sign_in_directories/*.py",
-    ),
     "adapter: one vendor's console, pairing or credentials": (
-        # The counterpart of google_federation.py for the tokens a Microsoft Entra tenant signs.
-        "a2a/federation.py",
         "a2a/google_federation.py",
         "api/v1/abliteration.py",
-        # The routes of an integration described by an OpenAPI document: its import, operations and sign-in.
-        "api/v1/integration_openapi.py",
         "api/v1/lmstudio.py",
         "api/v1/meragpt.py",
         "api/v1/nova_rules.py",
@@ -279,11 +246,7 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "models/xtm_hub_registration.py",
     ),
     "catalog: vendors, their limits or their settings described as data, read generically": (
-        # The A2A mechanisms: their provider keys and client prefixes, as stored and sent by the API.
-        "a2a/mechanisms.py",
         "api/v1/integration_catalog.py",
-        # The keys of the channels, as stored and sent by the API.
-        "channels/types.py",
         "core/config.py",
         "core/security_controls.py",
         "core/suite_products.py",
@@ -296,8 +259,6 @@ DECLARED: dict[str, tuple[str, ...]] = {
         "services/investigation_public_lookups.py",
         "services/model_catalog_announcements.py",
         "services/presentation_icons.py",
-        # The vault types, as stored and sent by the API, and the settings of each.
-        "services/vault/provider_types.py",
     ),
     "seeded data: the agents, fleets, skills, templates and examples the platform ships": (
         "core/migration_builtin_fold.py",
@@ -383,12 +344,14 @@ REGISTRATION_POINTS: dict[str, frozenset[str]] = {
         {
             "_BASIC_AUTH_FORM_PROVIDERS",
             "_BASIC_AUTH_TOKEN_PROVIDERS",
+            "_DOCUSIGN_HOSTS",
             "_ENTRA_ID_PROVIDERS",
             "_PKCE_PROVIDERS",
         }
     ),
     "services/token_refresh.py": frozenset({"_JSON_REFRESH_PROVIDERS"}),
     # The poller and the webhook provisioning of each provider.
+    "services/event_poller.py": frozenset({"POLL_INTERVALS", "_poll_provider"}),
     # The routes of each adapter, mounted by the composition root, and what a channel runs next to them.
     "main.py": frozenset({"CHANNEL_GATEWAYS", "CHANNEL_WORKERS", "application.include_router"}),
     # What a request to each model family may carry, by the prefix of its model
@@ -460,30 +423,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "main.py": frozenset({"/api/openapi.json"}),
     "services/work_item_blocked_refs.py": frozenset({"/api/openapi.json"}),
     "api/v1/settings.py": frozenset({"refresh_openapi_branding"}),
-    # The part of an audit entry that describes the imported OpenAPI document.
-    "api/v1/integrations.py": frozenset({"openapi"}),
-    # Published finding ids: an administrator's dismissal is stored under one, and the finding id
-    # contract wants each literal. The URL a published finding names. Redis Sentinel.
-    "api/v1/security_audit.py": frozenset(
-        {
-            "/api/channels/teams/graph-notifications",
-            "agents.nova_semantic_override_ignored",
-            "agents.nova_semantics_calibrated",
-            "agents.nova_semantics_uncalibrated",
-            "agents.nova_semantics_uncalibrated_block_rules",
-            "channels.teams_graph_notifications_unverified",
-            "channels.teams_graph_notifications_verified",
-            "integrations.linkedin_notifications_dropped",
-            "integrations.linkedin_notifications_unverified",
-            "integrations.linkedin_notifications_verified",
-            "integrations.slack_events_unverified",
-            "integrations.slack_events_verified",
-            "integrations.slack_integrations_polled",
-            "integrations.slack_integrations_unverified",
-            "integrations.slack_signing_secret_unusable",
-            "sentinel",
-        }
-    ),
     # The slack left at a scene's held end.
     "services/video_studio/compositor_page.py": frozenset({"__HELD_END_SLACK__"}),
     # Registered media types and a Kubernetes label key.
@@ -538,12 +477,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "llm/provider_errors.py": frozenset({"google.rpc.QuotaFailure", "google.rpc.RetryInfo"}),
     "services/flow_import.py": frozenset({"n8n"}),
     "services/dashboard_interop/__init__.py": frozenset({"openCTI_version"}),
-    # The value stored on every notice of a work item message that could not be
-    # sent, whichever channel it was for: rows already hold it.
-    "services/work_item_notify.py": frozenset({"work_item_teams_not_sent"}),
-    # Words a person types in the flow builder to find the node that calls an
-    # integration or that a platform starts: examples, compared with nothing.
-    "services/flow_catalog.py": frozenset({"github", "jira", "opencti"}),
     # The loggers of the model SDKs, by the name each library logs under.
     "core/logging.py": frozenset({"anthropic", "google", "openai"}),
     # The kinds of profile a contact slide links to.
@@ -561,9 +494,6 @@ NOT_A_VENDOR: dict[str, frozenset[str]] = {
     "services/presentation_guidance.py": frozenset({"XTM Hub"}),
     # Who publishes an operating system, in the inventory's table of their names.
     "services/inventory/systems.py": frozenset({"google", "microsoft"}),
-    # The name the OIDC sign-in button has until an administrator writes another: the default the
-    # column has always stored and the API has always answered (its published schema included).
-    "models/sso_config.py": frozenset({"Microsoft"}),
     # The taxonomy of an asset (a Kubernetes object, an XDR) and the kinds of AI target OpenAEV publishes
     # (``Asset.AI_TARGET_PROVIDER``): values an asset stores and the API answers, none of which decides anything.
     "services/organization/profile.py": frozenset(
@@ -600,6 +530,8 @@ NOT_WORKAROUNDS: dict[str, dict[str, frozenset[str]]] = {
             {"_AUTH_SCHEME_RE", "_REFERENCE_NAME_WORDS", "_SECRET_NAME_WORDS", "_SETTING_NAME_WORDS"}
         ),
         "services/persistent_memory.py": frozenset({"_TRADECRAFT_FORBIDDEN_PATTERNS"}),
+        # The literals and type names of code: a value that is exactly one of them is no secret.
+        "services/pii_redactor.py": frozenset({"NON_SECRET_WORDS"}),
         "services/prompt_guard.py": frozenset({"_PATTERNS"}),
     },
     "a content filter: the words an audience may not put on a public word cloud": {
