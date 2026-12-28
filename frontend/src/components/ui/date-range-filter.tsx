@@ -33,7 +33,7 @@ export function DateRangeFilter({ value, onChange, stacked = false }: DateRangeF
     </>
   );
   return (
-    <div className={cn(stacked ? "space-y-2" : "flex items-center gap-2")}>
+    <div className={cn("flex gap-2", stacked ? "flex-col" : "items-center")}>
       <SearchableSelect
         aria-label={t_i18n("Time range")}
         className={stacked ? "w-full" : "w-44"}

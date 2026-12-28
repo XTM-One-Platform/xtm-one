@@ -15,7 +15,7 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { filterPillClass } from "@/components/ui/filter-pill";
 import { InfoTip } from "@/components/ui/info-tip";
-import { TimeRangePill } from "@/components/ui/time-range-pill";
+import { TimeRangeGroup } from "@/components/ui/time-range-pill";
 import { useToolbarCompact } from "@/components/ui/toolbar-compact-context";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWebhookCalls } from "@/hooks/api/useMiscApi";
@@ -348,7 +348,7 @@ export function WebhookCallList() {
         compactSearch
         filters={filters}
         filtersInPill
-        filterPills={<TimeRangePill value={range} onChange={(next) => write(writeDateRange(searchParams, "", next))} testId="audit-logs-time-range" />}
+        filterPills={<TimeRangeGroup value={range} onChange={(next) => write(writeDateRange(searchParams, "", next))} testId="audit-logs-time-range" />}
         toolbarLead={
           linked.length > 0 ? (
             <span className="flex items-center gap-2">

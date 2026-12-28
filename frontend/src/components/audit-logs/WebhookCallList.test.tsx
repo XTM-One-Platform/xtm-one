@@ -181,6 +181,15 @@ describe("the webhook calls of the audit logs", () => {
     expect(screen.getByTestId("data-table-filters")).toHaveTextContent(/^Filters1$/);
   });
 
+  it.each(["webhook-calls", "webhook-senders"])("draws the time range of %s in the Filters panel, never a panel inside it", (page) => {
+    draw(`/logs/${page}`);
+    fireEvent.click(within(screen.getByTestId("data-table-filters")).getByRole("button", { name: /Filters/ }));
+    const range = screen.getByRole("group", { name: "Time range" });
+    expect(within(range).getByLabelText("From")).toBeInTheDocument();
+    expect(within(range).getByLabelText("To")).toBeInTheDocument();
+    expect(within(range).queryByRole("button", { name: "Time range" })).toBeNull();
+  });
+
   it("says how many calls are not listed", () => {
     draw("/logs/webhook-calls");
     expect(screen.getByTestId("webhook-calls-gaps")).toHaveTextContent("not listed");

@@ -10,7 +10,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { CallCount } from "@/components/audit-logs/CallCount";
 import { WebhookCallGaps } from "@/components/audit-logs/WebhookCallList";
 import { DataTable, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
-import { TimeRangePill } from "@/components/ui/time-range-pill";
+import { TimeRangeGroup } from "@/components/ui/time-range-pill";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useWebhookCalls } from "@/hooks/api/useMiscApi";
 import { useFormatter } from "@/i18n";
@@ -97,8 +97,10 @@ export function WebhookSenderList() {
       searchPlaceholder={t_i18n("Search a sender address...")}
       compactSearch
       filtersInPill
+      // The plain panel, as on Webhook calls: it fits the time range, wider than one column of the faceted panel.
+      facetGrid={false}
       filters={filters}
-      filterPills={<TimeRangePill value={range} onChange={onRange} testId="audit-logs-time-range" />}
+      filterPills={<TimeRangeGroup value={range} onChange={onRange} testId="audit-logs-time-range" />}
       externalFilterCount={hasDateRange(range) ? 1 : 0}
       onClearAll={clearAll}
       totalAll={data?.senders_total}
