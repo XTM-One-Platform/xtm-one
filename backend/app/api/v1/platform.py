@@ -27,7 +27,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -36,7 +36,6 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import case, select, update
 from sqlalchemy import text as sa_text
@@ -47,7 +46,6 @@ from starlette.responses import Response as StarletteResponse
 
 from app.api.deps import (
     get_current_user,
-    get_current_user_ungated,
     get_db,
     require_admin,
     require_chat_enabled,
@@ -82,6 +80,7 @@ from app.core.security_options import security_option
 from app.core.suite_products import PRODUCT_IDS, PRODUCT_NAMES, SUITE_PRODUCTS
 from app.core.url_identity import url_identity
 from app.core.utils import (
+    GRACEFUL_SHUTDOWN_CANCEL_HINT,
     format_exception_message,
     if_none_match_hits,
     is_graceful_shutdown_cancellation,
@@ -113,6 +112,7 @@ from app.services.branding import (
 )
 from app.services.chat_turn_stream import AGENTIC_ACTION_STATUS
 from app.services.context_usage import CONTEXT_USAGE_META_KEYS, ContextUsageTracker
+from app.services.interrupted_turn import TurnProgress
 from app.services.platform_chat_extras import (
     list_platform_chat_prompts,
     load_user_feedback_by_message,
@@ -1596,58 +1596,11 @@ async def get_manifest(db: AsyncSession = Depends(get_db)):
     )
 
 
-_optional_bearer = HTTPBearer(auto_error=False)
-
-
-async def _is_signed_in(
-    credentials: HTTPAuthorizationCredentials | None, db: AsyncSession, request: Request | None
-) -> bool:
-    """Whether the caller holds a valid credential; a refused one reads as anonymous."""
-    if credentials is None:
-        return False
-    try:
-        await get_current_user_ungated(credentials, db, request)
-    except HTTPException:
-        return False
-    return True
-
-
-def _config_before_sign_in(config: PlatformConfigResponse) -> PlatformConfigResponse:
-    """The config without what the sign-in page does not read.
-
-    Branding, language, the license gate and the feature switches stay; every
-    other field goes back to the value it has on an install without a license.
-    """
-    return config.model_copy(
-        update={
-            "instance_id": "",
-            "platform_version": "",
-            "license_customer": None,
-            "license_type": None,
-            "license_expiration": None,
-            "features": config.features.model_copy(update={"has_ee_platform": False, "active_registration_count": 0}),
-            "integration_status": PlatformIntegrationStatus(),
-            "xtm_license": None,
-            "agentic_quotas": AgenticQuotas(),
-            "agentic_source": "none",
-            "disable_code_interpreter": True,
-            "disable_custom_tools": True,
-            "disable_custom_variables": True,
-        }
-    )
-
-
 @router.get("/config", response_model=PlatformConfigResponse)
-async def get_platform_config(
-    db: AsyncSession = Depends(get_db),
-    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
-    request: Request = None,  # type: ignore[assignment]  # FastAPI injects it; direct callers may omit it
-):
+async def get_platform_config(db: AsyncSession = Depends(get_db)):
     """Return platform mode, branding, license status, and feature flags.
 
     No authentication required — the frontend fetches this on boot before login.
-    With ``platform_config_requires_sign_in``, a caller who is not signed in gets
-    only what the sign-in page reads (:func:`_config_before_sign_in`).
 
     OpenCTI ↔ OpenAEV link (``integration_status``)
     ----------------------------------------------
@@ -1689,13 +1642,6 @@ async def get_platform_config(
     Copilot mode does not use ``edition``; it relies on the
     ``license_required`` / ``license_valid`` pair instead.
     """
-    config = await _platform_config(db)
-    if settings.platform_config_requires_sign_in and not await _is_signed_in(credentials, db, request):
-        return _config_before_sign_in(config)
-    return config
-
-
-async def _platform_config(db: AsyncSession) -> PlatformConfigResponse:
     ps = await _load_ps(db)
     branding = await get_branding(db)
     integration_status = await _load_integration_status(db)
@@ -3412,6 +3358,13 @@ class PlatformChatRequest(BaseModel):
     # none is generated: a one-shot generation call ("Generate with AI") reads
     # to the end of the stream and must neither wait on one nor pay for it.
     supports_reply_suggestions: bool = False
+    # Does this client stop a turn through ``POST /chat/messages/cancel``?
+    # Absent, closing the stream is its only way to stop one, so a client that
+    # goes away stops its turn. With it, a client that goes away (a hidden tab,
+    # a reload, a network cut) leaves the turn running: it stores its answer and
+    # is replayed on the conversation's events stream. Only for a turn that
+    # stream carries, so a send that names its client (``X-Chat-Client-Id``).
+    supports_cancel: bool = False
     # With ``stream: false``: hold the request open until the answer (the
     # default), or answer 202 at once with a ``turn_id`` the caller polls on
     # ``GET /chat/turns/{turn_id}``. A long turn held on one connection is cut
@@ -3878,6 +3831,64 @@ def platform_cut_unanswered(*, cut: bool, answer: str | None) -> bool:
     person, answers the same message.
     """
     return cut and not (answer and answer.strip())
+
+
+#: What a turn stopped by its client says after what it had written. A client
+#: without ``supports_cancel`` stops a turn by closing its stream, which a lost
+#: connection does too: the text covers both.
+PLATFORM_STOPPED_NOTE = (
+    "This answer was stopped before it was finished: Stop was pressed, or the chat lost its connection. "
+    "Send your message again to get a full answer."
+)
+
+
+def platform_stopped_reply(written: str, *, client_left: bool) -> str | None:
+    """The stored reply of a stopped turn: what it had written, and why it ends there when its client left.
+
+    ``None``: nothing was written and the Stop was explicit, the loop's own
+    cancellation text stands.
+    """
+    parts = [written.strip(), PLATFORM_STOPPED_NOTE if client_left else ""]
+    return "\n\n".join(part for part in parts if part) or None
+
+
+async def store_cut_platform_reply(conversation_id: uuid.UUID, progress: TurnProgress, *, resumable: bool) -> None:
+    """Store what a cut turn nothing resumes had done, so its question is never left without a reply.
+
+    A shutdown finalizer on a session of its own: the request is being
+    cancelled, and its session may be in the middle of a statement.
+    """
+    from app.api.v1.chat import INTERRUPTED_REPLY_WAIT_SECONDS
+    from app.channels.router import store_message
+    from app.core.database import async_session
+    from app.core.shutdown_finalizers import start_shutdown_finalizer, wait_for_shutdown_finalizer
+    from app.core.worker_shutdown import cut_cause
+    from app.services import interrupted_turn
+
+    cause = cut_cause()
+    meta = {
+        **progress.meta(),
+        interrupted_turn.INTERRUPTED_META_KEY: True,
+        interrupted_turn.INTERRUPTED_CAUSE_META_KEY: cause,
+        interrupted_turn.INTERRUPTED_STATE_META_KEY: (
+            interrupted_turn.INTERRUPTED_RESUMABLE if resumable else "interrupted"
+        ),
+    }
+
+    async def _store() -> None:
+        async with async_session() as session:
+            await store_message(
+                session,
+                conversation_id,
+                role="assistant",
+                content=interrupted_turn.interrupted_reply(progress, cause),
+                channel=PLATFORM_CHAT_CHANNEL,
+                metadata_json=json.dumps(meta),
+            )
+            await session.commit()
+
+    reply = start_shutdown_finalizer(_store(), name=f"interrupted-platform-reply:{conversation_id}")
+    await wait_for_shutdown_finalizer(reply, INTERRUPTED_REPLY_WAIT_SECONDS)
 
 
 # Max messages returned on session restore. Mirrors the default ``limit`` of
@@ -5333,6 +5344,66 @@ async def steer_platform_chat_message(
     return {"status": "steered", "conversation_id": str(conv_uuid)}
 
 
+class PlatformChatCancelRequest(BaseModel):
+    conversation_id: str
+    #: The client's own send is on its way and its turn has not started.
+    awaiting_send: bool = False
+
+
+@router.post("/chat/messages/cancel", status_code=202)
+async def cancel_platform_chat_turn(
+    body: PlatformChatCancelRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    """Stop the conversation's turn and the background work it started, wherever it runs.
+
+    The embedded chat's twin of ``POST /api/v1/web/chat/messages/cancel``, for
+    a client that declares ``supports_cancel`` on its sends. The turn ends with
+    a ``cancelled`` frame. ``turn: "none"``: no turn holds the conversation;
+    with ``awaiting_send`` the Stop is then kept for the caller's send still on
+    its way. 503 when the turn runs elsewhere and Redis cannot carry the Stop.
+    """
+    from app.api.v1.chat import stop_conversation_work
+    from app.api.v1.helpers import parse_conversation_id
+    from app.models.chat import Conversation
+    from app.services import chat_turn_guard
+    from app.services.platform_chat_fanout import CLIENT_ID_HEADER, live_platform_turn, request_client_id
+
+    conv_uuid = (
+        await db.execute(
+            select(Conversation.id).where(
+                Conversation.id == parse_conversation_id(body.conversation_id),
+                Conversation.user_id == user.id,
+                Conversation.channel == PLATFORM_CHAT_CHANNEL,
+            )
+        )
+    ).scalar_one_or_none()
+    if conv_uuid is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    conversation_id = str(conv_uuid)
+    client_id = request_client_id(request.headers.get(CLIENT_ID_HEADER))
+    turn = live_platform_turn(conversation_id)
+
+    async def _request_cancel() -> bool:
+        if turn is not None:
+            turn.stop.set()
+            return True
+        return await chat_turn_guard.request_turn_cancel(
+            conversation_id, client_id=client_id, keep_for_send=body.awaiting_send
+        )
+
+    try:
+        stopped = await stop_conversation_work(conversation_id, _request_cancel)
+    except Exception as exc:
+        logger.warning("Failed to request a cross-process cancel for %s", conversation_id, exc_info=True)
+        raise HTTPException(
+            status_code=503, detail="The running response cannot be reached right now. Try again shortly."
+        ) from exc
+    return {"status": "cancelled", "turn": "local" if turn is not None else "remote" if stopped else "none"}
+
+
 #: How long a detached turn's caller waits between two polls.
 _DETACHED_TURN_POLL_SECONDS = 5
 
@@ -5496,8 +5567,6 @@ async def send_platform_chat_message(
     """
     import asyncio
     import json
-
-    from starlette.responses import StreamingResponse
 
     content = body.content.strip()
     if not content:
@@ -6007,6 +6076,7 @@ async def send_platform_chat_message(
     # of truth in chat.py — see ReasoningAccumulator, #2399).
     from app.api.v1.chat import (
         ReasoningAccumulator,
+        _is_cancelled_terminal,
         strip_reasoning_echoed_in_reply,
     )
     from app.services.platform_chat_fanout import CLIENT_ID_HEADER, PlatformTurnFanout, request_client_id
@@ -6016,6 +6086,32 @@ async def send_platform_chat_message(
     _pf_fanout = PlatformTurnFanout(str(conv_id), request_client_id(request.headers.get(CLIENT_ID_HEADER)))
     # The stored question reaches the conversation's viewers before its answer.
     _pf_fanout.publish_user_message(_pf_user_msg)
+
+    # The turn runs on the web chat's detached transport: a client that goes
+    # away never cancels it from under its own persistence. Whether the turn then
+    # runs on or is stopped is decided here.
+    from app.services.chat_web_transport import DetachedBodyStreamResponse, HeadlessTurnConnection
+
+    _pf_connection = HeadlessTurnConnection(str(conv_id), extra_headers=[(b"access-control-allow-origin", b"*")])
+    _pf_connection.waits_on_client = True
+    _pf_left_stopped = False
+
+    def _outlives_client() -> bool:
+        """Whether the client can find this turn again, and stop it without its stream."""
+        return body.supports_cancel and _pf_fanout.active
+
+    def _client_left() -> None:
+        nonlocal _pf_left_stopped
+        if not _pf_fanout.settled:
+            return  # Decided once the turn took the conversation's lock, or did not.
+        if _outlives_client():
+            logger.info("Platform chat client of conversation %s went away: its turn runs on", conv_id)
+        elif not _pf_fanout.stop.is_set():
+            logger.warning("Platform chat client of conversation %s went away: its turn is stopped", conv_id)
+            _pf_left_stopped = True
+            _pf_fanout.stop.set()
+
+    _pf_connection.on_detach = _client_left
 
     # Iterated after this route returned: the turn's known-secrets scope is the stream's own.
     @known_secrets_scoped()
@@ -6096,6 +6192,9 @@ async def send_platform_chat_message(
         tool_call_trace_seen: list[dict] = []
         is_truncated_seen = False
 
+        def _pf_progress() -> TurnProgress:
+            return TurnProgress(list(tool_names_seen), list(tool_call_trace_seen), iterations_seen)
+
         # Context-window occupancy, read off the agent loop's own budgeting
         # figures (see the ``thinking`` event it emits per iteration).
         # Conversation-level rather than per-segment, so deliberately NOT reset
@@ -6153,7 +6252,7 @@ async def send_platform_chat_message(
                 # answer at all, and the turn would wait for them forever, so
                 # that case alone is bounded. Reconnecting resets it; a reviewer
                 # who is simply thinking is never on a clock.
-                return await await_approval_decision(str(conv_id), client_present=lambda: not _client_gone)
+                return await await_approval_decision(str(conv_id), client_present=_pf_connection.client_present)
             finally:
                 await clear_pending_approvals(str(conv_id))
 
@@ -6254,6 +6353,8 @@ async def send_platform_chat_message(
                     files=seg_files,
                     file_context=_pf_file_context,
                     steering_queue=steering_queue,
+                    # Stop, or a client that can only stop by leaving.
+                    cancel_event=_pf_fanout.stop,
                     reference_brief=seg_reference_brief,
                     # The completed tool rounds a resume replays.
                     on_checkpoint=seg_checkpoint,
@@ -6281,7 +6382,9 @@ async def send_platform_chat_message(
         # own assistant bubble.  Mirrors the web chat's fold-in in ``chat.py``.
         _seg_history = history
         _seg_content = content
-        _client_gone = False
+        # This generator was cancelled or closed: it can yield nothing more.
+        # A client that went away does not close it.
+        _stream_cut = False
         # The first segment's tool rounds, kept for the automatic resume of a
         # turn a platform stop cuts; a fold-in segment answers
         # steering messages, which the resume declines.
@@ -6352,17 +6455,24 @@ async def send_platform_chat_message(
                         break
                     for _event in _text.offer(item, _clock()):
                         yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(_event)))}\n\n"
-            except (asyncio.CancelledError, GeneratorExit) as _cut_exc:
+            except (asyncio.CancelledError, GeneratorExit) as _exc:
                 logger.warning("Platform chat stream interrupted for conv %s", conv_id)
-                _client_gone = True
-                # A platform stop (not the client leaving): queued for the
-                # next process, which answers the same message.
-                _pf_cut = _seg_index == 0 and is_graceful_shutdown_cancellation(_cut_exc)
+                _stream_cut = True
+                # A cancellation delivered while a frame was being written
+                # closes this generator: the transport holds the real cause.
+                _cut_exc = _pf_connection.cut or _exc
+                _pf_drained = is_graceful_shutdown_cancellation(_cut_exc)
+                # A platform stop: queued for the next process, which answers
+                # the same message.
+                _pf_cut = _seg_index == 0 and _pf_drained
                 _pf_cut_queued = _pf_cut and await queue_cut_platform_turn(
                     _cut_exc, conv_id, user_id=user_id_str, user_message_id=_pf_user_msg_id
                 )
+                if _pf_drained:
+                    # The drain cancelled the request, not the turn's own task.
+                    chat_task.cancel(msg=GRACEFUL_SHUTDOWN_CANCEL_HINT)
             else:
-                _pf_cut = _pf_cut_queued = False
+                _pf_drained = _pf_cut = _pf_cut_queued = False
 
             try:
                 assistant_text = await chat_task
@@ -6371,10 +6481,17 @@ async def send_platform_chat_message(
                 # task (``worker_shutdown.TurnWoundDown``, its checkpoint
                 # holding the work) while the stream still ran: the same
                 # platform cut, queued the same way. Any other
-                # cancellation of the task goes on as before.
-                if not is_graceful_shutdown_cancellation(_task_exc):
-                    raise
-                if _seg_index == 0 and not _pf_cut:
+                # cancellation still leaves a stored reply.
+                if not (_pf_drained or is_graceful_shutdown_cancellation(_task_exc)):
+                    logger.warning("Platform chat turn of conversation %s was cancelled before it answered", conv_id)
+                    _request_task = asyncio.current_task()
+                    if _request_task is not None and _request_task.cancelling():
+                        await _close_bridge()
+                        await store_cut_platform_reply(conv_id, _pf_progress(), resumable=_pf_checkpoint.holds_work)
+                        raise
+                else:
+                    _pf_drained = True
+                if _pf_drained and _seg_index == 0 and not _pf_cut:
                     _pf_cut = True
                     _pf_cut_queued = await queue_cut_platform_turn(
                         _task_exc, conv_id, user_id=user_id_str, user_message_id=_pf_user_msg_id
@@ -6394,26 +6511,42 @@ async def send_platform_chat_message(
                 user_message_id=_pf_user_msg_id,
             )
 
-            if platform_cut_unanswered(cut=_pf_cut, answer=assistant_text):
-                # A platform stop cut the turn before it answered: no answer
-                # is stored or sent (a false error reply would precede the
-                # real one); the resume, or the person, answers it.
+            if platform_cut_unanswered(cut=_pf_drained, answer=assistant_text):
+                # A platform stop cut the turn before it answered: no error
+                # reply is stored or sent. Queued, the resume answers it (a
+                # reply here would precede the real one); not queued, what the
+                # turn did is stored, so its question is never left alone.
                 await _close_bridge()
+                if not _pf_cut_queued:
+                    await store_cut_platform_reply(
+                        conv_id, _pf_progress(), resumable=_seg_index == 0 and _pf_checkpoint.holds_work
+                    )
                 break
+            _pf_stopped = _is_cancelled_terminal(_pf_fanout.stop, assistant_text or "")
+            if _pf_stopped:
+                # What the answer had written, as the web chat keeps it.
+                assistant_text = (
+                    platform_stopped_reply("".join(accumulated), client_left=_pf_left_stopped) or assistant_text
+                )
             # Whether the agent answered: the stand-in below is no answer to
             # suggest a next message after.
-            _pf_answered = bool(assistant_text and assistant_text.strip())
+            _pf_answered = bool(assistant_text and assistant_text.strip()) and not _pf_stopped
             if not assistant_text or not assistant_text.strip():
                 assistant_text = "I encountered an issue. Please try again."
 
             # Steering texts that the loop could not inject (arrived during
             # the final answer stream / after the loop returned).  They are
             # already persisted by the steer endpoint — fold them into an
-            # immediate follow-up pass unless the client is gone, a
-            # transfer happened (the follow-up would target the wrong
-            # agent), or the segment budget is exhausted.
+            # immediate follow-up pass unless the turn was stopped or its
+            # stream cut, a transfer happened (the follow-up would target the
+            # wrong agent), or the segment budget is exhausted.
             _leftover = drain_steering_queue(steering_queue)
-            _is_final = _client_gone or _platform_transfer_id is not None or _seg_index >= _MAX_STEER_SEGMENTS
+            _is_final = (
+                _stream_cut
+                or _pf_fanout.stop.is_set()
+                or _platform_transfer_id is not None
+                or _seg_index >= _MAX_STEER_SEGMENTS
+            )
             if _is_final or not _leftover:
                 # Close the bridge before the turn ends: a steer queued
                 # since its last poll comes back with the close and is
@@ -6554,13 +6687,19 @@ async def send_platform_chat_message(
                     done_payload["transfer_agent_name"] = _final_transfer_chain[-1]["agent_name"]
             if _final_transfer_chain:
                 done_payload["transfer_chain"] = _final_transfer_chain
+            if _pf_stopped:
+                # The stored reply is read back: the web chat's end of a Stop.
+                done_payload = {"type": "cancelled", "conversation_id": str(conv_id)}
+                if _msg_id:
+                    done_payload["message_id"] = _msg_id
             # The viewers get the segment's end even when this stream is gone.
             _pf_fanout.offer(done_payload, intermediate=not _is_final)
-            if not _client_gone:
+            if not _stream_cut:
                 yield f"data: {json.dumps(redact_known_secrets_for_display(_pf_fanout.named(done_payload)))}\n\n"
 
             if _is_final:
-                if body.supports_reply_suggestions and _pf_answered and _msg_id and not _client_gone:
+                _pf_reads_on = not _stream_cut and _pf_connection.client_present()
+                if body.supports_reply_suggestions and _pf_answered and _msg_id and _pf_reads_on:
                     _pf_suggestion_turn = {
                         "conversation_id": conv_id,
                         "message_id": _msg_id,
@@ -6600,15 +6739,17 @@ async def send_platform_chat_message(
             if _suggestion is not None:
                 yield f"data: {json.dumps(_suggestion)}\n\n"
 
-    async def _fanned_event_stream() -> AsyncIterator[str]:
+    async def _fanned_event_stream() -> AsyncGenerator[str]:
         # The turn takes the conversation's lock and is fanned out only for a
         # client that follows the conversation (#5560); it ends, and gives the
         # lock back, with this stream's turn: the inner stream is closed first,
-        # so a client that left still lets the turn finish and store its answer
-        # before its viewers are told it ended.
+        # so a cut turn stores what it did before its viewers are told it ended.
         _inner = _event_stream()
         try:
             _turn_started = await _pf_fanout.open()
+            _pf_connection.waits_on_client = not _outlives_client()
+            if not _pf_connection.client_present():
+                _client_left()
             if _turn_started is not None:
                 yield f"data: {json.dumps(_turn_started)}\n\n"
             async for _chunk in _inner:
@@ -6619,18 +6760,7 @@ async def send_platform_chat_message(
             finally:
                 await _pf_fanout.close()
 
-    return StreamingResponse(
-        _fanned_event_stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "Access-Control-Allow-Origin": "*",
-            # Disable proxy buffering so heartbeats and tokens are flushed to
-            # the client immediately (mirrors the OpenCTI chatbot proxy).
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return DetachedBodyStreamResponse(_pf_connection, _fanned_event_stream())
 
 
 # _resolve_platform_user removed — chat endpoints now use Depends(get_current_user)
