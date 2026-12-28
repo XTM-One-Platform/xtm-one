@@ -88,7 +88,7 @@ def test_discovery_is_served_whole_over_http(monkeypatch):
     assert int(resp.headers["content-length"]) == len(resp.content)
     assert resp.headers.get_list("content-type") == ["application/json"]
     doc = resp.json()
-    for key in ("issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint"):
+    for key in ("issuer", "authorization_endpoint", "token_endpoint", "revocation_endpoint"):
         assert doc[key] == oauth.json()[key]
     assert doc["jwks_uri"] == "https://intranet.example.com/xtm/auth/jwks"
     assert doc["scopes_supported"] == ["openid", "email", "profile", "xtm_role"]

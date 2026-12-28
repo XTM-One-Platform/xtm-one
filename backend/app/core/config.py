@@ -2330,15 +2330,17 @@ class Settings(BaseSettings):
     test_only_insecure_transport_peers: Annotated[list[str], NoDecode] = []
 
     # --- MCP OAuth Dynamic Client Registration (RFC 7591) ---
-    # The MCP specification requires the registration endpoint
-    # (``POST /mcp/oauth/register``) to be reachable without authentication
-    # (clients self-register before any user session exists), so abuse
-    # resistance comes from throttling + a bounded client table instead of
-    # a login gate. Operators who do not use MCP OAuth at all can disable
-    # registration entirely (the endpoint then returns 403). Also in
-    # Settings > Access and security, like ``mcp_outbound_dcr_enabled`` below: the
-    # variable, when set, wins and locks the field.
-    mcp_dcr_enabled: bool = True
+    # Off by default: the MCP specification allows open registration, it does
+    # not require it. A client signs in with its metadata document
+    # (``mcp_cimd_enabled``) or connects with an API key; the endpoint
+    # (``POST /mcp/oauth/register``) answers 403 and the server metadata does
+    # not advertise it. Clients registered before keep working. On, the
+    # endpoint takes no authentication (a client registers before any user
+    # session exists): abuse resistance comes from throttling + a bounded
+    # client table. Also in Settings > Access and security, like
+    # ``mcp_outbound_dcr_enabled`` below: the variable, when set, wins and
+    # locks the field.
+    mcp_dcr_enabled: bool = False
     # Upper bound on the number of dynamically registered OAuth clients.
     # When the cap is reached, the oldest registrations are evicted to make
     # room (RFC 7591 clients re-register transparently when their

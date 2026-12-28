@@ -4737,7 +4737,7 @@ async def _check_user_urls(findings: list[AuditFinding]) -> None:
                 category="tools",
                 severity="pass",
                 title="URLs given to the platform lead to public addresses only",
-                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base on an internal address is refused.",
+                description="USER_URLS_PUBLIC_ONLY is on: a website source of a knowledge base, or a skill's URL, that leads to an internal address is refused.",
                 control="tools.user_urls_public_only",
             )
         )
@@ -4750,11 +4750,11 @@ async def _check_user_urls(findings: list[AuditFinding]) -> None:
             title="URLs given to the platform may lead to internal addresses",
             description=(
                 "USER_URLS_PUBLIC_ONLY is off: anyone who may add a website source to a knowledge base can point it "
-                "at a site of the network the platform runs in, and read its pages there. Cloud metadata addresses "
-                "are refused."
+                "at a site of the network the platform runs in, and read its pages there; a skill's URL can redirect "
+                "to one. Cloud metadata addresses are refused."
             ),
             recommendation=(
-                "If no website source needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
+                "If no website source and no skill needs an internal site, set USER_URLS_PUBLIC_ONLY=true on the platform and the "
                 "worker. Otherwise, limit what the platform can reach on your network."
             ),
             control="tools.user_urls_public_only",
@@ -5284,18 +5284,20 @@ async def _check_mcp(db: AsyncSession, findings: list[AuditFinding], platform: o
             AuditFinding(
                 id="mcp.dynamic_client_registration_on",
                 category="mcp",
-                severity="info",
+                severity="warning",
                 title=f"MCP clients can register themselves ({registered} registered)",
                 description=(
                     "POST /mcp/oauth/register hands an OAuth client to any caller, without "
-                    "authentication, as the MCP specification requires; it is throttled and capped at "
+                    "authentication, which the MCP specification allows and does not require. It is off by "
+                    "default; on, it is throttled and capped at "
                     f"MCP_DCR_MAX_CLIENTS ({settings.mcp_dcr_max_clients}), and a registered client still "
                     "needs a person to sign in and consent."
                 ),
                 recommendation=(
-                    "If no MCP client signs in with OAuth here, "
+                    "Unless an MCP client that has no client metadata document must sign in with OAuth here, "
                     + where_to_set("mcp_dcr_enabled", "false")
-                    + ": MCP clients then connect with an API key."
+                    + ": clients already registered keep working, and a new one signs in with its metadata "
+                    "document or connects with an API key."
                 ),
                 control="mcp.dynamic_client_registration",
             )

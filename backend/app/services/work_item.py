@@ -3985,6 +3985,7 @@ async def update_work_item(
             note,
             title=relay_title,
             writer_run_ids=[*(writer_run_ids or ()), note_run_id],
+            from_person=writer.is_person,
         )
     if routed:
         from app.services.work_item_dispatch_wake import notify_dispatch
@@ -7313,7 +7314,7 @@ async def ask_work_item(
     if via == "holder":
         from app.services import work_item_note_steering
 
-        await work_item_note_steering.offer(str(wid), holder_run_id, note, title=item_title)
+        await work_item_note_steering.offer(str(wid), holder_run_id, note, title=item_title, from_person=True)
     if via == "run" and uid is not None:
         from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
         from app.services.work_item_run import ASK_ORIGIN

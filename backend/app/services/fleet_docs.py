@@ -68,7 +68,6 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import lru_cache
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
@@ -133,7 +132,6 @@ BASE_MODULES: tuple[str, ...] = (
 DOC_MODULES: tuple[str, ...] = BASE_MODULES
 
 
-@lru_cache(maxsize=1)
 def doc_modules() -> frozenset[str]:
     """Every module a trigger, a gate or an object may name (#9979): the base modules and each integration provider.
 
