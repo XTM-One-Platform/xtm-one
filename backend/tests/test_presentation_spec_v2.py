@@ -2883,7 +2883,8 @@ def test_frontend_shows_a_failed_save_once_and_line_by_line():
         assert "useUpdatePresentation()" in source
         assert "err instanceof Error ? err.message" in source, component
     toast = (FRONTEND_ROOT / "src" / "components" / "ui" / "toast.tsx").read_text(encoding="utf-8")
-    description = toast.split("description={", 1)[1].split("\n", 1)[0]
+    # The whole prop, which spans several lines: everything up to the next one.
+    description = toast.split("description={", 1)[1].split("action={", 1)[0]
     assert "whitespace-pre-line" in description
 
 
