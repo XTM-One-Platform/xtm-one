@@ -127,6 +127,7 @@ from app.api.v1 import (
     llm_proxy_messages,
     lmstudio,
     login_history,
+    mcp_client_access,
     mcp_endpoint,
     mcp_oauth,
     mcp_platform,
@@ -2251,11 +2252,6 @@ async def _do_all_startup_work() -> None:
 
     # Bindings whose integration gained its direction after them (#11786).
     await _a2a_converge_exposures_once()
-
-    # Integrations left on the credentials an OAuth default had before it was changed (#7127).
-    from app.services.integration_state import repair_admin_oauth_copies
-
-    await repair_admin_oauth_copies()
 
     # The CTEM one-off repairs of an upgrade (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557,
     # #4444, #4377, #4379, #4388, #4435): the worker runs them; this web process only when no worker
@@ -4688,6 +4684,7 @@ application.include_router(desktop_login.router, prefix="/api/v1/desktop-login",
 application.include_router(extension.router, prefix="/api/v1/extension", tags=["extension"])
 application.include_router(api_keys.router, prefix="/api/v1/api-keys", tags=["api-keys"])
 application.include_router(api_keys.admin_router, prefix="/api/v1/admin/api-keys", tags=["api-keys"])
+application.include_router(mcp_client_access.router, prefix="/api/v1/mcp-client-access", tags=["mcp-client-access"])
 application.include_router(ai_adoption.router, prefix="/api/v1/ai-adoption", tags=["ai-adoption"])
 application.include_router(ctem_metrics.router, prefix="/api/v1/ctem-metrics", tags=["ctem-metrics"])
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])

@@ -59,14 +59,6 @@ STORED_READS: dict[str, str] = {
         "copies an OAuth default's client secret onto an integration (REST and agent builder create and "
         "update) as written: a reference stays a reference, which the integration's readers resolve"
     ),
-    "services/integration_state.py:sync_admin_oauth_app": (
-        "compares an integration's client secret with its OAuth default's, as written, to tell whether to "
-        "rewrite it: a reference stays a reference; never uses it"
-    ),
-    "services/integration_state.py:_follow_copied_extra": (
-        "replaces the extra values copied from the previous OAuth default, as written: a reference stays a "
-        "reference; never uses them"
-    ),
     "services/declared_integrations.py:_write": (
         "compares a declared row's stored credentials and extra config with the deployment's declaration, as "
         "written, to tell whether to rewrite them; never uses them (a stored reference differs, so the declared "
@@ -158,6 +150,7 @@ OTHER_COLUMN_READS: dict[str, str] = {
     "api/v1/nova_rules.py:update_nova_models": _PENDING_EXTRA_CONFIG,
     "api/v1/platform.py:register_platform": _PENDING_EXTRA_CONFIG,
     "api/v1/settings.py:_stored_oauth_default_extra": _PENDING_EXTRA_CONFIG,
+    "api/v1/security_audit.py:_check_integration_webhooks._sort_out": _PENDING_EXTRA_CONFIG,
     "api/v1/users.py:_user_integration_item": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_admin_app_integrations": _PENDING_EXTRA_CONFIG,
     "api/v1/webhooks.py:_handle_assignment_webhook_batch": _PENDING_EXTRA_CONFIG,
