@@ -137,3 +137,21 @@ def register_pull_request_ci_reader(provider: str, reader: PullRequestCiReader) 
 def pull_request_ci_readers() -> dict[str, PullRequestCiReader]:
     """Every registered pull request CI reader, by provider."""
     return dict(_PULL_REQUEST_CI_READERS)
+
+
+#: ``(event, token)`` -> the delivered ``dequeued`` *event* dated with the code host's own
+#: removal time, ``None`` when it cannot be read. Only a delivery is dated: it proves the
+#: removal, the read never decides whether there was one (#7031).
+QueueRemovalDater = Callable[[PullRequestEvent, str], Awaitable[PullRequestEvent | None]]
+
+_QUEUE_REMOVAL_DATERS: dict[str, QueueRemovalDater] = {}
+
+
+def register_queue_removal_dater(provider: str, dater: QueueRemovalDater) -> None:
+    """Register *provider*'s merge queue removal dater. Idempotent (last wins)."""
+    _QUEUE_REMOVAL_DATERS[provider] = dater
+
+
+def queue_removal_daters() -> dict[str, QueueRemovalDater]:
+    """Every registered merge queue removal dater, by provider."""
+    return dict(_QUEUE_REMOVAL_DATERS)

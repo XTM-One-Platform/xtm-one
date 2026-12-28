@@ -23,6 +23,7 @@ Every other delivery answers ``None``.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -106,8 +107,19 @@ def queue_run_hint(repo: str, number: int, reason: str | None, removed_at: str |
     )
 
 
-def _dequeued(repo: str, payload: dict[str, Any]) -> PullRequestEvent | None:
-    """A ``pull_request`` ``dequeued`` delivery that did not merge, as a ``dequeued`` event."""
+def removed_at_time(event: PullRequestEvent, removed_at: str | None) -> PullRequestEvent:
+    """The ``dequeued`` *event* dated *removed_at*, its run hint included. Pure."""
+    hint = queue_run_hint(event.repo, event.pr_numbers[0], event.conclusion, removed_at)
+    return replace(event, closed_at=removed_at, extra={"queue_run_hint": hint} if hint else {})
+
+
+def _dequeued(repo: str, payload: dict[str, Any], received_at: str | None) -> PullRequestEvent | None:
+    """A ``pull_request`` ``dequeued`` delivery that did not merge, as a ``dequeued`` event.
+
+    The delivery does not say when the removal happened: ``updated_at`` does not
+    move when a pull request enters or leaves the queue (#7031). The event is dated
+    by its reception until the timeline is read (:mod:`.queue_removal`).
+    """
     raw = payload.get("pull_request")
     if not isinstance(raw, dict) or raw.get("merged"):
         return None
@@ -118,9 +130,7 @@ def _dequeued(repo: str, payload: dict[str, Any]) -> PullRequestEvent | None:
         return None
     raw_head = pull.get("head")
     head: dict[str, Any] = raw_head if isinstance(raw_head, dict) else {}
-    removed_at = _str(pull.get("updated_at"))
-    hint = queue_run_hint(repo, number, reason, removed_at)
-    return PullRequestEvent(
+    event = PullRequestEvent(
         kind="dequeued",
         repo=repo,
         pr_numbers=(number,),
@@ -128,13 +138,13 @@ def _dequeued(repo: str, payload: dict[str, Any]) -> PullRequestEvent | None:
         head_sha=_str(head.get("sha")),
         conclusion=reason.lower(),
         url=_str(pull.get("html_url")),
-        # When GitHub removed it: one wake per removal, a second removal of the same head is another.
-        closed_at=removed_at,
-        extra={"queue_run_hint": hint} if hint else {},
     )
+    return removed_at_time(event, received_at)
 
 
-def parse_github_pull_request_event(event_key: str, payload: dict) -> PullRequestEvent | None:
+def parse_github_pull_request_event(
+    event_key: str, payload: dict[str, Any], received_at: str | None = None
+) -> PullRequestEvent | None:
     event, _, action = event_key.partition(".")
     repo = _repo(payload)
     if repo is None:
@@ -214,7 +224,7 @@ def parse_github_pull_request_event(event_key: str, payload: dict) -> PullReques
             draft=draft if isinstance(draft, bool) and action != "closed" else None,
         )
     if event == "pull_request" and action == "dequeued":
-        return _dequeued(repo, payload)
+        return _dequeued(repo, payload, received_at)
     if event == "create" and not action and payload.get("ref_type") == "tag":
         tag = _str(payload.get("ref"))
         if not tag:
