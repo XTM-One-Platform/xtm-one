@@ -181,6 +181,7 @@ def assignments_client(monkeypatch):
         is_company_managed=False,
         is_builtin=False,
         name="Agent",
+        integration_bindings=None,
     )
 
     async def _groups(_db, _uid):
@@ -817,8 +818,8 @@ def test_every_static_token_header_is_scrubbed_from_stored_payloads():
     for header in (
         *webhooks._STATIC_TOKEN_HEADERS,
         "X-OpenCTI-Token",  # not read any more, still scrubbed
-        webhooks._OPENAEV_HEADER,
-        webhooks.WIZ_TOKEN_HEADER,
+        "X-OpenAEV-Token",
+        "X-Wiz-Webhook-Token",
     ):
         assert header.lower() in webhooks._SENSITIVE_WEBHOOK_HEADERS
 

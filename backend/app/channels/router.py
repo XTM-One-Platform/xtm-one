@@ -66,6 +66,7 @@ from app.channels.base import (
     log_id,
     teams_channel_component,
 )
+from app.channels.profile import channel_profile, channel_profiles
 from app.core.database import async_session
 from app.core.redaction import bind_known_secrets, known_secrets_scoped, redact_known_secrets_for_display
 from app.core.redis import redis_client
@@ -214,125 +215,18 @@ def _build_message_context(inbound: InboundMessage) -> dict[str, object] | None:
 
 
 async def _load_channel_backfill(inbound: InboundMessage) -> str | None:
-    """Load prior conversation context for an external channel.
+    """Load what was said on an external channel before the bot was asked.
 
-    When the bot joins an existing conversation (e.g. Teams group chat or
-    channel thread), the prior messages are fetched via the platform API
-    so the agent understands what was being discussed.
-
-    Supports:
-
-    - **Teams groupChat**: Multi-party DMs.  Cached at bot-add time via
-      ``conversationUpdate``; falls back to on-the-fly Graph API fetch.
-    - **Teams channel**: Public/private Teams channel threads.  Fetches
-      thread replies (or recent channel messages) via Graph API using
-      ``ChannelMessage.Read.All``.
-    - **Slack threads**: Public/private channel threads.  Fetches thread
-      replies via the ``conversations.replies`` API.
-
-    The result is injected into ``message_context["prior_conversation"]``.
+    When the bot joins an existing conversation (a group chat, a channel
+    thread), the channel's adapter reads the earlier messages from its
+    platform so the agent understands what was being discussed. A channel whose
+    platform gives none answers ``None``. The result is injected into
+    ``message_context["prior_conversation"]``.
     """
-    if inbound.channel == ChannelType.TEAMS:
-        conv_type = (inbound.metadata or {}).get("conversation_type", "")
-        from app.channels.teams import (
-            fetch_teams_channel_thread_context,
-            fetch_teams_chat_context,
-            load_teams_chat_backfill,
-        )
-
-        # --- groupChat: try cached backfill, then on-the-fly fetch ---
-        if conv_type == "groupChat":
-            backfill = await load_teams_chat_backfill(inbound.channel_thread_id or "")
-            if backfill:
-                logger.info(
-                    "Loaded cached Teams chat backfill for %s (%d chars)",
-                    _log_thread_id(inbound)[:60],
-                    len(backfill),
-                )
-                return backfill
-
-            if inbound.channel_thread_id:
-                logger.info(
-                    "No cached backfill — fetching Teams chat context on-the-fly for groupChat %s",
-                    _log_thread_id(inbound)[:60],
-                )
-                backfill = await fetch_teams_chat_context(inbound.channel_thread_id)
-                if backfill:
-                    logger.info(
-                        "Fetched Teams chat context on-the-fly (%d chars)",
-                        len(backfill),
-                    )
-                return backfill
-
-        # --- channel: fetch thread replies or recent channel messages ---
-        if conv_type == "channel":
-            meta = inbound.metadata or {}
-            team_id = meta.get("team_id", "")
-            channel_id = meta.get("channel_id", "")
-            reply_to_id = meta.get("reply_to_id") or None
-
-            # If reply_to_id is missing, try to extract the thread root
-            # from the Bot Framework conversation.id which includes
-            # ";messageid=<root>" for thread replies.
-            if not reply_to_id:
-                thread_id = inbound.channel_thread_id or ""
-                if ";messageid=" in thread_id:
-                    reply_to_id = thread_id.split(";messageid=", 1)[1]
-                    logger.info(
-                        "Extracted reply_to_id=%s from channel_thread_id",
-                        reply_to_id[:30],
-                    )
-
-            if team_id and channel_id:
-                logger.info(
-                    "Fetching Teams channel thread context — team=%s, channel=%s, reply_to=%s",
-                    team_id[:20],
-                    channel_id[:20],
-                    (reply_to_id or "(root)")[:20],
-                )
-                backfill = await fetch_teams_channel_thread_context(
-                    team_id,
-                    channel_id,
-                    reply_to_id,
-                )
-                if backfill:
-                    logger.info(
-                        "Fetched Teams channel thread context (%d chars)",
-                        len(backfill),
-                    )
-                return backfill
-
-    if inbound.channel == ChannelType.SLACK:
-        from app.channels.slack import fetch_slack_thread_context
-
-        is_threaded = bool((inbound.metadata or {}).get("is_threaded_reply"))
-        channel_type = (inbound.metadata or {}).get("channel_type", "")
-        is_channel = channel_type in ("channel", "group")
-
-        if is_threaded or is_channel:
-            thread_id = inbound.channel_thread_id or ""
-            parts = thread_id.split(":", 1) if ":" in thread_id else (thread_id, "")
-            slack_channel_id = parts[0]
-            thread_ts = parts[1] if len(parts) > 1 else ""
-
-            if slack_channel_id and thread_ts:
-                logger.info(
-                    "Fetching Slack thread context — channel=%s, thread_ts=%s",
-                    slack_channel_id[:20],
-                    thread_ts[:20],
-                )
-                backfill = await fetch_slack_thread_context(
-                    slack_channel_id,
-                    thread_ts,
-                )
-                if backfill:
-                    logger.info(
-                        "Fetched Slack thread context (%d chars)",
-                        len(backfill),
-                    )
-                return backfill
-
-    return None
+    profile = channel_profile(inbound.channel.value)
+    if profile is None or profile.prior_context is None:
+        return None
+    return await profile.prior_context(inbound)
 
 
 def _is_channel_thread_message(inbound: InboundMessage) -> bool:
@@ -344,16 +238,8 @@ def _is_channel_thread_message(inbound: InboundMessage) -> bool:
     thread context from the platform API so the agent sees the full
     conversation — not just its own prior messages.
     """
-    if inbound.channel == ChannelType.TEAMS:
-        conv_type = (inbound.metadata or {}).get("conversation_type", "")
-        return conv_type == "channel"
-
-    if inbound.channel == ChannelType.SLACK:
-        channel_type = (inbound.metadata or {}).get("channel_type", "")
-        is_threaded = bool((inbound.metadata or {}).get("is_threaded_reply"))
-        return channel_type in ("channel", "group") or is_threaded
-
-    return False
+    profile = channel_profile(inbound.channel.value)
+    return profile is not None and profile.in_channel_thread(inbound.metadata or {})
 
 
 def _is_bare_channel_id(inbound: InboundMessage) -> bool:
@@ -372,16 +258,8 @@ def _is_bare_channel_id(inbound: InboundMessage) -> bool:
     """
     if not _is_channel_thread_message(inbound):
         return False
-
-    thread_id = inbound.channel_thread_id or ""
-
-    if inbound.channel == ChannelType.TEAMS:
-        return ";messageid=" not in thread_id
-
-    if inbound.channel == ChannelType.SLACK:
-        return ":" not in thread_id
-
-    return False
+    profile = channel_profile(inbound.channel.value)
+    return profile is not None and profile.thread_id_marker not in (inbound.channel_thread_id or "")
 
 
 def _log_thread_id(inbound: InboundMessage) -> str:
@@ -2980,9 +2858,10 @@ _CODING_WBITS: dict[str, tuple[int, ...]] = {
 _INFLATE_RETRY_HEAD_BYTES = 64 * 1024
 
 
-#: The content endpoints a channel file download follows a redirect from. The
-#: Chat one is the prefix of every ``google.chat_media_url()`` (pinned by a test).
-_REDIRECTING_CONTENT_ENDPOINTS = ("https://graph.microsoft.com/", "https://chat.googleapis.com/v1/media/")
+#: The content endpoints a channel file download follows a redirect from.
+_REDIRECTING_CONTENT_ENDPOINTS: tuple[str, ...] = tuple(
+    prefix for profile in channel_profiles().values() for prefix in profile.redirecting_endpoints
+)
 
 
 class ChannelFileEncodingError(Exception):
@@ -3006,11 +2885,9 @@ async def _download_channel_file(att: InboundFileAttachment, max_bytes: int) -> 
     if isinstance(att.size, int) and att.size > max_bytes:
         _log_channel_file_too_large(att.size, max_bytes, att.content_type)
         return None
-    # follow_redirects only for Microsoft Graph content endpoints (e.g. Teams
-    # /shares/{token}/driveItem/content), which reply 302 to a
-    # pre-authenticated download location — without following it the
-    # "download" silently captured an empty redirect body — and Google's
-    # media endpoint (a Google Chat upload), which may answer the same way.
+    # follow_redirects only for the content endpoints a channel's profile
+    # declares, which reply 302 to a pre-authenticated download location: not
+    # followed, the "download" is an empty redirect body.
     # httpx drops the Authorization header on the cross-origin hop, so the
     # bearer token never leaks to the target.  All other attachment URLs keep
     # redirects disabled (platform CDN links serve bytes directly) to avoid

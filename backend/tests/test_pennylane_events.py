@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.integrations.poll_adapters import pennylane as pennylane_polls
 from app.services import event_poller, pennylane_events
 from app.services.integration_event_filters import event_filter_reason, filter_expression_error
 
@@ -171,7 +172,7 @@ def test_the_event_filter_routes_pennylane_events():
 async def test_first_poll_starts_from_now():
     redis = _Redis()
     wf = _wf()
-    events = await event_poller._poll_pennylane_changes("tok", "supplier_invoice_created", wf, redis)
+    events = await pennylane_polls._poll_pennylane_changes("tok", "supplier_invoice_created", wf, redis)
     assert events == []
     assert redis.values[f"event_cursor:{wf.id}"]
 
@@ -198,7 +199,7 @@ async def test_poll_moves_the_cursor_past_every_entry_and_reads_the_selected_one
 
     monkeypatch.setattr(pennylane_events, "list_changes", _list)
     monkeypatch.setattr(pennylane_events, "change_events", _events)
-    events = await event_poller._poll_pennylane_changes("99||tok", "supplier_invoice_created", wf, redis)
+    events = await pennylane_polls._poll_pennylane_changes("99||tok", "supplier_invoice_created", wf, redis)
     assert [e["id"] for e in events] == [7]
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-21T08:02:00Z"
     assert asked == {"credential": "99||tok", "since": "2026-11-21T07:00:00Z", "limit": 50}
@@ -213,7 +214,7 @@ async def test_a_failed_poll_keeps_the_cursor(monkeypatch):
         return [], False, "Error: Pennylane refused read the supplier_invoices changelog (403: scope missing)."
 
     monkeypatch.setattr(pennylane_events, "list_changes", _list)
-    assert await event_poller._poll_pennylane_changes("tok", "supplier_invoice_created", wf, redis) == []
+    assert await pennylane_polls._poll_pennylane_changes("tok", "supplier_invoice_created", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-21T07:00:00Z"
 
 

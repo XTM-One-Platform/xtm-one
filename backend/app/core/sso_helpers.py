@@ -35,7 +35,7 @@ from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
 from app.core.utils import format_exception_message
 from app.models.scim_token import ScimToken
-from app.models.sso_config import SSOConfig
+from app.models.sso_config import DEFAULT_OIDC_DISPLAY_NAME, SSOConfig
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ class ResolvedSSOConfig:
 
     # OIDC
     oidc_enabled: bool = False
-    oidc_display_name: str = "Microsoft"
+    oidc_display_name: str = DEFAULT_OIDC_DISPLAY_NAME
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
     oidc_discovery_url: str = ""
@@ -265,7 +265,7 @@ async def get_sso_config(db: AsyncSession) -> ResolvedSSOConfig:
         return ResolvedSSOConfig(
             # A credential it cannot read turns OIDC off: no sign-in starts with an empty one.
             oidc_enabled=row.oidc_enabled and oidc_client_id is not None and oidc_client_secret is not None,
-            oidc_display_name=row.oidc_display_name or "Microsoft",
+            oidc_display_name=row.oidc_display_name or DEFAULT_OIDC_DISPLAY_NAME,
             oidc_client_id=oidc_client_id or "",
             oidc_client_secret=oidc_client_secret or "",
             oidc_discovery_url=row.oidc_discovery_url or "",

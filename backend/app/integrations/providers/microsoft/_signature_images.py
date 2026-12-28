@@ -99,7 +99,7 @@ def content_id(url: str) -> str:
 
 async def fetch_image(url: str) -> InlineImage | None:
     """The image at a signature link, or ``None`` (not an image, too large, refused): it then keeps its link."""
-    from app.integrations.providers.social_media import fetch_public_media
+    from app.integrations.public_media import fetch_public_media
 
     target = _html_unescape(url)
     fetched = await fetch_public_media(

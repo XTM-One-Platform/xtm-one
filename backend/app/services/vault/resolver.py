@@ -51,6 +51,7 @@ from app.services.vault.config import (
     read_declarations,
 )
 from app.services.vault.errors import VaultReadError
+from app.services.vault.provider_types import VAULT_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -81,26 +82,8 @@ class _DatabaseEntry:
 
 
 def _build_provider(config: VaultProviderConfig) -> VaultProvider:
-    if config.type == "hashicorp":
-        from app.services.vault.hashicorp import HashiCorpVaultProvider
-
-        return HashiCorpVaultProvider(config)
-    if config.type == "aws":
-        from app.services.vault.aws import AWSSecretsManagerProvider
-
-        return AWSSecretsManagerProvider(config)
-    if config.type == "gcp":
-        from app.services.vault.gcp import GoogleSecretManagerProvider
-
-        return GoogleSecretManagerProvider(config)
-    if config.type == "azure":
-        from app.services.vault.azure import AzureKeyVaultProvider
-
-        return AzureKeyVaultProvider(config)
-    if config.type == "onepassword":
-        from app.services.vault.onepassword import OnePasswordVaultProvider
-
-        return OnePasswordVaultProvider(config)
+    if vault_type := VAULT_TYPES.get(config.type):
+        return vault_type.build(config)
     raise VaultConfigError(f"unknown vault provider type {config.type!r}")
 
 

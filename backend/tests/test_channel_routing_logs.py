@@ -655,15 +655,15 @@ async def test_a_teams_message_without_a_conversation_id_is_logged_without_raisi
 
 @pytest.mark.asyncio
 async def test_a_cached_teams_backfill_for_a_chat_without_a_thread_id_is_logged_without_raising(monkeypatch, caplog):
-    """``_log_thread_id(inbound)[:60]`` in ``_load_channel_backfill``: the helper always returns a str."""
+    """``log_id(...)[:60]`` in ``teams.load_prior_context``: the helper always returns a str."""
     from app.channels import router, teams
 
-    caplog.set_level(logging.INFO, logger=ROUTER_LOGGER)
+    caplog.set_level(logging.INFO, logger="app.channels.teams")
     monkeypatch.setattr(teams, "load_teams_chat_backfill", AsyncMock(return_value="Earlier: the VPN alert"))
     inbound = InboundMessage(channel=ChannelType.TEAMS, text=TEXT, metadata={"conversation_type": "groupChat"})
 
     assert await router._load_channel_backfill(inbound) == "Earlier: the VPN alert"
-    assert any(r.getMessage().startswith("Loaded cached Teams chat backfill for (none)") for r in _records(caplog))
+    assert any(r.getMessage().startswith("Loaded cached Teams chat backfill for (none)") for r in caplog.records)
 
 
 @pytest.mark.asyncio

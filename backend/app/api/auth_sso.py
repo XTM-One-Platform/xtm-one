@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 import uuid
 from collections.abc import Iterable, Sequence
@@ -49,32 +48,24 @@ from app.core.base_path import with_base_path
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.email_domains import email_domain_allowed
-from app.core.security import create_access_token, decrypt_value
+from app.core.security import create_access_token
 from app.core.utils import format_exception_message
 from app.llm.provider_access import carry_group_exclusions
 from app.models.group import Group, GroupMember
-from app.models.integration import Integration
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.departments import record_directory_department
 from app.services.fleets import refresh_handovers_of_members
 from app.services.group_auto_join import AUTO_JOIN_SOURCE, join_auto_join_groups
-from app.services.vault import reveal_field, reveal_json_field
+from app.services.sign_in_directory import directory_group_claims, resolve_group_names
 from app.services.web_fetch import guarded_client_options
 
 logger = logging.getLogger(__name__)
 
-_GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 # A discovery document is a few KB; this bounds a response that never ends.
 _DISCOVERY_MAX_BYTES = 256 * 1024
 # Sign-in fetches the document twice (login, then callback), seconds apart.
 _DISCOVERY_TTL_SECONDS = 300
-_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-_TENANT_RE = re.compile(
-    r"login\.microsoftonline\.com/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}"
-    r"-[0-9a-f]{4}-[0-9a-f]{12})",
-    re.I,
-)
 
 router = APIRouter()
 
@@ -486,12 +477,12 @@ async def _get_or_create_sso_user(
 def _extract_saml_groups(attrs: dict) -> list[str]:
     """Extract group names from SAML attributes.
 
-    Supports multiple common group claim URIs used by identity providers
-    (Microsoft Entra ID, Okta, ADFS, generic SAML).
+    Reads the claims an identity provider of its own kind sends
+    (``services/sign_in_directory.py``), then the common ones (ADFS, Okta,
+    generic SAML).
     """
     group_claim_uris = [
-        # Microsoft Entra ID (Azure AD)
-        "http://schemas.microsoft.com/ws/2008/06/identity/claims/groups",
+        *directory_group_claims(),
         # ADFS / generic SAML
         "http://schemas.xmlsoap.org/claims/Group",
         # Simple attribute names
@@ -504,145 +495,6 @@ def _extract_saml_groups(attrs: dict) -> list[str]:
         if values:
             return [v.strip() for v in values if v and v.strip()]
     return []
-
-
-# ── Microsoft Graph group name resolution ─────────────────────────
-
-
-def _extract_tenant_id(cfg) -> str | None:
-    """Extract Microsoft Entra tenant ID from OIDC discovery or SAML metadata URL."""
-    for url in (cfg.oidc_discovery_url, cfg.saml_idp_metadata_url):
-        if url:
-            m = _TENANT_RE.search(url)
-            if m:
-                return m.group(1)
-    return None
-
-
-async def _get_graph_app_token(tenant_id: str, client_id: str, client_secret: str) -> str | None:
-    """Acquire an app-only token via the OAuth2 client_credentials grant."""
-    url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                url,
-                data={
-                    "grant_type": "client_credentials",
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "scope": "https://graph.microsoft.com/.default",
-                },
-            )
-            resp.raise_for_status()
-            return resp.json().get("access_token")
-    except Exception as exc:
-        logger.warning("Failed to acquire Graph app token: %s", format_exception_message(exc))
-        return None
-
-
-async def _find_graph_credentials(db: AsyncSession, cfg) -> tuple[str, str, str] | None:
-    """Find Microsoft Graph API credentials (tenant_id, client_id, secret).
-
-    Resolution order:
-    1. OIDC client credentials from SSO config (same app registration)
-    2. Any Microsoft integration with OAuth client credentials + tenant_id
-    """
-    tenant_id = _extract_tenant_id(cfg)
-
-    # 1. Try OIDC SSO credentials
-    if tenant_id and cfg.oidc_client_id and cfg.oidc_client_secret:
-        logger.info("Using OIDC SSO credentials for Graph group resolution")
-        return tenant_id, cfg.oidc_client_id, cfg.oidc_client_secret
-
-    # 2. Fall back to a Microsoft integration with client credentials
-    result = await db.execute(
-        select(Integration).where(
-            Integration.provider == "microsoft",
-            Integration.client_id_enc.is_not(None),
-            Integration.client_secret_enc.is_not(None),
-        )
-    )
-    for integ in result.scalars().all():
-        try:
-            client_id = decrypt_value(integ.client_id_enc)
-            client_secret = await reveal_field(integ, "client_secret_enc") or ""
-            extra = await reveal_json_field(integ, "extra_config_enc") or {}
-            integ_tenant = extra.get("tenant_id", "")
-
-            effective_tenant = integ_tenant or tenant_id
-            if effective_tenant and client_id and client_secret:
-                logger.info(
-                    "Using Microsoft integration '%s' credentials for Graph group resolution",
-                    integ.name,
-                )
-                return effective_tenant, client_id, client_secret
-        except Exception:
-            logger.debug(
-                "Skipping Microsoft integration %s during Graph credential resolution",
-                integ.name,
-                exc_info=True,
-            )
-            continue
-
-    logger.info(
-        "No Microsoft credentials available for Graph group resolution "
-        "(configure OIDC SSO or add a Microsoft integration with "
-        "client credentials)"
-    )
-    return None
-
-
-async def _resolve_group_ids_via_graph(group_values: list[str], cfg, db: AsyncSession) -> dict[str, str]:
-    """Resolve Entra ID group Object IDs to display names via Microsoft Graph.
-
-    Returns a mapping ``{object_id: display_name}`` for every value that
-    looks like a UUID and could be resolved.  Non-UUID values and values
-    that fail resolution are silently skipped.
-
-    Requires the app registration to have ``Group.Read.All`` (Application)
-    permission in Entra ID.
-    """
-    uuid_values = [v for v in group_values if _UUID_RE.match(v)]
-    if not uuid_values:
-        return {}
-
-    creds = await _find_graph_credentials(db, cfg)
-    if not creds:
-        return {}
-
-    tenant_id, client_id, client_secret = creds
-    token = await _get_graph_app_token(tenant_id, client_id, client_secret)
-    if not token:
-        return {}
-
-    resolved: dict[str, str] = {}
-    headers = {"Authorization": f"Bearer {token}"}
-
-    # Batch in chunks of 15 (Graph $filter `in` operator limit is 15)
-    for i in range(0, len(uuid_values), 15):
-        chunk = uuid_values[i : i + 15]
-        id_list = ",".join(f"'{gid}'" for gid in chunk)
-        url = f"{_GRAPH_BASE}/groups?$filter=id in ({id_list})&$select=id,displayName&$top=15"
-        try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.get(url, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
-                for entry in data.get("value", []):
-                    oid = entry.get("id", "")
-                    name = entry.get("displayName", "")
-                    if oid and name:
-                        resolved[oid] = name
-        except Exception as exc:
-            logger.warning("Graph group resolution failed for chunk %d: %s", i, format_exception_message(exc))
-
-    if resolved:
-        logger.info(
-            "Resolved %d/%d group IDs to display names via Graph API",
-            len(resolved),
-            len(uuid_values),
-        )
-    return resolved
 
 
 async def _sync_user_groups(
@@ -1613,9 +1465,8 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
         if saml_groups:
             logger.info("SAML groups for %s: %s", email, saml_groups)
 
-        # If group values look like Entra ID Object IDs (UUIDs), try to
-        # resolve them to human-readable display names via Microsoft Graph.
-        resolved = await _resolve_group_ids_via_graph(saml_groups, cfg, db)
+        # A directory may send its groups by id: ask it for their display names.
+        resolved = await resolve_group_names(saml_groups, cfg, db)
         if resolved:
             # Rename existing DB groups that still have UUID names
             renamed = await _rename_uuid_groups(db, resolved, moved_members=membership_changed)

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.integrations.poll_adapters import odoo as odoo_polls
 from app.integrations.providers.odoo import events as odoo_events
 from app.integrations.providers.odoo._client import OdooCredential
 from app.services import event_poller
@@ -119,7 +120,7 @@ def test_filter_reason_matches_ids_names_codes_and_states(flt, reason):
 @pytest.mark.asyncio
 async def test_first_poll_starts_from_now():
     redis, wf = _Redis(), _wf()
-    assert await event_poller._poll_odoo_records(TOKEN, "journal_entry_posted", wf, redis) == []
+    assert await odoo_polls._poll_odoo_records(TOKEN, "journal_entry_posted", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"]
 
 
@@ -138,7 +139,7 @@ async def test_poll_dispatches_oldest_first_and_moves_the_cursor(monkeypatch):
         )
 
     monkeypatch.setattr(odoo_events, "list_changed_records", _list)
-    events = await event_poller._poll_odoo_records(TOKEN, "journal_entry_posted", wf, redis)
+    events = await odoo_polls._poll_odoo_records(TOKEN, "journal_entry_posted", wf, redis)
     assert seen == {"since": "2026-11-20 10:00:00", "filter": {"company": [2]}, "limit": odoo_events.PAGE + 1}
     assert [e["entity"]["id"] for e in events] == [1, 2]
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-20 10:04:00"
@@ -153,7 +154,7 @@ async def test_a_failed_poll_keeps_the_cursor(monkeypatch):
         return [], OdooCredential.parse(token), "Odoo refused the login or API key"
 
     monkeypatch.setattr(odoo_events, "list_changed_records", _list)
-    assert await event_poller._poll_odoo_records(TOKEN, "payment_registered", wf, redis) == []
+    assert await odoo_polls._poll_odoo_records(TOKEN, "payment_registered", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == "2026-11-20 10:00:00"
 
 
@@ -202,6 +203,6 @@ async def test_poll_provider_routes_odoo_events(monkeypatch):
         called["event"] = event_type
         return []
 
-    monkeypatch.setattr(event_poller, "_poll_odoo_records", _poll)
+    monkeypatch.setattr(odoo_polls, "_poll_odoo_records", _poll)
     await event_poller._poll_provider("odoo", "vendor_bill_created", TOKEN, _wf(), _Redis(), "k")
     assert called == {"event": "vendor_bill_created"}

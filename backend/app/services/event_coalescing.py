@@ -68,14 +68,14 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.integrations.webhook_adapter import webhook_adapter
+
 #: Event payload key a poller sets to make its events coalesce.
 PAYLOAD_KEY = "coalesce_key"
 #: Trigger-context key the dispatcher copies it to (read under the trigger lock).
 CONTEXT_KEY = "coalesce_key"
 #: Trigger-context key of a pushed event's entity (:func:`pushed_entity_key`).
 ENTITY_CONTEXT_KEY = "entity_coalesce_key"
-#: Longest entity id a key is made of; a longer one coalesces nothing.
-_ENTITY_ID_MAX_CHARS = 200
 #: Most runs a merged payload lists in ``covers``; ``run_count`` keeps the total.
 MAX_COVERED = 50
 #: Event payload key holding the poller's merge spec (``union``, ``by_key``, ``count_at_least``).
@@ -117,48 +117,24 @@ def entity_context_key(trigger_context: Mapping[str, Any] | None) -> str | None:
     return key if isinstance(key, str) and key else None
 
 
-def _entity_id(value: Any) -> str | None:
-    return value if isinstance(value, str) and 0 < len(value) <= _ENTITY_ID_MAX_CHARS else None
-
-
-def _openaev_resource(payload: Mapping[str, Any]) -> str | None:
-    """The one resource every event of an OpenAEV delivery is about; ``None`` when it groups several."""
-    groups = payload.get("content")
-    found: set[str | None] = set()
-    for group in groups if isinstance(groups, list) else []:
-        events = group.get("events") if isinstance(group, Mapping) else None
-        for event in events if isinstance(events, list) else []:
-            found.add(_entity_id(event.get("resource_id")) if isinstance(event, Mapping) else None)
-    return found.pop() if len(found) == 1 else None
-
-
 def pushed_entity_key(trigger_context: Mapping[str, Any] | None, payload: Mapping[str, Any] | None) -> str | None:
-    """The key of the one entity a pushed OpenCTI or OpenAEV delivery is about, or ``None``.
+    """The key of the one entity a pushed delivery is about, or ``None``.
 
-    Read from the facts the receiver normalized (``_opencti_event``,
-    ``_openaev_event``), scoped to the integration that received it. The creation
-    and the updates of an OpenCTI entity share a key, its deletion has its own;
-    an OpenAEV key names the event too, each stating a different fact.
-    A delivery naming no entity, or several, has none: it keeps a run of its own.
+    Its provider reads the entity from the facts the receiver normalized
+    (``WebhookAdapter.pushed_entity``); the key is scoped to the integration
+    that received it. A delivery naming no entity, or several, or of a provider
+    that names none, has none: it keeps a run of its own.
     """
     if not isinstance(trigger_context, Mapping) or trigger_context.get("type") != "webhook":
         return None
-    if not isinstance(payload, Mapping):
-        return None
     provider = trigger_context.get("provider")
-    if provider not in ("opencti", "openaev"):
+    if not isinstance(payload, Mapping) or not isinstance(provider, str):
         return None
-    facts = payload.get(f"_{provider}_event")
-    if not isinstance(facts, Mapping):
+    read = webhook_adapter(provider).pushed_entity
+    found = read(payload) if read is not None else None
+    if found is None:
         return None
-    event = str(facts.get("event_type") or "")
-    if provider == "opencti":
-        entity = _entity_id(facts.get("stix_id")) or _entity_id(facts.get("entity_id"))
-        event = "delete" if event == "delete" else "state"
-    else:
-        entity = _openaev_resource(payload)
-    if entity is None:
-        return None
+    event, entity = found
     return f"{provider}:{trigger_context.get('integration_id') or ''}:{event}:{entity}"
 
 

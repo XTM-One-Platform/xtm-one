@@ -23,13 +23,13 @@ from app.core.config import Settings, settings
 from app.services.vault import destinations
 from app.services.vault.config import VaultConfigError, database_config, read_declarations
 from app.services.vault.destinations import (
-    ADDRESS_SETTINGS,
     REFUSED_DETAIL,
     VaultAddressRefusedError,
     address_refusal,
     assert_provider_addresses_allowed,
 )
 from app.services.vault.errors import VaultReadError
+from app.services.vault.provider_types import VAULT_TYPES
 
 
 @pytest.fixture(autouse=True)
@@ -253,7 +253,7 @@ async def test_an_azure_vault_url_is_held_to_an_azure_key_vault_host_not_to_the_
     with pytest.raises(VaultConfigError, match="URL of an Azure key vault"):
         build_provider(config)
     await assert_provider_addresses_allowed(config)
-    assert "azure" not in ADDRESS_SETTINGS and dns["calls"] == []
+    assert VAULT_TYPES["azure"].address_settings == () and dns["calls"] == []
 
 
 async def test_a_google_service_account_key_is_exchanged_at_googles_token_endpoint_whatever_it_names(monkeypatch):

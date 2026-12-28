@@ -17,6 +17,7 @@ import pytest
 
 from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.integrations.http import _APP_TOKEN_CACHE
+from app.integrations.poll_adapters import docusign as docusign_polls
 from app.integrations.providers import docusign
 from app.services import event_poller
 from app.services.integration_event_filters import event_filter_reason
@@ -130,7 +131,7 @@ async def test_the_first_poll_starts_from_now_and_runs_nothing():
     wf = _wf("envelope_completed")
     redis = _Redis()
     with fake_api(_api(_ENVELOPES)) as sent:
-        assert await event_poller._poll_docusign_envelopes(_TOKEN, "envelope_completed", wf, redis) == []
+        assert await docusign_polls._poll_docusign_envelopes(_TOKEN, "envelope_completed", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"]
     assert sent == []
 
@@ -139,7 +140,7 @@ async def test_a_completed_envelope_creates_one_event_with_its_envelope_and_sign
     wf = _wf("envelope_completed")
     redis = _Redis(_CURSOR, wf.id)
     with fake_api(_api(_ENVELOPES)) as sent:
-        events = await event_poller._poll_docusign_envelopes(_TOKEN, "envelope_completed", wf, redis)
+        events = await docusign_polls._poll_docusign_envelopes(_TOKEN, "envelope_completed", wf, redis)
     # env-old is completed too: DocuSign answers what from_date asked, the
     # status filter is the event's own (only completed envelopes run it).
     assert [e["envelope_id"] for e in events] == ["env-old", "env-done"]
@@ -161,7 +162,7 @@ async def test_recipient_completed_runs_once_per_signer_who_signed_after_the_cur
     wf = _wf("recipient_completed")
     redis = _Redis(_CURSOR, wf.id)
     with fake_api(_api(_ENVELOPES)):
-        events = await event_poller._poll_docusign_envelopes(_TOKEN, "recipient_completed", wf, redis)
+        events = await docusign_polls._poll_docusign_envelopes(_TOKEN, "recipient_completed", wf, redis)
     assert sorted(e["signer_email"] for e in events) == ["ana@client.example", "bo@acme.example", "cy@client.example"]
     ids = [e["message_id"] for e in events]
     assert len(ids) == len(set(ids))
@@ -186,7 +187,7 @@ async def test_a_failed_listing_creates_no_event_and_keeps_the_cursor():
         return httpx.Response(401, json={"errorCode": "AUTHORIZATION_INVALID_TOKEN"})
 
     with fake_api(broken):
-        assert await event_poller._poll_docusign_envelopes(_TOKEN, "envelope_completed", wf, redis) == []
+        assert await docusign_polls._poll_docusign_envelopes(_TOKEN, "envelope_completed", wf, redis) == []
     assert redis.values[f"event_cursor:{wf.id}"] == _CURSOR
 
 

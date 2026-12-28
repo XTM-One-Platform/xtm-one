@@ -28,6 +28,9 @@ from sqlalchemy.dialects import postgresql
 from app.services import ctem_primary_assets as primary_assets
 from app.services import ctem_signal_inbox as inbox
 from app.services import ctem_signal_inbox_metrics as metrics
+
+# The inbox imports it on its first fold (0.2 s): loaded here, the load test measures the drain alone.
+from app.services import ctem_signal_listeners as _listeners  # noqa: F401
 from app.services.inventory import asset_store as store
 
 

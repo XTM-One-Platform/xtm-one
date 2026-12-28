@@ -12,8 +12,8 @@ import uuid
 import pytest
 
 from app.integrations.providers.github import branch_lease as guard_mod
+from app.integrations.tool_build_adapters.github import _make_branch_lease_check_fn
 from app.services import shared_state_pull_requests as leases_mod
-from app.services.integration_tools import _make_branch_lease_check_fn
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 REPO = "acme/widgets"

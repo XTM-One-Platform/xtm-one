@@ -598,16 +598,16 @@ loses only the answer buttons.
 
 As built (S9, Teams bot path (a)): `services/decision_cards.py` renders the
 card and answers `xtm.decision.answer` through `decision_router.answer_decision`
-(surface `teams_card`); `services/decision_card_delivery.py` records every
+(surface `teams_card`); `channels/teams_decision_delivery.py` records every
 conversation the bot hears from (`teams:bot_conversation:<id>` in Redis, 90
 days, a channel thread recorded as its channel) and posts the card there.
 `work_item_notify` sends the item's open decision as the bot's card when the
 bot is in the target (the person's 1:1 with the bot, the chat or the channel),
-else the account's text as before; the D notify path (`notify.py`
-`_notify_teams`) sends a paused run's open decision as the card to its owner.
+else the account's text as before (`channels/microsoft_notify.py`); the D notify
+path (`channels/teams_run_notice.py`) sends a paused run's open decision as the card to its owner.
 The bot's card tools (`send_teams_bot_channel_card`, `send_teams_bot_chat_card`,
 `send_teams_bot_group_chat_card`) take `decision` (`run:<id>`, `flow_run:<id>`,
-`work_item:<id>`) in place of `card`: `decision_card_delivery.decision_card_for_tool`
+`work_item:<id>`) in place of `card`: `teams_decision_delivery.decision_card_for_tool`
 renders the same card, so an agent posts a decision without writing card JSON.
 
 As built (S10, Slack): `services/slack_decision_cards.py` draws the same
@@ -901,7 +901,7 @@ scheduler tick (`deliver_work_item_cards`, next to the notification delivery)
 posts the card of every open work item decision whose `payload.notify` names a
 Microsoft integration and a `chat_id`, a `team_id` + `channel_id` or, with
 channel `email`, an address, as the item's agent through its own Graph tools
-(`work_item_notify.agent_graph_caller`: bindings, scope, deny list and approval
+(`microsoft_notify.agent_graph_caller`: bindings, scope, deny list and approval
 gate apply), once (`notified` event naming the message), at most 3 tries,
 stopped at once by a permanent refusal; only a single-user recipient gets links
 (a group or `company` has no single reader). Paths (b) and (c) are the same

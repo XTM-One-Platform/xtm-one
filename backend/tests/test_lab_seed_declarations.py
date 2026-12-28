@@ -3255,6 +3255,7 @@ def test_the_lab_teams_bot_answers_its_channel_list_and_every_other_teams_bot_re
     import types
 
     from app.api.v1 import channel_bots
+    from app.channels import teams
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
     declared = next(
@@ -3265,10 +3266,10 @@ def test_the_lab_teams_bot_answers_its_channel_list_and_every_other_teams_bot_re
     lab_client_id = ast.literal_eval(declared)["client_id"]
     assert '"LAB_TEAMS_BOT_CLIENT_ID": str(LAB_TEAMS_BOT_BODY["client_id"])' in LAB.read_text(encoding="utf-8")
 
-    original = channel_bots._list_teams_channels
+    original = teams.list_bot_channels
     module, _ = _lab_asgi_module(monkeypatch)
     assert module.stub_teams_channels({}) is False
-    assert channel_bots._list_teams_channels is original
+    assert teams.list_bot_channels is original
 
     fixture = module.LAB_TEAMS_CHANNELS
     assert len(fixture) >= 2 and len({row["id"] for row in fixture}) == len(fixture)
@@ -3281,10 +3282,10 @@ def test_the_lab_teams_bot_answers_its_channel_list_and_every_other_teams_bot_re
         real_calls.append(bot)
         return []
 
-    monkeypatch.setattr(channel_bots, "_list_teams_channels", real)
-    monkeypatch.setattr(channel_bots, "decrypt_value", lambda value: value)
+    monkeypatch.setattr(teams, "list_bot_channels", real)
+    monkeypatch.setattr(teams, "decrypt_value", lambda value: value)
     assert module.stub_teams_channels({"LAB_TEAMS_BOT_CLIENT_ID": lab_client_id}) is True
-    stub = channel_bots._list_teams_channels
+    stub = teams.list_bot_channels
     assert stub is not real
 
     lab_bot = types.SimpleNamespace(provider="teams_bot", client_id_enc=lab_client_id)
@@ -3967,7 +3968,8 @@ def test_the_lab_seeds_disabled_mcp_servers_one_of_them_oauth_connected():
 def test_the_lab_seeds_one_stored_credential_secret_vault():
     """#10557: a database HashiCorp AppRole provider the real create route accepts; lab-only values, no network."""
     from app.api.v1.secret_vaults import SecretVaultProviderCreate
-    from app.services.vault.config import DATABASE_CREDENTIALS, DATABASE_SETTINGS, database_config
+    from app.services.vault.config import database_config
+    from app.services.vault.provider_types import VAULT_TYPES
     from app.services.vault.resolver import build_provider
 
     tree = ast.parse(LAB.read_text(encoding="utf-8"))
@@ -3979,8 +3981,10 @@ def test_the_lab_seeds_one_stored_credential_secret_vault():
     body = ast.literal_eval(ast.unparse(declared).replace("f'{SEED_NAME} vault'", "'Lab sample vault'"))
     created = SecretVaultProviderCreate(**body)
     assert created.name == "lab_vault" and created.type == "hashicorp" and created.enabled
-    assert set(created.settings) <= {s.lower() for s in DATABASE_SETTINGS["hashicorp"]}
-    assert set(created.credentials) == {"secret_id"} <= {s.lower() for s in DATABASE_CREDENTIALS["hashicorp"]}
+    assert set(created.settings) <= {s.lower() for s in VAULT_TYPES["hashicorp"].database_settings}
+    assert (
+        set(created.credentials) == {"secret_id"} <= {s.lower() for s in VAULT_TYPES["hashicorp"].database_credentials}
+    )
     assert created.settings["auth_method"] == "approle"
     assert created.settings["address"].startswith("https://") and ".lab.invalid:" in created.settings["address"]
     assert all("lab-only-" in value for value in (created.settings["role_id"], created.credentials["secret_id"]))

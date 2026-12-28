@@ -73,6 +73,7 @@ from app.a2a.partner_scope import (
     in_partner_task,
     partner_principal_payload,
 )
+from app.channels.profile import channel_profile
 from app.core.config import settings
 from app.core.constants import (
     TRUNCATE_ERROR,
@@ -5363,13 +5364,11 @@ async def _deliver_task_result(
             # Lean delivery only when the parent will not wake. Chat
             # completions resume the parent with the full result instead
             # of flooding the thread with an extract.
-            # Posted into the Slack / Teams thread too: in its owner's language.
+            # Posted into the channel's thread too: in its owner's language.
             delivery_text = _format_completion_notice(
                 agent_name,
                 result_text,
-                await user_notice_language(db, conv.user_id)
-                if conv.channel in ("slack", "teams")
-                else DEFAULT_LANGUAGE,
+                await user_notice_language(db, conv.user_id) if _writes_proactively(conv.channel) else DEFAULT_LANGUAGE,
             )
 
             # The files the task produced ride on the notice as attachments:
@@ -5444,6 +5443,12 @@ async def _deliver_task_result(
         )
 
 
+def _writes_proactively(channel: str | None) -> bool:
+    """Whether *channel* takes a message nobody asked for (:func:`_send_proactive_channel_message`)."""
+    profile = channel_profile(channel)
+    return profile is not None and profile.send_proactive is not None
+
+
 async def _send_proactive_channel_message(
     *,
     channel: str,
@@ -5470,69 +5475,9 @@ async def _send_proactive_channel_message(
             channel_thread_id=channel_thread_id,
         )
 
-        if channel == "teams":
-            from app.channels.teams import TeamsChannel, _get_teams_creds
-
-            creds = await _get_teams_creds()
-            if not creds:
-                logger.warning("Cannot send proactive Teams message — no bot credentials")
-                return
-            token, bot_id = creds
-
-            service_url = None
-            # The channel_thread_id for Teams IS the conversation ID — use
-            # it directly as the Bot Framework conversation reference.
-            # Try to get the service URL from Redis (cached per tenant).
-            from app.core.redis import redis_client
-
-            redis = await redis_client()
-            cursor: int | bytes = 0
-            while True:
-                cursor, keys = await redis.scan(cursor, match="teams:service_url:*", count=10)
-                if keys:
-                    service_url = await redis.get(keys[0])
-                    if isinstance(service_url, bytes):
-                        service_url = service_url.decode()
-                    break
-                if not cursor:
-                    break
-
-            if not service_url:
-                service_url = "https://smba.trafficmanager.net/amer/"
-
-            adapter = TeamsChannel(
-                service_url=service_url,
-                conversation_id=channel_thread_id,
-                access_token=token,
-                bot_id=bot_id,
-            )
-            await adapter.send_message(outbound)
-            logger.info("Sent proactive Teams message for background task")
-
-        elif channel == "slack":
-            from app.channels.base import get_channel_bot
-            from app.channels.slack import SlackChannel
-            from app.services.vault import reveal_field
-
-            bot = await get_channel_bot("slack_bot")
-            if not bot or not bot.api_key_enc:
-                logger.warning("Cannot send proactive Slack message — no bot credentials")
-                return
-            slack_token = await reveal_field(bot, "api_key_enc") or ""
-            # Slack thread ids are stored composite ("{channel_id}:{thread_ts}").
-            # SlackChannel.send_message posts to ``channel_user_id or
-            # channel_thread_id`` — passing the composite id as the channel
-            # produced ``channel_not_found`` on every delivery.  Split it into
-            # the channel argument and the thread reference so the notice
-            # lands in the original thread.
-            slack_channel_id, _, slack_thread_ts = channel_thread_id.partition(":")
-            outbound.channel_user_id = slack_channel_id
-            if slack_thread_ts:
-                outbound.metadata["thread_ts"] = slack_thread_ts
-            adapter = SlackChannel(slack_token)
-            await adapter.send_message(outbound)
-            logger.info("Sent proactive Slack message for background task")
-
+        profile = channel_profile(channel)
+        if profile is not None and profile.send_proactive is not None:
+            await profile.send_proactive(outbound)
         else:
             logger.debug(
                 "Proactive messaging not implemented for channel %s — result stored in conversation only",

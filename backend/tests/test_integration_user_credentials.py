@@ -831,17 +831,24 @@ def test_a_person_s_account_keys_are_theirs_even_when_they_match_the_owner_s():
 
 
 def test_every_key_a_sign_in_learns_is_declared_as_an_account_key():
-    """Tripwire: a key the OAuth callback writes about the signed-in account is
-    in a provider's ``account_config_keys``, or a member would read the owner's."""
-    import inspect
+    """Tripwire: a key a sign-in writes about the signed-in account (the OAuth
+    callback, a provider's connection adapter, the GitHub App installations) is in a
+    provider's ``account_config_keys``, or a member would read the owner's."""
     import re
+    from pathlib import Path
 
     from app.api.v1.integration_catalog import PROVIDER_CATALOG
 
-    written = set(re.findall(r'extra\["(\w+)"\] =', inspect.getsource(oauth_callbacks)))
+    app = Path(__file__).resolve().parents[1] / "app"
+    writers = [
+        app / "api/oauth_callbacks.py",
+        app / "integrations/providers/github/app_installations.py",
+        *sorted((app / "integrations/connection_adapters").glob("*.py")),
+    ]
+    written = {key for path in writers for key in re.findall(r'extra\["(\w+)"\] =', path.read_text(encoding="utf-8"))}
     declared = {key for entry in PROVIDER_CATALOG.values() for key in entry.get("account_config_keys", ())}
 
-    assert written
+    assert {"cloud_id", "installations", "organizations", "pages"} <= written, "a writer moved out of the scan"
     assert written <= declared, sorted(written - declared)
 
 

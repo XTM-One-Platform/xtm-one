@@ -43,7 +43,7 @@ from app.a2a.client.verification import Verdict, apply_verdict, verify_card
 # partner's declaration is matched against, so those cannot disagree about
 # where this lives.
 from app.a2a.extensions import PARTNER_DISCOVERY_PATH
-from app.a2a.providers import GOOGLE_A2A_PROVIDER, OAUTH_A2A_PROVIDER
+from app.a2a.mechanisms import MECHANISMS
 from app.core.config import settings as app_settings
 from app.models.a2a import (
     UNUSABLE_CARD_UNFETCHABLE,
@@ -56,12 +56,12 @@ logger = logging.getLogger(__name__)
 
 #: Targets whose card endpoint requires a credential. The OAuth target is
 #: absent on purpose — see the module docstring.
-_CARD_NEEDS_CREDENTIALS = frozenset({GOOGLE_A2A_PROVIDER, "entra_a2a"})
+_CARD_NEEDS_CREDENTIALS = frozenset(key for key, target in MECHANISMS.items() if target.card_needs_credentials)
 
 #: Targets whose card is anonymous but whose credential an operator's Verify
 #: must still test (#105): without the mint, Verify answered usable on a
 #: secret the partner refuses, and the first real send turned it red.
-_VERIFY_MINTS_CREDENTIALS = frozenset({OAUTH_A2A_PROVIDER})
+_VERIFY_MINTS_CREDENTIALS = frozenset(key for key, target in MECHANISMS.items() if target.verify_mints_credentials)
 
 #: A card fetch is a small GET. Bounded well below the delegation ceiling so a
 #: partner cannot hold a verification open the way it might hold a task.

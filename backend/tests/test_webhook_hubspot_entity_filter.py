@@ -10,9 +10,9 @@ webhook matcher derives the object type from the ``subscriptionType`` prefix
     today's behavior, all entity types);
   * fires only events whose object type is in the configured scope otherwise.
 
-Both webhook entry points enforce the filter: ``_handle_hubspot_webhook``
+Both webhook entry points enforce the filter: ``_handle_webhook_batch``
 (integration fan-out to all bound assignments) and
-``_handle_hubspot_assignment_webhook`` (dedicated per-assignment URL).
+``_handle_assignment_webhook_batch`` (dedicated per-assignment URL).
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ def _patch_trigger(monkeypatch) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Integration fan-out handler: _handle_hubspot_webhook
+# Integration fan-out handler: _handle_webhook_batch
 # ---------------------------------------------------------------------------
 
 
@@ -123,7 +123,7 @@ async def test_fanout_empty_scope_fires_every_entity_type(monkeypatch):
     _patch_session(monkeypatch, db)
     triggered = _patch_trigger(monkeypatch)
 
-    result = await webhooks._handle_hubspot_webhook(
+    result = await webhooks._handle_webhook_batch(
         integration_id=str(uuid.uuid4()),
         integration=_make_integration(),
         body=b"[]",
@@ -153,7 +153,7 @@ async def test_fanout_scope_suppresses_non_matching_entity_types(monkeypatch):
     _patch_session(monkeypatch, db)
     triggered = _patch_trigger(monkeypatch)
 
-    result = await webhooks._handle_hubspot_webhook(
+    result = await webhooks._handle_webhook_batch(
         integration_id=str(uuid.uuid4()),
         integration=_make_integration(),
         body=b"[]",
@@ -166,7 +166,7 @@ async def test_fanout_scope_suppresses_non_matching_entity_types(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Per-assignment handler: _handle_hubspot_assignment_webhook
+# Per-assignment handler: _handle_assignment_webhook_batch
 # ---------------------------------------------------------------------------
 
 
@@ -179,7 +179,7 @@ async def test_assignment_empty_scope_fires_every_entity_type(monkeypatch):
     _patch_session(monkeypatch, db)
     triggered = _patch_trigger(monkeypatch)
 
-    result = await webhooks._handle_hubspot_assignment_webhook(
+    result = await webhooks._handle_assignment_webhook_batch(
         integration_id=str(uuid.uuid4()),
         integration=_make_integration(),
         body=b"[]",
@@ -210,7 +210,7 @@ async def test_assignment_scope_suppresses_non_matching_entity_types(monkeypatch
     _patch_session(monkeypatch, db)
     triggered = _patch_trigger(monkeypatch)
 
-    result = await webhooks._handle_hubspot_assignment_webhook(
+    result = await webhooks._handle_assignment_webhook_batch(
         integration_id=str(uuid.uuid4()),
         integration=_make_integration(),
         body=b"[]",
@@ -268,7 +268,7 @@ async def test_fanout_property_filter_runs_only_the_matching_change(monkeypatch)
     triggered = _patch_trigger(monkeypatch)
     counted = _patch_filtered(monkeypatch)
 
-    result = await webhooks._handle_hubspot_webhook(
+    result = await webhooks._handle_webhook_batch(
         integration_id=str(uuid.uuid4()),
         integration=_make_integration(),
         body=b"[]",
@@ -293,7 +293,7 @@ async def test_assignment_property_filter_runs_only_the_matching_change(monkeypa
     triggered = _patch_trigger(monkeypatch)
     counted = _patch_filtered(monkeypatch)
 
-    result = await webhooks._handle_hubspot_assignment_webhook(
+    result = await webhooks._handle_assignment_webhook_batch(
         integration_id=str(uuid.uuid4()),
         integration=_make_integration(),
         body=b"[]",

@@ -181,7 +181,7 @@ async def test_claims_are_scoped_to_the_assignment(redis):
 
 
 def test_teams_conversation_keys_match_the_payload_builders():
-    from app.services.event_poller import teams_chat_payload, teams_reply_payload
+    from app.services.graph_event_polls import teams_chat_payload, teams_reply_payload
 
     chat = teams_chat_payload({"id": "m1", "body": {"content": "x"}}, chat_id=CHAT)
     assert chat["conversation_key"] == KEY

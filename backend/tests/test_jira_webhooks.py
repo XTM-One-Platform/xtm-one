@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 
-from app.services import jira_events, jira_webhooks, trigger_provisioning
+from app.integrations.poll_adapter import poll_adapter
+from app.services import jira_events, jira_webhooks
 
 NOW = datetime(2026, 11, 11, 10, 0, tzinfo=UTC)
 URL = "https://xtm.example.com/api/hooks/integrations/i-1"
@@ -79,7 +80,7 @@ def test_public_receiver_url(base, expected):
 
 
 def test_the_provisioner_is_registered_for_jira():
-    assert trigger_provisioning._PROVISIONERS["jira"] == "app.services.jira_webhooks"
+    assert poll_adapter("jira").provisioner == "app.services.jira_webhooks"
 
 
 # ── Registration, refresh, replacement ───────────────────────────────────────
