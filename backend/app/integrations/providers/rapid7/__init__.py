@@ -50,6 +50,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.providers.rapid7 import client as insightvm
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects
@@ -683,7 +684,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "post",
-                f"{api}/vm/v4/integration/assets",
+                f"{api}{insightvm.ASSETS}",
                 _PROVIDER,
                 "search assets",
                 headers=headers,
@@ -703,7 +704,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{api}/vm/v4/integration/assets/{asset_id}",
+                f"{api}{insightvm.ASSETS}/{asset_id}",
                 _PROVIDER,
                 f"get asset {asset_id}",
                 headers=headers,
@@ -752,7 +753,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "post",
-                f"{api}/vm/v4/integration/vulnerabilities",
+                f"{api}{insightvm.VULNERABILITIES}",
                 _PROVIDER,
                 "search vulnerabilities",
                 headers=headers,
@@ -785,7 +786,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "post",
-                f"{api}/vm/v4/integration/vulnerabilities",
+                f"{api}{insightvm.VULNERABILITIES}",
                 _PROVIDER,
                 f"get vulnerability {vulnerability_id}",
                 headers=headers,

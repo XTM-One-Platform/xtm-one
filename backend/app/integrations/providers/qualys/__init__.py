@@ -47,6 +47,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.providers.qualys import client as vmdr
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -255,7 +256,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{api}/api/2.0/fo/knowledge_base/vuln/",
+                f"{api}{vmdr.KNOWLEDGE_BASE}",
                 _PROVIDER,
                 "validate connection",
                 headers=headers,
@@ -307,7 +308,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{api}/api/2.0/fo/asset/host/vm/detection/",
+                f"{api}{vmdr.DETECTIONS}",
                 _PROVIDER,
                 "list host detections",
                 headers=headers,
@@ -361,7 +362,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{api}/api/2.0/fo/knowledge_base/vuln/",
+                f"{api}{vmdr.KNOWLEDGE_BASE}",
                 _PROVIDER,
                 f"get vulnerability QID {qid}",
                 headers=headers,
@@ -434,7 +435,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{api}/api/2.0/fo/asset/host/",
+                f"{api}{vmdr.HOSTS}",
                 _PROVIDER,
                 "list hosts",
                 headers=headers,
@@ -458,7 +459,7 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{api}/api/2.0/fo/asset/host/",
+                f"{api}{vmdr.HOSTS}",
                 _PROVIDER,
                 f"get host {host_id}",
                 headers=headers,

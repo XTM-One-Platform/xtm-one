@@ -188,8 +188,9 @@ async def export_assets(
 ) -> tuple[list[Mapping[str, Any]], str]:
     """Every asset of a Tenable asset export (``base_url||access_key||secret_key``), or the error; never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.http import parse_compound_token
     from app.integrations.providers.tenable import build_tenable_headers, tenable_api_base
+    from app.integrations.providers.tenable import client as exports
 
     base_url, access_key, secret_key = (p.strip() for p in parse_compound_token(token, 3, greedy_last=True))
     if not access_key or not secret_key:
@@ -198,43 +199,38 @@ async def export_assets(
     headers = build_tenable_headers(access_key, secret_key)
 
     async def call(http: Any, method: str, path: str, **kwargs: Any) -> tuple[Any, str]:
-        resp, err = await safe_request(
+        return await exports.call(
             http,
+            api,
+            headers,
             method,
-            f"{api}{path}",
-            LABEL,
-            "read the asset inventory",
-            headers=headers,
-            expected_statuses={401, 403},
+            path,
+            action="read the asset inventory",
+            unread="Tenable: no answer",
+            refused=ACCESS.refused,
             **kwargs,
         )
-        if resp is not None and resp.status_code in (401, 403):
-            return None, ACCESS.refused(resp.status_code)
-        if err or resp is None:
-            return None, err or "Tenable: no answer"
-        return resp.json(), ""
 
     own = client is None
     http = client or egress_client(timeout=120)
     try:
         if own:
             http = await http.__aenter__()
-        started, err = await call(http, "post", "/assets/export", json=export_body(filters))
+        started, err = await call(http, "post", exports.ASSET_EXPORT, json=export_body(filters))
         if err:
             return [], err
         export_uuid = _text((started or {}).get("export_uuid"), 64)
         if not export_uuid:
             return [], "Tenable: the asset export answered no id"
-        status: dict[str, Any] = {}
-        for _ in range(EXPORT_POLLS):
-            status, err = await call(http, "get", f"/assets/export/{export_uuid}/status")
-            if err:
-                return [], err
-            status = status or {}
-            if str(status.get("status") or "").upper() in {"FINISHED", "ERROR", "CANCELLED"}:
-                break
-            await sleep(EXPORT_POLL_SECONDS)
-        if str(status.get("status") or "").upper() != "FINISHED":
+        status, err = await exports.ended_status(
+            lambda: call(http, "get", exports.status_path(exports.ASSET_EXPORT, export_uuid)),
+            polls=EXPORT_POLLS,
+            pause=EXPORT_POLL_SECONDS,
+            sleep=sleep,
+        )
+        if err:
+            return [], err
+        if exports.state_of(status) != "FINISHED":
             return [], f"Tenable: asset export {str(status.get('status') or 'not finished').lower()}"
         # A FINISHED export can still carry failed or cancelled chunks: its asset list is then
         # partial, and a partial read must never retire the assets it misses (#3998 review).
@@ -246,7 +242,7 @@ async def export_assets(
             return [], f"Tenable: asset export cut at {MAX_CHUNKS} chunks"
         assets: list[Mapping[str, Any]] = []
         for chunk in chunks:
-            body, err = await call(http, "get", f"/assets/export/{export_uuid}/chunks/{chunk}")
+            body, err = await call(http, "get", exports.chunk_path(exports.ASSET_EXPORT, export_uuid, chunk))
             if err:
                 return [], err
             assets.extend(a for a in (body if isinstance(body, list) else []) if isinstance(a, Mapping))

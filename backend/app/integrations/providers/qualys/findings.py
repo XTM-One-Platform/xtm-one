@@ -5,10 +5,10 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.integrations.providers.qualys import client as vmdr
 from app.services.ctem.sources import scanner_findings as scans
 from app.services.ctem.sources.scanner_findings import (
     OPEN_STATES,
@@ -22,57 +22,39 @@ from app.services.ctem.sources.scanner_findings import (
 
 logger = logging.getLogger(__name__)
 
-_QUALYS_DETECTION = "/api/2.0/fo/asset/host/vm/detection/"
-_QUALYS_KB = "/api/2.0/fo/knowledge_base/vuln/"
 #: Hosts asked per detection page (Qualys ``truncation_limit``).
 QUALYS_PAGE = 1000
-_ID_MIN = re.compile(r"[?&]id_min=(\d+)")
 _DETECTION_TAGS = ("QID", "TYPE", "STATUS", "SEVERITY", "RESULTS", "FIRST_FOUND_DATETIME", "LAST_FOUND_DATETIME")
-
-
-def _xml(content: str) -> Any | None:
-    import defusedxml.ElementTree as DefusedET  # type: ignore[import-untyped]
-
-    try:
-        return DefusedET.fromstring(content)
-    except Exception:  # unparseable or refused (entities): no page
-        return None
-
-
-def _text(elem: Any, path: str) -> str:
-    child = elem.find(path) if elem is not None else None
-    return str(child.text or "").strip() if child is not None else ""
 
 
 def qualys_page(content: str) -> tuple[list[dict[str, Any]], str, str]:
     """One host detection page (pure): the hosts, the ``id_min`` of the next page (``""`` on the last), an error."""
-    root = _xml(content)
+    root = vmdr.parse_xml(content)
     if root is None:
         return [], "", "Qualys: detection page unreadable"
-    code = _text(root.find("RESPONSE"), "CODE")
+    code = vmdr.text_of(root.find("RESPONSE"), "CODE")
     if code:
         return [], "", f"Qualys: API error {code}"
     hosts = []
     for host in root.findall(".//HOST_LIST/HOST"):
         hosts.append(
             {
-                "id": _text(host, "ID"),
-                "ip": _text(host, "IP"),
-                "ipv6": _text(host, "IPV6"),
-                "dns": _text(host, "DNS"),
-                "fqdn": _text(host, "DNS_DATA/FQDN"),
-                "netbios": _text(host, "NETBIOS"),
+                "id": vmdr.text_of(host, "ID"),
+                "ip": vmdr.text_of(host, "IP"),
+                "ipv6": vmdr.text_of(host, "IPV6"),
+                "dns": vmdr.text_of(host, "DNS"),
+                "fqdn": vmdr.text_of(host, "DNS_DATA/FQDN"),
+                "netbios": vmdr.text_of(host, "NETBIOS"),
                 "detections": [
-                    {tag.lower(): _text(det, tag) for tag in _DETECTION_TAGS}
+                    {tag.lower(): vmdr.text_of(det, tag) for tag in _DETECTION_TAGS}
                     for det in host.findall("DETECTION_LIST/DETECTION")
                 ],
             }
         )
-    url = _text(root.find(".//WARNING"), "URL")
-    match = _ID_MIN.search(url)
-    if url and not match:
+    id_min = vmdr.next_id_min(root)
+    if id_min is None:
         return [], "", "Qualys: next detection page unreadable"
-    return hosts, match.group(1) if match else "", ""
+    return hosts, id_min, ""
 
 
 def qualys_checks(content: str) -> tuple[CheckIndex, str]:
@@ -81,17 +63,20 @@ def qualys_checks(content: str) -> tuple[CheckIndex, str]:
     A body that is not XML or an API error envelope is an error, never an empty index: an empty index
     would read as "no CVEs" and close the findings already recorded on every listed host.
     """
-    root = _xml(content)
+    root = vmdr.parse_xml(content)
     if root is None:
         return {}, "Qualys: KnowledgeBase answer unreadable"
-    code = _text(root.find("RESPONSE"), "CODE")
+    code = vmdr.text_of(root.find("RESPONSE"), "CODE")
     if code:
         return {}, f"Qualys: KnowledgeBase API error {code}"
     out: CheckIndex = {}
     for vuln in root.findall(".//VULN_LIST/VULN"):
-        qid = _text(vuln, "QID")
+        qid = vmdr.text_of(vuln, "QID")
         if qid:
-            out[qid] = (cves_of([_text(c, "ID") for c in vuln.findall("CVE_LIST/CVE")]), _text(vuln, "TITLE"))
+            out[qid] = (
+                cves_of([vmdr.text_of(c, "ID") for c in vuln.findall("CVE_LIST/CVE")]),
+                vmdr.text_of(vuln, "TITLE"),
+            )
     return out, ""
 
 
@@ -159,46 +144,32 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
         if own:
             http = await http.__aenter__()
         hosts: list[dict[str, Any]] = []
-        id_min = ""
-        for page in range(scans.MAX_PAGES + 1):
-            if page == scans.MAX_PAGES:
-                result.error = f"Qualys: detections cut at {scans.MAX_PAGES} pages"
-                return result
-            params: dict[str, Any] = {
+        async for found in vmdr.each_page(
+            http,
+            api,
+            headers,
+            vmdr.DETECTIONS,
+            action="read host detections",
+            params={
                 "action": "list",
                 "show_results": "1",
                 "status": "New,Active,Re-Opened,Fixed",
                 "truncation_limit": QUALYS_PAGE,
-            }
-            if id_min:
-                params["id_min"] = id_min
-            resp, err = await safe_request(
-                http,
-                "get",
-                f"{api}{_QUALYS_DETECTION}",
-                "Qualys",
-                "read host detections",
-                headers=headers,
-                params=params,
-            )
-            if err or resp is None:
-                result.error = err or "Qualys: detection page unread"
-                return result
-            found, id_min, error = qualys_page(resp.text)
-            if error:
-                result.error = error
-                return result
+            },
+            read_page=qualys_page,
+            max_pages=scans.MAX_PAGES,
+            unread="Qualys: detection page unread",
+            cut=f"Qualys: detections cut at {scans.MAX_PAGES} pages",
+        ):
             hosts.extend(found)
             await scans.page_read(len(hosts))
-            if not id_min:
-                break
         qids = sorted({str(d.get("qid") or "") for h in hosts for d in h["detections"]} - {""})
         checks: CheckIndex = {}
         for start in range(0, len(qids), scans.KB_BATCH):
             resp, err = await safe_request(
                 http,
                 "get",
-                f"{api}{_QUALYS_KB}",
+                f"{api}{vmdr.KNOWLEDGE_BASE}",
                 "Qualys",
                 "read vulnerability definitions",
                 headers=headers,
@@ -219,6 +190,9 @@ async def read_qualys(token: str, *, client: Any = None) -> ScannerRead:
             result.error = f"Qualys: {len(missing)} KnowledgeBase definition(s) missing"
             return result
         result.findings = qualys_findings(hosts, checks)
+        return result
+    except scans.CutReadError as cut:
+        result.error = cut.args[0]
         return result
     except Exception as exc:  # reported, never guessed
         logger.warning("Qualys host detection read failed: %s", type(exc).__name__)

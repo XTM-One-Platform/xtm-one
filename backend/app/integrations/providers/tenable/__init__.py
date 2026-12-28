@@ -49,6 +49,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.providers.tenable import client as exports
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.content_safety import single_line
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
@@ -458,7 +459,7 @@ def build_tools(
             start_resp, start_err = await safe_request(
                 client,
                 "post",
-                f"{api}/vulns/export",
+                f"{api}{exports.VULNERABILITY_EXPORT}",
                 _PROVIDER,
                 "start vulnerability export",
                 headers=headers,
@@ -477,7 +478,7 @@ def build_tools(
                 st_resp, st_err = await safe_request(
                     client,
                     "get",
-                    f"{api}/vulns/export/{export_uuid}/status",
+                    f"{api}{exports.status_path(exports.VULNERABILITY_EXPORT, export_uuid)}",
                     _PROVIDER,
                     "poll export status",
                     headers=headers,
@@ -501,7 +502,7 @@ def build_tools(
             chunk_resp, chunk_err = await safe_request(
                 client,
                 "get",
-                f"{api}/vulns/export/{export_uuid}/chunks/{chunks[0]}",
+                f"{api}{exports.chunk_path(exports.VULNERABILITY_EXPORT, export_uuid, chunks[0])}",
                 _PROVIDER,
                 "download export chunk",
                 headers=headers,
@@ -539,7 +540,9 @@ def build_tools(
             content_type="application/json",
             source=_PROVIDER,
             persist_file_fn=persist_file_fn,
-            links=[("Download URL", f"{api}/vulns/export/{export_uuid}/chunks/{chunks[0]}")],
+            links=[
+                ("Download URL", f"{api}{exports.chunk_path(exports.VULNERABILITY_EXPORT, export_uuid, chunks[0])}")
+            ],
             details=[out],
         )
 

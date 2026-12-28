@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
+from app.integrations.providers.sentinelone import client as management
+from app.services.ctem.sources.scanner_findings import CutReadError
 from app.services.inventory.connectors.microsoft import (
     REASON_NO_TOKEN,
     REASON_NOT_CONNECTED,
@@ -48,7 +50,6 @@ SENTINELONE = "sentinelone"
 PROVIDER = "sentinelone"
 LABEL = "SentinelOne"
 REQUIRED_PERMISSIONS = "an API token with the Viewer role (Endpoints, Applications, Sites and Groups: view)"
-_API = "/web/api/v2.1"
 #: The filters of the source, in the order the Sources panel shows them.
 FILTERS: tuple[str, ...] = ("platform", "last_seen_days", "skip_software")
 #: Platform as the Sources panel offers it -> the ``osTypes`` value of the API.
@@ -64,10 +65,6 @@ APP_BATCH = 50
 MAX_PAGES = 100
 MAX_APPS_PER_DEVICE = 2000
 MAX_MEMBERS_PER_GROUP = 5000
-
-
-class _CutReadError(Exception):
-    """A list the read could not take whole: the read fails, nothing partial is answered."""
 
 
 # ── Mapping (pure) ────────────────────────────────────────────────────
@@ -272,54 +269,37 @@ async def connection_status(db: Any, user_id: str) -> tuple[bool, str, str]:
 
 
 class _Api:
-    """Cursor-paged GETs on the management API; a refusal or a cut list raises :class:`_CutReadError`."""
+    """Cursor-paged GETs on the management API; a refusal or a cut list raises :class:`CutReadError`."""
 
     def __init__(self, http: Any, base_url: str, api_token: str) -> None:
         self.http = http
-        self.api = f"{base_url.rstrip('/')}{_API}"
-        self.headers = {"Authorization": f"ApiToken {api_token}", "Accept": "application/json"}
+        self.api = f"{base_url.rstrip('/')}{management.API}"
+        self.headers = management.read_headers(api_token)
 
     async def pages(
         self, path: str, what: str, params: Mapping[str, Any], *, limit: int
     ) -> tuple[list[Any], int | None]:
-        from app.integrations.http import safe_request
-
         items: list[Any] = []
         total: int | None = None
-        cursor = ""
-        for _page in range(MAX_PAGES):
-            query = {"limit": PAGE_SIZE, **params, **({"cursor": cursor} if cursor else {})}
-            resp, err = await safe_request(
-                self.http,
-                "get",
-                f"{self.api}{path}",
-                LABEL,
-                what,
-                headers=self.headers,
-                params=query,
-                expected_statuses={401, 403},
-            )
-            if resp is not None and resp.status_code in (401, 403):
-                raise _CutReadError(missing_permission_message(resp.status_code))
-            if err or resp is None:
-                raise _CutReadError(err or f"{LABEL}: {what} unread")
-            body = _map(resp.json())
-            if body.get("errors"):
-                raise _CutReadError(f"{LABEL}: {what} answered an error")
-            data = body.get("data")
-            if isinstance(data, Mapping):  # /sites answers {"allSites": ..., "sites": [...]}
-                data = data.get("sites")
-            rows = [r for r in (data if isinstance(data, list) else []) if isinstance(r, Mapping)]
+        async for body, rows in management.each_page(
+            self.http,
+            self.api,
+            self.headers,
+            path,
+            what,
+            params={"limit": PAGE_SIZE, **params},
+            max_pages=MAX_PAGES,
+            refused=missing_permission_message,
+            nested="sites",  # /sites answers {"allSites": ..., "sites": [...]}
+            cursor_of=lambda cursor: _text(cursor, 2000),
+        ):
             items.extend(rows)
             pagination = _map(body.get("pagination"))
             if total is None and isinstance(pagination.get("totalItems"), int):
                 total = pagination["totalItems"]
-            cursor = _text(pagination.get("nextCursor"), 2000)
             if len(items) >= limit:
                 return items[:limit], total
-            if not cursor or not rows:
-                return items, total
-        raise _CutReadError(f"{LABEL}: {what} cut at {MAX_PAGES} pages")
+        return items, total
 
 
 def _parse(token: str) -> tuple[str, str]:
@@ -367,7 +347,7 @@ async def read_assets(token: str, filters: Mapping[str, Any], *, limit: int, cli
         async with _client(client) as http:
             api = _Api(http, base_url, api_token)
             agents, total = await api.pages(
-                "/agents", "list agents", agent_params(filters, since_iso=_since(filters)), limit=limit
+                management.AGENTS, "list agents", agent_params(filters, since_iso=_since(filters)), limit=limit
             )
             result.total = total if total is not None else len(agents)
             result.truncated = result.total > len(agents)
@@ -381,7 +361,7 @@ async def read_assets(token: str, filters: Mapping[str, Any], *, limit: int, cli
                 for start in range(0, len(ids), APP_BATCH):
                     batch = ids[start : start + APP_BATCH]
                     page, _ = await api.pages(
-                        "/installed-applications",
+                        management.APPLICATIONS,
                         "list installed applications",
                         {"agentIds": ",".join(batch)},
                         limit=MAX_APPS_PER_DEVICE * len(batch),
@@ -389,7 +369,7 @@ async def read_assets(token: str, filters: Mapping[str, Any], *, limit: int, cli
                     apps.extend(page)
                 result.software = software_by_agent(apps)
                 result.software_rows = sum(len(v) for v in result.software.values())
-    except _CutReadError as cut:
+    except CutReadError as cut:
         return EndpointRead(error=failure(str(cut), cut))
     except Exception as exc:  # reported, never guessed
         logger.warning("SentinelOne inventory read failed: %s", format_exception_message(exc))
@@ -407,12 +387,12 @@ async def read_groups(token: str, filters: Mapping[str, Any], *, limit: int, cli
     try:
         async with _client(client) as http:
             api = _Api(http, base_url, api_token)
-            sites, _ = await api.pages("/sites", "list sites", {"state": "active"}, limit=MAX_PAGES * PAGE_SIZE)
-            groups, _ = await api.pages("/groups", "list groups", {}, limit=MAX_PAGES * PAGE_SIZE)
+            sites, _ = await api.pages(management.SITES, "list sites", {"state": "active"}, limit=MAX_PAGES * PAGE_SIZE)
+            groups, _ = await api.pages(management.GROUPS, "list groups", {}, limit=MAX_PAGES * PAGE_SIZE)
             agents, _ = await api.pages(
-                "/agents", "list agents", {"isDecommissioned": "false"}, limit=MAX_PAGES * PAGE_SIZE
+                management.AGENTS, "list agents", {"isDecommissioned": "false"}, limit=MAX_PAGES * PAGE_SIZE
             )
-    except _CutReadError as cut:
+    except CutReadError as cut:
         return GroupRead(error=failure(str(cut), cut))
     except Exception as exc:  # reported, never guessed
         logger.warning("SentinelOne group read failed: %s", format_exception_message(exc))

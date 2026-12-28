@@ -11,12 +11,13 @@ installed software. The mapping is pure and tested on recorded pages.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Mapping
 from typing import Any
 
 from app.core.failures import failure
 from app.core.utils import format_exception_message
+from app.integrations.providers.qualys import client as vmdr
+from app.services.ctem.sources.scanner_findings import CutReadError
 from app.services.inventory.connectors.microsoft import EndpointRead, _seen, _text
 from app.services.inventory.connectors.scanner_rows import (
     COVERAGE_FILTER_VALUES,
@@ -76,21 +77,6 @@ def host_row(host: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
-def _xml(content: str) -> Any | None:
-    import defusedxml.ElementTree as DefusedET  # type: ignore[import-untyped]
-
-    try:
-        return DefusedET.fromstring(content)
-    except Exception:  # unparseable or refused (entities): no page
-        return None
-
-
-def _xml_text(elem: Any, path: str) -> str:
-    child = elem.find(path) if elem is not None else None
-    return str(child.text or "").strip() if child is not None else ""
-
-
-_ID_MIN = re.compile(r"[?&]id_min=(\d+)")
 _FIELDS = (
     "ID",
     "IP",
@@ -109,26 +95,25 @@ _FIELDS = (
 
 def host_page(content: str) -> tuple[list[dict[str, Any]], str, str]:
     """One host list page (pure): the hosts, the ``id_min`` of the next page (``""`` on the last), an error."""
-    root = _xml(content)
+    root = vmdr.parse_xml(content)
     if root is None:
         return [], "", "Qualys: host list page unreadable"
-    code = _xml_text(root.find("RESPONSE"), "CODE")
+    code = vmdr.text_of(root.find("RESPONSE"), "CODE")
     if code:
         return [], "", f"Qualys: API error {code}"
     hosts: list[dict[str, Any]] = []
     for host in root.findall(".//HOST_LIST/HOST"):
-        row: dict[str, Any] = {tag.lower(): _xml_text(host, tag) for tag in _FIELDS}
-        row["fqdn"] = _xml_text(host, "DNS_DATA/FQDN")
+        row: dict[str, Any] = {tag.lower(): vmdr.text_of(host, tag) for tag in _FIELDS}
+        row["fqdn"] = vmdr.text_of(host, "DNS_DATA/FQDN")
         row["tags"] = [
-            (_xml_text(tag, "TAG_ID") or _xml_text(tag, "NAME"), _xml_text(tag, "NAME"))
+            (vmdr.text_of(tag, "TAG_ID") or vmdr.text_of(tag, "NAME"), vmdr.text_of(tag, "NAME"))
             for tag in host.findall("TAGS/TAG")
         ]
         hosts.append(row)
-    url = _xml_text(root.find(".//WARNING"), "URL")
-    match = _ID_MIN.search(url)
-    if url and not match:
+    id_min = vmdr.next_id_min(root)
+    if id_min is None:
         return [], "", "Qualys: next host list page unreadable"
-    return hosts, match.group(1) if match else "", ""
+    return hosts, id_min, ""
 
 
 # ── Reading (I/O) ─────────────────────────────────────────────────────
@@ -137,7 +122,7 @@ def host_page(content: str) -> tuple[list[dict[str, Any]], str, str]:
 async def list_hosts(token: str, *, client: Any = None) -> tuple[list[dict[str, Any]], str]:
     """Every host of the host list (``base_url||username||password``), or the error; never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.http import parse_compound_token
     from app.integrations.providers.qualys import build_qualys_headers, qualys_api_base
     from app.services.branding import get_cached_branding
 
@@ -152,38 +137,29 @@ async def list_hosts(token: str, *, client: Any = None) -> tuple[list[dict[str, 
         if own:
             http = await http.__aenter__()
         hosts: list[dict[str, Any]] = []
-        id_min = ""
-        for _page in range(MAX_PAGES):
-            params: dict[str, Any] = {
+        async for found in vmdr.each_page(
+            http,
+            api,
+            headers,
+            vmdr.HOSTS,
+            action="read the host list",
+            params={
                 "action": "list",
                 "details": "All",
                 "show_tags": "1",
                 "show_cloud_tags": "0",
                 "truncation_limit": PAGE,
-            }
-            if id_min:
-                params["id_min"] = id_min
-            resp, err = await safe_request(
-                http,
-                "get",
-                f"{api}/api/2.0/fo/asset/host/",
-                LABEL,
-                "read the host list",
-                headers=headers,
-                params=params,
-                expected_statuses={401, 403},
-            )
-            if resp is not None and resp.status_code in (401, 403):
-                return [], ACCESS.refused(resp.status_code)
-            if err or resp is None:
-                return [], err or "Qualys: no answer"
-            found, id_min, error = host_page(resp.text)
-            if error:
-                return [], error
+            },
+            read_page=host_page,
+            max_pages=MAX_PAGES,
+            unread="Qualys: no answer",
+            cut=f"Qualys: host list cut at {MAX_PAGES} pages",
+            refused=ACCESS.refused,
+        ):
             hosts.extend(found)
-            if not id_min:
-                return hosts, ""
-        return [], f"Qualys: host list cut at {MAX_PAGES} pages"
+        return hosts, ""
+    except CutReadError as cut:
+        return [], cut.args[0]  # the text as it was raised: it may carry its failure kind
     except Exception as exc:  # reported, never guessed
         logger.warning("Qualys host list read failed: %s", format_exception_message(exc))
         return [], failure(f"{LABEL}: {type(exc).__name__}", exc)

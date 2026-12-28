@@ -61,6 +61,7 @@ from app.integrations.http import (
     parse_compound_token,
     safe_request,
 )
+from app.integrations.providers.crowdstrike import client as falcon
 from app.integrations.signal_sources import SignalSource, register_signal_sources
 from app.services.branding import get_cached_branding
 from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
@@ -850,7 +851,7 @@ def build_tools(
 
         detail, derr = await _api(
             "post",
-            "/devices/entities/devices/v2",
+            falcon.DEVICES,
             "get host details",
             json={"ids": ids[: min(count, 100)]},
         )
@@ -873,7 +874,7 @@ def build_tools(
         """Get full details of a managed host by device ID (AID)."""
         data, err = await _api(
             "post",
-            "/devices/entities/devices/v2",
+            falcon.DEVICES,
             f"get host {device_id}",
             json={"ids": [device_id]},
         )
@@ -931,7 +932,7 @@ def build_tools(
         """List host groups defined in the Falcon tenant."""
         data, err = await _api(
             "get",
-            "/devices/combined/host-groups/v1",
+            falcon.HOST_GROUPS,
             "list host groups",
             params={"limit": min(count, 100), "sort": "name|asc"},
         )
@@ -966,7 +967,7 @@ def build_tools(
         fql = filter_query or "status:'open'"
         data, err = await _api(
             "get",
-            "/spotlight/combined/vulnerabilities/v1",
+            falcon.SPOTLIGHT,
             "list vulnerabilities",
             params={
                 "filter": fql,

@@ -131,6 +131,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
     """Falcon hosts: the scroll query for their AIDs, then their details 100 at a time (``limit`` at most)."""
     from app.integrations.http import parse_compound_token
     from app.integrations.providers.crowdstrike import _DEFAULT_BASE_URL, _headers, _request_token_with_ttl
+    from app.integrations.providers.crowdstrike import client as falcon
 
     result = EndpointRead()
     base_url, client_id, client_secret = parse_compound_token(token, 3)
@@ -170,7 +171,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
             for start in range(0, len(ids), _DETAILS):
                 resp, err = await http.call(
                     "post",
-                    f"{base_url}/devices/entities/devices/v2",
+                    f"{base_url}{falcon.DEVICES}",
                     json={"ids": ids[start : start + _DETAILS]},
                 )
                 if err:
@@ -191,6 +192,7 @@ async def read_assets(token: str, filters: dict[str, Any], *, limit: int, client
 async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> GroupRead:
     from app.integrations.http import parse_compound_token
     from app.integrations.providers.crowdstrike import _DEFAULT_BASE_URL, _headers, _request_token_with_ttl
+    from app.integrations.providers.crowdstrike import client as falcon
 
     result = GroupRead()
     base_url, client_id, client_secret = parse_compound_token(token, 3)
@@ -207,7 +209,7 @@ async def read_groups(token: str, filters: dict[str, Any], *, limit: int, client
             body, err = await group_answer(
                 http,
                 "GET",
-                f"{base_url}/devices/combined/host-groups/v1",
+                f"{base_url}{falcon.HOST_GROUPS}",
                 ACCESS,
                 headers=headers,
                 params={"limit": _GROUPS_PAGE, "offset": offset},

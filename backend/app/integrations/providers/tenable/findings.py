@@ -9,6 +9,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from app.integrations.providers.tenable import client as exports
 from app.services.ctem.sources import scanner_findings as scans
 from app.services.ctem.sources.scanner_findings import (
     OPEN_STATES,
@@ -92,7 +93,7 @@ async def read_tenable(
 ) -> ScannerRead:
     """The open findings of a Tenable vulnerability export (``base_url||access_key||secret_key``); never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.http import parse_compound_token
     from app.integrations.providers.tenable import build_tenable_headers, tenable_api_base
 
     result = ScannerRead()
@@ -104,44 +105,43 @@ async def read_tenable(
     headers = build_tenable_headers(access_key, secret_key)
     own = client is None
     http = client or egress_client(timeout=120)
+
+    async def _call(method: str, path: str, action: str, unread: str, **kwargs: Any) -> tuple[Any, str]:
+        return await exports.call(http, api, headers, method, path, action=action, unread=unread, **kwargs)
+
     try:
         if own:
             http = await http.__aenter__()
-        resp, err = await safe_request(
-            http,
+        started, err = await _call(
             "post",
-            f"{api}/vulns/export",
-            "Tenable",
+            exports.VULNERABILITY_EXPORT,
             "start vulnerability export",
-            headers=headers,
+            "Tenable: export not started",
             json=_TENABLE_EXPORT,
         )
-        if err or resp is None:
-            result.error = err or "Tenable: export not started"
+        if err:
+            result.error = err
             return result
-        export_uuid = str((resp.json() or {}).get("export_uuid") or "")
+        export_uuid = str((started or {}).get("export_uuid") or "")
         if not export_uuid:
             result.error = "Tenable: export answered no id"
             return result
-        status: dict[str, Any] = {}
-        for _ in range(EXPORT_POLLS):
-            resp, err = await safe_request(
-                http,
+        status, err = await exports.ended_status(
+            lambda: _call(
                 "get",
-                f"{api}/vulns/export/{export_uuid}/status",
-                "Tenable",
+                exports.status_path(exports.VULNERABILITY_EXPORT, export_uuid),
                 "read export status",
-                headers=headers,
-            )
-            if err or resp is None:
-                result.error = err or "Tenable: export status unread"
-                return result
-            status = resp.json() or {}
-            if str(status.get("status") or "").upper() in {"FINISHED", "ERROR", "CANCELLED"}:
-                break
-            await scans.page_read(0)
-            await sleep(EXPORT_POLL_SECONDS)
-        if str(status.get("status") or "").upper() != "FINISHED":
+                "Tenable: export status unread",
+            ),
+            polls=EXPORT_POLLS,
+            pause=EXPORT_POLL_SECONDS,
+            sleep=sleep,
+            on_wait=lambda: scans.page_read(0),
+        )
+        if err:
+            result.error = err
+            return result
+        if exports.state_of(status) != "FINISHED":
             result.error = f"Tenable: export {status.get('status') or 'not finished'}"
             return result
         chunks = list(status.get("chunks_available") or [])
@@ -150,18 +150,15 @@ async def read_tenable(
             return result
         rows: list[Mapping[str, Any]] = []
         for chunk in chunks:
-            resp, err = await safe_request(
-                http,
+            body, err = await _call(
                 "get",
-                f"{api}/vulns/export/{export_uuid}/chunks/{chunk}",
-                "Tenable",
+                exports.chunk_path(exports.VULNERABILITY_EXPORT, export_uuid, chunk),
                 "read export chunk",
-                headers=headers,
+                f"Tenable: chunk {chunk} unread",
             )
-            if err or resp is None:
-                result.error = err or f"Tenable: chunk {chunk} unread"
+            if err:
+                result.error = err
                 return result
-            body = resp.json()
             rows.extend(r for r in (body if isinstance(body, list) else []) if isinstance(r, Mapping))
             await scans.page_read(len(rows))
         result.findings = tenable_findings(rows)

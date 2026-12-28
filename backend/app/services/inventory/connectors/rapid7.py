@@ -96,8 +96,10 @@ def asset_row(asset: Mapping[str, Any]) -> dict[str, Any]:
 async def list_assets(token: str, *, client: Any = None) -> tuple[list[Mapping[str, Any]], str]:
     """Every InsightVM asset (``base_url||api_key``), or the error; never raises."""
     from app.core.egress import egress_client
-    from app.integrations.http import parse_compound_token, safe_request
+    from app.integrations.http import parse_compound_token
     from app.integrations.providers.rapid7 import build_rapid7_headers, rapid7_api_base
+    from app.integrations.providers.rapid7 import client as insightvm
+    from app.services.ctem.sources.scanner_findings import CutReadError
 
     base_url, api_key = (p.strip() for p in parse_compound_token(token, 2))
     if not api_key:
@@ -110,35 +112,26 @@ async def list_assets(token: str, *, client: Any = None) -> tuple[list[Mapping[s
         if own:
             http = await http.__aenter__()
         assets: list[Mapping[str, Any]] = []
-        cursor = ""
-        for _page in range(MAX_PAGES):
-            params: dict[str, Any] = {"size": PAGE, **({"cursor": cursor} if cursor else {})}
-            resp, err = await safe_request(
-                http,
-                "post",
-                f"{api}/vm/v4/integration/assets",
-                GROUP_LABEL,
-                "read the asset list",
-                headers=headers,
-                params=params,
-                json={},
-                expected_statuses={401, 403},
-            )
-            if resp is not None and resp.status_code in (401, 403):
-                return [], ACCESS.refused(resp.status_code)
-            if err or resp is None:
-                return [], err or "Rapid7: no answer"
-            answer = resp.json() or {}
-            data = answer.get("data") if isinstance(answer, Mapping) else None
-            if not isinstance(data, list):
+        async for answer, rows in insightvm.each_page(
+            http,
+            api,
+            headers,
+            insightvm.ASSETS,
+            action="read the asset list",
+            params={"size": PAGE},
+            body={},
+            max_pages=MAX_PAGES,
+            unread="Rapid7: no answer",
+            cut=f"Rapid7: asset list cut at {MAX_PAGES} pages",
+            refused=ACCESS.refused,
+            cursor_of=lambda cursor: _text(cursor, 400),
+        ):
+            if not isinstance(answer, Mapping) or not isinstance(answer.get("data"), list):
                 return [], "Rapid7: asset page unreadable"
-            rows = [r for r in data if isinstance(r, Mapping)]
             assets.extend(rows)
-            metadata = answer.get("metadata")
-            cursor = _text(metadata.get("cursor"), 400) if isinstance(metadata, Mapping) else ""
-            if not cursor or not rows:
-                return assets, ""
-        return [], f"Rapid7: asset list cut at {MAX_PAGES} pages"
+        return assets, ""
+    except CutReadError as cut:
+        return [], cut.args[0]  # the text as it was raised: it may carry its failure kind
     except Exception as exc:  # reported, never guessed
         logger.warning("Rapid7 asset list read failed: %s", format_exception_message(exc))
         return [], failure(f"{LABEL}: {type(exc).__name__}", exc)
