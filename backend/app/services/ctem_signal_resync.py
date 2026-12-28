@@ -54,7 +54,7 @@ from collections.abc import Awaitable, Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace, TracebackType
+from types import TracebackType
 from typing import Any
 
 from sqlalchemy import func, select
@@ -263,7 +263,6 @@ def all_windows() -> tuple[Window, ...]:
             Window(key, "inside", route.label, route.default_days, windowed=bool(route.module), note=route.note)
             for key, route in _sources().items()
         ),
-        Window("openaev_findings", "inside", "Open findings OpenAEV reported on your assets", None),
         # The dialog's short line (a catalog key); the job reports the full reason from unlisted().
         Window("openaev", "inside", "OpenAEV simulation results", None, windowed=False, note="Delivered by event only"),
         *PASS_WINDOWS,
@@ -516,20 +515,14 @@ async def preflight(
     *,
     actor_id: Any = None,
     skip: Collection[str] = (),
-    connect: Callable[[str], Awaitable[Any]] | None = None,
-    api: Callable[..., Awaitable[Any]] | None = None,
 ) -> dict[str, str]:
     """Whether each credential-bound route can read, before the delete step (#3157): ``{route: ok | why}``.
 
     A declared source's route: its module's ``check_signals`` (a token for the purge's
-    administrator, and a target to read where the source has one); the OpenAEV findings route:
-    their token answers a one-row search (#3196). A route with nothing to read
+    administrator, and a target to read where the source has one). A route with nothing to read
     (no integration, source off) or unticked is left out. Never raises and never refuses
     the purge: the result is written in the job status for the operator.
     """
-    from app.integrations.providers.openaev import signal_resync as openaev
-    from app.integrations.providers.openaev._common import _api, _search_body
-
     out: dict[str, str] = {}
     skipped = set(skip)
 
@@ -541,45 +534,11 @@ async def preflight(
         found: list[str] = await _reader(key).check_signals(sessions, actor_id)
         return found
 
-    async def _openaev() -> list[str]:
-        if await openaev._openaev_findings_excluded(sessions):
-            return []
-        async with sessions() as db:
-            sources = await enabled_sources(db, "openaev", "listener")
-        names = await openaev._integration_names(sessions, [source.integration_id for source in sources])
-        found = []
-        for source in sources:
-            label = integration_label(
-                "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
-            )
-            if connect is not None:
-                connection = await connect(str(source.integration_id))
-            else:
-                connection = await openaev.openaev_connection(sessions, str(source.integration_id), actor_id)
-            if connection is None:
-                found.append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
-                continue
-            base_url, headers = connection
-            resp, err = await (api or _api)(
-                base_url,
-                headers,
-                "post",
-                "/api/findings/search",
-                "check the purge starter's token",
-                json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [openaev._OPEN_FINDING]}),
-            )
-            found.append(openaev.openaev_error(label, err or "no answer") if err or resp is None else "ok")
-        return found
-
-    checks: list[tuple[str, Callable[[], Awaitable[list[str]]]]] = [
-        *((key, functools.partial(_source, key)) for key in source_keys()),
-        ("openaev_findings", _openaev),
-    ]
-    for route, check in checks:
+    for route in source_keys():
         if route in skipped:
             continue
         try:
-            found = await asyncio.wait_for(check(), timeout=PREFLIGHT_SECONDS)
+            found = await asyncio.wait_for(_source(route), timeout=PREFLIGHT_SECONDS)
         except TimeoutError:
             out[route] = f"not checked: no answer within {int(PREFLIGHT_SECONDS)} s"
         except Exception as exc:  # a preflight never stops the purge
@@ -713,7 +672,6 @@ def route_keys() -> tuple[str, ...]:
         "pir",
         "third_party",
         *source_keys(),
-        "openaev_findings",
         *(w.key for w in PASS_WINDOWS),
     )
 
@@ -734,7 +692,6 @@ async def _resync(
     skip: set[str],
     on_counts: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
-    from app.integrations.providers.openaev import signal_resync as openaev
     from app.integrations.providers.opencti import signal_resync as opencti
 
     routes: dict[str, Any] = {}
@@ -754,11 +711,10 @@ async def _resync(
         ("pir", opencti.resync_pir),
         ("third_party", opencti.resync_third_party),
         *((key, functools.partial(_read_source, key)) for key in sources),
-        ("openaev_findings", openaev.resync_signals),
     )
     # The inside-state routes read with the administrator's own access to each integration
-    # (#3157; the OpenAEV findings too since #3196, never as the integration's owner).
-    as_actor = {*sources, "openaev_findings"}
+    # (#3157, #3196), never as the integration's owner.
+    as_actor = set(sources)
     world_keys = [w.key for w in ENTITY_WINDOWS]
 
     async def run_step(name: str, step: Callable[..., Awaitable[Any]]) -> None:

@@ -28,12 +28,28 @@ class SourceDeliveries:
     acts_on: tuple[str, ...] = ()
     #: ``(event key, payload, integration id, replay)``; never raises.
     act: Callable[[str, Mapping[str, Any], str | None, bool], Awaitable[None]] | None = None
+    #: Whether :attr:`act` runs for an event key, when the source words its events and no list can name them (pure).
+    acts_when: Callable[[str], bool] | None = None
+    #: Whether a delivery key no list names is recorded off the request, as one a listener row names is (pure).
+    queues: Callable[[str], bool] | None = None
+    #: The event keys that reopen a finding, whose delivery then goes on and is recorded; never on a replay.
+    reopens_on: tuple[str, ...] = ()
+    #: ``(event key, payload)`` to the id of the finding a :attr:`reopens_on` delivery reopens (pure).
+    reopened_id: Callable[[str, Mapping[str, Any]], str] | None = None
+    #: The object a payload is about, for a source XTM One writes to: one it wrote itself records nothing (pure).
+    delivered_object: Callable[[Mapping[str, Any]], Any] | None = None
     #: The event keys whose payload is completed before it is matched.
     completes: tuple[str, ...] = ()
     #: ``(payload, integration id)`` to the completed payload; never raises.
     complete: Callable[[Mapping[str, Any], str | None], Awaitable[Mapping[str, Any]]] | None = None
     #: ``(signal fields, payload, integration id)``: names the subject of a matched delivery, in place; never raises.
     name_subject: Callable[[dict[str, Any], Mapping[str, Any], str | None], Awaitable[None]] | None = None
+
+    def acts(self, event_key: str) -> bool:
+        """Whether a delivery of *event_key* changes the state of a finding and records no signal."""
+        if self.act is None:
+            return False
+        return event_key in self.acts_on or (self.acts_when is not None and self.acts_when(event_key))
 
 
 _NONE = SourceDeliveries()

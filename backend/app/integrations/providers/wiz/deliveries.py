@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from app.services import ctem_signal_listeners as listeners
 from app.services.ctem.sources.deliveries import SourceDeliveries
 
-from .webhooks import trigger_type, wiz_object
+from .webhooks import is_closing, trigger_type, wiz_object
 
 if TYPE_CHECKING:
     from app.services.ctem_signal_listeners import Listener
@@ -140,4 +140,15 @@ def description(body: Mapping[str, Any]) -> str:
     return ""
 
 
-DELIVERIES = SourceDeliveries(signal=signal)
+async def close(_event_key: str, payload: Mapping[str, Any], _integration_id: str | None, _replay: bool) -> None:
+    """A resolved, rejected or deleted finding or issue closes the members it opened (#3925)."""
+    await listeners.close_at_source("wiz", object_id(payload))
+
+
+DELIVERIES = SourceDeliveries(
+    signal=signal,
+    # The trigger is the rule's own word: a closing one is known by its ending, never by a list.
+    acts_when=is_closing,
+    act=close,
+    queues=lambda event_key: str(event_key or "").startswith("wiz_"),
+)

@@ -246,3 +246,32 @@ async def resync_signals(
             if not content or page >= int(body.get("totalPages") or 0):
                 break
     return out
+
+
+async def check_signals(sessions: Any, actor_id: Any) -> list[str]:
+    """Whether the token of the administrator answers a one-row search on each enabled listener source (#3196)."""
+    if await _openaev_findings_excluded(sessions):
+        return []
+    async with sessions() as db:
+        sources = await resync.enabled_sources(db, "openaev", "listener")
+    names = await _integration_names(sessions, [source.integration_id for source in sources])
+    found = []
+    for source in sources:
+        label = resync.integration_label(
+            "OpenAEV", SimpleNamespace(name=names.get(str(source.integration_id)) or source.integration_id)
+        )
+        connection = await openaev_connection(sessions, str(source.integration_id), actor_id)
+        if connection is None:
+            found.append(f"{label}: no credential ({resync.PURGE_STARTER_CREDENTIAL})")
+            continue
+        base_url, headers = connection
+        resp, err = await _api(
+            base_url,
+            headers,
+            "post",
+            "/api/findings/search",
+            "check the purge starter's token",
+            json=_search_body(page=0, size=1, filter_group={"mode": "and", "filters": [_OPEN_FINDING]}),
+        )
+        found.append(openaev_error(label, err or "no answer") if err or resp is None else "ok")
+    return found

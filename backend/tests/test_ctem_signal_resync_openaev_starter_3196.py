@@ -119,7 +119,8 @@ async def test_the_findings_route_reads_with_the_starter(monkeypatch: pytest.Mon
     out = await openaev_resync.resync_signals(lambda: _Session(None), actor_id=STARTER, api=_api)
     assert out["errors"] == []
     assert seen == [(IID, STARTER)]
-    found = await resync.preflight(lambda: _Session(None), actor_id=STARTER, skip=["github", "aikido"], api=_api)
+    monkeypatch.setattr(openaev_resync, "_api", _api)
+    found = await resync.preflight(lambda: _Session(None), actor_id=STARTER, skip=["github", "aikido"])
     assert found == {"openaev_findings": "ok"}
     assert seen[-1] == (IID, STARTER)
 

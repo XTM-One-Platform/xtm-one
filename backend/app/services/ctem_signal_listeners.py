@@ -248,13 +248,10 @@ def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> b
     normalized event (``_openaev_event``, the finding or asset facts stamped on it). Other
     providers are not destinations of XTM One: never skipped.
     """
-    from app.services.xtm_one_authorship import OPENAEV, OPENCTI, is_xtm_one_authored
+    from app.services.xtm_one_authorship import is_xtm_one_authored
 
-    if provider == OPENCTI:
-        return is_xtm_one_authored(payload.get("data"), OPENCTI)
-    if provider == OPENAEV:
-        return is_xtm_one_authored(payload.get("_openaev_event"), OPENAEV)
-    return False
+    delivered = deliveries.of(provider).delivered_object
+    return delivered is not None and is_xtm_one_authored(delivered(payload), provider)
 
 
 def records_event(provider: str, event_key: str) -> bool:
@@ -263,14 +260,8 @@ def records_event(provider: str, event_key: str) -> bool:
     A listener row names it, or it closes or reopens at source. The webhook routes queue such a delivery to the
     signal inbox instead of recording it on the request; any other one costs only the stamp.
     """
-    if event_key in deliveries.of(provider).acts_on:
-        return True
-    if provider == "github":
-        from app.integrations.providers.github import deliveries as github
-
-        if event_key in (*github.SECRET_SCANNING_CLOSING_EVENTS, *github.CODE_SCANNING_CLOSING_EVENTS):
-            return True
-    if provider == "wiz" and str(event_key or "").startswith("wiz_"):
+    hooks = deliveries.of(provider)
+    if event_key in hooks.acts_on or (hooks.queues is not None and hooks.queues(event_key)):
         return True
     return any(row.provider == provider and ("*" in row.event_keys or event_key in row.event_keys) for row in LISTENERS)
 
@@ -468,36 +459,20 @@ async def note_event(
         await note_delivery(provider, integration_id, session_factory=session_factory)
         lap = record_step("delivery stamp", lap)
     hooks = deliveries.of(provider)
-    if hooks.act is not None and event_key in hooks.acts_on:
+    if hooks.act is not None and hooks.acts(event_key):
         await hooks.act(event_key, payload, integration_id, replay)
         return False
-    if provider == "github":
-        from app.integrations.providers.github import deliveries as github
-
-        if event_key in (*github.SECRET_SCANNING_CLOSING_EVENTS, *github.CODE_SCANNING_CLOSING_EVENTS):
-            # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
-            await close_at_source(provider, github.scanning_alert_id(payload))
-            return False
-        dependabot = event_key in github.DEPENDABOT_REOPENING_EVENTS
-        if (dependabot or event_key in github.SCANNING_REOPENING_EVENTS) and not replay:
-            # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
-            # members a closing delivery closed reopen here, then the signal is re-sighted as before.
-            # A resync replay (#3193) never reopens: the delivery may predate a later close.
-            reopened_id = github.dependabot_alert_id(payload) if dependabot else github.scanning_alert_id(payload)
-            await _reopen_at_source(
-                provider,
-                reopened_id,
-                note=f"reopened at source: {event_key} {reopened_id}",
-                session_factory=session_factory,
-            )
-    if provider == "wiz":
-        from app.integrations.providers.wiz.deliveries import object_id
-        from app.integrations.providers.wiz.webhooks import is_closing
-
-        if is_closing(event_key):
-            # #3925: a resolved, rejected or deleted Wiz finding or issue closes the members it opened.
-            await close_at_source(provider, object_id(payload))
-            return False
+    if hooks.reopened_id is not None and event_key in hooks.reopens_on and not replay:
+        # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
+        # members a closing delivery closed reopen here, then the signal is re-sighted as before.
+        # A resync replay (#3193) never reopens: the delivery may predate a later close.
+        reopened_id = hooks.reopened_id(event_key, payload)
+        await _reopen_at_source(
+            provider,
+            reopened_id,
+            note=f"reopened at source: {event_key} {reopened_id}",
+            session_factory=session_factory,
+        )
     if hooks.complete is not None and event_key in hooks.completes:
         payload = await hooks.complete(payload, integration_id)
         lap = record_step(f"{provider} issue detail", lap)
