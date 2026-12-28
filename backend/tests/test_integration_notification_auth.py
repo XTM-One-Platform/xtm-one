@@ -1,6 +1,6 @@
 """Sender authentication for the shared Slack and Graph notification endpoints.
 
-``app/services/integration_notification_auth.py`` binds every Slack integration to the
+``app/services/slack_notification_auth.py`` binds every Slack integration to the
 signing secret of the app it runs on, which is what proves a delivery to
 ``/api/v1/integrations/notifications/slack`` and decides which integrations it may reach,
 and it owns the Graph subscription record whose ``clientState`` a change
@@ -18,6 +18,7 @@ import string
 import time
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -27,13 +28,11 @@ from app.api.v1.integration_catalog import PROVIDER_CATALOG
 from app.core import log_once
 from app.core.config import settings
 from app.core.security import decrypt_value, encrypt_value
+from app.services import graph_notification_auth as graph_auth
 from app.services import integration_notification_auth as auth
-from app.services.integration_notification_auth import (
-    GRAPH_NOTIFICATION_PATH,
-    SLACK_NOTIFICATION_PATH,
-    SlackAppSecret,
-    SlackSigningSecrets,
-)
+from app.services import slack_notification_auth as slack_auth
+from app.services.graph_notification_auth import GRAPH_NOTIFICATION_PATH
+from app.services.slack_notification_auth import SLACK_NOTIFICATION_PATH, SlackAppSecret, SlackSigningSecrets
 from tests.notice_store import new_process, share_notices
 
 LOGGER = "app.services.integration_notification_auth"
@@ -43,10 +42,10 @@ BODY = b'{"type": "event_callback", "event": {"type": "message", "text": "hello"
 @pytest.fixture(autouse=True)
 def _fresh_process_state():
     auth._log_state.clear()
-    auth.invalidate_slack_signing_secrets()
+    slack_auth.invalidate_slack_signing_secrets()
     yield
     auth._log_state.clear()
-    auth.invalidate_slack_signing_secrets()
+    slack_auth.invalidate_slack_signing_secrets()
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +98,8 @@ class _Session:
 
 
 async def _load(**tables) -> SlackSigningSecrets:
-    return await auth.load_slack_signing_secrets(_Session(tables))
+    session: Any = _Session(tables)
+    return await slack_auth.load_slack_signing_secrets(session)
 
 
 # ---------------------------------------------------------------------------
@@ -257,17 +257,17 @@ async def test_the_secrets_are_cached_briefly_and_reloaded_after_invalidation(mo
         async def __aexit__(self, *_exc):
             return False
 
-    monkeypatch.setattr(auth, "load_slack_signing_secrets", _loader)
-    monkeypatch.setattr(auth, "async_session", _Opened)
-    first = await auth.slack_signing_secrets()
-    second = await auth.slack_signing_secrets()
+    monkeypatch.setattr(slack_auth, "load_slack_signing_secrets", _loader)
+    monkeypatch.setattr(slack_auth, "async_session", _Opened)
+    first = await slack_auth.slack_signing_secrets()
+    second = await slack_auth.slack_signing_secrets()
     assert first is second
     assert len(loads) == 1
-    auth.invalidate_slack_signing_secrets()
-    await auth.slack_signing_secrets()
+    slack_auth.invalidate_slack_signing_secrets()
+    await slack_auth.slack_signing_secrets()
     assert len(loads) == 2
-    monkeypatch.setattr(auth, "_SLACK_SECRETS_TTL_SECONDS", 0.0)
-    await auth.slack_signing_secrets()
+    monkeypatch.setattr(slack_auth, "_SLACK_SECRETS_TTL_SECONDS", 0.0)
+    await slack_auth.slack_signing_secrets()
     assert len(loads) == 3
 
 
@@ -283,16 +283,16 @@ STATE = SlackSigningSecrets(
 
 
 def test_a_delivery_reaches_only_the_integrations_of_the_app_that_signed_it():
-    verdict = auth.check_slack_delivery(STATE, BODY, *_sign(BODY, "app-secret"))
+    verdict = slack_auth.check_slack_delivery(STATE, BODY, *_sign(BODY, "app-secret"))
     assert verdict.verified is True
     assert verdict.integration_ids == frozenset({"a1", "a2"})
-    other = auth.check_slack_delivery(STATE, BODY, *_sign(BODY, "other-secret"))
+    other = slack_auth.check_slack_delivery(STATE, BODY, *_sign(BODY, "other-secret"))
     assert other.integration_ids == frozenset({"b1"})
 
 
 def test_the_admin_app_secret_alone_proves_its_url_verification():
     state = SlackSigningSecrets(apps=(SlackAppSecret("admin-secret", ()),))
-    verdict = auth.check_slack_delivery(state, BODY, *_sign(BODY, "admin-secret"))
+    verdict = slack_auth.check_slack_delivery(state, BODY, *_sign(BODY, "admin-secret"))
     assert verdict.verified is True
     assert verdict.integration_ids == frozenset()
 
@@ -308,21 +308,21 @@ def test_the_admin_app_secret_alone_proves_its_url_verification():
     ],
 )
 def test_an_unproven_delivery_is_refused(signature, timestamp):
-    verdict = auth.check_slack_delivery(STATE, BODY, signature, timestamp)
+    verdict = slack_auth.check_slack_delivery(STATE, BODY, signature, timestamp)
     assert verdict.verified is False
     assert verdict.integration_ids == frozenset()
 
 
 def test_with_no_secret_stored_anywhere_every_delivery_is_refused():
     """Fail closed: an install without a signing secret no longer accepts unsigned events."""
-    assert auth.check_slack_delivery(SlackSigningSecrets(unknown=("c1",)), BODY, "", "").verified is False
-    assert auth.check_slack_delivery(SlackSigningSecrets(), BODY, *_sign(BODY, "anything")).verified is False
+    assert slack_auth.check_slack_delivery(SlackSigningSecrets(unknown=("c1",)), BODY, "", "").verified is False
+    assert slack_auth.check_slack_delivery(SlackSigningSecrets(), BODY, *_sign(BODY, "anything")).verified is False
 
 
 def test_the_refusal_log_is_rate_limited_says_how_to_fix_it_and_carries_no_payload(caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         for _ in range(3):
-            auth.check_slack_delivery(STATE, BODY, "", "")
+            slack_auth.check_slack_delivery(STATE, BODY, "", "")
     (message,) = [record.getMessage() for record in caplog.records]
     assert SLACK_NOTIFICATION_PATH in message
     assert "Signing secret" in message
@@ -333,7 +333,7 @@ def test_the_refusal_log_is_rate_limited_says_how_to_fix_it_and_carries_no_paylo
 def test_the_next_warning_counts_the_ones_it_held_back(caplog):
     auth._log_state["slack-refused"] = (time.monotonic() - auth._LOG_INTERVAL_SECONDS - 1, 4)
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        auth.check_slack_delivery(STATE, BODY, "", "")
+        slack_auth.check_slack_delivery(STATE, BODY, "", "")
     (message,) = [record.getMessage() for record in caplog.records]
     assert "4 more" in message
 
@@ -347,7 +347,7 @@ async def test_an_unverified_delivery_accepted_is_said_once_per_window_for_the_w
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         for _ in range(4):
             new_process()
-            assert auth.check_slack_delivery(state, BODY, "", "").compatible
+            assert slack_auth.check_slack_delivery(state, BODY, "", "").compatible
             await log_once.settle()
     accepted = [r for r in caplog.records if "accepted without a verified signature" in r.getMessage()]
     assert len(accepted) == 1
@@ -362,7 +362,7 @@ async def test_another_slack_integration_left_without_a_secret_is_said_at_once(c
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         for unknown in (("c1",), ("c1",), ("c1", "c2")):
             new_process()
-            assert auth.check_slack_delivery(SlackSigningSecrets(unknown=unknown), BODY, "", "").compatible
+            assert slack_auth.check_slack_delivery(SlackSigningSecrets(unknown=unknown), BODY, "", "").compatible
             await log_once.settle()
     accepted = [r.getMessage() for r in caplog.records if "accepted without a verified signature" in r.getMessage()]
     assert len(accepted) == 2
@@ -372,7 +372,7 @@ async def test_another_slack_integration_left_without_a_secret_is_said_at_once(c
 def test_the_refusal_names_the_unreadable_sources(caplog):
     state = SlackSigningSecrets(unreadable=("abc",))
     with caplog.at_level(logging.ERROR, logger=LOGGER):
-        auth.check_slack_delivery(state, BODY, "", "")
+        slack_auth.check_slack_delivery(state, BODY, "", "")
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1
     assert "abc" in errors[0].getMessage()
@@ -382,11 +382,11 @@ def test_by_default_an_unproven_delivery_reaches_only_the_integrations_holding_n
     state = SlackSigningSecrets(
         apps=(SlackAppSecret("app-secret", ("a1",)),),
         unknown=("c1",),
-        unusable=("u1", auth.OAUTH_DEFAULT_LABEL),
+        unusable=("u1", slack_auth.OAUTH_DEFAULT_LABEL),
         unreadable=("r1",),
     )
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        verdict = auth.check_slack_delivery(state, BODY, *_sign(BODY, "forged"))
+        verdict = slack_auth.check_slack_delivery(state, BODY, *_sign(BODY, "forged"))
     assert (verdict.verified, verdict.compatible, verdict.accepted) == (False, True, True)
     assert verdict.integration_ids == frozenset({"c1", "u1", "r1"}), "never a1, whose secret is configured"
     messages = [record.getMessage() for record in caplog.records]
@@ -397,17 +397,19 @@ def test_by_default_an_unproven_delivery_reaches_only_the_integrations_holding_n
 
 def test_by_default_a_delivery_with_nothing_unverifiable_to_reach_proves_no_integration(compat):
     """Accepted as before (assignments connected to no Slack integration still get it), for no integration."""
-    state = SlackSigningSecrets(apps=(SlackAppSecret("app-secret", ("a1",)),), unusable=(auth.OAUTH_DEFAULT_LABEL,))
-    verdict = auth.check_slack_delivery(state, BODY, "", "")
+    state = SlackSigningSecrets(
+        apps=(SlackAppSecret("app-secret", ("a1",)),), unusable=(slack_auth.OAUTH_DEFAULT_LABEL,)
+    )
+    verdict = slack_auth.check_slack_delivery(state, BODY, "", "")
     assert (verdict.verified, verdict.compatible, verdict.integration_ids) == (False, True, frozenset())
 
 
 def test_the_setting_is_read_when_the_caller_does_not_say(compat, monkeypatch):
     state = SlackSigningSecrets(unknown=("c1",))
-    assert auth.check_slack_delivery(state, BODY, "", "").accepted is True
+    assert slack_auth.check_slack_delivery(state, BODY, "", "").accepted is True
     monkeypatch.setattr(settings, "integration_notifications_require_verification", True)
-    assert auth.check_slack_delivery(state, BODY, "", "").accepted is False
-    assert auth.check_slack_delivery(state, BODY, "", "", require_verification=False).accepted is True
+    assert slack_auth.check_slack_delivery(state, BODY, "", "").accepted is False
+    assert slack_auth.check_slack_delivery(state, BODY, "", "", require_verification=False).accepted is True
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +418,7 @@ def test_the_setting_is_read_when_the_caller_does_not_say(compat, monkeypatch):
 
 
 class _Redis:
-    def __init__(self):
+    def __init__(self) -> None:
         self.values: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
 
@@ -429,19 +431,19 @@ class _Redis:
 
 
 def test_a_new_client_state_is_secrets_grade_and_fits_graph():
-    states = {auth.new_graph_client_state() for _ in range(50)}
+    states = {graph_auth.new_graph_client_state() for _ in range(50)}
     assert len(states) == 50
     alphabet = set(string.ascii_letters + string.digits + "-_")
     for state in states:
-        assert 40 <= len(state) <= auth.GRAPH_CLIENT_STATE_MAX_LENGTH
+        assert 40 <= len(state) <= graph_auth.GRAPH_CLIENT_STATE_MAX_LENGTH
         assert set(state) <= alphabet
 
 
 async def test_the_record_stores_the_client_state_encrypted_next_to_the_assignment():
-    redis = _Redis()
+    redis: Any = _Redis()
     assignment_id = str(uuid.uuid4())
-    client_state = auth.new_graph_client_state()
-    await auth.store_graph_subscription(redis, "sub-1", assignment_id, client_state, ttl_seconds=3600)
+    client_state = graph_auth.new_graph_client_state()
+    await graph_auth.store_graph_subscription(redis, "sub-1", assignment_id, client_state, ttl_seconds=3600)
     raw = redis.values["graph_sub:sub-1"]
     assert client_state not in raw
     record = json.loads(raw)
@@ -460,19 +462,19 @@ async def test_the_record_stores_the_client_state_encrypted_next_to_the_assignme
     ],
 )
 async def test_a_record_graph_could_not_authenticate_is_never_written(subscription_id, assignment_id, client_state):
-    redis = _Redis()
+    redis: Any = _Redis()
     with pytest.raises(ValueError):
-        await auth.store_graph_subscription(redis, subscription_id, assignment_id, client_state, ttl_seconds=60)
+        await graph_auth.store_graph_subscription(redis, subscription_id, assignment_id, client_state, ttl_seconds=60)
     assert redis.values == {}
 
 
 async def test_a_notification_echoing_the_stored_client_state_names_its_assignment():
-    redis = _Redis()
+    redis: Any = _Redis()
     assignment_id = str(uuid.uuid4())
-    client_state = auth.new_graph_client_state()
-    await auth.store_graph_subscription(redis, "sub-1", assignment_id, client_state, ttl_seconds=60)
+    client_state = graph_auth.new_graph_client_state()
+    await graph_auth.store_graph_subscription(redis, "sub-1", assignment_id, client_state, ttl_seconds=60)
     notification = {"subscriptionId": "sub-1", "clientState": client_state}
-    assert await auth.graph_notification_assignment(redis, notification) == assignment_id
+    assert await graph_auth.graph_notification_assignment(redis, notification) == assignment_id
 
 
 @pytest.mark.parametrize(
@@ -487,9 +489,9 @@ async def test_a_notification_echoing_the_stored_client_state_names_its_assignme
     ],
 )
 async def test_a_notification_that_cannot_prove_its_subscription_names_nothing(notification):
-    redis = _Redis()
-    await auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
-    assert await auth.graph_notification_assignment(redis, notification) is None
+    redis: Any = _Redis()
+    await graph_auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
+    assert await graph_auth.graph_notification_assignment(redis, notification) is None
 
 
 @pytest.mark.parametrize(
@@ -503,21 +505,22 @@ async def test_a_notification_that_cannot_prove_its_subscription_names_nothing(n
     ],
 )
 async def test_a_record_without_a_usable_client_state_authenticates_nothing(raw, caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     redis.values["graph_sub:sub-1"] = raw
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         assert (
-            await auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"}) is None
+            await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"})
+            is None
         )
     assert any("clientState" in record.getMessage() for record in caplog.records)
 
 
 async def test_by_default_a_legacy_record_keeps_serving_its_assignment(compat, caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     assignment_id = str(uuid.uuid4())
     redis.values["graph_sub:sub-1"] = assignment_id
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        assert await auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1"}) == assignment_id
+        assert await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1"}) == assignment_id
     assert any("accepted without a clientState" in record.getMessage() for record in caplog.records)
 
 
@@ -532,34 +535,40 @@ async def test_by_default_a_legacy_record_keeps_serving_its_assignment(compat, c
     ],
 )
 async def test_by_default_only_the_legacy_shape_is_accepted_without_a_client_state(compat, raw):
-    redis = _Redis()
+    redis: Any = _Redis()
     redis.values["graph_sub:sub-1"] = raw
-    assert await auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "x"}) is None
+    assert (
+        await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "x"}) is None
+    )
 
 
 async def test_by_default_a_client_state_mismatch_is_still_refused(compat):
-    redis = _Redis()
-    await auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
-    assert await auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess"}) is None
+    redis: Any = _Redis()
+    await graph_auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
+    assert (
+        await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess"})
+        is None
+    )
 
 
 async def test_an_undecryptable_client_state_authenticates_nothing(caplog):
-    redis = _Redis()
+    redis: Any = _Redis()
     redis.values["graph_sub:sub-1"] = json.dumps(
         {"assignment_id": str(uuid.uuid4()), "client_state": "not-a-fernet-token"}
     )
     with caplog.at_level(logging.ERROR, logger=LOGGER):
         assert (
-            await auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"}) is None
+            await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "state"})
+            is None
         )
     assert any(record.levelno == logging.ERROR for record in caplog.records)
 
 
 async def test_a_mismatching_client_state_is_logged_without_the_value_sent(caplog):
-    redis = _Redis()
-    await auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
+    redis: Any = _Redis()
+    await graph_auth.store_graph_subscription(redis, "sub-1", str(uuid.uuid4()), "state", ttl_seconds=60)
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        await auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess-123"})
+        await graph_auth.graph_notification_assignment(redis, {"subscriptionId": "sub-1", "clientState": "guess-123"})
     (message,) = [record.getMessage() for record in caplog.records]
     assert GRAPH_NOTIFICATION_PATH in message
     assert "guess-123" not in message

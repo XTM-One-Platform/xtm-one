@@ -26,9 +26,7 @@ def test_the_kill_switch_is_on_unless_the_operator_turns_it_off(monkeypatch):
     assert config.Settings().xtm_hub_connectivity_email_enabled is False
 
 
-def test_the_email_says_when_the_last_check_succeeded_and_which_hub(monkeypatch):
-    monkeypatch.setattr(connectivity, "is_feature_enabled", lambda _flag: False)
-
+def test_the_email_says_when_the_last_check_succeeded_and_which_hub():
     subject, html, text = connectivity.build_email(_WHEN, _HUB)
 
     assert subject == "XTM One lost its connection to the XTM Hub"
@@ -37,9 +35,7 @@ def test_the_email_says_when_the_last_check_succeeded_and_which_hub(monkeypatch)
         assert _HUB in body
 
 
-def test_the_email_carries_no_token_and_no_address(monkeypatch):
-    monkeypatch.setattr(connectivity, "is_feature_enabled", lambda _flag: False)
-
+def test_the_email_carries_no_token_and_no_address():
     _, html, text = connectivity.build_email(_WHEN, _HUB)
 
     for body in (html, text):
@@ -47,17 +43,11 @@ def test_the_email_carries_no_token_and_no_address(monkeypatch):
         assert re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", body) is None
 
 
-@pytest.mark.parametrize(
-    ("flag_on", "page"),
-    [(True, "/filigran-experience#xtm-hub"), (False, "/settings/platform#xtm-hub")],
-)
-def test_the_button_leads_to_the_page_that_shows_the_registration(monkeypatch, flag_on, page):
-    monkeypatch.setattr(connectivity, "is_feature_enabled", lambda flag: flag == "FILIGRAN_EXPERIENCE" and flag_on)
-
+def test_the_button_leads_to_the_page_that_shows_the_registration():
     _, html, text = connectivity.build_email(_WHEN, _HUB)
 
     assert f'href="{connectivity._link()}"' in html
-    assert connectivity._link().endswith(page)
+    assert connectivity._link().endswith("/filigran-experience#xtm-hub")
     assert connectivity._link() in text
 
 

@@ -113,6 +113,8 @@ from collections.abc import Iterable, Mapping
 from email.utils import getaddresses, parseaddr
 from typing import Any
 
+from app.integrations.poll_adapter import event_filter, exclusive_event_filter
+
 logger = logging.getLogger(__name__)
 
 #: Key under which a poller hands the filter what it needs but the run must
@@ -120,9 +122,6 @@ logger = logging.getLogger(__name__)
 FILTER_SIGNALS_KEY = "_filter_signals"
 
 MAIL_EVENTS = frozenset({"new_email", "email_flag_changed"})
-TEAMS_EVENTS = frozenset({"new_teams_message", "new_teams_reply", "new_teams_chat_message"})
-DOCUSIGN_EVENTS = frozenset({"envelope_completed", "envelope_declined", "envelope_voided", "recipient_completed"})
-JIRA_EVENTS = frozenset({"issue_assigned", "issue_created", "issue_updated", "issue_transitioned", "comment_created"})
 
 _NO_REPLY_LOCAL_PART = re.compile(
     r"^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|postmaster|bounces?)(?:[-_.+].*)?$",
@@ -139,7 +138,8 @@ def trigger_filter(trigger_config: Any) -> dict:
     return dict(raw) if isinstance(raw, Mapping) else {}
 
 
-def _strings(value: Any) -> list[str]:
+def strings_of(value: Any) -> list[str]:
+    """The non-empty texts of a filter value: one text, or a list of them."""
     if isinstance(value, str):
         return [value.strip()] if value.strip() else []
     if isinstance(value, Iterable) and not isinstance(value, (bytes, Mapping)):
@@ -158,10 +158,11 @@ def addresses_of(values: Any) -> list[str]:
     """Every bare address in *values*: header text or a list of addresses."""
     if isinstance(values, str):
         return [addr.strip().lower() for _name, addr in getaddresses([values]) if addr.strip()]
-    return [addr for addr in (address_of(v) for v in _strings(values)) if addr]
+    return [addr for addr in (address_of(v) for v in strings_of(values)) if addr]
 
 
-def _matches_sender(address: str, entry: str) -> bool:
+def matches_sender(address: str, entry: str) -> bool:
+    """Whether *address* is *entry*, an address or a domain (its subdomains included)."""
     entry = entry.strip().lower()
     if not entry or not address:
         return False
@@ -230,10 +231,10 @@ def _mail_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any], m
         return "sender does not match from_contains"
     senders = filter_config.get("from")
     if isinstance(senders, Mapping):
-        if any(_matches_sender(sender, entry) for entry in _strings(senders.get("deny"))):
+        if any(matches_sender(sender, entry) for entry in strings_of(senders.get("deny"))):
             return "sender is on the deny list"
-        allow = _strings(senders.get("allow"))
-        if allow and not any(_matches_sender(sender, entry) for entry in allow):
+        allow = strings_of(senders.get("allow"))
+        if allow and not any(matches_sender(sender, entry) for entry in allow):
             return "sender is not on the allow list"
     if needs_mailbox(filter_config) and mailbox:
         signals = payload.get(FILTER_SIGNALS_KEY)
@@ -247,7 +248,7 @@ def _mail_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any], m
                 + " or ".join(kind for kind, wanted in (("To", wanted_to), ("Cc", wanted_cc)) if wanted)
                 + " recipient"
             )
-    subjects = _strings(filter_config.get("subject_contains"))
+    subjects = strings_of(filter_config.get("subject_contains"))
     if subjects:
         subject = str(payload.get("subject") or "").casefold()
         if not any(needle.casefold() in subject for needle in subjects):
@@ -260,57 +261,6 @@ def _mail_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any], m
         reason = automated_reason(payload)
         if reason is not None:
             return f"automated mail ({reason})"
-    return None
-
-
-def _teams_reason(event: str, payload: Mapping[str, Any], filter_config: Mapping[str, Any]) -> str | None:
-    if event == "new_teams_chat_message":
-        chats = _strings(filter_config.get("chat_ids"))
-        if chats and str(payload.get("chat_id") or "") not in chats:
-            return "chat is not in chat_ids"
-    else:
-        scope = filter_config.get("scope")
-        channels = _strings((scope or {}).get("teams_channel") if isinstance(scope, Mapping) else None) or _strings(
-            filter_config.get("channels")
-        )
-        here = f"{payload.get('team_id') or ''}:{payload.get('channel_id') or ''}"
-        if channels and payload.get("channel_id") and here not in channels:
-            return "channel is not in channels"
-    authors = {entry.casefold() for entry in _strings(filter_config.get("exclude_authors"))}
-    if authors:
-        signals = payload.get(FILTER_SIGNALS_KEY)
-        signals = signals if isinstance(signals, Mapping) else {}
-        author = {
-            str(payload.get("from_name") or "").casefold(),
-            str(payload.get("from_id") or signals.get("from_id") or "").casefold(),
-        } - {""}
-        if author & authors:
-            return "author is excluded"
-    return None
-
-
-def _docusign_reason(event: str, payload: Mapping[str, Any], filter_config: Mapping[str, Any]) -> str | None:
-    envelopes = {e.casefold() for e in _strings(filter_config.get("envelope_ids"))}
-    if envelopes and str(payload.get("envelope_id") or "").casefold() not in envelopes:
-        return "envelope is not in envelope_ids"
-    wanted_signers = _strings(filter_config.get("signer_emails"))
-    if wanted_signers:
-        if event == "recipient_completed":
-            signers = addresses_of([payload.get("signer_email") or ""])
-        else:
-            signers = addresses_of(payload.get("signer_emails") or [])
-        if not any(_matches_sender(s, entry) for s in signers for entry in wanted_signers):
-            return "no signer is in signer_emails"
-    senders = _strings(filter_config.get("sender_emails"))
-    if senders:
-        sender = address_of(payload.get("sender_email"))
-        if not any(_matches_sender(sender, entry) for entry in senders):
-            return "sender is not in sender_emails"
-    subjects = _strings(filter_config.get("subject_contains"))
-    if subjects:
-        subject = str(payload.get("subject") or "").casefold()
-        if not any(needle.casefold() in subject for needle in subjects):
-            return "subject does not contain a subject_contains value"
     return None
 
 
@@ -656,40 +606,6 @@ def needs_enrichment(filter_config: Any) -> bool:
     return any(k == ENRICHED_KEY or k.startswith(f"{ENRICHED_KEY}.") for k in filter_keys(filter_config))
 
 
-TODO_EVENT = "todo_task_changed"
-
-
-def _list_names(value: Any) -> set[str]:
-    return {s.casefold() for s in _strings(value)}
-
-
-def todo_list_matches(list_id: str, list_name: str, wellknown: str, filter_config: Mapping[str, Any]) -> bool:
-    """Whether a To Do list passes ``lists`` / ``exclude_lists`` (ids or names; ``Tasks``
-    also names the default list, ``wellknownListName`` ``defaultList``)."""
-    names = {list_id.casefold(), list_name.casefold()} - {""}
-    if wellknown == "defaultList":
-        names.add("tasks")
-    elif wellknown == "flaggedEmails":
-        names.add("flagged emails")
-    if names & _list_names(filter_config.get("exclude_lists")):
-        return False
-    wanted = _list_names(filter_config.get("lists"))
-    return not wanted or bool(names & wanted)
-
-
-def _todo_reason(payload: Mapping[str, Any], filter_config: Mapping[str, Any]) -> str | None:
-    signals = payload.get(FILTER_SIGNALS_KEY) or {}
-    wellknown = str(signals.get("list_wellknown") or "") if isinstance(signals, Mapping) else ""
-    if not todo_list_matches(
-        str(payload.get("list_id") or ""), str(payload.get("list_name") or ""), wellknown, filter_config
-    ):
-        return "task list is excluded or not in lists"
-    kinds = {k.casefold() for k in _strings(filter_config.get("change_kinds"))}
-    if kinds and str(payload.get("change_kind") or "").casefold() not in kinds:
-        return "change kind is not in change_kinds"
-    return None
-
-
 def plain_filter_reason(event: str, payload: Mapping[str, Any], filter_config: Any) -> str | None:
     """Why the entries of a filter reading no ``enriched.`` key drop *payload*, before any fact is read.
 
@@ -702,12 +618,7 @@ def plain_filter_reason(event: str, payload: Mapping[str, Any], filter_config: A
     The mail, Teams, DocuSign and calendar families read their own keys and
     are left to :func:`event_filter_reason` whole.
     """
-    if (
-        event in MAIL_EVENTS
-        or event in TEAMS_EVENTS
-        or event in DOCUSIGN_EVENTS
-        or event in ("calendar_event_changed", TODO_EVENT)
-    ):
+    if event in MAIL_EVENTS or exclusive_event_filter(event) is not None:
         return None
     if (
         not isinstance(filter_config, Mapping)
@@ -952,7 +863,7 @@ def event_filter_reason(
         reason = _mail_reason(payload, filter_config, {a.lower() for a in mailbox if a})
         if reason is not None:
             return reason
-        statuses = {s.casefold() for s in _strings(filter_config.get("flag_status"))}
+        statuses = {s.casefold() for s in strings_of(filter_config.get("flag_status"))}
         if (
             event == "email_flag_changed"
             and statuses
@@ -960,55 +871,9 @@ def event_filter_reason(
         ):
             return "flag status is not in flag_status"
         return None
-    if event in TEAMS_EVENTS:
-        return _teams_reason(event, payload, filter_config)
-    if event in DOCUSIGN_EVENTS:
-        return _docusign_reason(event, payload, filter_config)
-    if payload.get("provider") == "dealhub":
-        from app.services.dealhub_events import EVENTS as DEALHUB_EVENTS
-        from app.services.dealhub_events import filter_reason as dealhub_filter_reason
-
-        if event in DEALHUB_EVENTS:
-            return dealhub_filter_reason(payload, filter_config)
-    if payload.get("provider") == "defender":
-        from app.services.defender_stream import EVENTS as DEFENDER_EVENTS
-        from app.services.defender_stream import filter_reason as defender_filter_reason
-
-        if event in DEFENDER_EVENTS:
-            return defender_filter_reason(payload, filter_config)
-    if event in JIRA_EVENTS and payload.get("provider") == "jira":
-        from app.services.jira_events import filter_reason as jira_filter_reason
-
-        signals = payload.get(FILTER_SIGNALS_KEY)
-        signals = signals if isinstance(signals, Mapping) else {}
-        return jira_filter_reason(
-            payload, filter_config, self_account_id=str(signals.get("jira_self_account_id") or "")
-        )
-    if payload.get("provider") == "odoo":
-        from app.integrations.providers.odoo.events import EVENTS as ODOO_EVENTS
-        from app.integrations.providers.odoo.events import filter_reason as odoo_filter_reason
-
-        if event in ODOO_EVENTS:
-            return odoo_filter_reason(payload, filter_config)
-    if payload.get("provider") == "pennylane":
-        from app.services.pennylane_events import EVENTS as PENNYLANE_EVENTS
-        from app.services.pennylane_events import filter_reason as pennylane_filter_reason
-
-        if event in PENNYLANE_EVENTS:
-            return pennylane_filter_reason(payload, filter_config)
-    if payload.get("provider") == "netsuite":
-        from app.services.netsuite_events import EVENTS as NETSUITE_EVENTS
-        from app.services.netsuite_events import filter_reason as netsuite_filter_reason
-
-        if event in NETSUITE_EVENTS:
-            return netsuite_filter_reason(payload, filter_config)
-    if event == "calendar_event_changed":
-        kinds = {k.casefold() for k in _strings(filter_config.get("change_kinds"))}
-        if kinds and str(payload.get("change_kind") or "").casefold() not in kinds:
-            return "change kind is not in change_kinds"
-        return None
-    if event == TODO_EVENT:
-        return _todo_reason(payload, filter_config)
+    own_filter = event_filter(event, payload.get("provider"))
+    if own_filter is not None:
+        return own_filter(event, payload, filter_config)
     return payload_filter_reason(payload, filter_config)
 
 

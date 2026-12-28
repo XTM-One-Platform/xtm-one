@@ -22,6 +22,8 @@ from app.api.v1.helpers import (
     run_visible_filter,
     user_visible_filter,
 )
+from app.api.v1.integration_catalog import PROVIDER_CATALOG
+from app.channels.profile import channel_profiles
 from app.core.database import get_db, release_db_connection_before_loop
 from app.core.phase_log import PhaseLog
 from app.core.redis import close_pubsub, open_pubsub, redis_pubsub_client
@@ -34,6 +36,7 @@ from app.core.sessions import (
 )
 from app.models.activity import Activity
 from app.models.user import User
+from app.tools.builtin_suites import ensure_suite_index_loaded, resolve_builtin_tool
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -914,6 +917,24 @@ async def adoption_timeseries(
     }
 
 
+def _integration_named_by(tool: str) -> str | None:
+    """The integration or channel the words of a tool name name, the first one read.
+
+    ``get_github_issue`` names ``github`` and ``send_teams_message`` ``teams``;
+    a built-in tool names none (``create_flow`` is no call to ``flow``).
+    Only for a call recorded without its source, whose name is all there is.
+    """
+    if resolve_builtin_tool(tool) is not None:
+        return None
+    words = f"_{tool.lower()}_"
+    found = [
+        (words.index(f"_{key}_"), len(key), key)
+        for key in {*PROVIDER_CATALOG, *channel_profiles()}
+        if f"_{key}_" in words
+    ]
+    return min(found)[2] if found else None
+
+
 @router.get("/traces")
 async def platform_traces(
     user: User = Depends(get_current_user),
@@ -1031,6 +1052,7 @@ async def platform_traces(
                 else:
                     # Fallback: name-based heuristic for older runs
                     low = tool.lower()
+                    await ensure_suite_index_loaded()
                     if any(
                         k in low
                         for k in (
@@ -1044,22 +1066,10 @@ async def platform_traces(
                         ev_type = "rag_query"
                         tgt_type = "knowledge_base"
                         tgt_name = str(action.get("kb_name", "Knowledge Base"))
-                    else:
-                        for prov in (
-                            "microsoft",
-                            "google",
-                            "github",
-                            "slack",
-                            "notion",
-                            "opencti",
-                            "whatsapp",
-                            "teams",
-                        ):
-                            if prov in low:
-                                ev_type = "integration_call"
-                                tgt_type = "integration"
-                                tgt_name = prov
-                                break
+                    elif (named := _integration_named_by(low)) is not None:
+                        ev_type = "integration_call"
+                        tgt_type = "integration"
+                        tgt_name = named
 
                 traces.append(
                     {

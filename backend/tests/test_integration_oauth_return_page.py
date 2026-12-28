@@ -33,7 +33,6 @@ def _exchange(monkeypatch):
     monkeypatch.setattr(settings, "frontend_url", _FRONTEND)
     monkeypatch.setattr(callbacks, "oauth_exchange_spec", AsyncMock(return_value=None))
     monkeypatch.setattr(callbacks, "exchange_code_for_tokens_with_integration", exchange)
-    monkeypatch.setattr(callbacks, "_installations_seen_on_connect", AsyncMock(return_value=None))
     monkeypatch.setattr(callbacks, "store_authorized_tokens", AsyncMock())
     monkeypatch.setattr(callbacks, "mark_authorized", AsyncMock())
     monkeypatch.setattr(

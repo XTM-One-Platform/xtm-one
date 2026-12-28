@@ -25,7 +25,7 @@ holds what replaced that, apart from the SQL, which stays with the queue:
   default ``ASSIGNMENT_MAX_CONCURRENT_RUNS``) and the ordering key
   (``trigger_config.ordering_key``: a dotted path into the trigger payload; runs
   with the same value run one at a time, in arrival order). A mail trigger
-  that sets none is ordered by its thread (``DEFAULT_ORDERING_KEYS``);
+  that sets none is ordered by its thread (``WebhookAdapter.ordering_keys``);
 - which runs share an assignment: deliveries (``DELIVERY_TRIGGER_TYPES``) and
   platform events (``SHARED_SLOT_TRIGGER_TYPES``) run side by side up to the
   cap, any other run - manual, follow-up, scheduled, chained - keeps the
@@ -64,6 +64,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.utils import format_exception_message
+from app.integrations.webhook_adapter import webhook_adapter
 
 logger = logging.getLogger(__name__)
 
@@ -92,15 +93,6 @@ DELIVERY_TRIGGER_TYPES = frozenset({"webhook", "integration_event"})
 #: delivery otherwise: no quota pre-check, no chat coalescing. Every other run
 #: (manual, follow-up, scheduled, chained, ...) has the assignment to itself.
 SHARED_SLOT_TRIGGER_TYPES = DELIVERY_TRIGGER_TYPES | frozenset({"platform_event"})
-
-#: The ordering key of a trigger that sets none, by ``(provider, event)``: two
-#: mails of one thread never run side by side. ``ordering_key: ""``
-#: opts out. A chat message is ordered by the ``conversation_key`` its
-#: payload builder stamps (``CONVERSATION_KEY_FIELD``).
-DEFAULT_ORDERING_KEYS: dict[tuple[str, str], str] = {
-    ("microsoft", "new_email"): "conversation_id",
-    ("google", "new_email"): "thread_id",
-}
 
 #: The payload field a chat channel's payload builder sets to the conversation
 #: a message belongs to (a chat, a channel thread): the default ordering key of
@@ -350,7 +342,10 @@ def ordering_key_path(trigger_config: dict | None) -> str | None:
     raw = trigger_config.get(ORDERING_KEY_CONFIG)
     if raw is None:
         event = trigger_config.get("event") or trigger_config.get("event_type")
-        return DEFAULT_ORDERING_KEYS.get((str(trigger_config.get("provider") or ""), str(event or "")))
+        # The provider's own: two mails of one thread never run side by side.
+        # ``ordering_key: ""`` opts out.
+        adapter = webhook_adapter(str(trigger_config.get("provider") or ""))
+        return adapter.ordering_keys.get(str(event or ""))
     if not isinstance(raw, str):
         return None
     return raw.strip()[:_ORDERING_PATH_MAX_CHARS] or None

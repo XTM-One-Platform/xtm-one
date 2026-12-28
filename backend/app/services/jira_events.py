@@ -23,7 +23,7 @@ changes of the Jira site its integration is connected to:
 * ``issue_transitioned``: the status of an issue changed;
 * ``comment_created``: a comment was added to an issue.
 
-The events are read by the poller (``event_poller._poll_jira_issues``, every
+The events are read by the poller (``integrations/poll_adapters/jira.py``, every
 ``POLL_INTERVAL_SECONDS``): one enhanced search (``POST /rest/api/3/search/jql``)
 of the issues updated since the cursor, with their changelog and comments,
 narrowed in JQL by the trigger filter (``poll_jql``). Each change becomes one

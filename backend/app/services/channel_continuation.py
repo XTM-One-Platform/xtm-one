@@ -63,6 +63,8 @@ from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.profile import DirectContinuation, channel_profile, channel_profiles
+from app.channels.types import ChannelType
 from app.core.utils import format_exception_message, safe_uuid
 from app.models.chat import Conversation
 from app.models.conversation_channel_binding import ConversationChannelBinding
@@ -72,19 +74,17 @@ from app.services.chat_turn_guard import CHANNEL_QUEUE_TTL_SECONDS
 
 logger = logging.getLogger(__name__)
 
+_CONTINUATIONS: dict[str, DirectContinuation] = {
+    channel: profile.continuation for channel, profile in channel_profiles().items() if profile.continuation
+}
+
 #: The channels a conversation can be continued in, and from.
-CONTINUABLE_CHANNELS: tuple[str, ...] = ("slack", "teams")
+CONTINUABLE_CHANNELS: tuple[str, ...] = tuple(_CONTINUATIONS)
 
 #: One thread continues one conversation (``ConversationChannelBinding``).
 _THREAD_KEY = "uq_conversation_channel_bindings_thread"
 
-#: How the thread id of a direct-message thread starts, per channel: a Slack
-#: DM channel id starts with ``D`` (``D...:<ts>``), a Teams personal chat
-#: conversation id with ``a:``. Group threads never do (Slack ``C`` / ``G``,
-#: Teams ``19:``).
-_PRIVATE_THREAD_PREFIXES: dict[str, str] = {"slack": "D", "teams": "a:"}
-
-#: What a Slack / Teams message that finds the conversation's turn taken is
+#: What a channel message that finds the conversation's turn taken is
 #: told: it is queued and answered as the next turn. In English; the router
 #: sends it in the reader's language (``channel_notices.localized_reply``).
 QUEUED_NOTICE = notice("channel_queued")
@@ -97,7 +97,6 @@ REASON_NOT_CONTINUABLE = "not_continuable"
 REASON_NOT_CONFIGURED = "not_configured"
 REASON_AGENT_UNAVAILABLE = "agent_unavailable"
 REASON_DIRECT_MESSAGES_OFF = "direct_messages_off"
-REASON_TEAMS_CHAT_UNKNOWN = "teams_chat_unknown"
 REASON_STARTED_THERE = "started_there"
 REASON_USER_NOT_FOUND = "user_not_found"
 REASON_DELIVERY_FAILED = "delivery_failed"
@@ -112,29 +111,26 @@ class ChannelContinuationError(Exception):
         self.detail = detail
 
 
-_CHANNEL_LABELS: dict[str, str] = {
-    "slack": "Slack",
-    "teams": "Microsoft Teams",
-    "whatsapp": "WhatsApp",
-    "telegram": "Telegram",
-    "discord": "Discord",
-    "google_chat": "Google Chat",
-    "web_embed": "the embedded chat",
-}
-
-
 def channel_label(channel: str) -> str:
     """The product name of *channel* in a sentence."""
-    return _CHANNEL_LABELS.get(channel, channel)
+    if channel == ChannelType.WEB_EMBED:
+        return "the embedded chat"
+    profile = channel_profile(channel)
+    return profile.label if profile else channel
+
+
+def continuation_of(channel: str) -> DirectContinuation:
+    """How a conversation goes on in *channel*, one of :data:`CONTINUABLE_CHANNELS`."""
+    return _CONTINUATIONS[channel]
 
 
 # ── Which conversations the web continues ─────────────────────────────────
 
 
 def is_private_channel_thread(channel: str | None, channel_thread_id: str | None) -> bool:
-    """Whether a stored Slack / Teams thread is a direct message with the bot."""
-    prefix = _PRIVATE_THREAD_PREFIXES.get(channel or "")
-    return bool(prefix and channel_thread_id and channel_thread_id.startswith(prefix))
+    """Whether a stored thread of a continuable channel is a direct message with the bot."""
+    continuation = _CONTINUATIONS.get(channel or "")
+    return bool(continuation and channel_thread_id and channel_thread_id.startswith(continuation.thread_prefix))
 
 
 def web_listable_clause():
@@ -146,9 +142,9 @@ def web_listable_clause():
     channel_threads = [
         and_(
             Conversation.channel == channel,
-            Conversation.channel_thread_id.like(f"{prefix}%"),
+            Conversation.channel_thread_id.like(f"{continuation.thread_prefix}%"),
         )
-        for channel, prefix in _PRIVATE_THREAD_PREFIXES.items()
+        for channel, continuation in _CONTINUATIONS.items()
     ]
     return or_(Conversation.channel == "web", *channel_threads)
 
@@ -201,7 +197,8 @@ async def platform_chat_refusal(db: AsyncSession, conv: Any) -> str | None:
         select(ConversationChannelBinding.id).where(ConversationChannelBinding.conversation_id == conv.id).limit(1)
     )
     if getattr(conv, "channel", None) in CONTINUABLE_CHANNELS or bound.scalar_one_or_none():
-        return "This conversation is continued in Slack or Teams. Continue it there or in the web app."
+        places = " or ".join(continuation.short_label for continuation in _CONTINUATIONS.values())
+        return f"This conversation is continued in {places}. Continue it there or in the web app."
     return None
 
 
@@ -1223,8 +1220,9 @@ async def _tell_dropped(items: list[dict]) -> None:
             sender = None
         language = notice_language(sender)
         try:
-            post_queued_notice, _run = _adapter_of(inbound)
-            told = await post_queued_notice(inbound, notice("channel_queued_dropped", language))
+            told = await continuation_of(inbound.channel.value).post_queued_notice(
+                inbound, notice("channel_queued_dropped", language)
+            )
         except Exception as exc:
             logger.warning(
                 "Could not tell a %s sender their queued message was dropped: %s",
@@ -1252,19 +1250,9 @@ async def _sender(email: str | None) -> Any:
         return await db.scalar(select(User).where(func.lower(User.email) == email.lower()).limit(1))
 
 
-def _adapter_of(inbound: Any) -> tuple[Callable[..., Awaitable[Any]], Callable[..., Awaitable[Any]]]:
-    """The ``(post_queued_notice, run_queued_message)`` of *inbound*'s channel adapter."""
-    if inbound.channel.value == "slack":
-        from app.channels.slack import post_queued_notice, run_queued_message
-    else:
-        from app.channels.teams import post_queued_notice, run_queued_message
-    return post_queued_notice, run_queued_message
-
-
 async def _run_queued_message(inbound: Any) -> None:
     """Hand *inbound* to its adapter, which answers it like a message just received."""
-    _post, run_queued_message = _adapter_of(inbound)
-    await run_queued_message(inbound)
+    await continuation_of(inbound.channel.value).run_queued_message(inbound)
 
 
 async def drain_channel_queue(conversation_id: str) -> bool:
@@ -1427,7 +1415,7 @@ async def _post_turn_notice(inbound: Any, key: str) -> bool:
         logger.debug("Cut turn sender lookup failed", exc_info=True)
         sender = None
     try:
-        post_queued_notice, _run = _adapter_of(inbound)
+        post_queued_notice = continuation_of(inbound.channel.value).post_queued_notice
         return bool(await post_queued_notice(inbound, notice(key, notice_language(sender))))
     except Exception as exc:
         logger.warning(

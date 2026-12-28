@@ -26,7 +26,7 @@ from app.services.mention_dispatch import (
     mentioned_agent_ids_from_text,
     parse_mention_tokens,
 )
-from app.services.output_format import CONTENT_FORMAT_META_KEY, SLACK_MRKDWN
+from app.services.output_format import CONTENT_FORMAT_META_KEY
 
 A, B, C = (str(uuid.uuid4()) for _ in range(3))
 
@@ -382,7 +382,7 @@ def _answered_alone(out, run, finalize):
     # Stored as on main: no attribution on the reply; written in Slack's
     # mrkdwn on Slack, and marked so.
     platform = (kwargs.get("context") or {}).get("platform")
-    expected = {CONTENT_FORMAT_META_KEY: SLACK_MRKDWN} if platform == "slack" else None
+    expected = {CONTENT_FORMAT_META_KEY: "slack_mrkdwn"} if platform == "slack" else None
     assert finalize.await_args.kwargs.get("assistant_metadata") == expected
 
 
@@ -608,10 +608,10 @@ def finished(monkeypatch):
 async def test_an_agents_slack_reply_is_stored_marked_as_mrkdwn_and_its_mentions_too(monkeypatch, finished):
     _out, _run, finalize = await _route(monkeypatch, _slack("@beta what do you think?"), [_agent("Beta")])
     kwargs = finalize.await_args.kwargs
-    assert kwargs["assistant_metadata"][CONTENT_FORMAT_META_KEY] == SLACK_MRKDWN
+    assert kwargs["assistant_metadata"][CONTENT_FORMAT_META_KEY] == "slack_mrkdwn"
     assert kwargs["assistant_metadata"][ANSWERED_BY_KEY]["agent_name"] == "Alpha"
-    assert [r.metadata().get(CONTENT_FORMAT_META_KEY) for r in kwargs["mention_replies"]] == [SLACK_MRKDWN]
-    assert finished[-1]["content_format"] == SLACK_MRKDWN
+    assert [r.metadata().get(CONTENT_FORMAT_META_KEY) for r in kwargs["mention_replies"]] == ["slack_mrkdwn"]
+    assert finished[-1]["content_format"] == "slack_mrkdwn"
 
 
 @pytest.mark.asyncio

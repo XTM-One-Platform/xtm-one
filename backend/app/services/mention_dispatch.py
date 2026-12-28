@@ -65,6 +65,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.channels.profile import channel_profile
 from app.core.utils import format_exception_message
 from app.llm.base import ChatMessage
 from app.models.general_assistant_config import CHAT_MIN_LOOP_TIMEOUT_SECONDS
@@ -303,9 +304,6 @@ def answered_by_name(meta: Any) -> str | None:
 #: or a hyphen, so an e-mail address never reads as a mention.
 _MENTION_TOKEN_RE = re.compile(r"(?<![\w-])@([\w-]+)")
 
-#: Bold markers of the channels whose native format is not Markdown's ``**``.
-_CHANNEL_BOLD = {"slack": "*", "whatsapp": "*", "telegram": "*", "google_chat": "*"}
-
 
 def parse_mention_tokens(text: str) -> list[str]:
     """The ``@key`` tokens of a message, lower-cased, in order, each once."""
@@ -366,7 +364,8 @@ def compose_channel_reply(channel: str, replies: list[MentionReply]) -> str:
     syntax, since each agent already wrote its reply in that format. A reply
     with no attributed agent (the General Assistant's) is not labelled.
     """
-    marker = _CHANNEL_BOLD.get(channel, "**")
+    profile = channel_profile(channel)
+    marker = profile.bold if profile else "**"
     sections = []
     for reply in replies:
         if reply.target.name:

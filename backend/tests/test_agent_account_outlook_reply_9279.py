@@ -120,7 +120,7 @@ def _isolated(monkeypatch):
     async def _fetch(url: str, **_kwargs):
         return FetchedFile(data=b"png", content_type="image/png", filename="")
 
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _fetch)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _fetch)
     return store
 
 

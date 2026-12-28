@@ -5,7 +5,7 @@
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +33,9 @@ from app.api.v1.schemas.column_limits import column_length_validator
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, hash_password_async
-from app.core.sso_helpers import note_password_set, password_is_idp_managed
+from app.core.sso_helpers import note_password_set, password_is_idp_managed, password_reset_refused
 from app.core.utils import safe_uuid
-from app.integrations.granted_scopes import missing_scopes
+from app.integrations.granted_scopes import missing_scopes, requested_scopes
 from app.models.agent import Agent
 from app.models.api_key import UserApiKey
 from app.models.assignment import Assignment, AssignmentRun
@@ -965,15 +965,8 @@ async def list_user_integrations(
 
 def _user_integration_item(i: Integration) -> UserIntegrationItem:
     """One row of a user's integrations, with what its shown status reads (#11837)."""
-    # Imported here, as the other routers do, to keep the integrations router
-    # out of this module's import time.
-    from app.api.v1.integrations import _resolve_linkedin_scopes
-
-    catalog = PROVIDER_CATALOG.get(i.provider, {})
-    if i.provider == "linkedin":
-        required_scopes = _resolve_linkedin_scopes(catalog, i.extra_config_enc)
-    else:
-        required_scopes = catalog.get("scopes") or None
+    catalog = cast("dict[str, Any]", PROVIDER_CATALOG.get(i.provider, {}))
+    required_scopes = requested_scopes(catalog, i.extra_config_enc)
     has_access_token = bool(i.access_token_enc)
     granted = i.granted_scopes if has_access_token else None
     return UserIntegrationItem(
@@ -1691,6 +1684,12 @@ async def send_password_reset(
         raise HTTPException(
             status_code=400,
             detail="This account uses SSO for authentication. Password reset is not available — authentication is managed by the identity provider.",
+        )
+
+    if await password_reset_refused(db):
+        raise HTTPException(
+            status_code=400,
+            detail="Local authentication is disabled, and this deployment refuses password resets while it is.",
         )
 
     from app.services.email import is_email_configured, password_reset_email

@@ -33,7 +33,12 @@ a session check, a keep-alive refresh, an agent's signed-in ``browser`` session
   this policy), and a route filter holds the first URL of every other request
   (subresource, XHR, frame, worker) to it: non-http(s) schemes and literal
   internal addresses are refused at once, a host name is resolved and checked
-  like a navigation target, once per host for the life of the context.
+  like a navigation target, once per host for the life of the context. Those
+  checks answer early and in words; the one that decides is made when a
+  connection opens: Chromium resolves nothing itself, a
+  ``core.connection_gate.ConnectionGate`` resolves each host, holds every
+  address to the same policy and connects to a checked one (not behind an
+  outbound proxy of the environment, which makes the connections).
 * **The session.** A profile's saved storage state - the cookies of every
   site the context visited (the identity provider's and the application's),
   local storage and IndexedDB, plus the application origin's
@@ -58,6 +63,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
+from app.core.connection_gate import ConnectionGate, gate_for, launch_options
+from app.core.destination_policy import IPAddress, forbidden_address_reason
 from app.core.security_options import security_option
 from app.core.utils import format_exception_message
 from app.services.web_fetch import validate_outbound_url_async
@@ -152,6 +159,11 @@ async def check_target(url: str, policy: TargetPolicy) -> str:
                 "for the hosts the profile declares."
             )
         raise TargetRefusedError(f"{format_exception_message(exc)}.{hint}") from None
+
+
+def address_refusal(host: str, address: IPAddress, policy: TargetPolicy) -> str | None:
+    """Why a connection of the browser to *host* may not go to *address*: the rule of :func:`check_target`."""
+    return forbidden_address_reason(address, allow_private=policy.admits_private(host))
 
 
 def _blocked_by_route(url: str, policy: TargetPolicy) -> bool:
@@ -628,11 +640,16 @@ async def profile_browser(
 
     pw = await async_playwright().start()
     browser = None
+    gate: ConnectionGate | None = None
     redirects = RedirectGuard(validator=_validate)
     try:
         ratio = max(1.0, min(float(pixel_ratio), MAX_FRAME_SIDE / max(int(viewport[0]), int(viewport[1]), 1)))
+        gate = await gate_for(lambda host, address: address_refusal(host, address, policy))
         browser = await pw.chromium.launch(
-            headless=True, args=[*PROFILE_CHROMIUM_ARGS, *extra_args, f"--force-device-scale-factor={ratio:g}"], env=env
+            headless=True,
+            args=[*PROFILE_CHROMIUM_ARGS, *extra_args, f"--force-device-scale-factor={ratio:g}"],
+            env=env,
+            **launch_options(gate),
         )
         await redirects.attach(browser)
         # A real Chrome user agent: identity providers refuse "HeadlessChrome".
@@ -664,7 +681,7 @@ async def profile_browser(
         )
     finally:
         redirects.close()
-        for close in (getattr(browser, "close", None), getattr(pw, "stop", None)):
+        for close in (getattr(browser, "close", None), getattr(pw, "stop", None), getattr(gate, "close", None)):
             if close is None:
                 continue
             try:

@@ -3,8 +3,8 @@
 """NodeZero Tripwires Webhook deliveries (#6849): the token check and the event key.
 
 The NodeZero Portal posts one JSON event per tripwire alert, with the headers the administrator adds and
-nothing signed: ``X-NodeZero-Webhook-Token`` carries the integration's webhook secret. The package registers it
-as a token sender (``integrations/webhook_senders``), which the webhook routes compare and scrub.
+nothing signed: ``X-NodeZero-Webhook-Token`` carries the integration's webhook secret.
+``integrations/webhook_adapters/horizon3.py`` declares it, and the webhook routes compare and scrub it.
 
 The vendor says a test alert is labelled as a test in the event and documents no body. The label is looked
 for by the name its API gives it (``is_test``), wherever it sits. A body that does not carry it is its own

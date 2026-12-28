@@ -14,10 +14,10 @@
 """Triggers provisioned in a source platform for ``integration_event`` assignments.
 
 A provider whose platform can be told to call XTM One (a notifier and a trigger
-created on its side) registers its pass here. The scheduler tick runs
+created on its side) names its module in its poll adapter
+(``integrations/poll_adapters/<provider>.py``). The scheduler tick runs
 :func:`maintain_trigger_provisioning`; deleting an assignment runs
-:func:`deprovision_assignment`. The generic layers name no provider: each
-entry of :data:`_PROVISIONERS` is the provider's own module.
+:func:`deprovision_assignment`.
 """
 
 from __future__ import annotations
@@ -27,23 +27,15 @@ import logging
 from typing import Any
 
 from app.core.utils import format_exception_message
+from app.integrations.poll_adapter import poll_adapter, poll_adapters
 
 logger = logging.getLogger(__name__)
 
-#: provider -> module exposing ``maintain(db)``, ``deprovision(db, assignment)`` and
-#: ``STATE_KEY``, the ``trigger_config`` key it keeps the ids of what it provisioned under.
-_PROVISIONERS: dict[str, str] = {
-    "opencti": "app.services.opencti_trigger_provisioning",
-    "openaev": "app.services.openaev_trigger_provisioning",
-    # Jira dynamic webhooks (#11036): the poll stays the fallback.
-    "jira": "app.services.jira_webhooks",
-    # Wordsmith webhook endpoints (#160, slice 3).
-    "wordsmith": "app.services.wordsmith_webhooks",
-}
 
-
-def _module(provider: str) -> Any:
-    return importlib.import_module(_PROVISIONERS[provider])
+def _provisioner(provider: str | None) -> Any | None:
+    """The provisioning module of *provider*, ``None`` when nothing is created on its side."""
+    adapter = poll_adapter(provider)
+    return importlib.import_module(adapter.provisioner) if adapter is not None and adapter.provisioner else None
 
 
 def provisioning_state_keys() -> tuple[str, ...]:
@@ -53,7 +45,9 @@ def provisioning_state_keys() -> tuple[str, ...]:
     built-in's ``trigger_config`` (without them a disabled assignment's triggers could never be
     removed), and a copy never carries them (it would remove or reuse the source's).
     """
-    return tuple(_module(provider).STATE_KEY for provider in _PROVISIONERS)
+    return tuple(
+        importlib.import_module(adapter.provisioner).STATE_KEY for _, adapter in poll_adapters() if adapter.provisioner
+    )
 
 
 async def maintain_trigger_provisioning(db: Any) -> None:
@@ -68,9 +62,11 @@ async def maintain_trigger_provisioning(db: Any) -> None:
     except Exception as exc:
         logger.error("Signal source adoption failed: %s", format_exception_message(exc), exc_info=True)
         await db.rollback()
-    for provider in _PROVISIONERS:
+    for provider, adapter in poll_adapters():
+        if not adapter.provisioner:
+            continue
         try:
-            await _module(provider).maintain(db)
+            await importlib.import_module(adapter.provisioner).maintain(db)
         except Exception as exc:
             logger.error(
                 "Trigger provisioning pass failed for %s: %s", provider, format_exception_message(exc), exc_info=True
@@ -95,10 +91,9 @@ def provision_spec_error(trigger_type: object, trigger_config: object) -> str | 
     """
     if trigger_type != "integration_event" or not isinstance(trigger_config, dict):
         return None
-    provider = trigger_config.get("provider")
-    if provider not in _PROVISIONERS:
+    module = _provisioner(trigger_config.get("provider"))
+    if module is None:
         return None
-    module = _module(provider)
     read_spec = getattr(module, "read_provision_spec", None)
     spec_error = getattr(module, "ProvisionSpecError", None)
     if read_spec is None or spec_error is None:
@@ -244,10 +239,11 @@ async def deprovision_assignment(db: Any, assignment: Any) -> None:
     """Remove what was provisioned for *assignment* in its source platform (best effort)."""
     config = getattr(assignment, "trigger_config", None)
     provider = config.get("provider") if isinstance(config, dict) else None
-    if provider not in _PROVISIONERS:
+    module = _provisioner(provider)
+    if module is None:
         return
     try:
-        await _module(provider).deprovision(db, assignment)
+        await module.deprovision(db, assignment)
     except Exception as exc:
         logger.warning(
             "Trigger deprovisioning failed for assignment %s: %s", assignment.id, format_exception_message(exc)

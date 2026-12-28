@@ -24,7 +24,7 @@ from app.models.assignment import Assignment
 from app.models.user import User
 from app.services import event_poller
 from app.services import graph_event_subscriptions as subs
-from app.services.integration_notification_auth import graph_subscription_key
+from app.services.graph_notification_auth import graph_subscription_key
 from tests.integration_credential_fakes import FakeSession
 
 OWNER = uuid.uuid4()

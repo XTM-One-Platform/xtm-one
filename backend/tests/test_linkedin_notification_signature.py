@@ -3,7 +3,7 @@
 ``POST /api/v1/integrations/notifications/linkedin`` checked ``X-LI-Signature``
 only when the header was present, so an unsigned notification was accepted and
 fanned out to assignments even with a LinkedIn client secret configured - the
-gap ``_verify_linkedin_provider_signature`` already closed for the webhook
+gap ``_verify_client_secret_signature`` already closed for the webhook
 routes. With a secret configured, a missing signature is now refused with the
 same 401 as a wrong one, and the body is not parsed before the check.
 

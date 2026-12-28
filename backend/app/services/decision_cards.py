@@ -27,8 +27,8 @@ Card for the person who views it:
 
 An answer goes through :func:`app.services.decision_router.answer_decision`
 as the person who clicked, so the recipient rule, the row lock and the audit
-are the router's; the surface recorded is ``teams_card``. Agents never write
-this JSON: they pass a decision.
+are the router's; the surface recorded is the one the caller names
+(``teams_card``). Agents never write this JSON: they pass a decision.
 
 Third-party text (the question, labels, names) is rendered as ``TextRun``,
 never markdown; the only URLs are the platform's own pages and the ask's
@@ -56,7 +56,6 @@ from app.services.teams_format import ensure_full_width_card
 logger = logging.getLogger(__name__)
 
 CARD_VERSION = "1.4"
-ADAPTIVE_CARD = "application/vnd.microsoft.card.adaptive"
 
 #: The one answer verb of a decision card; the run verbs of a pasted run card
 #: (``xtm.run.decide``, ``xtm.run.answer``) stay answered for cards already posted.
@@ -632,8 +631,10 @@ def held_answer_key(result: dict[str, Any] | None) -> str | None:
     return f"card_answer_held_{reason}" if reason in known else "card_answer_held"
 
 
-async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, language: str) -> dict[str, Any]:
-    """Refresh or answer a decision card as *user*, and answer with their card."""
+async def act(
+    db: AsyncSession, verb: str, data: dict[str, Any], user: Any, language: str, *, surface: str = "router"
+) -> dict[str, Any]:
+    """Refresh or answer a decision card as *user*, and answer with their card; an answer is recorded under *surface*."""
     from app.services.decision_router import answer_decision
 
     row = await _row_for(db, data)
@@ -672,9 +673,9 @@ async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, lang
         )
     public = row.public_id
     try:
-        result = await answer_decision(db, public, user, option=option, text=text, surface="teams_card")
+        result = await answer_decision(db, public, user, option=option, text=text, surface=surface)
     except HTTPException as exc:
-        logger.info("Teams decision card answer on %s refused: %s", public, exc.status_code)
+        logger.info("Decision card answer on %s refused: %s", public, exc.status_code)
         await db.rollback()
         row = await _row_for(db, {"id": public})
         if row is None:

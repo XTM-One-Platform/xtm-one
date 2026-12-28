@@ -104,7 +104,6 @@ async def _burst(monkeypatch: pytest.MonkeyPatch, deliveries: int) -> tuple[_Poo
     monkeypatch.setattr(webhooks, "_claim_webhook_dedup_slot", claim)
     monkeypatch.setattr(webhooks, "_finalize_dedup", finalize)
     monkeypatch.setattr(webhooks, "_extract_event_key", lambda *_a: "update")
-    monkeypatch.setattr(webhooks, "_normalize_opencti_payload", lambda _p: None)
 
     async def one(n: int) -> Any:
         async def body() -> bytes:

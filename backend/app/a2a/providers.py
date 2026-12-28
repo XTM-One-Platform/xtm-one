@@ -20,16 +20,7 @@ reach are both states an operator has to reconcile by hand. Binding is the
 single act, in the one place every other capability is attached (the agent
 configuration's Tools tab).
 
-* :data:`OAUTH_A2A_PROVIDER` — the platform mints a client id / secret; the
-  partner drives the OAuth client-credentials flow itself. Works for any
-  partner that can re-run a token exchange (Google ADK / Vertex).
-* :data:`ENTRA_A2A_PROVIDER` — the partner presents its own Microsoft Entra
-  token and this platform verifies it against pinned facts. For Azure-side
-  partners that cannot refresh a client-credentials token (Foundry).
-* :data:`GOOGLE_A2A_PROVIDER` — the Google-side analogue of the Entra one:
-  the partner presents its own Google-issued token, verified against pinned
-  facts (``a2a.google_federation``). Outbound, it presents a service-account
-  assertion to Vertex, which is the credential family neither sibling has.
+What each one is, and how its partner proves who it is: :mod:`app.a2a.mechanisms`.
 
 None of them contributes agent tools. They are trust configuration, pointing
 inbound or outbound according to the direction on their settings row.
@@ -40,6 +31,11 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from app.a2a.mechanisms import ENTRA_A2A_PROVIDER as ENTRA_A2A_PROVIDER
+from app.a2a.mechanisms import GOOGLE_A2A_PROVIDER as GOOGLE_A2A_PROVIDER
+from app.a2a.mechanisms import MECHANISMS
+from app.a2a.mechanisms import OAUTH_A2A_PROVIDER as OAUTH_A2A_PROVIDER
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -49,29 +45,9 @@ if TYPE_CHECKING:
     from app.models.agent import Agent
     from app.models.integration import Integration
 
-#: Provider keys of the integrations-catalog entries. Mirrored in the
-#: frontend (``hooks/api/useA2AApi.ts``) and in ``integration_catalog``.
-OAUTH_A2A_PROVIDER = "oauth_a2a"
-ENTRA_A2A_PROVIDER = "entra_a2a"
-
-#: The Google-side mechanism. Outbound it presents a service-account
-#: assertion to Vertex, which is the credential family neither sibling has —
-#: outbound OAuth presents a client-credentials bearer, and Vertex requires a
-#: JWT signed with the service account's own key, exchanged at
-#: ``cloud-platform`` scope. Inbound it is the Google analogue of the Entra
-#: mechanism: the partner presents its OWN Google-issued token and this
-#: platform verifies it against pins (see :mod:`app.a2a.google_federation`).
-#:
-#: The inbound half exists ALONGSIDE ``oauth_a2a`` inbound because the two
-#: are not one state: ``oauth_a2a`` requires this platform to mint and the
-#: partner to hold a shared secret, while this one holds no secret on either
-#: side and lets Google refresh the caller's own credential forever — the
-#: same reason ``entra_a2a`` exists beside ``oauth_a2a``.
-GOOGLE_A2A_PROVIDER = "google_a2a"
-
 #: Every provider whose binding can expose an agent. Membership is what the
 #: implicit-exposure hook, the auth path and the UI all key on, so a fourth
-#: partner mechanism joins by being added HERE and nowhere else.
+#: partner mechanism joins by being added to ``mechanisms.MECHANISMS`` and nowhere else.
 #:
 #: With ONE deliberate exception, named so the claim above stays honest: the
 #: convergence predicate in migration ``a2a2intmodel1`` spells the keys as SQL
@@ -82,7 +58,7 @@ GOOGLE_A2A_PROVIDER = "google_a2a"
 #: set holds three (``google_a2a`` postdates that migration), and
 #: ``test_migration_predicate_matches_binds_a2a`` pins that the predicate
 #: never names a key this set lacks.
-A2A_PROVIDERS = frozenset({OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PROVIDER})
+A2A_PROVIDERS = frozenset(MECHANISMS)
 
 #: Every provider key that is A2A at all, in either direction. Equal to
 #: :data:`A2A_PROVIDERS` today, because every shipped mechanism can serve both
@@ -93,26 +69,20 @@ A2A_PROVIDERS = frozenset({OAUTH_A2A_PROVIDER, ENTRA_A2A_PROVIDER, GOOGLE_A2A_PR
 ALL_A2A_PROVIDERS = frozenset(A2A_PROVIDERS)
 
 
-#: Prefixes of a federated partner's derived registration identity, one per
-#: mechanism that admits a token the partner minted itself. The id each one
-#: precedes is the integration's own, which is what lets a federated caller be
-#: attributed without a lookup — see :func:`partner_client_id`.
+#: Prefix of a federated partner's derived registration identity -> its
+#: mechanism. The id each one precedes is the integration's own, which is what
+#: lets a federated caller be attributed without a lookup - see
+#: :func:`partner_client_id`.
 #:
-#: Distinct per provider rather than one shared "federated" prefix, because
-#: the prefix is also how :func:`federated_provider` answers WHICH mechanism
-#: admitted a call. One prefix would make every federated submission read as
-#: the same partner mechanism wherever origin is displayed.
-ENTRA_CLIENT_PREFIX = "a2a-entra-"
-GOOGLE_CLIENT_PREFIX = "a2a-google-"
-
 #: Ordered longest-prefix-first so a future prefix that extends another cannot
-#: be matched by the shorter one. Neither current pair overlaps; the ordering
+#: be matched by the shorter one. No current pair overlaps; the ordering
 #: is what keeps that a property of the data rather than of luck.
 _FEDERATED_PREFIXES: tuple[tuple[str, str], ...] = tuple(
     sorted(
         (
-            (ENTRA_CLIENT_PREFIX, ENTRA_A2A_PROVIDER),
-            (GOOGLE_CLIENT_PREFIX, GOOGLE_A2A_PROVIDER),
+            (mechanism.federated_client_prefix, key)
+            for key, mechanism in MECHANISMS.items()
+            if mechanism.federated_client_prefix
         ),
         key=lambda pair: len(pair[0]),
         reverse=True,
@@ -545,21 +515,10 @@ def federation_config_problem(provider: str, direction: str | None, extra_config
 
     if direction != DIRECTION_INBOUND:
         return None
-    if provider == ENTRA_A2A_PROVIDER:
-        from app.a2a.federation import EntraPinsError, parse_entra_pins
-
-        try:
-            parse_entra_pins(extra_config)
-        except EntraPinsError as exc:
-            return str(exc)
-    elif provider == GOOGLE_A2A_PROVIDER:
-        from app.a2a.google_federation import GooglePinsError, parse_google_pins
-
-        try:
-            parse_google_pins(extra_config)
-        except GooglePinsError as exc:
-            return str(exc)
-    return None
+    mechanism = MECHANISMS.get(provider)
+    if mechanism is None or mechanism.inbound_config_problem is None:
+        return None
+    return mechanism.inbound_config_problem(extra_config)
 
 
 async def provision_settings(db: AsyncSession, integration: Integration, direction: str) -> A2AIntegrationSettings:

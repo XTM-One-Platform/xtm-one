@@ -11,7 +11,6 @@ channel and is left alone.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -27,6 +26,7 @@ from app.integrations.providers.microsoft.teams_scope import (
 from app.services.element_scope import agent_run_scope, assignment_element_scope
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolCall
+from tests.tool_build_loop import built_kwargs
 
 TEAM = "11111111-aaaa-bbbb-cccc-000000000001"
 GENERAL_ID = "19:General0@thread.tacv2"
@@ -222,6 +222,11 @@ async def test_the_rest_of_the_microsoft_integration_is_not_guarded(graph):
     assert graph, "mail tools must still reach Graph under a Teams channel scope"
 
 
-def test_every_run_builds_the_teams_tools_under_its_scope():
-    source = (Path(__file__).resolve().parents[1] / "app/services/integration_tools.py").read_text(encoding="utf-8")
-    assert '_builder_kwargs["teams_channel_scope"] = _teams_scope' in source
+async def test_every_run_builds_the_teams_tools_under_its_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real build loop hands the run's enforced scope over; an empty one allows nothing."""
+    scoped, _ = await built_kwargs(monkeypatch, "microsoft", element_scope={TEAMS_CHANNEL_SCOPE_KEY: [GENERAL]})
+    empty, _ = await built_kwargs(monkeypatch, "microsoft", element_scope={TEAMS_CHANNEL_SCOPE_KEY: []})
+    free, _ = await built_kwargs(monkeypatch, "microsoft")
+    assert scoped["teams_channel_scope"] == SCOPE
+    assert empty["teams_channel_scope"] == ()
+    assert "teams_channel_scope" not in free

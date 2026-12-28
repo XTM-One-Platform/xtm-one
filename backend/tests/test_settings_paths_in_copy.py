@@ -33,7 +33,7 @@ _THIRD_PARTY_FILES = (
     "api/v1/integration_catalog.py",
     "api/v1/integration_github_webhooks.py",
     "api/v1/openrouter.py",
-    "api/v1/channel_bots.py",
+    "channels/profiles/",
     "api/v1/webhooks.py",
 )
 

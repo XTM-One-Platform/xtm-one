@@ -73,7 +73,7 @@ def graph(monkeypatch):
 
     monkeypatch.setattr(ms._common, "safe_request", _fake)
     monkeypatch.setattr(mail, "record_mail_draft", _quiet)
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", _fetch)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", _fetch)
     return state
 
 

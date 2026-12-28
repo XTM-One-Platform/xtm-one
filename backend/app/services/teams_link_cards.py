@@ -584,7 +584,7 @@ async def act(db: AsyncSession, verb: str, data: dict, user: User | None, langua
 
     if decision_cards.is_decision_data(data):
         # A decision card of any source (#842, S9): one verb, answered through the router.
-        return await decision_cards.act(db, verb, data, user, language)
+        return await decision_cards.act(db, verb, data, user, language, surface="teams_card")
     target = target_from_data(data)
     if target is None:
         raise ValueError("card data names no run")

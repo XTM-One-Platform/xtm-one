@@ -5,7 +5,7 @@
 Odoo has no outbound webhook in its external API (automation rules can call
 one, but only an administrator sets them up, per database). What every
 record does carry is ``create_date`` and ``write_date`` (UTC), so XTM One polls
-(``event_poller._poll_odoo_records``, every ``POLL_INTERVAL_SECONDS``):
+(``integrations/poll_adapters/odoo.py``, every ``POLL_INTERVAL_SECONDS``):
 
 * ``journal_entry_posted``: a journal entry (``account.move``) is posted, or a
   posted entry changes (one run per change, keyed on its ``write_date``);

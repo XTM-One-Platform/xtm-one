@@ -122,7 +122,7 @@ async def test_an_external_image_is_downloaded_through_the_public_media_fetcher(
         return FetchedFile(data=_GIF_BYTES, content_type="image/png", filename="")
 
     monkeypatch.setattr(channel_base, "trusted_media_hosts", lambda: frozenset(_HOSTS))
-    monkeypatch.setattr("app.integrations.providers.social_media.fetch_public_media", fake_fetch)
+    monkeypatch.setattr("app.integrations.public_media.fetch_public_media", fake_fetch)
 
     result = await fetch_embedded_image(
         {"image_id": external_image_id(_GIF), "source": EXTERNAL_IMAGE_SOURCE, "public_url": _GIF}
@@ -143,7 +143,7 @@ async def test_an_untrusted_or_unreadable_external_image_gives_nothing(monkeypat
         raise AssertionError("fetched an untrusted host")
 
     monkeypatch.setattr(channel_base, "trusted_media_hosts", lambda: frozenset(_HOSTS))
-    target = "app.integrations.providers.social_media.fetch_public_media"
+    target = "app.integrations.public_media.fetch_public_media"
 
     monkeypatch.setattr(target, never)
     untrusted = {"source": EXTERNAL_IMAGE_SOURCE, "public_url": "https://evil.example/a.gif"}

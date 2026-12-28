@@ -510,22 +510,28 @@ def answer_run_prompt(work_item_id: str, answer: Mapping[str, Any]) -> str:
 
 async def _start_fallback_run(item_id: uuid.UUID, owner: uuid.UUID, user_id: str, answer: Mapping[str, Any]) -> bool:
     """Start one run of *owner* as *user_id* to apply the answer of *item_id*; whether it started."""
+    from app.a2a.partner_scope import reopened_partner_scope
     from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
+    from app.services.work_item import stored_partner_scope, withdraw_revoked_partner_item
 
     # The task opens its own session: the first argument is kept for API compatibility only.
     no_session: Any = None
     try:
-        task = await create_sub_agent_task(
-            no_session,
-            user_id=user_id,
-            parent_agent_id=str(owner),
-            target_agent_id=str(owner),
-            task_description=answer_run_prompt(str(item_id), answer),
-            allow_self=True,
-            extra_metadata={"origin": FALLBACK_ORIGIN, "work_item_id": str(item_id)},
-            own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
-            run_payload={"work_item_id": str(item_id)},
-        )
+        if await withdraw_revoked_partner_item(str(item_id)):
+            return False
+        # The answer of a partner's item is applied in that task's scope.
+        with reopened_partner_scope(await stored_partner_scope(str(item_id))):
+            task = await create_sub_agent_task(
+                no_session,
+                user_id=user_id,
+                parent_agent_id=str(owner),
+                target_agent_id=str(owner),
+                task_description=answer_run_prompt(str(item_id), answer),
+                allow_self=True,
+                extra_metadata={"origin": FALLBACK_ORIGIN, "work_item_id": str(item_id)},
+                own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
+                run_payload={"work_item_id": str(item_id)},
+            )
     except Exception as exc:
         logger.warning("Answer of work item %s: owner run not started: %s", item_id, format_exception_message(exc))
         return False

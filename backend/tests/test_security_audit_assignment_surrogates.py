@@ -22,7 +22,7 @@ from sqlalchemy.dialects import postgresql
 from app.api.v1 import security_audit
 from app.core import json_sql
 from app.core.config import settings
-from app.services.integration_notification_auth import SlackSigningSecrets
+from app.services.slack_notification_auth import SlackSigningSecrets
 
 
 def _sql(statement) -> str:

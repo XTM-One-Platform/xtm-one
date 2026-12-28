@@ -46,8 +46,6 @@ from app.services.vault import reference_access_problem, reference_problem
 from app.services.vault.base import MAX_PAGE_SIZE, ListedSecret, entry_names
 from app.services.vault.checks import ConnectionReport, test_connection
 from app.services.vault.config import (
-    DATABASE_CREDENTIALS,
-    DATABASE_SETTINGS,
     SOURCE_DATABASE,
     SOURCE_ENVIRONMENT,
     PathPrefix,
@@ -57,6 +55,7 @@ from app.services.vault.config import (
     parse_grants,
 )
 from app.services.vault.errors import REASON_DESCRIPTIONS, VaultReadError
+from app.services.vault.provider_types import VAULT_TYPES, ProviderType
 from app.services.vault.resolver import get_resolver, select_value
 from app.services.vault.store import (
     config_of_row,
@@ -72,7 +71,6 @@ logger = logging.getLogger(__name__)
 admin_router = APIRouter(dependencies=[Depends(require_admin)])
 router = APIRouter()
 
-ProviderType = Literal["hashicorp", "aws", "gcp", "azure", "onepassword"]
 ProviderStatus = Literal["connected", "failing", "disabled", "not_checked", "misconfigured", "environment", "shadowed"]
 
 #: The picker's budget per user: browsing a folder tree is a click per request.
@@ -247,7 +245,8 @@ def _lower_keys(values: Any) -> dict[str, str]:
 
 
 def _shown_settings(row: SecretVaultProvider) -> dict[str, str]:
-    allowed = {setting.lower() for setting in DATABASE_SETTINGS.get(row.type, frozenset())}
+    vault_type = VAULT_TYPES.get(row.type)
+    allowed = {setting.lower() for setting in vault_type.database_settings} if vault_type else set()
     return {key: str(value) for key, value in (row.settings or {}).items() if key in allowed and value is not None}
 
 
@@ -303,6 +302,7 @@ async def _row_out(
     """One provider as the page shows it; *labels* holds its grants' names when the caller read them for a whole list."""
     state, reason, description, detail = _status_of_row(row)
     credentials = stored_credentials(row)
+    vault_type = VAULT_TYPES.get(row.type)
     if labels is None:
         labels = await _grant_labels(db, list(row.grants or []))
     return SecretVaultProviderOut(
@@ -320,7 +320,7 @@ async def _row_out(
         settings=_shown_settings(row),
         credentials_set={
             setting.lower(): bool(credentials.get(setting))
-            for setting in sorted(DATABASE_CREDENTIALS.get(row.type, ()))
+            for setting in sorted(vault_type.database_credentials if vault_type else ())
         },
         grants=[
             VaultGrantModel(
@@ -414,10 +414,12 @@ async def _require_allowed_addresses(config: VaultProviderConfig) -> None:
 
 def _address_changed(row: SecretVaultProvider, settings: dict[str, str]) -> bool:
     """Whether an edit changes one of the addresses the provider sends requests to."""
-    from app.services.vault.destinations import ADDRESS_SETTINGS
-
     stored = dict(row.settings or {})
-    return any(settings.get(key.lower()) != stored.get(key.lower()) for key in ADDRESS_SETTINGS.get(row.type, ()))
+    vault_type = VAULT_TYPES.get(row.type)
+    return any(
+        settings.get(key.lower()) != stored.get(key.lower())
+        for key in (vault_type.address_settings if vault_type else ())
+    )
 
 
 def _validated_config(
@@ -436,12 +438,12 @@ def _validated_config(
     from app.services.vault.config import database_config
     from app.services.vault.resolver import build_provider
 
-    unknown = sorted(set(settings) - {s.lower() for s in DATABASE_SETTINGS[type]})
+    unknown = sorted(set(settings) - {s.lower() for s in VAULT_TYPES[type].database_settings})
     if unknown:
         raise HTTPException(
             status_code=422, detail=f"settings: {', '.join(unknown)} is not a setting of a {type} provider"
         )
-    unknown = sorted(set(credentials) - {s.lower() for s in DATABASE_CREDENTIALS[type]})
+    unknown = sorted(set(credentials) - {s.lower() for s in VAULT_TYPES[type].database_credentials})
     if unknown:
         raise HTTPException(
             status_code=422, detail=f"credentials: {', '.join(unknown)} is not a credential of a {type} provider"

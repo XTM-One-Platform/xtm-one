@@ -1075,11 +1075,8 @@ def test_every_trigger_matches_exactly_with_the_stored_switch(env):
 
 
 def test_notification_verification_follows_the_stored_switch(env):
-    from app.services.integration_notification_auth import (
-        SlackSigningSecrets,
-        admin_app_scoping_required,
-        check_slack_delivery,
-    )
+    from app.services.integration_notification_auth import admin_app_scoping_required
+    from app.services.slack_notification_auth import SlackSigningSecrets, check_slack_delivery
 
     unsigned = (SlackSigningSecrets(), b"{}", "", "")
     assert check_slack_delivery(*unsigned).compatible  # accepted, as before

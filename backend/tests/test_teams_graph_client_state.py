@@ -51,7 +51,7 @@ from app.channels import teams, teams_graph_verdict, teams_graph_worker
 from app.core import security_options
 from app.core.parse_offload import WEBHOOK_THREAD_NAME_PREFIX
 from app.core.security import decrypt_value, encrypt_value
-from app.services import integration_notification_auth
+from app.services import graph_notification_auth, integration_notification_auth
 
 TEAM = "team-1"
 CHANNEL = "19:channel@thread.tacv2"
@@ -839,7 +839,7 @@ async def test_the_channels_a_batch_names_are_read_in_chunks(client, redis, read
     ]
     response = await client.post(URL, json={"value": batch})
     assert response.status_code == 202 and spawned == []
-    chunk = integration_notification_auth.GRAPH_RECORD_FETCH_CHUNK
+    chunk = graph_notification_auth.GRAPH_RECORD_FETCH_CHUNK
     assert [c for c in redis.calls if c.startswith("mget ")] == [f"mget {chunk}", f"mget {chunk}", "mget 200"]
 
 
@@ -1969,15 +1969,15 @@ async def test_a_reply_refused_for_a_lost_record_is_caught_up_by_the_first_pass_
     assert routed == [] and _fetched(graph) == []
     assert GAP_KEY in redis.values
 
-    monkeypatch.setattr(autonomous, "_teams_subscription_tick_counter", autonomous._TEAMS_SUBSCRIPTION_INTERVAL)
-    await autonomous._run_teams_subscription_maintenance()
+    monkeypatch.setattr(autonomous, "_channel_upkeep_tick_counter", autonomous._CHANNEL_UPKEEP_INTERVAL)
+    await autonomous._run_channel_upkeep()
     await _drain()
     assert routed == ["r-refused"]
     assert json.loads(redis.values[SUB_KEY])["subscription_id"] == "sub-new-1"
     assert list(graph.subscriptions) == ["sub-new-1"]
     # The next tick is an ordinary one: the pass runs again an hour later.
     graph.calls.clear()
-    await autonomous._run_teams_subscription_maintenance()
+    await autonomous._run_channel_upkeep()
     assert graph.calls == []
 
 
@@ -1993,8 +1993,8 @@ def test_every_process_runs_the_pass_on_the_first_tick_it_wins():
         for node in ast.parse(inspect.getsource(autonomous)).body
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
     }
-    seed = seeds["_teams_subscription_tick_counter"]
-    assert isinstance(seed, ast.Name) and seed.id == "_TEAMS_SUBSCRIPTION_INTERVAL"
+    seed = seeds["_channel_upkeep_tick_counter"]
+    assert isinstance(seed, ast.Name) and seed.id == "_CHANNEL_UPKEEP_INTERVAL"
 
 
 async def test_a_forged_notification_on_a_healthy_channel_marks_nothing(client, redis, graph, routed):

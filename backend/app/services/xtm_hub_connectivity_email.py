@@ -37,7 +37,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import async_session
-from app.core.feature_flags import is_feature_enabled
 from app.core.log_once import log_once
 from app.core.utils import format_exception_message
 from app.models.user import User
@@ -148,8 +147,7 @@ async def release(generation: int) -> None:
 def _link() -> str:
     from app.services.email import platform_url
 
-    page = "/filigran-experience" if is_feature_enabled("FILIGRAN_EXPERIENCE") else "/settings/platform"
-    return f"{platform_url()}{page}#xtm-hub"
+    return f"{platform_url()}/filigran-experience#xtm-hub"
 
 
 def build_email(last_success: datetime, hub_url: str) -> tuple[str, str, str]:
