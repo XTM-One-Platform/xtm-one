@@ -53,6 +53,7 @@ import jwt
 import pyotp
 
 from app.core.config import settings
+from app.core.redis import redis_client
 from app.core.security import (
     JWT_CLOCK_SKEW_LEEWAY,
     decrypt_value,
@@ -89,6 +90,13 @@ MAX_CODE_INPUT_CHARS = 128
 # --- MFA challenge token (between password and code) ---
 MFA_CHALLENGE_TTL_SECONDS = 300
 MFA_TOKEN_SCOPE = "mfa"  # noqa: S105 — a JWT scope label, not a secret.
+# Codes one challenge checks; past them the user signs in again.
+MFA_CHALLENGE_MAX_ATTEMPTS = 5
+# A spent challenge, and the codes tried against one, are remembered for as
+# long as it could still decode.
+_SPENT_CHALLENGE_PREFIX = "mfa:challenge:spent:"
+_CHALLENGE_ATTEMPTS_PREFIX = "mfa:challenge:attempts:"
+_SPENT_CHALLENGE_TTL_SECONDS = MFA_CHALLENGE_TTL_SECONDS + int(JWT_CLOCK_SKEW_LEEWAY.total_seconds())
 
 
 class MfaChallengeError(Exception):
@@ -331,6 +339,7 @@ def create_challenge_token(user_id: uuid.UUID | str, *, method: str = "local") -
         "sub": str(user_id),
         "scope": MFA_TOKEN_SCOPE,
         "method": method,
+        "jti": uuid.uuid4().hex,
         "iat": int(now.timestamp()),
         "exp": now + timedelta(seconds=MFA_CHALLENGE_TTL_SECONDS),
     }
@@ -344,6 +353,8 @@ class MfaChallenge(NamedTuple):
     issued_at: int
     # How the first factor was proven: "local", "oidc", or "saml".
     method: str
+    # Names this challenge in the spent-challenge store.
+    jti: str
 
 
 def decode_challenge_token(token: str) -> MfaChallenge:
@@ -375,13 +386,49 @@ def decode_challenge_token(token: str) -> MfaChallenge:
         raise MfaChallengeError("Invalid or expired verification session")
 
     method = payload.get("method")
+    raw_jti = payload.get("jti")
     return MfaChallenge(
         user_id=user_id,
         issued_at=issued_at,
         # Tokens minted before ``method`` existed (a rolling deploy with a
         # challenge already in flight) read as local, which is what they were.
         method=method if isinstance(method, str) and method else "local",
+        # Tokens minted before ``jti`` existed are named by their own hash.
+        jti=raw_jti if isinstance(raw_jti, str) and raw_jti else hash_token(token),
     )
+
+
+async def challenge_closed(challenge: MfaChallenge) -> bool:
+    """Whether *challenge* already completed a sign-in or checked its last code."""
+    r = await redis_client()
+    if await r.exists(_SPENT_CHALLENGE_PREFIX + challenge.jti):
+        return True
+    attempts = await r.get(_CHALLENGE_ATTEMPTS_PREFIX + challenge.jti)
+    return int(attempts or 0) >= MFA_CHALLENGE_MAX_ATTEMPTS
+
+
+async def claim_challenge_attempt(challenge: MfaChallenge) -> bool:
+    """Reserve one code check on *challenge*; ``False`` past the last one.
+
+    Claimed before the code is checked, with one ``INCR``, so concurrent
+    attempts can never check more codes than the challenge allows.
+    """
+    r = await redis_client()
+    key = _CHALLENGE_ATTEMPTS_PREFIX + challenge.jti
+    # Created with its expiry, which ``INCR`` keeps.
+    await r.set(key, 0, nx=True, ex=_SPENT_CHALLENGE_TTL_SECONDS)
+    return int(await r.incr(key)) <= MFA_CHALLENGE_MAX_ATTEMPTS
+
+
+async def spend_challenge(challenge: MfaChallenge) -> bool:
+    """Mark *challenge* as used; ``False`` when it already was.
+
+    One ``SET NX``, so of two completions of the same challenge exactly one
+    gets ``True``.
+    """
+    r = await redis_client()
+    key = _SPENT_CHALLENGE_PREFIX + challenge.jti
+    return bool(await r.set(key, "1", nx=True, ex=_SPENT_CHALLENGE_TTL_SECONDS))
 
 
 def challenge_required(user: object) -> bool:
