@@ -294,7 +294,7 @@ The platform implements a **dual-stream, three-tier memory system** to ensure ag
 | Stream | Scope | Key | Purpose |
 |--------|-------|-----|---------|
 | **Agent Memory** | Per-agent | Agent ID | What the agent knows about its tasks and interactions |
-| **User Memory** | Per-user; the profile cross-agent, each note per agent | User ID (or visitor ID) | The user's profile (role, language, style, key contacts) read by every agent, and the notes each agent's work left about the user, read by that agent only (`dev-docs/reference/agents-and-assignments.md` > "Cross-Agent User Memory") |
+| **User Memory** | Per-user; the profile cross-agent, each note per agent | User ID; for a public widget visitor, one identity per agent (`visitor_memory_identity`) | The user's profile (role, language, style, key contacts) read by every agent, and the notes each agent's work left about the user, read by that agent only (`dev-docs/reference/agents-and-assignments.md` > "Cross-Agent User Memory") |
 
 ### 5.2 The Three Tiers
 

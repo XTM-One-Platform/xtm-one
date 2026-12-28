@@ -2147,11 +2147,14 @@ async def _run_public_agent_turn(
     if visitor_id:
         try:
             from app.services.user_memory import (
+                carry_visitor_memory,
                 format_user_memory_for_prompt,
                 load_user_memory,
+                visitor_memory_identity,
             )
 
-            visitor_mem = await load_user_memory(visitor_id)
+            await carry_visitor_memory(db, agent.id, visitor_id)
+            visitor_mem = await load_user_memory(visitor_memory_identity(agent.id, visitor_id))
             visitor_memory_text = format_user_memory_for_prompt(visitor_mem, agent_id=agent.id)
         except Exception as exc:
             logger.warning("Failed to load visitor memory: %s", format_exception_message(exc))
@@ -2636,17 +2639,19 @@ async def _run_public_agent_turn(
                 from app.services.user_memory import (
                     consolidate_user_memory,
                     store_user_memory,
+                    visitor_memory_identity,
                 )
 
+                visitor_identity = visitor_memory_identity(agent.id, visitor_id)
                 v_counter = await store_user_memory(
-                    visitor_id,
+                    visitor_identity,
                     agent_name=agent.name,
                     summary=chat_summary,
                     interaction_type="chat",
                     agent_id=str(agent.id),
                 )
                 if v_counter >= 6:
-                    asyncio.create_task(consolidate_user_memory(visitor_id, llm, model=resolved_model))
+                    asyncio.create_task(consolidate_user_memory(visitor_identity, llm, model=resolved_model))
             except Exception as exc:
                 logger.warning("Failed to store visitor memory: %s", format_exception_message(exc))
 
