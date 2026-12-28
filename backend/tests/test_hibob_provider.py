@@ -1575,6 +1575,104 @@ def test_format_employee_oneliner_appends_custom_fields():
     assert "work.custom.field_1: grant-X" in line
 
 
+def _search_with(monkeypatch: Any, employees: list[dict[str, Any]], arguments: dict[str, Any]) -> tuple[str, Any]:
+    """``(answer, request body)`` of one employee search HiBob answers with *employees*."""
+    bodies: list[Any] = []
+
+    @asynccontextmanager
+    async def fake_client(_timeout: int = 30) -> Any:
+        yield object()
+
+    async def fake_safe_request(*_args: Any, **kwargs: Any) -> tuple[Any, str | None]:
+        bodies.append(kwargs["json"])
+        return _make_employee_response(employees), None
+
+    monkeypatch.setattr(hibob, "_client", fake_client)
+    monkeypatch.setattr(hibob, "safe_request", fake_safe_request)
+    content = _run_tool("search_hibob_employees", arguments)
+    assert len(bodies) == 1
+    return content, bodies[0]
+
+
+def test_search_employees_shows_every_requested_field_on_each_row(monkeypatch: Any) -> None:
+    content, body = _search_with(
+        monkeypatch,
+        [
+            {
+                "id": "e1",
+                "displayName": "Dana",
+                "email": "dana@example.com",
+                "work": {"reportsTo": "Robin", "custom": {"field_1": "grant-X"}, "site": "Not asked"},
+                "employee": {"hrbp": "Sasha"},
+            },
+            {
+                "id": "e2",
+                "displayName": "Eli",
+                "email": "eli@example.com",
+                "/work/reportsTo": {"value": "7", "humanReadable": "Dana"},
+                "/work/custom/field_1": {"value": "grant-Y"},
+                "/employee/hrbp": {"value": {"id": "9"}},
+            },
+        ],
+        {"fields_json": '["work.reportsTo", "employee.hrbp", "work.custom.field_1"]'},
+    )
+    assert body["fields"] == [
+        "work.reportsTo",
+        "employee.hrbp",
+        "work.custom.field_1",
+        *hibob._EMPLOYEE_HEADER_FIELDS,
+    ]
+    assert content == (
+        "Found 2 employees:\n"
+        "Dana | Email: dana@example.com | ID: e1 | employee.hrbp: Sasha | "
+        "work.custom.field_1: grant-X | Reports To: Robin\n"
+        "Eli | Email: eli@example.com | ID: e2 | work.custom.field_1: grant-Y | Reports To: Dana | "
+        'employee.hrbp: {"value": {"id": "9"}}'
+    )
+
+
+def test_search_employees_names_empty_and_withheld_fields_once_for_the_list(monkeypatch: Any) -> None:
+    content, _ = _search_with(
+        monkeypatch,
+        [
+            {"id": "e1", "displayName": "Dana", "work": {"title": "Engineer", "reportsTo": None}},
+            {"id": "e2", "displayName": "Eli", "work": {"title": "Designer", "reportsTo": "Dana"}},
+        ],
+        {"fields_json": '["root.firstName", "work.title", "work.reportsTo", "payroll.salary"]'},
+    )
+    assert content == (
+        "Found 2 employees:\n"
+        "Dana | ID: e1 | Title: Engineer\n"
+        "Eli | ID: e2 | Reports To: Dana | Title: Designer\n"
+        "Requested fields empty, with the number of employees listed above (1):\n"
+        "  work.reportsTo (1 of 2)\n"
+        "Requested fields withheld (not returned: the service user may not read them) (2):\n"
+        "  payroll.salary (2 of 2), root.firstName (2 of 2)"
+    )
+
+
+def test_search_employees_reads_slash_and_root_ids(monkeypatch: Any) -> None:
+    content, _ = _search_with(
+        monkeypatch,
+        [{"id": "e1", "displayName": "Dana", "firstName": "Dana", "work": {"title": "Engineer"}}],
+        {"query": "dana", "fields_json": '["/work/title", "root.firstName", "root.id"]'},
+    )
+    assert content == "Found 1 employee:\nDana | ID: e1 | firstName: Dana | Title: Engineer"
+
+
+def test_search_employees_without_fields_keeps_its_row(monkeypatch: Any) -> None:
+    content, body = _search_with(
+        monkeypatch,
+        [{"id": "e1", "displayName": "Dana", "work": {"title": "Engineer", "reportsTo": "Robin"}}],
+        {},
+    )
+    assert "fields" not in body
+    assert content == (
+        "Found 1 employee:\n"
+        "Dana | Email: N/A | Title: Engineer | Department: N/A | Site: N/A | Start Date: N/A | ID: e1"
+    )
+
+
 def test_get_hibob_employee_requests_all_fields_for_custom_data(monkeypatch):
     """get_hibob_employee should pull every field id from metadata so custom
     fields are included by default, then surface them in the output."""
