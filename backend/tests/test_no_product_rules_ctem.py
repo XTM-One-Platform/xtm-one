@@ -44,11 +44,8 @@ SOURCE_ADAPTERS: dict[str, str] = {
     "services/ctem_code_findings.py": "one reader per code host",
     "services/ctem_code_findings_sync.py": "one pass per code host",
     "services/ctem_control_source_members.py": "reads Defender's members",
-    "services/ctem_crypto_inventory.py": "maps each source's cryptography fields",
-    "services/ctem_crypto_sync.py": "reads each source's cryptography",
     "services/ctem_repository_scope_repair.py": "repairs the signals GitHub sent before #4205",
     "services/ctem_signal_listeners.py": "one extractor per webhook source",
-    "services/ctem_surface_crypto.py": "maps Shodan and Censys certificates",
     "services/ctem_upgrade_repairs.py": "the registry of the one-time repairs, each named after what it repairs",
 }
 
@@ -74,7 +71,6 @@ VOCABULARIES: dict[tuple[str, str], str] = {
         "integrations/providers/github/dependabot_close_guard.py",
         "is_declaration_manifest",
     ): "manifest file names of each ecosystem",
-    ("integrations/providers/entra/signals.py", "_GRAPH"): "address of the source's API",
     ("services/ctem_pqc_compliance.py", "REQUIREMENTS"): "the published requirements and their text",
     ("services/ctem_product_identity.py", "DISTRIBUTION_PREFIXES"): "package name prefixes of the distributions",
     ("services/ctem_product_identity.py", "ECOSYSTEM_TARGETS"): "purl types and the CPE target_sw words of each",

@@ -22,7 +22,6 @@ from app.integrations.providers.sentinelone import findings as sentinelone_findi
 from app.services import (
     ctem_case_loop,
     ctem_code_findings,
-    ctem_crypto_sync,
     ctem_scanner_findings,
     ctem_scope_gate_store,
     ctem_signals,
@@ -328,7 +327,7 @@ async def test_the_crowdstrike_vulnerability_sync_never_touches_its_crypto_inven
         crowdstrike_findings, "FINDINGS", dataclasses.replace(crowdstrike_findings.FINDINGS, read=_reader)
     )
     monkeypatch.setattr(ctem_scanner_findings, "_store_crypto", _store)
-    assert "crowdstrike" in ctem_crypto_sync.READERS
+    assert "crowdstrike" in sources.CRYPTO_READERS
     await ctem_scanner_findings.sync_provider(_Db(), "crowdstrike", ORG)  # type: ignore[arg-type]
     assert stored == []
 
