@@ -6923,6 +6923,12 @@ from redeeming a support code.</p>
 <td>Refuse to start any stdio MCP server, the saved ones included. Testing, refreshing or using such a server fails with a message saying stdio servers are disabled, and creating one (or switching a server to stdio) is refused; Streamable HTTP and SSE servers are not affected. Set <code>false</code> on the platform and the worker to run stdio servers. Environment only, not in <strong>Settings &gt; Access and security</strong>.</td>
 </tr>
 <tr>
+<td><code>STDIO_MCP_SERVERS_ADMIN_ONLY</code></td>
+<td>No</td>
+<td><code>false</code></td>
+<td>Where <code>DISABLE_STDIO_MCP_SERVERS</code> is <code>false</code>, let only administrators add or import a stdio MCP server, or change the transport, command, arguments or environment of one. The saved servers keep running, whoever owns them. By default everyone who may add an MCP server may add a stdio one; the Security Audit names the stdio servers owned by people who are not administrators. Set it on the platform and the worker. Environment only, not in <strong>Settings &gt; Access and security</strong>.</td>
+</tr>
+<tr>
 <td><code>FLOW_TARGETS_OWNER_REACH_STRICT</code></td>
 <td>No</td>
 <td><code>false</code></td>
@@ -8893,7 +8899,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 09:51:52 UTC"><span class="timeago" datetime="2026-12-28T09:51:52+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 09:51:52 UTC">2026-12-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 28, 2026 10:12:17 UTC"><span class="timeago" datetime="2026-12-28T10:12:17+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 28, 2026 10:12:17 UTC">2026-12-28</span>
   </span>
 
     
