@@ -12,6 +12,10 @@ production code paths. The fake refuses ``$search`` and any clause it does not
 know the way Graph does, evaluates ``startswith`` and ``eq``
 case-insensitively, as Graph does, and applies OData precedence: ``and``
 binds tighter than ``or``, parentheses group.
+
+It also drops matches the way a live tenant did on 2026-12-28 (#7061): an ``or`` of
+``azureADDeviceId`` clauses answers the first one only, any other ``or`` naming
+``azureADDeviceId`` or ``userPrincipalName`` answers nothing, and ``in`` is an HTTP 500.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ DEVICES_PATH = "/v1.0/deviceManagement/managedDevices"
 DEVICES: list[dict[str, Any]] = [
     {
         "id": "d-0065",
+        "azureADDeviceId": "entra-0065",
         "deviceName": "LAPT-FILI-0065",
         "userPrincipalName": "jane.smith@example.com",
         "operatingSystem": "Windows",
@@ -39,6 +44,7 @@ DEVICES: list[dict[str, Any]] = [
     },
     {
         "id": "d-0071",
+        "azureADDeviceId": "entra-0071",
         "deviceName": "LAPT-FILI-0071",
         "userPrincipalName": "jane.smith@example.com",
         "operatingSystem": "macOS",
@@ -47,6 +53,7 @@ DEVICES: list[dict[str, Any]] = [
     },
     {
         "id": "d-0003",
+        "azureADDeviceId": "entra-0003",
         "deviceName": "DESK-FILI-0003",
         "userPrincipalName": "jane.doe@filigran.io",
         "operatingSystem": "Windows",
@@ -55,6 +62,7 @@ DEVICES: list[dict[str, Any]] = [
     },
     {
         "id": "d-0004",
+        "azureADDeviceId": "entra-0004",
         "deviceName": "DESK-FILI-0004",
         "userPrincipalName": "jane.doe@filigran.io",
         "operatingSystem": "Windows",
@@ -63,6 +71,7 @@ DEVICES: list[dict[str, Any]] = [
     },
     {
         "id": "d-0009",
+        "azureADDeviceId": "entra-0009",
         "deviceName": "O'BRIEN-PC",
         "userPrincipalName": "sean.o'brien@filigran.io",
         "operatingSystem": "Windows",
@@ -94,28 +103,31 @@ def _equals(prop: str, value: str) -> Predicate:
     return lambda device: str(device.get(prop, "")).lower() == value
 
 
-def _tokens(expression: str) -> list[str | Predicate]:
+def _tokens(expression: str) -> tuple[list[str | Predicate], list[str]]:
+    """The tokens, and the property each one names (empty for a keyword)."""
     tokens: list[str | Predicate] = []
+    properties: list[str] = []
     position, end = 0, len(expression.rstrip())
     while position < end:
         match = _TOKEN.match(expression, position)
         if match is None:
             raise ValueError(f"unknown clause at {expression[position:]!r}")
         position = match.end()
+        properties.append(match["prefix_of"] or match["equal_to"] or "")
         if match["keyword"]:
             tokens.append(match["keyword"])
         elif match["prefix_of"]:
             tokens.append(_startswith(match["prefix_of"], _literal(match["prefix"])))
         else:
             tokens.append(_equals(match["equal_to"], _literal(match["value"])))
-    return tokens
+    return tokens, properties
 
 
 class _FilterParser:
     """``or`` of ``and`` groups of comparisons or parenthesised expressions."""
 
     def __init__(self, expression: str) -> None:
-        self.tokens = _tokens(expression)
+        self.tokens, self.properties = _tokens(expression)
         self.position = 0
 
     def parse(self) -> Predicate:
@@ -131,9 +143,15 @@ class _FilterParser:
         return False
 
     def _disjunction(self) -> Predicate:
+        start = self.position
         terms = [self._conjunction()]
         while self._take("or"):
             terms.append(self._conjunction())
+        named = {name for name in self.properties[start : self.position] if name}
+        if len(terms) > 1 and named == {"azureADDeviceId"}:
+            return terms[0]
+        if len(terms) > 1 and named & {"azureADDeviceId", "userPrincipalName"}:
+            return lambda _device: False
         return lambda device: any(term(device) for term in terms)
 
     def _conjunction(self) -> Predicate:
@@ -169,32 +187,59 @@ def _graph_error(message: str) -> httpx.Response:
 
 
 class FakeGraph:
-    """``GET managedDevices`` with Graph's ``$search`` refusal and a small ``$filter`` evaluator."""
+    """``GET managedDevices`` with Graph's ``$search`` refusal and a small ``$filter`` evaluator.
+
+    *page_size* caps a page under ``$top``; *send_links* False leaves the next link out, as in #7024.
+    """
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.failure: httpx.Response | None = None
+        self.fail_on = 0
+        self.devices = DEVICES
+        self.page_size = 1000
+        self.send_links = True
+        self.next_link = "https://graph.microsoft.com" + DEVICES_PATH
+        self.pages: dict[str, list[dict[str, Any]]] = {}
+
+    def _page(self, devices: list[dict[str, Any]], size: int) -> httpx.Response:
+        body: dict[str, Any] = {"value": devices[:size]}
+        if self.send_links and len(devices) > size:
+            token = f"opaque-{len(self.pages)}"
+            self.pages[token] = devices[size:]
+            body["@odata.nextLink"] = f"{self.next_link}?$skiptoken={token}"
+        return httpx.Response(200, json=body)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         assert request.url.path == DEVICES_PATH, request.url
         if self.failure is not None:
             return self.failure
+        if len(self.requests) == self.fail_on:
+            return httpx.Response(500, json={"error": {"message": "boom"}})
         params = request.url.params
+        if "$skiptoken" in params:
+            return self._page(self.pages[params["$skiptoken"]], self.page_size)
         if "$search" in params:
             return _graph_error("The query parameter '$search' is not supported.")
-        devices = DEVICES
+        devices = self.devices
+        if " in (" in params.get("$filter", ""):
+            return httpx.Response(500, json={"error": {"message": "Internal error"}})
         if "$filter" in params:
             try:
                 predicate = _FilterParser(params["$filter"]).parse()
             except ValueError:
                 return _graph_error("Invalid filter clause")
             devices = [d for d in devices if predicate(d)]
-        return httpx.Response(200, json={"value": devices[: int(params.get("$top", "1000"))]})
+        return self._page(devices, min(int(params.get("$top", "1000")), self.page_size))
 
     @property
     def last_filter(self) -> str | None:
         return self.requests[-1].url.params.get("$filter")
+
+    @property
+    def filters(self) -> list[str | None]:
+        return [request.url.params.get("$filter") for request in self.requests]
 
 
 @pytest.fixture
@@ -283,19 +328,20 @@ async def test_an_or_filter_cannot_escape_the_other_criteria(graph: FakeGraph) -
         filter="operatingSystem eq 'Windows' or operatingSystem eq 'macOS'",
         search="LAPT",
     )
-    assert graph.last_filter == (
-        "(operatingSystem eq 'Windows' or operatingSystem eq 'macOS') and startswith(deviceName,'LAPT')"
-    )
+    assert graph.filters == [
+        "(operatingSystem eq 'Windows') and startswith(deviceName,'LAPT')",
+        "(operatingSystem eq 'macOS') and startswith(deviceName,'LAPT')",
+    ]
     assert _device_names(by_search) == {"LAPT-FILI-0065", "LAPT-FILI-0071"}
 
     by_owner = await _list_devices(
         filter="complianceState eq 'compliant' or complianceState eq 'noncompliant'",
         user_principal_name="jane.doe@filigran.io",
     )
-    assert graph.last_filter == (
-        "(complianceState eq 'compliant' or complianceState eq 'noncompliant') "
-        "and userPrincipalName eq 'jane.doe@filigran.io'"
-    )
+    assert graph.filters[2:] == [
+        "(complianceState eq 'compliant') and userPrincipalName eq 'jane.doe@filigran.io'",
+        "(complianceState eq 'noncompliant') and userPrincipalName eq 'jane.doe@filigran.io'",
+    ]
     assert _device_names(by_owner) == {"DESK-FILI-0003", "DESK-FILI-0004"}
 
 
@@ -393,6 +439,156 @@ async def test_no_call_sends_the_advanced_query_header(graph: FakeGraph) -> None
     assert len(graph.requests) == 2
     assert all("ConsistencyLevel" not in request.headers for request in graph.requests)
     assert "$filter" not in graph.requests[-1].url.params
+
+
+_A, _B, _UNKNOWN = "azureADDeviceId eq 'entra-0065'", "azureADDeviceId eq 'entra-0003'", "azureADDeviceId eq 'no'"
+_BOTH = {"LAPT-FILI-0065", "DESK-FILI-0003"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        (f"{_A} or {_B}", _BOTH),
+        (f"{_B} or {_A}", _BOTH),
+        (f"({_A}) or ({_B})", _BOTH),
+        (f"(({_A} or {_B}))", _BOTH),
+        (f"{_UNKNOWN} or {_A}", {"LAPT-FILI-0065"}),
+        (
+            "userPrincipalName eq 'jane.smith@example.com' or userPrincipalName eq 'sean.o''brien@filigran.io'",
+            {"LAPT-FILI-0065", "LAPT-FILI-0071", "O'BRIEN-PC"},
+        ),
+        (f"{_A} or operatingSystem eq 'macOS'", {"LAPT-FILI-0065", "LAPT-FILI-0071"}),
+        ("deviceName eq 'DESK-FILI-0003' or deviceName eq 'LAPT-FILI-0065'", _BOTH),
+        ("azureADDeviceId in ('entra-0065','entra-0003')", _BOTH),
+        ("azureADDeviceId in ('entra-0065')", {"LAPT-FILI-0065"}),
+    ],
+)
+async def test_an_or_returns_the_devices_of_every_clause(graph: FakeGraph, expression: str, expected: set[str]) -> None:
+    result = await _list_devices(filter=expression)
+
+    assert not result.is_error
+    assert _device_names(result) == expected
+    assert result.content.startswith(f"Found {len(expected)} device")
+    assert all(" or " not in (sent or "") for sent in graph.filters)
+
+
+@pytest.mark.asyncio
+async def test_a_device_two_clauses_match_is_listed_once(graph: FakeGraph) -> None:
+    result = await _list_devices(filter=f"{_A} or operatingSystem eq 'Windows'")
+
+    assert result.content.startswith("Found 4 devices:")
+    assert result.content.count("(ID: d-0065)") == 1
+
+
+@pytest.mark.asyncio
+async def test_another_criterion_applies_to_every_clause(graph: FakeGraph) -> None:
+    result = await _list_devices(filter=f"{_A} or {_B}", compliance_state="noncompliant")
+
+    assert _device_names(result) == {"DESK-FILI-0003"}
+    assert graph.filters == [f"({clause}) and complianceState eq 'noncompliant'" for clause in (_A, _B)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("expression", "reason"),
+    [
+        (f"not ({_A} or {_B})", "write not (A or B) as not (A) and not (B)"),
+        ("tags/any(t: t eq 'a' or t eq 'b')", "make one call per value"),
+        ("deviceName in ('A' 'B')", "write the list as deviceName in ('A','B')"),
+        # Joined to the other criteria as it is, this one would escape them.
+        (f"{_A}) or ({_B}", "it cannot be read at ) or ("),
+        ("deviceName eq 'A", "a quote is not closed"),
+        (" or ".join(f"azureADDeviceId eq '{n}'" for n in range(21)), "at most 20"),
+    ],
+)
+async def test_an_or_that_cannot_be_split_is_refused_before_the_call(
+    graph: FakeGraph, expression: str, reason: str
+) -> None:
+    result = await _list_devices(filter=expression, compliance_state="compliant")
+
+    assert result.is_error
+    assert reason in result.content
+    assert graph.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page_size", [1000, 1])
+async def test_a_failed_request_answers_the_error_not_the_devices_read(graph: FakeGraph, page_size: int) -> None:
+    graph.page_size, graph.fail_on = page_size, 2
+    result = await _list_devices(filter="operatingSystem eq 'Windows' or operatingSystem eq 'macOS'")
+
+    assert result.is_error
+    assert "500" in result.content
+    assert _device_names(result) == set()
+
+
+@pytest.mark.asyncio
+async def test_next_links_are_followed_up_to_top(graph: FakeGraph) -> None:
+    graph.page_size = 2
+    result = await _list_devices()
+
+    assert result.content.startswith("Found 5 devices:")
+    assert len(graph.requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_list_cut_at_top_says_more_devices_match(graph: FakeGraph) -> None:
+    split = await _list_devices(top=3, filter="operatingSystem eq 'macOS' or operatingSystem eq 'Windows'")
+    assert split.content.startswith("Not the full list: more devices match than the 3 shown.")
+    assert "raise top (up to 100)" in split.content
+    assert "Found 3 devices:" in split.content
+
+    linked = await _list_devices(top=2)
+    assert "more devices may match than the 2 shown" in linked.content
+
+    graph.send_links = False
+    unlinked = await _list_devices(top=2)
+    assert "more devices may match than the 2 shown" in unlinked.content
+
+    whole = await _list_devices(top=6)
+    assert whole.content.startswith("Found 5 devices:")
+
+
+@pytest.mark.asyncio
+async def test_a_next_link_to_another_address_is_not_followed(graph: FakeGraph) -> None:
+    graph.page_size, graph.next_link = 2, "https://example.com/v1.0/deviceManagement/managedDevices"
+    result = await _list_devices()
+
+    assert len(graph.requests) == 1
+    assert "more devices may match than the 2 shown" in result.content
+
+
+async def _overview() -> ToolResult:
+    executor = CallableToolExecutor()
+    intune.build_tools("tok", executor)
+    return await executor.execute_tool(ToolCall(id="c1", name="intune_compliance_overview", arguments={}))
+
+
+@pytest.mark.asyncio
+async def test_the_compliance_overview_counts_every_page(graph: FakeGraph) -> None:
+    graph.page_size = 2
+    result = await _overview()
+
+    assert result.content.startswith("Compliance Overview (5 devices):")
+    assert "noncompliant: 3 (60.0%)" in result.content
+    assert len(graph.requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_the_compliance_overview_says_when_it_is_partial(graph: FakeGraph) -> None:
+    graph.devices = [{**DEVICES[0], "id": f"d-{n}"} for n in range(1200)]
+    graph.send_links = False
+    result = await _overview()
+
+    assert result.content.startswith("Compliance Overview (999 devices read, partial):")
+    assert "not fleet totals" in result.content
+
+    graph.devices, graph.send_links, graph.fail_on = DEVICES, True, len(graph.requests) + 2
+    graph.page_size = 2
+    failed = await _overview()
+    assert failed.is_error
+    assert "Compliance Overview" not in failed.content
 
 
 def test_graph_error_message_falls_back_to_the_body() -> None:
