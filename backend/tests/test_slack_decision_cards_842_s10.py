@@ -262,7 +262,9 @@ async def test_a_click_answers_through_the_router_as_the_clicker(monkeypatch):
 
     message, ephemeral = await cards.answer(db, VALUE, USER, "en", option="A")
 
-    answer.assert_awaited_once_with(db, f"work_item:{SOURCE_ID}", USER, option="A", text=None, surface="slack_card")
+    answer.assert_awaited_once_with(
+        db, f"work_item:{SOURCE_ID}", USER, option="A", text=None, surface="slack_card", ask_revision=0
+    )
     db.commit.assert_awaited_once()
     assert ephemeral is None
     assert message is not None and not _answer_buttons(message)

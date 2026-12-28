@@ -6780,6 +6780,8 @@ export interface WorkItemAsk {
   options?: WorkItemAskOption[];
   /** How the card words the text field of a `needs_text` option (#4794). */
   text_label?: string | null;
+  /** How often the platform widened what the card asks (#7131): an answer sends back the one it was read at. */
+  revision?: number;
   /** The key of the option the agent recommends. */
   recommendation?: string | null;
   /** When the answer is needed, ISO-8601 UTC. */

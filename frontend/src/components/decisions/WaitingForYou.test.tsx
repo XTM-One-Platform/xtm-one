@@ -120,6 +120,24 @@ describe("WaitingForYou", () => {
     await waitFor(() => expect(screen.queryByTestId("waiting-for-you-panel")).toBeNull());
   });
 
+  it("keeps the dialog on the card read again when more was added since it was opened (#7131)", async () => {
+    const before = row("work_item", "item1", { ask: { ...row("work_item", "item1").ask, context: "One test." } });
+    const after = { ...before, ask: { ...before.ask, context: "Added to this approval: a second test.", revision: 1 } };
+    get.mockResolvedValue({ enabled: true, reason: null, items: [before] });
+    renderWithProviders(<WaitingForYou />);
+    fireEvent.click(await screen.findByTestId("waiting-for-you-row"));
+    const panel = await screen.findByTestId("waiting-for-you-panel");
+    get.mockResolvedValue({ enabled: true, reason: null, items: [after] });
+    post.mockRejectedValueOnce(new Error("this decision changed since you read it: more was added to it"));
+    fireEvent.click(within(panel).getByText("Go item1"));
+    expect(await screen.findByText("Added to this approval: a second test.")).toBeTruthy();
+    expect(await screen.findByText("This decision changed")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("waiting-for-you-panel")).getByText("Go item1"));
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith("/decisions/item1/answer", expect.objectContaining({ option: "A", ask_revision: 1 })),
+    );
+  });
+
   it("keeps the next row's dialog open when the previous answer settles late", async () => {
     // The answer settles once every invalidated list is read again: the inbox first (the row
     // leaves, the reader opens the next one), then a slower work-items list. Its late close

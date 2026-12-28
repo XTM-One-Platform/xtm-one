@@ -228,7 +228,7 @@ async def test_a_click_answers_through_the_router_as_the_clicker(router):
     router.answer.assert_awaited_once()
     args, kwargs = router.answer.await_args
     assert args[1:] == (f"work_item:{SOURCE_ID}", user)
-    assert kwargs == {"option": "A", "text": None, "surface": "google_chat_card"}
+    assert kwargs == {"option": "A", "text": None, "surface": "google_chat_card", "ask_revision": 0}
     assert private is None and message is not None
 
 

@@ -41,6 +41,7 @@ from app.core.database import get_db
 from app.models.decision import Decision, DecisionEvent
 from app.models.user import User
 from app.services import decision_answer_links as answer_links
+from app.services.decision_ask import card_revision
 from app.services.decision_links import decision_link
 from app.services.decision_router import answer_decision
 
@@ -56,6 +57,8 @@ class DecisionAnswer(BaseModel):
     decisions: Annotated[list[ApprovalDecision] | None, Field(max_length=50)] = None
     #: Where the answer was given (web, inbox, bell, push, teams_card...).
     surface: Annotated[str | None, Field(max_length=40)] = None
+    #: The ``ask.revision`` of the card the person read (#7131); a card that carries none is revision 0.
+    ask_revision: int = 0
 
 
 class DelegationGrant(BaseModel):
@@ -136,6 +139,7 @@ async def answer(
         text=body.text,
         decisions=body.decisions,
         surface=body.surface,
+        ask_revision=body.ask_revision,
     )
 
 
@@ -310,7 +314,15 @@ async def answer_by_link(
         if option is None and not text:
             raise HTTPException(status_code=400, detail="Write an answer first.")
         try:
-            result = await answer_decision(db, row.public_id, user, option=option, text=text, surface=link.surface)
+            result = await answer_decision(
+                db,
+                row.public_id,
+                user,
+                option=option,
+                text=text,
+                surface=link.surface,
+                ask_revision=card_revision(row.ask),
+            )
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise

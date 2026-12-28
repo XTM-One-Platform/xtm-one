@@ -83,6 +83,23 @@ export function heldAnswerToast(
   };
 }
 
+/**
+ * The toast of an answer refused because more was added to the decision after the person read it (#7131,
+ * `WorkItemCardChangedError`): the card is read again, so they look at it before a second click. Null for
+ * any other failure. Pure.
+ */
+export function changedDecisionToast(
+  t_i18n: Translate,
+  error: unknown,
+): { title: string; description: string; variant: "warning" } | null {
+  if (!(error instanceof Error) || !error.message.includes("decision changed since you read it")) return null;
+  return {
+    title: t_i18n("This decision changed"),
+    description: t_i18n("More was added to it since you opened it, so your answer was not sent. Read the card again, then answer."),
+    variant: "warning",
+  };
+}
+
 /** A held answer as the shared card shows it, in place of the options; null when none. Pure. */
 export function heldAnswered(t_i18n: Translate, held: HeldAnswer | null | undefined): DecisionAnswered | null {
   // A close whose words ask for another scope waits for the person: its options stay on the card.

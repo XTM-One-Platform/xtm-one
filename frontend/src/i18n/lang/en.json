@@ -16001,6 +16001,8 @@
   "The work item is back with its agent, with your answer.": "The work item is back with its agent, with your answer.",
   "Failed to send the answer": "Failed to send the answer",
   "Try again, or reload the item if it changed.": "Try again, or reload the item if it changed.",
+  "This decision changed": "This decision changed",
+  "More was added to it since you opened it, so your answer was not sent. Read the card again, then answer.": "More was added to it since you opened it, so your answer was not sent. Read the card again, then answer.",
   "Or answer in your own words": "Or answer in your own words",
   "Only an administrator can answer a company-managed work item.": "Only an administrator can answer a company-managed work item.",
   "Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.": "Only an administrator or a member of a group whose role carries Decide on CTEM cases can answer this decision.",

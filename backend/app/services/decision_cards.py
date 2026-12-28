@@ -635,6 +635,7 @@ async def act(
     db: AsyncSession, verb: str, data: dict[str, Any], user: Any, language: str, *, surface: str = "router"
 ) -> dict[str, Any]:
     """Refresh or answer a decision card as *user*, and answer with their card; an answer is recorded under *surface*."""
+    from app.services.decision_ask import card_revision
     from app.services.decision_router import answer_decision
 
     row = await _row_for(db, data)
@@ -671,9 +672,12 @@ async def act(
         return render_decision_card(
             await load_view(db, row, user, language), language, banner=notice("card_needs_text", language)
         )
-    public = row.public_id
+    # The card names this row: what the row asked is what the person read (#7131).
+    public, revision = row.public_id, card_revision(row.ask)
     try:
-        result = await answer_decision(db, public, user, option=option, text=text, surface=surface)
+        result = await answer_decision(
+            db, public, user, option=option, text=text, surface=surface, ask_revision=revision
+        )
     except HTTPException as exc:
         logger.info("Decision card answer on %s refused: %s", public, exc.status_code)
         await db.rollback()
