@@ -138,10 +138,10 @@ _NOT_CONFIGURED = "wiz: the integration has no API endpoint, client id or secret
 
 async def _read_page(graph: Any, after: str | None, first: int) -> tuple[list[dict[str, Any]], str | None, str]:
     """One page of open and resolved findings: ``(nodes, the next cursor or None, "")`` or ``([], None, the error)``."""
-    from app.integrations.providers.wiz import _VULN_FINDINGS_QUERY
+    from .client import VULN_FINDINGS_QUERY
 
     variables: dict[str, Any] = {"first": first, "after": after, "filterBy": {"status": list(STATUSES)}}
-    data, error = await graph.query(_VULN_FINDINGS_QUERY, variables)
+    data, error = await graph.query(VULN_FINDINGS_QUERY, variables)
     if error:
         return [], None, error
     page = _mapping(data.get("vulnerabilityFindings"))
@@ -155,7 +155,7 @@ async def read_findings(
     token: str, *, limit: int = MAX_FINDINGS, client: Any = None
 ) -> tuple[list[dict[str, Any]], str]:
     """The open and resolved findings, paged up to *limit*: ``(nodes, "")`` or ``(read so far, the error)``."""
-    from app.services.inventory.connectors.wiz import _Graph
+    from .client import _Graph
 
     nodes: list[dict[str, Any]] = []
     graph = _Graph(token, client)
@@ -315,7 +315,8 @@ async def read_and_record(
     :data:`MAX_FINDINGS`); a read Wiz refused holds it :data:`ERROR_RETRY_SECONDS` and keeps the cursor.
     """
     from app.services import ctem_case_loop
-    from app.services.inventory.connectors.wiz import _Graph
+
+    from .client import _Graph
 
     out: dict[str, Any] = {"recorded": 0, "closed": 0, "failed": 0, "read": 0, "complete": False}
     graph = _Graph(token, client)

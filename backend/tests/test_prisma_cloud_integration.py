@@ -15,6 +15,7 @@ import pytest
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token, build_provider_tools
 from app.integrations import http as integration_http
 from app.integrations.providers import prisma_cloud
+from app.integrations.providers.prisma_cloud import client
 from app.services.integration_tools import PROVIDER_TOOLS
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -170,12 +171,12 @@ def test_the_catalog_entry_asks_for_the_secret_the_key_id_and_an_optional_stack_
     ],
 )
 def test_the_api_url_defaults_maps_the_console_host_and_drops_any_path(raw, expected):
-    assert prisma_cloud.prisma_api_url(raw) == expected
+    assert client.prisma_api_url(raw) == expected
 
 
 def test_the_headers_carry_the_jwt_only_when_there_is_one():
-    assert "x-redlock-auth" not in prisma_cloud.build_prisma_headers()
-    assert prisma_cloud.build_prisma_headers("j")["x-redlock-auth"] == "j"
+    assert "x-redlock-auth" not in client.build_prisma_headers()
+    assert client.build_prisma_headers("j")["x-redlock-auth"] == "j"
 
 
 # --- Auth ----------------------------------------------------------------------

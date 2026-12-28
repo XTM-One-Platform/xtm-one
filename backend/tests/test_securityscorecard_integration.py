@@ -16,10 +16,10 @@ import pytest
 from app.api.v1.integration_catalog import PROVIDER_CATALOG, build_dummy_token
 from app.integrations.providers import securityscorecard
 from app.integrations.providers.securityscorecard import (
-    SECURITYSCORECARD_API,
     build_tools,
     normalize_domain,
 )
+from app.integrations.providers.securityscorecard.client import SECURITYSCORECARD_API
 from app.services.integration_read_only import integration_tool_access
 from app.services.integration_tools import PROVIDER_TOOLS, _SafeIntegrationExecutor
 

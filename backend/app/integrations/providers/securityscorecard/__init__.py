@@ -39,6 +39,8 @@ from app.integrations.signal_sources import SignalSource, register_signal_source
 from app.tools.base import CallableToolExecutor, ToolDefinition
 from app.tools.effects import Effects, ToolEffects
 
+from .client import SECURITYSCORECARD_API, build_securityscorecard_headers
+
 _PROVIDER = "SecurityScorecard"
 _SOURCE = "integration:securityscorecard"
 
@@ -54,8 +56,6 @@ register_signal_sources(
     order=180,
     scheduled_read=f"{__name__}.signals",
 )
-
-SECURITYSCORECARD_API = "https://api.securityscorecard.io"
 
 _TIMEOUT = 30
 _DEFAULT_LIMIT = 25
@@ -78,14 +78,6 @@ REPORT_TYPES = (
 )
 
 _PORTFOLIO_PRIVACY = ("private", "shared", "team")
-
-
-def build_securityscorecard_headers(api_token: str) -> dict[str, str]:
-    """The one header builder, shared with the connectivity test."""
-    return {
-        "Authorization": f"Token {(api_token or '').strip()}",
-        "Accept": "application/json",
-    }
 
 
 def normalize_domain(value: Any) -> str | None:

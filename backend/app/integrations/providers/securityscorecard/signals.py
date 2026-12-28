@@ -251,7 +251,8 @@ async def _read(get_json: GetJson, path: str, action: str) -> list[Mapping[str, 
 def _http_get(token: str) -> GetJson:
     from app.core.egress import egress_client
     from app.integrations.http import TRANSIENT_RETRY_STATUSES, safe_request
-    from app.integrations.providers.securityscorecard import SECURITYSCORECARD_API, build_securityscorecard_headers
+
+    from .client import SECURITYSCORECARD_API, build_securityscorecard_headers
 
     headers = build_securityscorecard_headers(token)
 
