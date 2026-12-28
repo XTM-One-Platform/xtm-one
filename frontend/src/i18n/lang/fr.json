@@ -2738,6 +2738,7 @@
   "Enter a name...": "Saisissez un nom...",
   "Enter a query above to test semantic search against the {count} embedded chunks.": "Saisissez une requête ci-dessus pour tester la recherche sémantique sur les {count} fragments embarqués.",
   "Enter a recovery code": "Saisissez un code de secours",
+  "Your verification session has expired. Please sign in again.": "Votre session de vérification a expiré. Veuillez vous reconnecter.",
   "Enter a search query to test against this knowledge base...": "Saisissez une requête de recherche à tester sur cette base de connaissances...",
   "Enter a support code": "Saisir un code support",
   "Enter a valid positive integer dimension before validating.": "Saisissez un nombre entier positif valide avant de valider.",
