@@ -409,6 +409,21 @@ describe("CaseAssetsCard (#6307, #6338)", () => {
     expect(within(panel).getByText("Last listed").nextSibling?.textContent).toContain("21");
   });
 
+  it("never says no source reports a device the case's own signal reports (#7056)", () => {
+    draw(table([row("lab-reported", "no_data", { in_inventory: true, state_at: null, sources: [], signal_version: "1.4" })]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-reason").textContent).toContain("A signal of this case reports version 1.4");
+    expect(screen.getByTestId("ctem-case-asset-drawer-no-finding").textContent).toBe(
+      "Beyond the signal of this case, no source reports a finding on this device.",
+    );
+  });
+
+  it("says no source reports a finding on a device nothing reports", () => {
+    draw(table([row("lab-silent", "no_data", { in_inventory: true, state_at: null, sources: [] })]));
+    fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
+    expect(screen.getByTestId("ctem-case-asset-drawer-no-finding").textContent).toBe("No source reports a finding on this device.");
+  });
+
   it("opens the finding panel from the badge, with its link at the source and its page, not the device page", () => {
     draw(table([row("lapt-fili-0022", "exposed")]));
     fireEvent.click(screen.getByTestId("ctem-case-asset-state"));
