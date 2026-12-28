@@ -116,6 +116,18 @@ def test_main_runs_the_suite_only_to_refresh_its_caches(name):
     assert triggers["schedule"], name
 
 
+def test_a_stalled_git_fetch_fails_and_is_retried_in_every_workflow_of_the_queue():
+    # With no minimum speed git waits on a silent connection until the job's
+    # limit, and the queue ejects the pull request with no failed test (#7210).
+    # The limit stays at 1 byte/s: while git's server prepares a pack it sends
+    # only 5 bytes every 5 seconds, which a higher limit reads as a stall.
+    stall = {"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": "60"}
+    in_the_queue = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml")) if "merge_group" in _triggers(path.name)]
+    assert set(SUITES) < set(in_the_queue)
+    missing = [name for name in in_the_queue if not stall.items() <= (_workflow(name).get("env") or {}).items()]
+    assert not missing, f"merge_group workflows whose top-level env lacks {stall}: {missing}"
+
+
 def test_only_main_saves_the_image_cache():
     text = (WORKFLOWS / "e2e.yml").read_text(encoding="utf-8")
     cache_to = next(line for line in text.splitlines() if "cache-to:" in line)
