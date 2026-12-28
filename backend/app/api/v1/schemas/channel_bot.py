@@ -57,6 +57,8 @@ class ChannelBotResponse(BaseModel):
     has_client_id: bool = False
     has_client_secret: bool = False
     has_extra_config: bool = False
+    #: The extra-config keys holding a stored value (names only).
+    stored_extra_keys: list[str] = []
     allow_anonymous: bool = False
     allow_private: bool = True
     only_mention: bool = False

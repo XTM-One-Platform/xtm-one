@@ -154,7 +154,8 @@ async def preview(
     Reads at most *limit* open, non-demo ``code_flaw`` and ``new_vulnerability`` cases after
     *cursor* (oldest id first) and decides their signals until *seconds* run out (the first case
     always). The answer: ``cases_read``, ``cases_total`` (the whole selection), ``would_close``
-    (cases whose every signal no longer opens one), ``stay``, ``by_outcome``, ``by_reason``,
+    (cases whose every signal no longer opens one), ``stay``, ``undecided`` and ``undecided_case_ids``
+    (#7021: cases with a signal whose related signals were not all read in time), ``by_outcome``, ``by_reason``,
     ``by_repository`` (``{repository: {reason: count}}``), ``deferred`` (cases the deadline left),
     ``next_cursor`` (``None`` at the end) and ``truncated``: never a silent cap.
     """
@@ -186,19 +187,27 @@ async def preview(
     by_outcome: Counter[str] = Counter()
     by_reason: Counter[str] = Counter()
     by_repository: dict[str, Counter[str]] = defaultdict(Counter)
+    undecided: list[str] = []
     read = stay = 0
     for index, case_id in enumerate(case_ids):
         if index and clock() >= deadline:
             break
         outcomes: list[tuple[str, str]] = []
-        for row in members.get(case_id, []):
-            reader = store.scenario_reader(row, user_id)
-            if reader not in by_reader:
-                by_reader[reader] = await store.read_scenarios(db, user_id=reader)
-            outcomes.append(
-                await _decide_quietly(db, row, profile=profile, links=links, scenarios=by_reader[reader], today=today)
-            )
         read += 1
+        try:
+            for row in members.get(case_id, []):
+                reader = store.scenario_reader(row, user_id)
+                if reader not in by_reader:
+                    by_reader[reader] = await store.read_scenarios(db, user_id=reader)
+                outcomes.append(
+                    await _decide_quietly(
+                        db, row, profile=profile, links=links, scenarios=by_reader[reader], today=today
+                    )
+                )
+        except store.RelatedReadUnfinishedError:
+            # #7021: one signal of the case is undecided: the case is neither ``would_close`` nor ``stay``.
+            undecided.append(str(case_id))
+            continue
         verdict = case_verdict(outcomes)
         if verdict is None:
             stay += 1
@@ -218,6 +227,8 @@ async def preview(
         "cases_read": read,
         "would_close": sum(by_outcome.values()),
         "stay": stay,
+        "undecided": len(undecided),
+        "undecided_case_ids": undecided,
         "by_outcome": dict(by_outcome),
         "by_reason": dict(by_reason),
         "by_repository": {repo: dict(counts) for repo, counts in sorted(by_repository.items())},

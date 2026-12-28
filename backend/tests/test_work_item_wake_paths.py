@@ -12,8 +12,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import app.integrations.providers.github  # noqa: F401 - registers the parser
 from app.integrations.providers.github.pr_events import parse_github_pull_request_event
-from app.integrations.pull_request_events import PullRequestEvent
+from app.integrations.pull_request_events import PullRequestEvent, parse_pull_request_event
 from app.services import work_item_pull_requests as wipr
 
 NOW = datetime(2026, 11, 18, 19, 0, tzinfo=UTC)
@@ -25,7 +26,7 @@ def _bound() -> dict[str, Any]:
     return wipr.bind_pull_request({}, repo="Acme/Widget", number=7, head_branch="feat/x", head_sha=SHA)
 
 
-def _dequeued_payload(reason: str, updated_at: str = "2026-11-18T16:56:59Z", merged: bool = False) -> dict[str, Any]:
+def _dequeued_payload(reason: str, merged: bool = False) -> dict[str, Any]:
     return {
         "action": "dequeued",
         "reason": reason,
@@ -33,15 +34,22 @@ def _dequeued_payload(reason: str, updated_at: str = "2026-11-18T16:56:59Z", mer
         "pull_request": {
             "number": 7,
             "merged": merged,
-            "updated_at": updated_at,
+            # Never moves with the queue (#7031): the same on every removal.
+            "updated_at": "2026-11-18T12:00:00Z",
             "html_url": "https://github.com/Acme/Widget/pull/7",
             "head": {"ref": "feat/x", "sha": SHA},
         },
     }
 
 
-def _dequeue(reason: str, updated_at: str = "2026-11-18T16:56:59Z") -> PullRequestEvent:
-    event = parse_github_pull_request_event("pull_request.dequeued", _dequeued_payload(reason, updated_at))
+def _dequeue(reason: str, received_at: str = "2026-11-18T16:56:59Z", delivery_id: str = "d-1") -> PullRequestEvent:
+    event = parse_pull_request_event(
+        "github",
+        "pull_request.dequeued",
+        _dequeued_payload(reason),
+        received_at=received_at,
+        delivery_id=delivery_id,
+    )
     assert event is not None
     return event
 
@@ -71,11 +79,12 @@ def _ci(name: str, conclusion: str, run_id: int) -> PullRequestEvent:
 
 
 def test_a_dequeued_delivery_without_a_merge_is_a_dequeued_event() -> None:
-    event = parse_github_pull_request_event("pull_request.dequeued", _dequeued_payload("CI_FAILURE"))
-    assert event is not None
+    event = _dequeue("CI_FAILURE")
     assert (event.kind, event.repo, event.pr_numbers, event.head_sha) == ("dequeued", REPO, (7,), SHA)
     assert event.conclusion == "ci_failure"
-    assert event.closed_at == "2026-11-18T16:56:59Z"
+    # The reception, never the pull request's updated_at.
+    assert event.closed_at == event.received_at == "2026-11-18T16:56:59Z"
+    assert event.delivery_id == "d-1"
 
 
 def test_a_dequeue_that_merged_is_no_event() -> None:
@@ -93,8 +102,12 @@ def test_each_removal_wakes_the_item_once() -> None:
     # The same delivery again: dropped.
     payload, again = wipr.apply_pull_request_event(payload, first, NOW)
     assert again == []
-    # A second removal of the same head, later: a new wake.
-    second = _dequeue("CI_FAILURE", updated_at="2026-11-18T17:30:00Z")
+    # Redelivered later: the same id, dropped too.
+    redelivered = _dequeue("CI_FAILURE", received_at="2026-11-18T18:00:00Z")
+    payload, again = wipr.apply_pull_request_event(payload, redelivered, NOW)
+    assert again == []
+    # A second removal of the same head, even given the same time: a new wake.
+    second = _dequeue("CI_FAILURE", delivery_id="d-2")
     payload, out = wipr.apply_pull_request_event(payload, second, NOW)
     assert [o.conclusion for o in _wakes(out)] == ["dequeued"]
 

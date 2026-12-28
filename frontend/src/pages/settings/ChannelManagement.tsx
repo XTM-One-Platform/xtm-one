@@ -279,17 +279,19 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
     };
 
     if (editingBotId) {
-      // Update existing channel bot credentials
-      updateBot.mutate(
-        {
-          id: editingBotId,
-          ...(formFields.client_id ? { client_id: formFields.client_id } : {}),
-          ...(formFields.client_secret ? { client_secret: formFields.client_secret } : {}),
-          ...(formFields.api_key ? { api_key: formFields.api_key } : {}),
-          ...(Object.keys(formExtra).length > 0 ? { extra_config: formExtra } : {}),
-        },
-        { onSuccess: closeForm },
-      );
+      // A stored value is never read back: a field left empty stays out of the request, which keeps it.
+      const typedExtra = Object.fromEntries(Object.entries(formExtra).filter(([, value]) => value.trim()));
+      const changes = {
+        ...(formFields.client_id?.trim() ? { client_id: formFields.client_id } : {}),
+        ...(formFields.client_secret?.trim() ? { client_secret: formFields.client_secret } : {}),
+        ...(formFields.api_key?.trim() ? { api_key: formFields.api_key } : {}),
+        ...(Object.keys(typedExtra).length > 0 ? { extra_config: typedExtra } : {}),
+      };
+      if (Object.keys(changes).length === 0) {
+        closeForm();
+        return;
+      }
+      updateBot.mutate({ id: editingBotId, ...changes }, { onSuccess: closeForm });
     } else {
       // A company bot, usable by every agent's channels once created.
       const holdsSecret = !!(formFields.api_key || formFields.client_secret || Object.keys(formExtra).length);
@@ -760,7 +762,7 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
                                 aria-label={copy.label}
                                 aria-describedby={settingsFieldHintId(id)}
                                 aria-required={copy.required && !editingBotId ? true : undefined}
-                                placeholder={editingBotId ? t_i18n("Enter new token to update...") : t_i18n("Paste bot token...")}
+                                placeholder={editingBotId ? t_i18n("Not set") : t_i18n("Paste bot token...")}
                                 value={formFields.api_key || ""}
                                 onChange={(api_key) => setFormFields({ ...formFields, api_key })}
                                 stored={editingBotLocations?.api_key?.[0] ?? null}
@@ -775,7 +777,8 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
                           const idField = channelFieldId(ch.provider, "client_id");
                           const secretField = channelFieldId(ch.provider, "client_secret");
                           return (
-                            <SettingsFieldGrid>
+                            // The secret holds the eye and vault buttons: half a narrow row cuts its placeholder.
+                            <SettingsFieldGrid className="md:grid-cols-1 2xl:grid-cols-2">
                               <SettingsField id={idField} label={idCopy.label} helper={idCopy.helper} info={idCopy.info} error={fieldError(ch, "client_id")} required={idCopy.required && !editingBotId}>
                                 <Input
                                   id={idField}
@@ -783,7 +786,9 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
                                   aria-describedby={settingsFieldHintId(idField)}
                                   aria-required={idCopy.required && !editingBotId ? "true" : undefined}
                                   type="text"
-                                  placeholder={editingBotId ? t_i18n("Enter new ID to update...") : idCopy.placeholder}
+                                  // Off: a value the browser fills in would replace the stored one.
+                                  autoComplete="off"
+                                  placeholder={editingBot?.has_client_id ? t_i18n("Stored: type to replace") : editingBotId ? t_i18n("Not set") : idCopy.placeholder}
                                   value={formFields.client_id || ""}
                                   onChange={(e) => setFormFields({ ...formFields, client_id: e.target.value })}
                                 />
@@ -794,7 +799,7 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
                                   aria-label={secretCopy.label}
                                   aria-describedby={settingsFieldHintId(secretField)}
                                   aria-required={secretCopy.required && !editingBotId ? true : undefined}
-                                  placeholder={editingBotId ? t_i18n("Enter new secret to update...") : t_i18n("Paste app password...")}
+                                  placeholder={editingBotId ? t_i18n("Not set") : t_i18n("Paste app password...")}
                                   value={formFields.client_secret || ""}
                                   onChange={(client_secret) => setFormFields({ ...formFields, client_secret })}
                                   stored={editingBotLocations?.client_secret?.[0] ?? null}
@@ -813,6 +818,7 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
                           const id = channelFieldId(ch.provider, key);
                           // A key this form does not know may hold a secret: masked behind Show.
                           const masked = copy.secret !== false && !showSecrets;
+                          const stored = Boolean(editingBot?.stored_extra_keys?.includes(key));
                           return (
                             <SettingsField key={key} id={id} label={copy.label} helper={copy.helper} info={copy.info} error={fieldError(ch, key)} required={copy.required && !editingBotId}>
                               <Input
@@ -821,7 +827,8 @@ export function ChannelManagement({ isAdmin }: { isAdmin: boolean }) {
                                 aria-describedby={copy.helper ? settingsFieldHintId(id) : undefined}
                                 aria-required={copy.required && !editingBotId ? "true" : undefined}
                                 type={masked ? "password" : "text"}
-                                placeholder={editingBotId ? undefined : copy.placeholder}
+                                autoComplete={copy.secret === false ? "off" : "new-password"}
+                                placeholder={stored ? t_i18n("Stored: type to replace") : editingBotId ? t_i18n("Not set") : copy.placeholder}
                                 value={formExtra[key] || ""}
                                 onChange={(e) => setFormExtra({ ...formExtra, [key]: e.target.value })}
                               />

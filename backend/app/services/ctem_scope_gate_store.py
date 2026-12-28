@@ -24,6 +24,7 @@ signal that opened a case (``case_opened``) is never moved back. Design:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -56,6 +57,7 @@ from sqlalchemy import (
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import is_aborted_transaction, recover_session, session_needs_rollback
 from app.core.db_limit import limited
 from app.models.ctem_signal import (
     HOLD_RULE_KEY,
@@ -258,6 +260,19 @@ RELATED_READ_MIN_SECONDS = 0.2
 
 class RelatedReadUnfinishedError(Exception):
     """#6359: the batch's related-signals read did not reach this row's subject in its time: the row is deferred."""
+
+
+#: #7021: what a caller is told of a signal :class:`RelatedReadUnfinishedError` left undecided.
+RELATED_UNREAD_NOTE = (
+    "The other signals of the same device could not all be read in time, so no decision was taken: "
+    "nothing was changed and the decision is still owed. Evaluate it again later."
+)
+
+
+def undecided_answer(ids: list[str]) -> dict[str, Any]:
+    """#7021: the part of a page's answer that counts and names the signals left undecided (pure)."""
+    answer: dict[str, Any] = {"undecided": len(ids), "undecided_ids": ids}
+    return {**answer, "undecided_note": RELATED_UNREAD_NOTE} if ids else answer
 
 
 @dataclass
@@ -1413,38 +1428,20 @@ async def prepare_system_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         logger.warning("CTEM scope gate: reads not prepared for %s", organization_id, exc_info=True)
 
 
-#: PostgreSQL's ``in_failed_sql_transaction``: the transaction was aborted before this statement.
-_IN_FAILED_TRANSACTION = "25P02"
-
-
-def _aborted_transaction(exc: BaseException) -> bool:
-    """#6248: *exc* says the whole transaction is aborted, which no savepoint of this read contained.
-
-    A statement timeout inside :meth:`AsyncSession.begin_nested` is rolled back to its savepoint and
-    leaves the transaction healthy: no rollback then, which would also drop the caller's own work.
-    Only ``25P02`` (the transaction was aborted before the savepoint, or the savepoint rollback
-    itself failed) needs the whole session rolled back.
-    """
-    seen: BaseException | None = exc
-    for _ in range(10):
-        if seen is None:
-            return False
-        code = getattr(seen, "sqlstate", None) or getattr(seen, "pgcode", None)
-        if code == _IN_FAILED_TRANSACTION or type(seen).__name__ == "InFailedSQLTransactionError":
-            return True
-        seen = getattr(seen, "orig", None) or seen.__cause__ or seen.__context__
-    return False
-
-
 async def _recover(db: AsyncSession, exc: BaseException) -> None:
-    """#6248: roll the session back when the transaction is aborted beyond the read's savepoint, so the reads
-    after it run on a healthy transaction instead of each failing with ``InFailedSQLTransactionError``."""
-    if not _aborted_transaction(exc):
+    """#6248: make the session usable again, so the reads after a failed one run on a healthy transaction.
+
+    An aborted transaction (``25P02``) is rolled back whatever it held: PostgreSQL already refuses to commit it.
+    A lost connection is rolled back only when no unsaved work is lost with it, else *exc* is raised (#7037).
+    """
+    if not session_needs_rollback(exc):
         return
-    logger.error("CTEM scope gate: the transaction was aborted; the session is rolled back")
+    logger.error("CTEM scope gate: the transaction can no longer be used; the session is rolled back")
     try:
-        await db.rollback()
-    except Exception:
+        await recover_session(db, exc, discard_work=is_aborted_transaction(exc))
+    except Exception as failed:
+        if failed is exc:
+            raise
         logger.error("CTEM scope gate: the session could not be rolled back after a read failed", exc_info=True)
 
 
@@ -1457,7 +1454,7 @@ async def _links_read(db: AsyncSession, organization_id: uuid.UUID) -> Any:
 
 
 async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> tuple[str, ...]:
-    """#4172: the organization's software profile, link index and OpenCRQ reads, built again now; never raises.
+    """#4172: the organization's software profile, link index and OpenCRQ reads, built again now.
 
     Called inside :func:`shared_reads` by a bulk caller, so the seconds a large inventory costs are
     spent outside any per-signal timeout: a signal inbox delivery bounded to a few seconds was
@@ -1467,7 +1464,8 @@ async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
 
     #6248, no hidden failure: each local read runs in a savepoint, so a statement timeout rolls back
     to it and the next read runs on a healthy transaction; only a transaction already aborted
-    (``25P02``, which no savepoint contains) rolls the session back. A value not read is not cached
+    (``25P02``, which no savepoint contains) or a lost connection rolls the session back. Raises only when
+    a lost connection took unsaved work of the caller with it (#7037). A value not read is not cached
     (each signal reads it again) and its name is answered, so the caller says in its pass result
     what it did not read.
     """
@@ -1649,7 +1647,7 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
 
 #: #4409 second reopen: how many resolves :func:`_resolve_task` keeps (oldest dropped first).
 RESOLVE_MEMO_SIZE = 1024
-_RESOLVE_MEMO: OrderedDict[tuple[int, int, str], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
+_RESOLVE_MEMO: OrderedDict[tuple[int, int, bytes], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
 #: #6299: seconds a (profile, link index) generation keeps its resolves after its last use. The drain builds both
 #: again every few minutes (:func:`prepare_shared_reads`); an entry holds its profile and index strongly, so with a
 #: count bound alone every generation of the last 1,024 resolves stayed alive (on ctem.one the worker grew from
@@ -1673,12 +1671,21 @@ def _note_resolve_generation(generation: tuple[int, int]) -> None:
         del _RESOLVE_MEMO[key]
 
 
+def _facts_digest(facts: gate.SignalFacts) -> bytes:
+    """#6299: the digest of the text of *facts*, their part of the resolve memo's key (pure).
+
+    The text itself is never kept: it spells out the :data:`EVIDENCE_INVENTORY_ROWS_MAX` inventory records a
+    signal may read, several hundred KB for each of the :data:`RESOLVE_MEMO_SIZE` resolves.
+    """
+    return hashlib.blake2b(repr(facts).encode("utf-8", "surrogatepass"), digest_size=16).digest()
+
+
 def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> asyncio.Future[gate.Resolution]:
     """#4409 second reopen: the resolve of *facts* on *profile* and *primary_assets*, started once and shared.
 
     Keyed by the identity of the profile and index (held, so an id is never reused under the entry) and the
-    facts' text; a task of another event loop, cancelled or failed, is started again. No profile (a
-    caller without one) is never kept.
+    digest of the facts (:func:`_facts_digest`); a task of another event loop, cancelled or failed, is started
+    again. No profile (a caller without one) is never kept.
     """
     # #4409 third reopen: keyed (and run) on the facts the resolve reads, never on the scores and lookup notes
     # the decision step adds after the prefetch: those made every decision's resolve a cold one (~10 s a row).
@@ -1686,7 +1693,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     run = partial(gate.resolve, profile, facts, primary_assets)
     if profile is None:
         return asyncio.ensure_future(run_in_cpu_lane(run))
-    key = (id(profile), id(primary_assets), repr(facts))
+    key = (id(profile), id(primary_assets), _facts_digest(facts))
     _note_resolve_generation((key[0], key[1]))
     loop = asyncio.get_running_loop()
     held = _RESOLVE_MEMO.get(key)
@@ -2200,7 +2207,7 @@ async def _evidence_inventory_rows(
     from app.models.organization_asset_record import OrganizationAssetIdentifier, OrganizationAssetRecord
     from app.services.inventory.asset_identity import normalize_identifier
     from app.services.inventory.asset_records import record_row
-    from app.services.organization.profile import AssetEntry
+    from app.services.organization.profile import shared_asset_entry
 
     names = list(dict.fromkeys(k for k in (" ".join(str(v).split()).casefold()[:200] for v in values) if k))
     pairs = list(
@@ -2241,7 +2248,8 @@ async def _evidence_inventory_rows(
     out: list[Any] = []
     for found in rows:
         try:
-            out.append(AssetEntry.model_validate({k: v for k, v in record_row(found).items() if k != "software"}))
+            # #6299: many signals name the same records; one entry serves them all, and the profile's list.
+            out.append(shared_asset_entry({k: v for k, v in record_row(found).items() if k != "software"}))
         except ValueError:
             continue  # a record a newer release wrote with a field this one does not know
     return out
@@ -2592,7 +2600,7 @@ def _resolution_held(profile: Any, facts: gate.SignalFacts, primary_assets: Any)
     """#6134: the resolve of *facts* :func:`_resolve_task` already finished, ``None`` when none is done (pure read)."""
     if profile is None:
         return None
-    held = _RESOLVE_MEMO.get((id(profile), id(primary_assets), repr(resolve_facts(facts))))
+    held = _RESOLVE_MEMO.get((id(profile), id(primary_assets), _facts_digest(resolve_facts(facts))))
     if held is None or held[0] is not profile or held[1] is not primary_assets:
         return None
     task = held[2]
@@ -3400,17 +3408,27 @@ async def evaluate(
         mark = moment
 
     facts = facts_of(row)
+    unstamped: tuple[Any, Any] | None = None
     if isinstance(facts, gate.SignalFacts) and gate.awaits_open_port(facts):
         # #6698: a scan can create the asset and its port finding in one run, the finding recorded first.
         from app.services import ctem_exposure_hold
 
+        held = (row.subject_label, row.evidence)
         if await ctem_exposure_hold.stamp_recorded_ports(db, row):
+            unstamped = held
             facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
         facts = await _with_repository_scope(db, facts)
     _step("reads")
-    related = await related_signals(db, row)
+    try:
+        related = await related_signals(db, row)
+    except RelatedReadUnfinishedError:
+        if unstamped is not None:
+            # #7021: the ports written above go with the decision: kept without one, the port finding that
+            # should wake this row would find them already there and leave it undecided.
+            row.subject_label, row.evidence = unstamped
+        raise
     _step("related")
     # #4409 second reopen: the resolve the reads above already ran for these facts is reused, never run again.
     resolution = await resolve_off_loop(profile, facts, primary_assets) if isinstance(facts, gate.SignalFacts) else None
@@ -3718,7 +3736,11 @@ async def evaluate_one(
     now: datetime | None = None,
     events: Any = None,
 ) -> gate.Decision | None:
-    """Decide *row* again with its recorder's OpenCRQ read (:func:`scenario_reader`). The caller commits."""
+    """Decide *row* again with its recorder's OpenCRQ read (:func:`scenario_reader`). The caller commits.
+
+    Raises :class:`RelatedReadUnfinishedError`, the row left as it was, when its related signals were not all
+    read in time: the caller says so (:data:`RELATED_UNREAD_NOTE`).
+    """
     if row.state not in GATED_STATES:
         return None
     scenarios = await read_scenarios(db, user_id=scenario_reader(row, evaluator_id))
@@ -3747,9 +3769,10 @@ async def evaluate_open(
     As :func:`triage_page`: the gated signals (or the ones in *state* alone, a gated
     state) are read oldest id first after *cursor*, at most *limit* rows (default
     :data:`TRIAGE_PAGE`, capped at :data:`MAX_BULK`), and decided until *seconds*
-    (default :data:`TRIAGE_DEADLINE_SECONDS`) run out; the first row is always decided.
+    (default :data:`TRIAGE_DEADLINE_SECONDS`) run out; the first row is always tried.
     The answer carries ``evaluated`` (rows decided), ``counts`` (by state after),
-    ``deferred`` (rows of the page the deadline left), ``total`` (the whole selection),
+    ``deferred`` (rows of the page the deadline left), ``undecided`` and ``undecided_ids`` (#7021: rows whose
+    related signals were not all read in time, left as they were), ``total`` (the whole selection),
     ``next_cursor`` (``None`` at the end) and ``truncated``: never a silent cap.
     """
     if state and state not in GATED_STATES:
@@ -3773,32 +3796,40 @@ async def evaluate_open(
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
     await prepare_cve_reads(db, rows, profiles={organization_id: profile}, links={organization_id: links})
     counts: dict[str, int] = {}
-    decided = 0
+    undecided: list[str] = []
+    reached = 0
     for index, row in enumerate(rows):
         if index and clock() >= deadline:
             break
+        reached += 1
         reader = scenario_reader(row, user_id)
         if reader not in by_reader:
             by_reader[reader] = await read_scenarios(db, user_id=reader)
-        await evaluate(
-            db,
-            row,
-            profile=profile,
-            scenarios=by_reader[reader],
-            primary_assets=links,
-            now=now,
-            events=events,
-            remote_reads=False,
-        )
+        try:
+            await evaluate(
+                db,
+                row,
+                profile=profile,
+                scenarios=by_reader[reader],
+                primary_assets=links,
+                now=now,
+                events=events,
+                remote_reads=False,
+            )
+        except RelatedReadUnfinishedError:
+            # #7021: one slow device never fails the page: the row keeps its state and decision, and is named.
+            undecided.append(str(row.id))
+            continue
         counts[row.state] = counts.get(row.state, 0) + 1
-        decided += 1
-    deferred = len(rows) - decided
-    # The deadline stopped the page or the limit cut the selection: resume after the last row decided.
-    next_cursor = str(rows[decided - 1].id) if rows and (deferred or more) else None
+    deferred = len(rows) - reached
+    # The deadline stopped the page or the limit cut the selection: resume after the last row reached, an
+    # undecided one included, so a caller that loops always ends.
+    next_cursor = str(rows[reached - 1].id) if rows and (deferred or more) else None
     return {
-        "evaluated": decided,
+        "evaluated": reached - len(undecided),
         "counts": counts,
         "deferred": deferred,
+        **undecided_answer(undecided),
         "total": total,
         "next_cursor": next_cursor,
         "truncated": next_cursor is not None,
@@ -6368,9 +6399,10 @@ async def add_to_inventory(
         )
         version = saved.version
     parked = [row for row in rows if row.state == "to_validate"]
-    counts = await triage(db, parked, action="recheck", actor=actor, evaluator_id=admin_id)
+    undecided: list[str] = []
+    counts = await triage(db, parked, action="recheck", actor=actor, evaluator_id=admin_id, undecided=undecided)
     counts["skipped"] = counts.get("skipped", 0) + len(rows) - len(parked)
-    return {"added": added, "version": version, "counts": counts}
+    return {"added": added, "version": version, "counts": counts, **undecided_answer(undecided)}
 
 
 def dismissal_record(row: CtemSignal, *, by: str, at: datetime) -> dict[str, Any]:
@@ -6404,14 +6436,18 @@ async def triage(
     now: datetime | None = None,
     outcomes: list[dict[str, Any]] | None = None,
     deadline: float | None = None,
+    undecided: list[str] | None = None,
 ) -> dict[str, int]:
     """Dismiss, restore or re-check *rows* (#1505); counts ``changed``, ``skipped`` and by state after. The caller commits.
 
     With *outcomes*, one entry per row is appended (id, state before and after,
-    ``changed``, ``skipped`` or ``unchanged``): a dry run reads them, then rolls back.
+    ``changed``, ``skipped``, ``unchanged`` or ``undecided``): a dry run reads them, then rolls back.
 
     *deadline* (a ``time.monotonic()`` value, #2838) is read before every row but the
     first: past it the rest of *rows* is left as it is and counted under ``deferred``.
+
+    #7021: a row whose related signals were not all read in time (:class:`RelatedReadUnfinishedError`) is left as
+    it is too, counted under ``undecided`` and its id appended to *undecided*; the rows after it are decided.
 
     ``dismiss`` moves a signal that opened no case to ``discarded`` with the
     actor's name; ``restore`` decides a dismissed one again; ``recheck`` runs the
@@ -6452,9 +6488,17 @@ async def triage(
             reader = scenario_reader(row, evaluator_id)
             if reader not in by_reader:
                 by_reader[reader] = await read_scenarios(db, user_id=reader)
-            await evaluate(
-                db, row, profile=profile, scenarios=by_reader[reader], now=at, restore=True, remote_reads=False
-            )
+            try:
+                await evaluate(
+                    db, row, profile=profile, scenarios=by_reader[reader], now=at, restore=True, remote_reads=False
+                )
+            except RelatedReadUnfinishedError:
+                # #7021: one slow device never fails the page: the row keeps its state and decision, and is named.
+                counts["undecided"] = counts.get("undecided", 0) + 1
+                if undecided is not None:
+                    undecided.append(str(row.id))
+                _outcome(outcomes, row, before, "undecided")
+                continue
         changed = row.state != before or action != "recheck"
         counts["changed"] += int(changed)
         counts[row.state] = counts.get(row.state, 0) + 1
@@ -6493,6 +6537,8 @@ async def triage_page(
     ``handled`` (same as ``matched``), ``total``
     (the whole selection), ``counts``, ``next_cursor`` (``None`` at the end) and
     ``truncated`` (rows of the selection are left for a next page): never a silent cap.
+    #7021: a row whose related signals were not all read in time is in no ``matched``: ``undecided`` counts
+    them, ``undecided_ids`` names them, and the cursor moves past them.
     A dry run adds ``signals``, each row's outcome.
     """
     after: uuid.UUID | None = None
@@ -6514,6 +6560,7 @@ async def triage_page(
     more = len(rows) > size
     rows = rows[:size]
     outcomes: list[dict[str, Any]] | None = [] if dry_run else None
+    undecided: list[str] = []
     counts = await triage(
         db,
         rows,
@@ -6522,16 +6569,19 @@ async def triage_page(
         evaluator_id=evaluator_id,
         outcomes=outcomes,
         deadline=time.monotonic() + max(0.0, float(seconds)),
+        undecided=undecided,
     )
-    handled = len(rows) - counts.get("deferred", 0)
-    # The deadline stopped the page or the limit cut the selection: resume after the last row decided
-    # (triage always decides the first row, so a non-empty page moves the cursor).
-    next_cursor = str(rows[handled - 1].id) if rows and (handled < len(rows) or more) else None
+    reached = len(rows) - counts.get("deferred", 0)
+    handled = reached - len(undecided)
+    # The deadline stopped the page or the limit cut the selection: resume after the last row reached
+    # (triage always reaches the first row, so a non-empty page moves the cursor, past an undecided row too).
+    next_cursor = str(rows[reached - 1].id) if rows and (reached < len(rows) or more) else None
     answer: dict[str, Any] = {
         "matched": handled,
         "handled": handled,
         "total": total,
         "counts": counts,
+        **undecided_answer(undecided),
         "next_cursor": next_cursor,
         "truncated": next_cursor is not None,
     }

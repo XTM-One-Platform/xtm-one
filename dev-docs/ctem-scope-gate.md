@@ -554,7 +554,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    prefetch's resolve: every decision ran a cold resolve. The memo is now keyed
    on `resolve_facts(facts)`, the facts with the fields `gate.resolve` never
    reads reset (`_RESOLVE_IGNORED_FACTS`), and the prefetch starts the resolve
-   of the facts it read (a fixed version included) inside its own bound. The
+   of the facts it read (a fixed version included) inside its own bound.
+   #6299: the key holds a digest of those facts (`_facts_digest`), never their
+   text, which spells out up to `EVIDENCE_INVENTORY_ROWS_MAX` inventory records
+   per signal. The records are the entries the profile's list shares
+   (`shared_asset_entry`), one object however many signals name it. The
    outcome's `phases` also carry `rows_prepared` (the rows the decision step
    got) and the slowest row's seconds, `slowest_row` and
    `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
@@ -585,6 +589,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    per-row read runs the same statement under the same time bound, reads on
    when a page is full of look-alikes, and raises
    `RelatedReadUnfinishedError` (the row waits) rather than decide on a part.
+   #7021: on demand, that row alone is left as it was (state, decision, and the
+   ports `evaluate` had just written on it) and the rest of the page is decided.
+   `evaluate_open` and `triage_page` answer `undecided` (count), `undecided_ids`
+   and `undecided_note`; such a row is in no `evaluated` or `matched`, and
+   `next_cursor` moves past it, so a caller that loops always ends and evaluates
+   the named ids again. `preview` counts a case with such a signal under
+   `undecided` (`undecided_case_ids`), never `would_close` or `stay`. One signal
+   (`POST /ctem-signals/{id}/evaluate`) answers 503, and `evaluate_ctem_signals`
+   "Not evaluated", with nothing changed. The OpenAEV relabel puts the old label
+   back (`undecided`), so a later run still finds the signal.
    The cost follows the signals of that device: 0.6 s for 20,000 of them with
    5 KB of evidence each on a test database.
    #4409 sixth reopen: with the bulk read answering in about a second, the

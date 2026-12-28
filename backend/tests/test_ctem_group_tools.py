@@ -234,6 +234,8 @@ async def test_triage_reaches_the_organization_with_decide(world: SimpleNamespac
         "handled": 1,
         "total": 1,
         "counts": {"changed": 1, "skipped": 0},
+        "undecided": 0,
+        "undecided_ids": [],
         "next_cursor": None,
         "truncated": False,
     }

@@ -215,6 +215,7 @@ the call site.
 ## Webhook API
 
 - `POST /api/hooks/providers/{provider}` — the admin OAuth app's webhook; with the "Require verified integration notifications" option on (`INTEGRATION_NOTIFICATIONS_REQUIRE_VERIFICATION`) reaches only assignments bound to an integration on that app (by default every assignment matching the provider and event, the ones the rule would leave out logged and audited) - `integration_state.uses_admin_oauth_app`: the recorded `uses_admin_oauth_credentials`, else the stored client id against the OAuth default's - that the agent owner may use, and for GitHub only integrations recording the delivery's installation or, recording none, whose own token sees it (`_admin_app_integrations` in `webhooks.py`; the token half is `services/github_token_installations.py`: the delivery reads cached answers only and never asks GitHub; an integration whose answer is not cached yet is reached while it is looked up in the background); `_admin_app_integrations_by_assignment` is the one place that hands a delivery over by that rule, shared with `POST /api/v1/integrations/notifications/linkedin` (a LinkedIn delivery, `X-LI-Signature`-checked, goes through the same option and default) - never re-spell it in another route
+- `GET /api/hooks/providers/{provider}` and `GET /api/v1/integrations/notifications/linkedin` — LinkedIn's webhook validation: `challengeCode` is answered only for a provider registered with `register_client_secret_signer` (`integrations/webhook_senders.py`) and only as the type-4 UUID LinkedIn documents (`is_linkedin_challenge_code`), else 400; no `challengeCode` answers `ok`
 - `POST /api/hooks/integrations/{integration_id}` — integration-specific webhook. A `docusign` integration takes DocuSign Connect deliveries here (`webhooks._handle_docusign_connect`): refused with 401 unless one `X-DocuSign-Signature-<n>` is the base64 HMAC-SHA256 of the raw body under one of the integration's `connect_hmac_key` values (no key: every delivery refused), then `services/docusign_connect.dispatch_connect_delivery`; the generic dedup cache and fan-out are not used for it.
 - `POST /api/hooks/integrations/{integration_id}/assignments/{assignment_id}` — integration+assignment webhook
 - Matches assignments by `agent_id` + `trigger_config.path`
@@ -296,9 +297,9 @@ the call site.
 ## Channel Bot API Detail
 
 - `GET /channel-bots/catalog` — list available channel bot providers and required fields
-- `GET /channel-bots` — list channel bots (includes company-managed)
+- `GET /channel-bots` — list channel bots (includes company-managed); `stored_extra_keys` names the extra-config fields that hold a value, never a value
 - `POST /channel-bots` — create channel bot (**Admin**; always company-managed)
-- `PUT /channel-bots/{id}` — update channel bot (**Admin**)
+- `PUT /channel-bots/{id}` — update channel bot (**Admin**); a field left out keeps its value, an extra-config key sent empty is removed
 - `DELETE /channel-bots/{id}` — delete channel bot (**Admin**)
 - `GET /channel-bots/{id}/tools` — list tools provided by this channel bot
 - `POST /channel-bots/{id}/test-tool` — test a channel bot tool

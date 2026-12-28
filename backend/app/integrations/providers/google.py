@@ -9,6 +9,7 @@ update, clear, delete rows) in ``google_sheets.py``; both are registered here.
 
 import base64
 import json
+import logging
 import mimetypes
 import re
 import uuid
@@ -19,6 +20,7 @@ from email.message import EmailMessage, Message
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import getaddresses
 from html import escape as html_escape
 from typing import Any
 from urllib.parse import quote as _url_encode
@@ -44,7 +46,7 @@ from app.integrations.file_content import (
     rest_of_file_hint,
 )
 from app.integrations.file_delivery import untrusted_file_facts, uploaded_file_answer
-from app.integrations.http import AutoRefreshClient, format_entity_list, safe_request
+from app.integrations.http import AutoRefreshClient, accepted_json, format_entity_list, safe_request
 from app.integrations.providers.google_docs import (
     DOCS_SCOPE,
     GOOGLE_DOC_MIME,
@@ -73,6 +75,8 @@ from app.tools.base import (
     WriteReadBack,
 )
 from app.tools.effects import Effects
+
+logger = logging.getLogger(__name__)
 
 # Gmail tools send email: each integration has an Email signature setting.
 register_email_sender("google")
@@ -395,6 +399,16 @@ def _with_attachments(message: MIMEMultipart, files: list[tuple[bytes, str, str]
     return outer
 
 
+def _logged_recipients(to: str, cc: str) -> list[str]:
+    """The addresses of a To and a Cc header, for the log of the messages sent.
+
+    A Bcc is left out, as in the log of the Outlook tools. A header no address
+    can be read from is kept as written.
+    """
+    values = [value for value in (to, cc) if value.strip()]
+    return [address for _name, address in getaddresses(values) if address] or values
+
+
 def _gmail_signature_block(markup: str) -> str:
     """A signature as the block Gmail writes: a draft opened in Gmail shows it as its signature, once."""
     return f'<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">{markup}</div>' if markup else ""
@@ -564,6 +578,10 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
     persist_file_fn = _kwargs.get("persist_file_fn")
     # The integration's Email signature setting as resolved for this run.
     signer = MailSigner(_kwargs.get("signature_fn"), _kwargs.get("signature_plan"))
+    # The integration a Gmail send goes through and what produced the run: a
+    # send is an entry of the activity log of the agent accounts on it.
+    integration_id = str(_kwargs.get("integration_id") or "")
+    send_origin = dict(_kwargs.get("send_origin") or {})
     _mailbox: dict[str, str] = {}
 
     def _client() -> AutoRefreshClient:
@@ -1368,6 +1386,72 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
 
     # ── Gmail Write Tools ──────────────────────────────────────────────
 
+    async def _log_send(
+        tool: str,
+        result: dict[str, Any],
+        error: str | None,
+        *,
+        recipients: list[str],
+        subject: str,
+        text: str,
+        thread_id: str = "",
+    ) -> None:
+        """The send in the activity log of the Gmail agent accounts on this integration."""
+        if not integration_id:
+            return
+        from app.services.agent_accounts.sent_log import record_proactive_send
+
+        await record_proactive_send(
+            integration_id,
+            provider="google_gmail",
+            tool=tool,
+            conversation_id=str(result.get("threadId") or thread_id) or None,
+            conversation_name=subject or None,
+            message_id=str(result.get("id") or "") or None,
+            text=text,
+            recipients=recipients,
+            error=error,
+            origin=send_origin,
+        )
+
+    async def _send_message(
+        client: AutoRefreshClient,
+        tool: str,
+        msg: MIMEMultipart,
+        files: list[tuple[bytes, str, str]],
+        *,
+        action: str,
+        text: str,
+        thread_id: str = "",
+    ) -> tuple[dict[str, Any], str | None]:
+        """Send *msg* (through the upload endpoint with *files*) and log it; ``(Gmail's answer, error)``."""
+        # Read first: attaching the files moves the headers to the outer message.
+        subject = str(msg.get("Subject") or "")
+        recipients = _logged_recipients(str(msg.get("To") or ""), str(msg.get("Cc") or ""))
+        thread = {"threadId": thread_id} if thread_id else {}
+        if files:
+            resp, err = await _multipart_upload(
+                client,
+                f"{_GMAIL_UPLOAD_URL}/users/me/messages/send?uploadType=multipart",
+                thread,
+                _with_attachments(msg, files).as_bytes(),
+                "message/rfc822",
+                action,
+            )
+        else:
+            resp, err = await safe_request(
+                client,
+                "post",
+                f"{_GMAIL_BASE_URL}/users/me/messages/send",
+                _PROVIDER,
+                action,
+                headers=headers,
+                json={"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8"), **thread},
+            )
+        result = {} if err else accepted_json(resp)
+        await _log_send(tool, result, err, recipients=recipients, subject=subject, text=text, thread_id=thread_id)
+        return result, err
+
     async def send_gmail(
         to: str,
         subject: str,
@@ -1395,39 +1479,14 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
             msg["Cc"] = cc
         if bcc:
             msg["Bcc"] = bcc
-        if files:
-            async with _client() as client:
-                resp, err = await _multipart_upload(
-                    client,
-                    f"{_GMAIL_UPLOAD_URL}/users/me/messages/send?uploadType=multipart",
-                    {},
-                    _with_attachments(msg, files).as_bytes(),
-                    "message/rfc822",
-                    "send email",
-                )
-                if err:
-                    return err
-                result = resp.json()
-                return _with_attached(
-                    f"Email sent to {to}. Message ID: {result.get('id', '')}.",
-                    attachment_file_ids,
-                    files,
-                )
-        raw_message = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
         async with _client() as client:
-            resp, err = await safe_request(
-                client,
-                "post",
-                f"{_GMAIL_BASE_URL}/users/me/messages/send",
-                _PROVIDER,
-                "send email",
-                headers=headers,
-                json={"raw": raw_message},
+            result, err = await _send_message(
+                client, "send_gmail", msg, files, action="send email", text=body or body_html
             )
-            if err:
-                return err
-            result = resp.json()
-            return f"Email sent to {to}. Message ID: {result.get('id', '')}."
+        if err:
+            return err
+        sent = f"Email sent to {to}. Message ID: {result.get('id', '')}."
+        return _with_attached(sent, attachment_file_ids, files) if files else sent
 
     async def create_gmail_draft(
         to: str,
@@ -1538,10 +1597,38 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
             return f" It was sent without the user's signature, which could not be added: {err}"
         return " The user's email signature was added before it was sent."
 
+    async def _draft_to_log(client: AutoRefreshClient, draft_id: str) -> dict[str, Any]:
+        """What a draft about to be sent holds, for the log; the send never waits on whether it reads."""
+        try:
+            resp, err = await safe_request(
+                client,
+                "get",
+                f"{_GMAIL_BASE_URL}/users/me/drafts/{draft_id}",
+                _PROVIDER,
+                "read draft",
+                headers=headers,
+                params={"format": "full"},
+            )
+            message = {} if err else accepted_json(resp).get("message") or {}
+            if message.get("payload"):
+                found = {name.lower(): value for name, value in _get_headers(message).items()}
+                return {
+                    "recipients": _logged_recipients(found.get("to", ""), found.get("cc", "")),
+                    "subject": found.get("subject", ""),
+                    "text": _extract_body(message["payload"]),
+                    "thread_id": str(message.get("threadId") or ""),
+                }
+        except Exception:  # best effort: a draft that cannot be read is sent all the same
+            logger.warning("Could not read Gmail draft %s for the log of the messages sent", draft_id, exc_info=True)
+        unread = f"Draft {draft_id}: content unavailable, it could not be read before it was sent."
+        return {"recipients": [], "subject": "", "text": unread}
+
     async def send_gmail_draft(draft_id: str) -> str:
         """Send an existing draft email from Gmail, signed first when it carries no signature yet."""
         async with _client() as client:
             signed_note = await _sign_gmail_draft(client, draft_id) if signer.signs else ""
+            # Read once signed: the log holds what was sent.
+            draft = await _draft_to_log(client, draft_id) if integration_id else None
             resp, err = await safe_request(
                 client,
                 "post",
@@ -1551,9 +1638,11 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
                 headers=headers,
                 json={"id": draft_id},
             )
+            result = {} if err else accepted_json(resp)
+            if draft is not None:
+                await _log_send("send_gmail_draft", result, err, **draft)
             if err:
                 return err
-            result = resp.json()
             return f"Draft sent. Message ID: {result.get('id', '')}.{signed_note}"
 
     async def get_gmail_email_signature() -> str:
@@ -1677,38 +1766,19 @@ def build_tools(token: str, executor: CallableToolExecutor, *, refresh_fn=None, 
                     references if orig_message_id in references else f"{references} {orig_message_id}".strip()
                 )
 
-            if files:
-                resp, err = await _multipart_upload(
-                    client,
-                    f"{_GMAIL_UPLOAD_URL}/users/me/messages/send?uploadType=multipart",
-                    {"threadId": thread_id} if thread_id else {},
-                    _with_attachments(msg, files).as_bytes(),
-                    "message/rfc822",
-                    "send reply",
-                )
-                if err:
-                    return err
-                result = resp.json()
-                return _with_attached(
-                    f"Reply sent to {reply_to}. Message ID: {result.get('id', '')}. Thread ID: {thread_id}.{repointed}",
-                    attachment_file_ids,
-                    files,
-                )
-
-            raw_message = base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
-            resp, err = await safe_request(
+            result, err = await _send_message(
                 client,
-                "post",
-                f"{_GMAIL_BASE_URL}/users/me/messages/send",
-                _PROVIDER,
-                "send reply",
-                headers=headers,
-                json={"raw": raw_message, "threadId": thread_id},
+                "reply_gmail",
+                msg,
+                files,
+                action="send reply",
+                text=body or body_html,
+                thread_id=thread_id,
             )
             if err:
                 return err
-            result = resp.json()
-            return f"Reply sent to {reply_to}. Message ID: {result.get('id', '')}. Thread ID: {thread_id}.{repointed}"
+            sent = f"Reply sent to {reply_to}. Message ID: {result.get('id', '')}. Thread ID: {thread_id}.{repointed}"
+            return _with_attached(sent, attachment_file_ids, files) if files else sent
 
     async def modify_gmail_labels(
         message_id: str,

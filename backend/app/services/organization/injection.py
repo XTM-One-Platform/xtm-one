@@ -50,6 +50,8 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import recover_session
+
 logger = logging.getLogger(__name__)
 
 OrganizationContextMode = Literal["inherit", "always", "off"]
@@ -415,6 +417,7 @@ async def organization_summary_for(
         from app.core.utils import format_exception_message
 
         logger.warning("Organization summary unreadable: %s", format_exception_message(exc))
+        await recover_session(db, exc)
         return ""
 
 
@@ -439,4 +442,5 @@ async def inventory_context_for(db: AsyncSession, *, agent: object = None) -> st
         from app.core.utils import format_exception_message
 
         logger.warning("Inventory line unreadable: %s", format_exception_message(exc))
+        await recover_session(db, exc)
         return ""

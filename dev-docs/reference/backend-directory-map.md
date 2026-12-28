@@ -252,6 +252,7 @@ backend/
 │   │   ├── mcp_oauth_discovery.py ← Outbound MCP OAuth onboarding: RFC 9728 → RFC 8414 discovery, RFC 7591 dynamic client registration, PKCE (`MCP_OUTBOUND_DCR_ENABLED`); the inbound side is `api/v1/mcp_oauth.py`
 │   │   ├── mcp_oauth_tokens.py ← A remote MCP server's OAuth token kept fresh while a connection uses it (`StoredMCPOAuthToken`, the `httpx.Auth` hook of `build_mcp_runtime()`, refreshed through `token_refresh.current_mcp_access_token()`)
 │   │   ├── mcp_oauth_clients.py ← Who a client of the inbound MCP authorization server is: Client ID Metadata Documents (`resolve_client_metadata()`, kill switch `MCP_CIMD_ENABLED`), `redirect_uri_allowed()`, `redirect_uri_matches()`
+│   │   ├── oauth_client_registry.py ← The registered clients of that server for an administrator: `self_registered()`, `list_clients()`, `remove_clients()`
 │   │   ├── event_poller.py  ← Integration event polling
 │   │   ├── langfuse_tracing.py ← Langfuse tracing integration
 │   │   ├── failure_causes.py ← The single "why did this agent run fail" classifier: `classify_run_failure(exc, ctx)` returns a `FailureCause` plus its determination (`structural` / `heuristic` / `unattributed`), persisted on `assignment_runs` and `llm_traces`, handed to the quota credit-back and reported per cause by Settings → Quotas

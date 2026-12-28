@@ -81,7 +81,7 @@ def _ref_satisfied(ref: dict[str, Any]) -> bool:
     if ref.get("kind") == "deployment":
         return state == "deployed"
     if ref.get("kind") == "workflow_run":
-        return state == "succeeded"
+        return state in {"succeeded", "ended"}
     if ref.get("kind") == "a2a_task":
         return state in {"completed", "ended"}
     if ref.get("kind") == "tag":

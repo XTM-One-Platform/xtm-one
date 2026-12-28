@@ -402,7 +402,7 @@ It currently covers:
 - mention-only behavior in group channels
 - per bot, `Ask before running tools`: whether tools that need approval stay unavailable in its conversations, on by default (see [Tool approvals through a bot](channels/index.md#tool-approvals-through-a-bot))
 
-This is also where admins can review or edit the connection details for Slack, Teams, WhatsApp, Telegram, and other supported messaging platforms when those channels are enabled in the deployment.
+This is also where admins can review or edit the connection details for Slack, Teams, WhatsApp, Telegram, and other supported messaging platforms when those channels are enabled in the deployment. The edit form shows which fields hold a value and which are not set, never the value itself, and a field left empty keeps what is stored. The audit log names the fields that changed, never their values.
 
 For the setup of each platform, step by step, see [Channels and bots](channels/index.md).
 

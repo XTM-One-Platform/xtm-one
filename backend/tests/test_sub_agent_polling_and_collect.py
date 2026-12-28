@@ -172,6 +172,10 @@ async def test_check_task_status_all_invalid_skips_wait():
 # ── collect_task_results (generalized extraction) ───────────────────────────
 
 
+def _completed(answer: str) -> dict[str, Any]:
+    return {"status": "completed", "result": answer}
+
+
 def _build_collect():
     sv: dict = {}
     _defs, executor = _build_handlers(session_vars=sv)
@@ -182,7 +186,7 @@ async def test_collect_flat_json_object_is_one_item():
     """A flat structured object (the self-fan-out case) is collected as 1 item."""
     sv, collect = _build_collect()
     payload = json.dumps({"batch": "C", "computation": 99, "marker": "BATCH_C_OK", "status": "completed"})
-    with patch.object(sub_agent, "get_task_result_by_id", new=AsyncMock(return_value=payload)):
+    with patch.object(sub_agent, "get_task_result", new=AsyncMock(return_value=_completed(payload))):
         out = await collect(str(uuid.uuid4()))
     items = sv["$collected"]["items"]
     assert len(items) == 1
@@ -193,7 +197,7 @@ async def test_collect_flat_json_object_is_one_item():
 async def test_collect_array_of_objects():
     sv, collect = _build_collect()
     payload = json.dumps([{"name": "a"}, {"name": "b"}])
-    with patch.object(sub_agent, "get_task_result_by_id", new=AsyncMock(return_value=payload)):
+    with patch.object(sub_agent, "get_task_result", new=AsyncMock(return_value=_completed(payload))):
         await collect(str(uuid.uuid4()))
     assert len(sv["$collected"]["items"]) == 2
 
@@ -202,7 +206,7 @@ async def test_collect_opencti_shaped_items_keyed_by_id():
     """Existing behavior preserved: items with an id-key are keyed by id."""
     sv, collect = _build_collect()
     payload = json.dumps([{"id": "w1", "type": "widget"}, {"id": "w2"}])
-    with patch.object(sub_agent, "get_task_result_by_id", new=AsyncMock(return_value=payload)):
+    with patch.object(sub_agent, "get_task_result", new=AsyncMock(return_value=_completed(payload))):
         await collect(str(uuid.uuid4()))
     items = sv["$collected"]["items"]
     assert set(items) == {"w1", "w2"}
@@ -211,7 +215,7 @@ async def test_collect_opencti_shaped_items_keyed_by_id():
 async def test_collect_nested_response_envelope():
     sv, collect = _build_collect()
     payload = json.dumps({"response": [{"name": "x"}, {"name": "y"}]})
-    with patch.object(sub_agent, "get_task_result_by_id", new=AsyncMock(return_value=payload)):
+    with patch.object(sub_agent, "get_task_result", new=AsyncMock(return_value=_completed(payload))):
         await collect(str(uuid.uuid4()))
     assert len(sv["$collected"]["items"]) == 2
 
@@ -225,10 +229,10 @@ async def _collect_results(results: list[object], **kwargs: str) -> tuple[dict[s
     sv, collect = _build_collect()  # type: ignore[no-untyped-call]
     texts = {str(uuid.uuid4()): json.dumps(r) for r in results}
 
-    async def _result(tid: str, **_kwargs: object) -> str:
-        return texts[tid]
+    async def _result(_db: object, tid: str, _user_id: str) -> dict[str, Any]:
+        return _completed(texts[tid])
 
-    with patch.object(sub_agent, "get_task_result_by_id", new=_result):
+    with patch.object(sub_agent, "get_task_result", new=_result):
         out = await collect(",".join(texts), **kwargs)
     return sv, out
 
@@ -266,7 +270,8 @@ async def test_collect_empty_item_list_extracts_nothing() -> None:
     """An empty item list, alone or next to metadata, is zero items, never one bogus item."""
     for result in ({"rules": [], "total": 0}, {"rules": []}, {"data": {"rules": []}}):
         sv, out = await _collect_results([result], output_key="rules")
-        assert out == "No items could be extracted from the provided task results."
+        assert out.startswith("No items could be extracted from the provided task results.\n- ")
+        assert out.endswith(": completed, no item in its answer")
         assert "$collected" not in sv
 
 

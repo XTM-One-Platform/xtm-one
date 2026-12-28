@@ -2029,9 +2029,9 @@ async def _add_widget_mcp_servers(
     from app.services.builtin_tools.loaders import scoped_mcp_tools
     from app.services.vault import SecretUnavailableError
 
-    for srv in servers:
-        if not srv.enabled:
-            continue
+    enabled = [srv for srv in servers if srv.enabled]
+    mcp_manager.declare_servers({str(srv.id): srv.name for srv in enabled})
+    for srv in enabled:
         try:
             runtime = await build_mcp_runtime(srv)
         except SecretUnavailableError:
@@ -2048,7 +2048,10 @@ async def _add_widget_mcp_servers(
             logger.info("MCP server %s left out of public chat: %s", srv.id, format_exception_message(exc))
             continue
         # The agent's own tool scope on this server holds here too.
-        composite.add_tools(scoped_mcp_tools(tools, allowed_tools, str(srv.id)), mcp_manager)
+        composite.add_tools(
+            scoped_mcp_tools(tools, allowed_tools, str(srv.id)),
+            mcp_manager.executor_for(runtime),
+        )
 
 
 async def _run_public_agent_turn(
@@ -2144,11 +2147,14 @@ async def _run_public_agent_turn(
     if visitor_id:
         try:
             from app.services.user_memory import (
+                carry_visitor_memory,
                 format_user_memory_for_prompt,
                 load_user_memory,
+                visitor_memory_identity,
             )
 
-            visitor_mem = await load_user_memory(visitor_id)
+            await carry_visitor_memory(db, agent.id, visitor_id)
+            visitor_mem = await load_user_memory(visitor_memory_identity(agent.id, visitor_id))
             visitor_memory_text = format_user_memory_for_prompt(visitor_mem, agent_id=agent.id)
         except Exception as exc:
             logger.warning("Failed to load visitor memory: %s", format_exception_message(exc))
@@ -2633,17 +2639,19 @@ async def _run_public_agent_turn(
                 from app.services.user_memory import (
                     consolidate_user_memory,
                     store_user_memory,
+                    visitor_memory_identity,
                 )
 
+                visitor_identity = visitor_memory_identity(agent.id, visitor_id)
                 v_counter = await store_user_memory(
-                    visitor_id,
+                    visitor_identity,
                     agent_name=agent.name,
                     summary=chat_summary,
                     interaction_type="chat",
                     agent_id=str(agent.id),
                 )
                 if v_counter >= 6:
-                    asyncio.create_task(consolidate_user_memory(visitor_id, llm, model=resolved_model))
+                    asyncio.create_task(consolidate_user_memory(visitor_identity, llm, model=resolved_model))
             except Exception as exc:
                 logger.warning("Failed to store visitor memory: %s", format_exception_message(exc))
 

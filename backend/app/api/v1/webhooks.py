@@ -179,6 +179,7 @@ from app.core.security import (
     compute_linkedin_challenge,
     configured_secret,
     decrypt_value,
+    is_linkedin_challenge_code,
     timing_safe_header_eq,
     timing_safe_str_eq,
     verify_github_signature,
@@ -2292,10 +2293,9 @@ def _webhook_dedup_ttl_seconds() -> int:
 # Headers that callers may set to opt into explicit idempotency.  Order
 # is significant — earlier entries win on conflict.  Vendor-specific
 # delivery IDs (``X-GitHub-Delivery``, ``Svix-Id``) are documented as
-# globally unique by the provider, so they are strictly better than the
+# unique per event by the provider, so they are strictly better than the
 # body-hash fallback even when the body bytes happen to match a previous
-# delivery (e.g. GitHub redelivers from the UI use the same payload but
-# a fresh delivery UUID — we *do* want the redelivery to fire).
+# event's.  GitHub keeps the id on a redelivery.
 _DEDUP_HEADER_NAMES: tuple[str, ...] = (
     "X-Idempotency-Key",
     "Idempotency-Key",
@@ -2343,6 +2343,12 @@ def _extract_payload_dedup_id(payload: object) -> str | None:
         return f"json:{ptype}:{pid}"
 
     return None
+
+
+def _sender_delivery_id(request: Request) -> str | None:
+    """The id the sender gave this event, from the idempotency headers; ``None`` without one or when oversized."""
+    value = next((v for name in _DEDUP_HEADER_NAMES if (v := request.headers.get(name))), None)
+    return value if value and len(value) <= 200 else None
 
 
 def _compute_webhook_dedup_key(request: Request, body: bytes, scope: str) -> str:
@@ -2529,6 +2535,13 @@ def _token_sender(request: Request) -> TokenSender | None:
     from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
 
     return webhook_senders.token_sender(request.headers)
+
+
+def _signs_with_client_secret(provider: str) -> bool:
+    """Whether *provider* signs with its app's client secret, the providers loaded as :func:`_token_sender` does."""
+    from app.services import integration_tools  # noqa: F401  # imports every provider package, which registers
+
+    return webhook_senders.signs_with_client_secret(provider)
 
 
 def _sender_token_headers() -> frozenset[str]:
@@ -2722,7 +2735,9 @@ def _signed_with_webhook_secret(extra_config_enc: str | None) -> bool:
         return False
 
 
-async def _route_pull_request_event(provider: str, event_key: str, payload: dict, extra_config_enc: str | None) -> None:
+async def _route_pull_request_event(
+    provider: str, event_key: str, payload: dict, extra_config_enc: str | None, *, delivery_id: str | None = None
+) -> None:
     """Hand a signed pull request delivery to the work items naming it.
 
     The provider's parser decides whether the delivery is one
@@ -2735,11 +2750,15 @@ async def _route_pull_request_event(provider: str, event_key: str, payload: dict
     A pull request closing also resolves the active shared-state entries that
     track that pull request (``services/shared_state_pull_requests.py``), read
     back first when the delivery is unsigned.
+
+    *delivery_id* is the sender's id of the event (:func:`_sender_delivery_id`).
     """
     from app.integrations.pull_request_events import parse_pull_request_event
     from app.services import shared_state_pull_requests
 
-    event = parse_pull_request_event(provider, event_key, payload)
+    event = parse_pull_request_event(
+        provider, event_key, payload, received_at=datetime.now(UTC).isoformat(), delivery_id=delivery_id
+    )
     if event is None:
         return
     if event.kind == "tag_created":
@@ -2750,7 +2769,7 @@ async def _route_pull_request_event(provider: str, event_key: str, payload: dict
         schedule_tag_release(event)
         return
     if event.kind == "ci":
-        # A successful workflow run may meet a blocked item's workflow_run reference:
+        # A completed workflow run may meet a blocked item's workflow_run reference:
         # read back from the code host in the background, signed or not.
         from app.services.work_item_blocked_refs import schedule_workflow_run_release
 
@@ -3216,17 +3235,20 @@ async def _shown_platform_url(db: AsyncSession, integration: Integration, *, con
 
 @router.get("/providers/{provider}")
 async def validate_provider_webhook(provider: str, request: Request) -> dict:
-    """Handle GET-based webhook validation challenges (e.g. LinkedIn).
+    """Answer LinkedIn's webhook validation challenge; no other provider has one.
 
     LinkedIn validates webhook ownership by sending a GET request with a
     ``challengeCode`` query parameter.  The response must include the
     ``challengeCode`` and an HMACSHA256 ``challengeResponse`` computed
     using the app's ``clientSecret``.  This is called during initial
-    registration and every 2 hours for re-validation.
+    registration and every 2 hours for re-validation.  A code that is not in
+    the documented format is a 400.
     """
     challenge_code = request.query_params.get("challengeCode", "")
     if not challenge_code:
         return {"status": "ok", "message": "No challenge code provided"}
+    if not _signs_with_client_secret(provider) or not is_linkedin_challenge_code(challenge_code):
+        raise HTTPException(status_code=400, detail="Not a webhook validation challenge")
 
     # Look up the client secret for this provider from OAuthDefault
     async with async_session() as db:
@@ -3423,7 +3445,9 @@ async def receive_provider_webhook(provider: str, request: Request) -> dict:
         # The work items waiting on this pull request, whether or not the
         # event reaches an assignment.
         if routing.oauth_default_exists:
-            await _route_pull_request_event(provider, event_key, payload, routing.extra_config_enc)
+            await _route_pull_request_event(
+                provider, event_key, payload, routing.extra_config_enc, delivery_id=_sender_delivery_id(request)
+            )
 
         # ── Fast no-match paths: ZERO DB sessions ────────────────
         if not routing.has_agents:
@@ -4243,7 +4267,9 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
 
             # The work items waiting on this pull request, whether or not the
             # event reaches an assignment.
-            await _route_pull_request_event(provider, event_key, payload, integration.extra_config_enc)
+            await _route_pull_request_event(
+                provider, event_key, payload, integration.extra_config_enc, delivery_id=_sender_delivery_id(request)
+            )
 
             # ── 4. Inject metadata into payload ─────────────────────────────
             payload["_webhook_meta"] = {

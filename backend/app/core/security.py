@@ -4,6 +4,7 @@
 
 import asyncio
 import math
+import re
 import time
 import warnings
 from collections.abc import Mapping
@@ -499,12 +500,13 @@ def verify_linkedin_signature(body: bytes, client_secret: str, signature: str) -
     An empty client secret verifies nothing: anyone can compute an HMAC keyed
     with ``b""``. And a body that starts with ``hmacsha256=`` is refused the
     legacy form, whose HMAC over it is the documented signature of the rest:
-    a captured LinkedIn signature would otherwise verify a second body.
+    a captured LinkedIn signature would otherwise verify a second body. A body
+    that is a challenge code is refused both: no delivery is one.
     """
     import hashlib
     import hmac as _hmac
 
-    if not client_secret:
+    if not client_secret or is_linkedin_challenge_code(body.decode("latin-1")):
         return False
     prefix = "hmacsha256="
     key = client_secret.encode()
@@ -513,6 +515,21 @@ def verify_linkedin_signature(body: bytes, client_secret: str, signature: str) -
     matches_documented = timing_safe_str_eq(signature, documented)
     matches_legacy = timing_safe_str_eq(signature, legacy)
     return matches_documented | (matches_legacy and not body.startswith(prefix.encode()))
+
+
+#: LinkedIn documents a challenge code as a type-4 UUID string.
+_LINKEDIN_CHALLENGE_CODE_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII
+)
+
+
+def is_linkedin_challenge_code(value: str) -> bool:
+    """Whether *value* is a challenge code in the format LinkedIn documents.
+
+    Only this format is answered, and ``verify_linkedin_signature`` refuses a
+    body of this format: a challenge and a delivery are never the same text.
+    """
+    return _LINKEDIN_CHALLENGE_CODE_RE.fullmatch(value) is not None
 
 
 def compute_linkedin_challenge(challenge_code: str, client_secret: str) -> str:

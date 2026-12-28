@@ -4952,8 +4952,14 @@ async def claim_work_item(
         await db.commit()
 
     if won or taken_over:
-        await _publish(events)
-        claimed = await _read_back(work_item_id, user_id=user_id, writer=writer)
+        try:
+            await _publish(events)
+            claimed = await _read_back(work_item_id, user_id=user_id, writer=writer)
+        except Exception:
+            if rid is None:
+                # The caller never learns it holds the item, and no run's end would release it (#7037).
+                await release_work_item_claim(work_item_id=work_item_id, user_id=user_id, writer=writer)
+            raise
         return {"claimed": True, "taken_over": taken_over, "work_item": claimed}
     # Re-read to report who holds it / its current state.
     current = await _read_back(work_item_id, user_id=user_id, writer=writer)

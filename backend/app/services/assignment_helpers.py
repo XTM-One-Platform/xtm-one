@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import recover_session
 from app.core.redis import redis_client
 from app.core.utils import format_exception_message
 from app.integrations.run_payload_shapers import shape_run_payload
@@ -958,6 +959,7 @@ async def _load_memory_context(
                 user_id,
                 format_exception_message(e),
             )
+            await recover_session(db, e)
             return []
 
     async def _load_user_mem() -> str:

@@ -380,6 +380,14 @@ card entirely when none is connected.
   the server (`shadowed_server_tool_name`, `RenamedToolExecutor` in `app/tools/base.py`).
   The call reaches the server under its own name, and that instance's gates (administrator,
   read-only key, write flags) decide it.
+- A server tool with no platform namesake keeps its plain name and also answers to
+  `<name>__<server slug>`, an alias that is never offered (`_declare_server_aliases`). No alias is
+  declared, so the call is refused, when two servers bound to the run share a slug (one that failed
+  to load counts), when a registered tool has that name, or when the 64-character cap cuts the
+  tool's own name. A declared alias wins over a reordered-name match (`ToolNameResolver`).
+- Each server's tools run on that server's own connection (`MCPManager.executor_for`): two servers
+  may offer one tool name, and the manager alone would pick the first. The plain name belongs to
+  the server registered last.
 - `/mcp/xtm` also lets an administrator's agent of another instance finish configuring this
   one (#3946):
   - `test_integration` runs `POST /integrations/{id}/test` itself, with its visibility check,

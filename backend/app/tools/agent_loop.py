@@ -3783,13 +3783,15 @@ class _Ask:
     paging exemption knows which positions the model still holds.
     """
 
-    __slots__ = ("answer", "answer_len", "asked_at", "position", "refused")
+    __slots__ = ("answer", "answer_len", "asked_at", "position", "refused", "unanswered")
 
     def __init__(self, position: float | str | None = None, asked_at: float | None = None) -> None:
         self.answer: ChatMessage | None = None
         self.answer_len: int = -1
         self.position: float | str | None = position
         self.refused: bool = False
+        # The provider's rate limit refused the call: nothing was answered.
+        self.unanswered: bool = False
         # Monotonic time of the ask: a live read's ask older than
         # ``_LIVE_READ_WINDOW_S`` is forgotten (the state may have moved).
         self.asked_at: float = time.monotonic() if asked_at is None else asked_at
@@ -3937,6 +3939,8 @@ class _LoopBreaker:
         """
         if ask.refused:
             return True  # the breaker's own answer: nothing a re-call would restore
+        if ask.unanswered:
+            return False  # the provider's rate limit: there is no answer to have
         answer = ask.answer
         if answer is None:
             return True  # in flight, or a site that never records: counted as before
@@ -4018,12 +4022,17 @@ class _LoopBreaker:
             for ask in ledger.get(similar_key, ())
         )
 
-    def record_answer(self, tool_name: str, arguments: dict | None, answer: ChatMessage) -> None:
+    def record_answer(
+        self, tool_name: str, arguments: dict[str, Any] | None, answer: ChatMessage, *, unanswered: bool = False
+    ) -> None:
         """Attach the tool message that answered the latest unanswered ask of this call.
 
         A no-op for a call that was never screened (an exempt tool, a disabled
         breaker). The message object itself is kept, never a copy: what the
         curation later does to it (a stub, a drop) is what ``screen`` reads.
+        *unanswered*: the provider's rate limit refused the call, so asking the
+        same again later is right and the ask is not held (#7036); the loop
+        bounds those turns itself.
         """
         asks = self._identical.get(_dedup_key(tool_name, arguments, self._cosmetic))
         if not asks:
@@ -4032,6 +4041,7 @@ class _LoopBreaker:
             if ask.answer is None:
                 ask.answer = answer
                 ask.answer_len = len(answer.content or "")
+                ask.unanswered = unanswered
                 return
 
     def screen(self, tool_name: str, arguments: dict | None, *, now: float | None = None) -> _LoopDecision:
@@ -4539,6 +4549,65 @@ _RATE_LIMIT_COOLDOWN_ITERS = 3
 # are effectively permanent for the run — a broken token cannot recover on its
 # own — so the cooldown is much longer than the transient rate-limit one.
 _AUTH_FAILURE_COOLDOWN_ITERS = 8
+# Turns in a row that throttled every call of one tool before that tool alone is
+# withdrawn for the rest of the run (#7036). Its cooldown sits between two of
+# them, so the bound spans about 20 iterations: room for a quota that refills
+# by the minute, an end for one that does not come back.
+_RATE_LIMITED_TURNS_MAX = 5
+# The cooldown end of a tool withdrawn for the run: no iteration reaches it.
+_WITHDRAWN_FOR_THE_RUN = 1 << 62
+#: ``ChatMessage.wind_down`` of the message that withdraws a rate-limited tool.
+RATE_LIMITED_TOOL_WIND_DOWN = "rate_limited_tool"
+# How many of the calls left without an answer a withdrawal quotes, and how much of each.
+_RATE_LIMITED_CALLS_SHOWN = 5
+_RATE_LIMITED_CALL_CHARS = 160
+
+_RATE_LIMIT_NUDGE = (
+    "[SYSTEM — rate limit] The provider of '{tool_name}' refused it for its rate "
+    "limit in {count} turns in a row. The arguments are not the cause: do not change "
+    "them to get past it. Wait as long as the error says, or do the work that does "
+    "not need this tool first, then make the same call again. The tool is not "
+    "offered while it cools down."
+)
+_RATE_LIMIT_WITHDRAWAL_NUDGE = (
+    "[SYSTEM — rate limit, tool withdrawn] {detail}. Your other tools stay "
+    "available: finish the work that does not need this one. In your final answer, "
+    "name the tool, say that its provider's rate limit withdrew it, and list what "
+    "did not run so that it can be run again later."
+)
+
+
+def _rate_limit_withdrawal_detail(tool_name: str, turns: int, unanswered: list[str]) -> str:
+    """Which tool the rate limit took from the run and which of its calls got no answer."""
+    shown = [
+        call if len(call) <= _RATE_LIMITED_CALL_CHARS else f"{call[:_RATE_LIMITED_CALL_CHARS]}..."
+        for call in unanswered[:_RATE_LIMITED_CALLS_SHOWN]
+    ]
+    if len(unanswered) > len(shown):
+        shown.append(f"and {len(unanswered) - len(shown)} more")
+    return (
+        f"'{tool_name}' withdrawn for the rest of the run: its provider's rate limit refused it in "
+        f"{turns} turns in a row; {len(unanswered)} call(s) did not run: {'; '.join(shown)}"
+    )
+
+
+def _provider_throttled(result: Any, content: str) -> bool:
+    """Whether a call that ran got no answer because its provider is rate-limiting (#7036).
+
+    Not one target of the tool (``ToolResult.target_throttled``), nor a refusal
+    or a rejected outcome of the tool's own.
+    """
+    if isinstance(result, _DedupedCall):
+        return False
+    if not isinstance(result, BaseException) and (
+        not result.is_error
+        or getattr(result, "target_throttled", False)
+        or getattr(result, "refused", False)
+        or getattr(result, "outcome_failure", False)
+    ):
+        return False
+    return is_rate_limit_error(content)
+
 
 # Generic user-facing fallback used when the LLM returns no useful text.
 # Centralised here so all empty-response paths share the same message.
@@ -4606,16 +4675,31 @@ def turn_wound_down(response: ChatResponse | None, messages: Iterable[Any]) -> s
     instead of the run status. Read from the stop reason and from the
     ``wind_down`` field of the system messages the loop appended
     (``tool_failure_brake``, ``rejected_work_brake``, ``iteration_backstop``,
-    ``budget_stop``), never from any text.
+    ``budget_stop``), never from any text. ``rate_limited_tool``, answered when
+    nothing else stopped the turn, is one that went on without a tool its
+    provider kept throttling: the calls of it that got no answer are work not
+    done (:func:`rate_limit_withdrawals`).
     """
     stop = getattr(response, "stop_reason", None)
     if stop in _WIND_DOWN_STOP_REASONS:
         return _WIND_DOWN_STOP_REASONS[stop]
-    for message in messages or ():
-        code = getattr(message, "wind_down", None)
-        if code and getattr(message, "role", None) == "system":
-            return str(code)
-    return None
+    codes = [
+        str(code)
+        for message in messages or ()
+        if getattr(message, "role", None) == "system" and (code := getattr(message, "wind_down", None))
+    ]
+    return next((code for code in codes if code != RATE_LIMITED_TOOL_WIND_DOWN), codes[0] if codes else None)
+
+
+def rate_limit_withdrawals(messages: Iterable[Any] | None) -> list[str]:
+    """What each tool withdrawn for its rate limit left undone, one line per tool (#7036)."""
+    return [
+        str(detail)
+        for message in messages or ()
+        if getattr(message, "role", None) == "system"
+        and getattr(message, "wind_down", None) == RATE_LIMITED_TOOL_WIND_DOWN
+        and (detail := getattr(message, "wind_down_detail", None))
+    ]
 
 
 # The stop reasons of a loop that ended on one of its own limits: the
@@ -11667,6 +11751,17 @@ async def run_agent_loop(
     # yet at the summary-log call site, so their results are not available).
     _activity_err_seen = 0
     tool_nudged: set[str] = set()  # tools we already nudged about
+    # Rate-limited tools (#7036), apart from the failure streaks above: the
+    # turns in a row whose calls of the tool were all throttled, the iteration
+    # that last grew that count, the one of the tool's last success, the calls
+    # still without an answer (key -> arguments), and the tools told about or
+    # withdrawn.
+    rate_limited_turns: dict[str, int] = {}
+    rate_limited_last_turn: dict[str, int] = {}
+    tool_success_turns: dict[str, int] = {}
+    rate_limited_unanswered: dict[str, dict[tuple[str, str], str]] = {}
+    rate_limit_nudged: set[str] = set()
+    rate_limited_withdrawn: set[str] = set()
     # Consecutive-same-tool-failure brake (P4.1): once ONE tool reaches
     # _TOOL_FAILURE_BRAKE_THRESHOLD consecutive failures, the Stage-2
     # wind-down is forced (tools stripped) for the rest of the run.
@@ -11825,15 +11920,18 @@ async def run_agent_loop(
     # (LLM-visible tool name, decision) per warning queued this batch.
     _loop_breaker_pending_nudges: list[tuple[str, _LoopDecision]] = []
 
-    def _record_breaker_answer(tc: ToolCall) -> None:
+    def _record_breaker_answer(tc: ToolCall, *, throttled: bool = False) -> None:
         """Hand the breaker the tool message just appended for *tc*.
 
         Called right after EVERY ``messages.append`` of a tool result the
         pre-dispatch screen counted - executed, replayed from the dedup cache,
         timed out, raised or refused - so the breaker can later tell an answer
-        the model still has from one the harness took away.
+        the model still has from one the harness took away. *throttled*: the
+        provider's rate limit left the call unanswered.
         """
-        loop_breaker.record_answer(_tool_name_map.get(tc.name, tc.name), tc.arguments, messages[-1])
+        loop_breaker.record_answer(
+            _tool_name_map.get(tc.name, tc.name), tc.arguments, messages[-1], unanswered=throttled
+        )
 
     # Per-run dispatched calls per LLM-visible tool name: what the step-budget
     # nudge names as "where the steps went".
@@ -16474,6 +16572,7 @@ async def run_agent_loop(
                 target_throttled: bool = False,
                 outcome_call: tuple[str, str] | None = None,
                 refused: bool = False,
+                ran: ToolCall | None = None,
             ) -> None:
                 nonlocal tool_errors_observed, tool_successes_observed
                 if is_error and refused:
@@ -16500,6 +16599,34 @@ async def run_agent_loop(
                     outcome_tool_streaks[tool_name] = outcome_tool_streaks.get(tool_name, 0) + 1
                     tool_errors_observed += 1
                     return
+                if is_error and ran is not None and is_rate_limit_error(result_content):
+                    # The provider has no quota left for now: the call is right
+                    # and only time is missing (#7036). The tool sits out its
+                    # cooldown and the result stays an error for the activity
+                    # signal, but the streak of real failures is left as it
+                    # was. Bounded on its own (``_RATE_LIMITED_TURNS_MAX``),
+                    # one per turn, and only when no call of the tool
+                    # succeeded in that turn. An answer the loop wrote itself
+                    # (``ran`` is ``None``) is never a provider's throttle.
+                    tool_errors_observed += 1
+                    rate_limited_unanswered.setdefault(tool_name, {})[
+                        _dedup_key(ran.name, ran.arguments, _cosmetic_arguments)
+                    ] = " ".join(_serialize_tool_arguments(_shown_arguments(ran)).split())
+                    if current_iteration not in (
+                        tool_success_turns.get(tool_name),
+                        rate_limited_last_turn.get(tool_name),
+                    ):
+                        rate_limited_turns[tool_name] = rate_limited_turns.get(tool_name, 0) + 1
+                        rate_limited_last_turn[tool_name] = current_iteration
+                    cooldown_end = current_iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
+                    if cooldown_end > tool_cooldown_until.get(tool_name, -1):
+                        tool_cooldown_until[tool_name] = cooldown_end
+                    logger.warning(
+                        "Tool '%s' hit rate limit — on cooldown until iteration %d",
+                        tool_name,
+                        tool_cooldown_until[tool_name] + 1,
+                    )
+                    return
                 if is_error:
                     # One increment per turn and tool: the other failed calls
                     # of the same batch are the same decision (see
@@ -16519,37 +16646,24 @@ async def run_agent_loop(
                     # and fire the capability-not-found nudge.
                     if TOOL_NOT_AVAILABLE_SENTINEL in result_content:
                         not_available_tool_names.add(tool_name)
-                    # The auth classifier excludes rate-limit messages
-                    # internally, so GitHub's secondary-rate-limit phrasing
-                    # ("Permission Denied: You have exceeded a secondary rate
-                    # limit…") always takes the rate-limit branch regardless
-                    # of ordering.  Both branches only ever EXTEND an
-                    # existing cooldown — a shorter rate-limit hit from a
-                    # parallel call in the same batch must not shorten a longer
-                    # auth cooldown already recorded for the tool — and the log
-                    # reports the EFFECTIVE recorded cooldown, not the candidate.
-                    # The classifiers lowercase internally, so the raw result
-                    # content is passed as-is.
+                    # The whole-result classifier, the same rule as the
+                    # ``is_error`` stamp: an error that merely QUOTES "401"
+                    # or "permission denied" (a 404 detail) is not an auth
+                    # failure and keeps the normal error handling. It excludes
+                    # rate-limit messages internally, so GitHub's
+                    # secondary-rate-limit phrasing ("Permission Denied: You
+                    # have exceeded a secondary rate limit…") is never read as
+                    # one.
                     #
                     # ``_tools_not_in_cooldown`` offers a tool again once
                     # ``cooldown[name] <= iteration``, so suppressing it for N
                     # FULL future iterations requires ``current + N + 1`` — with
                     # a bare ``current + N`` the tool would come back one
-                    # iteration early (N-1 suppressed iterations).
-                    if is_rate_limit_error(result_content):
-                        cooldown_end = current_iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
-                        if cooldown_end > tool_cooldown_until.get(tool_name, -1):
-                            tool_cooldown_until[tool_name] = cooldown_end
-                        logger.warning(
-                            "Tool '%s' hit rate limit — on cooldown until iteration %d",
-                            tool_name,
-                            tool_cooldown_until[tool_name] + 1,
-                        )
-                    # The whole-result classifier, the same rule as the
-                    # ``is_error`` stamp: an error that merely QUOTES "401"
-                    # or "permission denied" (a 404 detail) is not an auth
-                    # failure and keeps the normal error handling.
-                    elif is_auth_failure_result(result_content):
+                    # iteration early (N-1 suppressed iterations). A cooldown
+                    # is only ever EXTENDED: a shorter one from a parallel call
+                    # of the same batch must not shorten a longer one, and the
+                    # log reports the EFFECTIVE recorded cooldown.
+                    if is_auth_failure_result(result_content):
                         cooldown_end = current_iteration + _AUTH_FAILURE_COOLDOWN_ITERS + 1
                         if cooldown_end > tool_cooldown_until.get(tool_name, -1):
                             tool_cooldown_until[tool_name] = cooldown_end
@@ -16562,6 +16676,16 @@ async def run_agent_loop(
                     tool_error_counts.pop(tool_name, None)
                     tool_error_turns.pop(tool_name, None)
                     outcome_tool_streaks.pop(tool_name, None)
+                    # One success is progress for the whole turn, whichever
+                    # call of the batch is read first (#7036).
+                    rate_limited_turns.pop(tool_name, None)
+                    rate_limited_last_turn.pop(tool_name, None)
+                    rate_limit_nudged.discard(tool_name)
+                    tool_success_turns[tool_name] = current_iteration
+                    if ran is not None:
+                        rate_limited_unanswered.get(tool_name, {}).pop(
+                            _dedup_key(ran.name, ran.arguments, _cosmetic_arguments), None
+                        )
                     for call in [c for c in outcome_error_counts if c[0] == tool_name]:
                         outcome_error_counts.pop(call, None)
                     tool_successes_observed += 1
@@ -17732,8 +17856,8 @@ async def run_agent_loop(
                             is_error=True,
                         )
                     )
-                    _record_breaker_answer(tc)
-                    _track_tool_result(tc.name, is_error=True, result_content=content)
+                    _record_breaker_answer(tc, throttled=_provider_throttled(exc, content))
+                    _track_tool_result(tc.name, is_error=True, result_content=content, ran=tc)
                     await _emit(
                         on_event,
                         {
@@ -17922,7 +18046,7 @@ async def run_agent_loop(
                             is_error=bool(result.is_error),
                         )
                     )
-                    _record_breaker_answer(tc)
+                    _record_breaker_answer(tc, throttled=_provider_throttled(result, content))
                     await _record_send(tc, result)
                     _admit_tool_result_images(messages[-1])
                     _track_file_recovery(tc, messages[-1], _iter_outcome)
@@ -17944,6 +18068,7 @@ async def run_agent_loop(
                             else None
                         ),
                         refused=getattr(result, "refused", False),
+                        ran=tc,
                     )
                     # Cache successful results for identical-call dedup
                     # (errors stay uncached so retries remain possible, and
@@ -18365,7 +18490,7 @@ async def run_agent_loop(
                             exc_info=result,
                         )
                         content = f"Error executing tool: {format_exception_message(result)}"
-                        _track_tool_result(tc.name, is_error=True, result_content=content)
+                        _track_tool_result(tc.name, is_error=True, result_content=content, ran=tc)
                         await _emit(
                             on_event,
                             {
@@ -18415,6 +18540,7 @@ async def run_agent_loop(
                                 else None
                             ),
                             refused=getattr(result, "refused", False),
+                            ran=tc,
                         )
                         # Cache successful results for identical-call dedup
                         # (errors and transient answers stay uncached).
@@ -18467,7 +18593,10 @@ async def run_agent_loop(
                     if _ri in _cache_hit_indices:
                         # A re-fetch is never re-stubbed this turn (#4596).
                         _pin_refetch(_call_keys[_ri], messages[-1])
-                    _record_breaker_answer(tc)
+                    # A mirrored call has the outcome of the call that ran.
+                    _record_breaker_answer(
+                        tc, throttled=_provider_throttled(results[_batch_dups.get(_ri, _ri)], content)
+                    )
                     if not isinstance(result, BaseException):
                         _admit_tool_result_images(messages[-1])
                     if not isinstance(result, (BaseException, _DedupedCall)):
@@ -18688,6 +18817,45 @@ async def run_agent_loop(
                         # for N full future iterations needs ``iteration + N
                         # + 1``.
                         tool_cooldown_until[tname] = iteration + _RATE_LIMIT_COOLDOWN_ITERS + 1
+            # ── Rate-limited tools (#7036) ────────────────────────────────
+            # Time is missing, not a fix: the model is told to wait or do other
+            # work, and past the bound that ONE tool leaves the run.
+            for tname, count in rate_limited_turns.items():
+                if tname in rate_limited_withdrawn:
+                    continue
+                if count >= _RATE_LIMITED_TURNS_MAX:
+                    rate_limited_withdrawn.add(tname)
+                    tool_cooldown_until[tname] = _WITHDRAWN_FOR_THE_RUN
+                    _withdrawal = _rate_limit_withdrawal_detail(
+                        tname, count, list(rate_limited_unanswered.get(tname, {}).values())
+                    )
+                    logger.warning(
+                        "Tool '%s' withdrawn for the run after %d rate-limited turns (iteration %d/%d)",
+                        tname,
+                        count,
+                        iteration + 1,
+                        max_iterations,
+                    )
+                    messages.append(
+                        LLMMessage(
+                            role="system",
+                            content=_RATE_LIMIT_WITHDRAWAL_NUDGE.format(detail=_withdrawal),
+                            wind_down=RATE_LIMITED_TOOL_WIND_DOWN,
+                            wind_down_detail=_withdrawal,
+                        )
+                    )
+                    await _emit_budget_warning(
+                        on_event,
+                        (
+                            f"⚠️ The tool '{tname}' is still rate-limited after {count} turns. "
+                            "I will go on without it and say what did not run."
+                        ),
+                    )
+                elif count >= _MAX_TOOL_FAILURES and tname not in rate_limit_nudged:
+                    rate_limit_nudged.add(tname)
+                    messages.append(
+                        LLMMessage(role="system", content=_RATE_LIMIT_NUDGE.format(tool_name=tname, count=count))
+                    )
             # The same nudge for one call whose work keeps coming out
             # rejected, without the cooldown: that would also take away the
             # retry the model fixes (another prompt, another model).

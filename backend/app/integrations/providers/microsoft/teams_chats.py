@@ -7,7 +7,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.integrations.http import format_entity_list
+from app.integrations.http import accepted_json, format_entity_list
 from app.services import chat_reply_guard
 from app.services.teams_chat_posts import REPLY_GUARD_CHANNEL, chat_conversation_key, record_teams_chat_post
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
@@ -740,7 +740,7 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
 
             # Send initial message if provided
             if message and chat_id:
-                _, msg_err = await _throttled_request(
+                msg_resp, msg_err = await _throttled_request(
                     client,
                     "post",
                     f"{_BASE_URL}/me/chats/{_teams_segment(chat_id)}/messages",
@@ -748,10 +748,30 @@ def register(ctx: MicrosoftContext, executor: CallableToolExecutor) -> list[Tool
                     "send initial message",
                     json=build_chat_message(message)[0],
                 )
+                # Accepted by Graph, the message has left, whatever its answer reads.
+                msg = {} if msg_err else accepted_json(msg_resp)
+                message_id = str(msg.get("id") or "")
                 if not msg_err:
-                    result += " Initial message sent."
-                else:
+                    await record_teams_chat_post(chat_id, msg)
+                await ctx.log_account_send(
+                    "microsoft_teams",
+                    "create_microsoft_chat",
+                    conversation_id=chat_id,
+                    # A new chat is unknown to the log, which would file a group as direct.
+                    conversation_type="direct" if chat_type == "oneOnOne" else "group",
+                    conversation_name=payload.get("topic"),
+                    text=message,
+                    message_id=message_id or None,
+                    recipients=member_emails,
+                    error=msg_err or None,
+                )
+                if msg_err:
                     result += f" (Initial message failed: {msg_err})"
+                else:
+                    # ``work_item_notify`` reads this sentence to know the message left.
+                    result += " Initial message sent."
+                    if message_id:
+                        result += f" Message ID: {message_id}."
 
             return result + await ctx.sent_as_note(client)
 

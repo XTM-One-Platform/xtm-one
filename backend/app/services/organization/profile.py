@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db_availability import recover_session
 from app.models.organization_profile import ORGANIZATION_CONTEXT_SOURCES, OrganizationProfileRecord
 from app.services.inventory.source_catalog import (
     BARE_REPOSITORY_HOST,
@@ -1525,7 +1526,8 @@ async def ctem_fleet(db: AsyncSession, fleet_id: object) -> bool:
         row = (
             await db.execute(select(Fleet.slug, Fleet.is_builtin, Fleet.forked_from).where(Fleet.id == fleet_id))
         ).first()
-    except Exception:  # context, never a reason to fail a run: read as not CTEM
+    except Exception as exc:  # context, never a reason to fail a run: read as not CTEM
+        await recover_session(db, exc)
         return False
     if row is None:
         return False
@@ -1820,7 +1822,7 @@ async def hydrated_profile(
     assets: list[AssetEntry] = []
     for value in asset_rows:
         try:
-            assets.append(_asset_entry({k: v for k, v in value.items() if k != "software"}))
+            assets.append(shared_asset_entry({k: v for k, v in value.items() if k != "software"}))
         except ValueError:
             continue  # a record a newer release wrote with a field this one does not know
     groups: list[AssetGroupEntry] = []
@@ -1851,7 +1853,7 @@ _HYDRATED_MAX = 4
 _SHARED_ASSETS: weakref.WeakValueDictionary[bytes, AssetEntry] = weakref.WeakValueDictionary()
 
 
-def _asset_entry(row: dict[str, Any]) -> AssetEntry:
+def shared_asset_entry(row: dict[str, Any]) -> AssetEntry:
     """#6299: the shared asset entry of a record's *row*. Read-only: other profiles hold the same object.
 
     A row without an external id gets an entry of its own: a save writes the id it gives the row back on the
@@ -1888,7 +1890,8 @@ async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> 
             ).one()
             out.extend(str(value) for value in found)
         return tuple(out)
-    except Exception:  # never a reason to fail a read: no cache for this one
+    except Exception as exc:  # never a reason to fail a read: no cache for this one
+        await recover_session(db, exc)
         return None
 
 
@@ -2293,6 +2296,7 @@ async def fleet_run_context(
         logging.getLogger(__name__).warning(
             "Organization context unreadable for agent %s: %s", agent_id, format_exception_message(exc)
         )
+        await recover_session(db, exc)
         return ""
 
 
