@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from app.integrations.providers.censys.surface import _CENSYS_SEARCH_PAGES, CensysSurfaceReader
+from app.integrations.providers.censys.crypto import censys_chain_fingerprints, from_censys
+from app.integrations.providers.shodan.crypto import from_shodan
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_surface_crypto as crypto
 from app.services.ctem_surface_crypto import TlsPosture
@@ -103,7 +104,7 @@ def test_shodan_ssl_block_reads_versions_leaf_key_signature_and_chain() -> None:
         "cert": {"pubkey": {"type": "rsa", "bits": 2048}, "sig_alg": "sha256WithRSAEncryption"},
         "chain": ["leaf-pem-is-skipped", _pem(rsa_bits=2048), _pem(curve=ec.SECP256R1())],
     }
-    posture = crypto.from_shodan(ssl)
+    posture = from_shodan(ssl)
     assert posture is not None
     assert posture.versions == ("TLS 1.2", "TLS 1.3")
     assert (posture.leaf_key_type, posture.leaf_key_bits) == ("RSA", 2048)
@@ -112,11 +113,11 @@ def test_shodan_ssl_block_reads_versions_leaf_key_signature_and_chain() -> None:
     assert posture.ca_p256 is True
     # Shodan names no group and TLS 1.3 answered: the key exchange is a blind spot, never a claim.
     assert posture.kex_class == crypto.KEX_UNKNOWN
-    assert crypto.from_shodan(None) is None and crypto.from_shodan({}) is None
+    assert from_shodan(None) is None and from_shodan({}) is None
 
 
 def test_a_shodan_service_without_tls_1_3_is_classical_only() -> None:
-    posture = crypto.from_shodan({"versions": ["TLSv1.2"], "cert": {"pubkey": {"type": "dsa", "bits": 1024}}})
+    posture = from_shodan({"versions": ["TLSv1.2"], "cert": {"pubkey": {"type": "dsa", "bits": 1024}}})
     assert posture is not None and posture.kex_class == crypto.KEX_CLASSICAL
 
 
@@ -138,16 +139,16 @@ def test_censys_service_reads_the_stated_groups_and_never_claims_more() -> None:
             },
         },
     }
-    assert crypto.censys_chain_fingerprints(service) == ["bb"]
-    posture = crypto.from_censys(service, {"bb": "ECDSA-P256"})
+    assert censys_chain_fingerprints(service) == ["bb"]
+    posture = from_censys(service, {"bb": "ECDSA-P256"})
     assert posture is not None
     assert posture.kex_class == crypto.KEX_PQC
     assert posture.as_dict()["leaf_key"] == "ECDSA-P256"
     assert posture.ca_p256 is True
     # No pqc_groups field: Censys did not state it, so nothing is claimed either way.
-    bare = crypto.from_censys({"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP}})
+    bare = from_censys({"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP}})
     assert bare is not None and bare.kex_class == crypto.KEX_UNKNOWN
-    probed = crypto.from_censys(
+    probed = from_censys(
         {"tls": {"versions": [{"version": "tls_1_3"}], "key_exchange_group": CLASSICAL_GROUP, "pqc_groups": []}}
     )
     assert probed is not None and probed.kex_class == crypto.KEX_CLASSICAL
@@ -337,8 +338,8 @@ async def test_the_censys_reader_pages_reads_chains_and_dates(monkeypatch: pytes
             return {"hits": [], "total_hits": 0}
         return pages[body.get("page_token", "")]
 
-    monkeypatch.setattr(CensysSurfaceReader, "_call", _call)
-    reader = CensysSurfaceReader("org-1||pat")
+    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _call)
+    reader = surface.CensysSurfaceReader("org-1||pat")
     observed = {o.host: o for o in await reader.observe(["corp.example"], ["203.0.113.0/24"])}
     assert set(observed) == {"shop.corp.example", "api.corp.example"}
     shop = observed["shop.corp.example"]
@@ -362,12 +363,12 @@ async def test_the_censys_reader_marks_a_bounded_read_truncated(monkeypatch: pyt
             "next_page_token": "more",
         }
 
-    monkeypatch.setattr(CensysSurfaceReader, "_call", _call)
-    reader = CensysSurfaceReader("pat")
+    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _call)
+    reader = surface.CensysSurfaceReader("pat")
     await reader.observe(["corp.example"], [])
     (coverage,) = reader.coverage
     assert coverage.truncated is True and coverage.stop == "bound"
-    assert coverage.pages == _CENSYS_SEARCH_PAGES
+    assert coverage.pages == surface._CENSYS_SEARCH_PAGES
 
 
 @pytest.mark.asyncio
@@ -379,8 +380,8 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
             raise surface.SurfaceReadError("Censys answered 500")
         return {"hits": [{"host_v1": {"resource": _host("203.0.113.10", "shop.corp.example")}}], "total_hits": 1}
 
-    monkeypatch.setattr(CensysSurfaceReader, "_call", _call)
-    reader = CensysSurfaceReader("pat")
+    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _call)
+    reader = surface.CensysSurfaceReader("pat")
     observed = await reader.observe(["corp.example", "other.example"], [])
     assert [o.host for o in observed] == ["shop.corp.example"]
     failed = [c for c in reader.coverage if c.failed]
@@ -389,22 +390,22 @@ async def test_a_failed_censys_scope_is_unread_and_a_refused_credential_stops(mo
     async def _refused(self: Any, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
         raise surface.SurfaceCredentialError("Censys refused the credential")
 
-    monkeypatch.setattr(CensysSurfaceReader, "_call", _refused)
+    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _refused)
     with pytest.raises(surface.SurfaceCredentialError):
-        await CensysSurfaceReader("pat").observe(["corp.example"], [])
+        await surface.CensysSurfaceReader("pat").observe(["corp.example"], [])
 
     async def _all_fail(self: Any, method: str, path: str, action: str, body: Any = None, accept: str = "") -> Any:
         raise surface.SurfaceReadError("down")
 
-    monkeypatch.setattr(CensysSurfaceReader, "_call", _all_fail)
+    monkeypatch.setattr(surface.CensysSurfaceReader, "_call", _all_fail)
     with pytest.raises(surface.SurfaceReadError):
-        await CensysSurfaceReader("pat").observe(["corp.example"], [])
+        await surface.CensysSurfaceReader("pat").observe(["corp.example"], [])
 
 
 def test_censys_is_a_supported_reader_and_its_token_carries_the_organization() -> None:
     from app.integrations.providers.censys import censys_params, parse_censys_token
 
-    assert "censys" in surface.SUPPORTED_PROVIDERS and surface._readers()["censys"] is CensysSurfaceReader
+    assert "censys" in surface.SUPPORTED_PROVIDERS and surface.READERS["censys"] is surface.CensysSurfaceReader
     assert parse_censys_token("org-1||p|a||t") == ("org-1", "p|a||t")
     assert parse_censys_token("pat") == ("", "pat")
     assert censys_params("org-1") == {"organization_id": "org-1"} and censys_params("") == {}

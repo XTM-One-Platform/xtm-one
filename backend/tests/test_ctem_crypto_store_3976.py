@@ -15,10 +15,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Delete
 
-from app.integrations.providers.tenable import findings as tenable_findings
+from app.integrations.providers.tenable.crypto import TENABLE_CERTIFICATE
 from app.services import ctem_crypto_inventory as inventory
 from app.services import ctem_crypto_store, ctem_scanner_findings, ctem_signals
-from app.services.ctem.sources import scanner_findings
 
 ORG = uuid.uuid4()
 HOST = "pay.acme.io"
@@ -157,7 +156,7 @@ Signature Algorithm: SHA-256 With RSA Encryption
 def _cert_row(state: str = "OPEN") -> dict[str, Any]:
     return {
         "asset": {"uuid": "a-1", "fqdn": [HOST], "hostname": "pay"},
-        "plugin": {"id": inventory.TENABLE_CERTIFICATE, "name": "SSL Certificate Information", "cve": []},
+        "plugin": {"id": TENABLE_CERTIFICATE, "name": "SSL Certificate Information", "cve": []},
         "port": {"port": 443, "protocol": "TCP"},
         "state": state,
         "output": CERT_OUTPUT,
@@ -165,7 +164,7 @@ def _cert_row(state: str = "OPEN") -> dict[str, Any]:
 
 
 def test_the_tenable_export_states_the_certificate_components_of_open_rows() -> None:
-    found = tenable_findings.tenable_crypto([_cert_row(), _cert_row("FIXED")])
+    found = ctem_scanner_findings.tenable_crypto([_cert_row(), _cert_row("FIXED")])
     assert len(found) == 1
     (item,) = found
     assert (item.asset_ref, item.kind, item.location) == (HOST, inventory.CERTIFICATE, "443/tcp")
@@ -182,7 +181,7 @@ async def test_a_complete_tenable_sync_stores_its_crypto_inventory(monkeypatch: 
         return {}
 
     async def _reader(_token: str) -> Any:
-        return scanner_findings.ScannerRead(findings={}, crypto=[_rsa()])
+        return ctem_scanner_findings.ScannerRead(findings={}, crypto=[_rsa()])
 
     async def _record(*_a: Any, **_k: Any) -> dict[str, int]:
         return {"recorded": 0, "closed": 0}
@@ -235,8 +234,8 @@ async def test_a_pass_with_an_unread_integration_keeps_the_stored_refs(monkeypat
 
     reads = iter(
         [
-            scanner_findings.ScannerRead(findings={}, crypto=[_rsa()]),
-            scanner_findings.ScannerRead(findings={}, error="export cut"),
+            ctem_scanner_findings.ScannerRead(findings={}, crypto=[_rsa()]),
+            ctem_scanner_findings.ScannerRead(findings={}, error="export cut"),
         ]
     )
 
