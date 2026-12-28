@@ -132,6 +132,10 @@ Requests are authenticated with a bearer token, exactly like `/mcp/user`:
   registration budget. The consent page names it by the host its document is
   served from, shows its `client_name` as what it says it is, and says which
   host the code goes to (flagged when it is this computer or another site).
+  A client that registered itself has no such host: the page calls it an
+  unverified application, shows its `client_name` the same way, and says which
+  host the code goes to. A platform's sign-in client (`xtm-platform-`) keeps
+  its registered name.
   `MCP_CIMD_ENABLED` (Settings > Security) turns it off, which also stops its
   refreshes; a client whose document was refused since gets no new token, and
   the refresh tokens of one authorization stop rotating after 90 days. An
